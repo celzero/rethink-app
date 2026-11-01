@@ -3304,4 +3304,6 @@
     <string name="welcome_perm_local_net_desc" translatable="true">Needed to route local network traffic and reach LAN devices</string>
     <string name="notif_dns_mode_lockdown_error" translatable="true">Cannot switch to DNS-only mode while VPN lockdown is enabled.</string>
     <string name="notif_dns_mode_proxy_error" translatable="true">Cannot switch to DNS-only mode while a proxy is active.</string>
+    <string name="import_rules_fab_desc" translatable="false">Import rules from file</string>
+    <string name="device_auth_error_btn_email" translatable="false">Contact Customer Support</string>
 </resources>
