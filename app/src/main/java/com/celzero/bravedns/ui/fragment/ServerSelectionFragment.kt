@@ -15,6 +15,12 @@
  */
 package com.celzero.bravedns.ui.fragment
 
+import com.celzero.bravedns.ui.compose.rpn.*
+import com.celzero.bravedns.ui.compose.home.HomeTourAnchors
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.chrome.navigationOverlapBottomPx
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
@@ -26,42 +32,32 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Path
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.text.format.DateUtils
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.GridLayout
-import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.content.res.AppCompatResources
-import androidx.appcompat.widget.AppCompatImageView
-import androidx.appcompat.widget.AppCompatTextView
-import androidx.appcompat.widget.SearchView
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.celzero.bravedns.R
+import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.AppInfoRepository
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.CountryConfig
@@ -70,26 +66,25 @@ import com.celzero.bravedns.database.DnsLogDAO
 import com.celzero.bravedns.database.RethinkLogDao
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusDao
-import com.celzero.bravedns.databinding.FragmentServerSelectionBinding
-import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
-import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.MAX_WIN_SERVERS
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.RpnBypassAppsActivity
-import com.celzero.bravedns.ui.activity.RpnRemoteServiceActivity
 import com.celzero.bravedns.ui.adapter.CountryServerAdapter
 import com.celzero.bravedns.ui.adapter.VpnServerAdapter
-import com.celzero.bravedns.ui.bottomsheet.RpnEntitlementRecoveryBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.RpnLogActivityIntervalBottomSheet
+import com.celzero.bravedns.ui.bottomsheet.RpnRemoteServiceBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.RpnStatsBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerRemovalNotificationBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerSettingsBottomSheet
 import com.celzero.bravedns.ui.custom.EmbeddedDolphinContent
+import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.ERROR_DOLPHIN_BOB_HALF_MS
+import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_HEATMAP_ROWS_PER_HOUR
+import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_HEATMAP_SLOTS
+import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_ONBOARDING_READY_TIMEOUT_MS
 import com.celzero.bravedns.ui.tour.RpnOnboardingManager
 import com.celzero.bravedns.ui.tour.TourOverlayController
 import com.celzero.bravedns.util.Logger
@@ -100,11 +95,7 @@ import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.viewmodel.ServerSelectionViewModel
 import com.celzero.firestack.backend.Backend
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.progressindicator.LinearProgressIndicator
-import dev.androidbroadcast.vbpd.viewBinding
+import com.celzero.bravedns.ui.compose.wireguard.WgAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -127,7 +118,7 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Fragment for selecting VPN servers from a list.
  */
-class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
+class ServerSelectionFragment : Fragment(),
     VpnServerAdapter.ServerSelectionListener,
     CountryServerAdapter.CitySelectionListener {
 
@@ -138,7 +129,18 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private val dnsLogDAO by inject<DnsLogDAO>()
     private val rethinkLogDao by inject<RethinkLogDao>()
     private val persistentState by inject<PersistentState>()
-    private val b by viewBinding(FragmentServerSelectionBinding::bind)
+    private lateinit var tourAnchors: HomeTourAnchors
+    private lateinit var ui: RpnSelectionState
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        tourAnchors = HomeTourAnchors.forActivity(requireActivity())
+        ui = RpnSelectionState(inflater.context)
+        return ComposeView(inflater.context).apply {
+            id = R.id.root
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { RethinkTheme { RpnSelectionScreen(ui, tourAnchors) } }
+        }
+    }
     private val serverSelectionViewModel: ServerSelectionViewModel by activityViewModel()
 
     private lateinit var serverAdapter: CountryServerAdapter
@@ -237,16 +239,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private var isProxyStopped = false
 
-    private var isSubscriptionExpired = false
-
-    private var mismatchSheetAutoShown = false
-
-    private var mismatchCheckJob: Job? = null
-
-    private var expiredActionCheckJob: Job? = null
-
-    private var rpnRestoreConfirmDialog: androidx.appcompat.app.AlertDialog? = null
-
     /**
      * Prevents the bottom sheet from re-opening every time the subscription DB
      * row emits (e.g. on a background refresh while the screen is visible).
@@ -278,6 +270,12 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
 
     companion object {
         private const val TAG = "ServerSelectionFragment"
+
+        /**
+         * Maximum number of NON-AUTO servers the user can select simultaneously.
+         * AUTO is always kept connected on top of this limit.
+         */
+        private const val MAX_SELECTIONS = 5
 
         /** Half of the error card dolphin's bob cycle (down + up = one loop). */
         private const val ERROR_DOLPHIN_BOB_HALF_MS = 1_000L
@@ -376,38 +374,41 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
-        isProxyStopped = RpnProxyManager.rpnMode().isNone() || isSubscriptionExpired
+        isProxyStopped = RpnProxyManager.rpnMode().isNone()
 
-        val density = resources.displayMetrics.density
-        // 16dp baseline margin for FABs.
-        val fabMarginPx = (16f * density + 0.5f).toInt()
-
-        ViewCompat.setOnApplyWindowInsetsListener(b.root) { _, insets ->
-            val navBarBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            val fabBottom = navBarBottom + fabMarginPx
-            Logger.d(LOG_TAG_UI, "$TAG.onViewCreated: navBarBottom=$navBarBottom, fabBottom=$fabBottom")
-
-            // Apply margins to both FABs so they clear the nav bar inset.
-            listOf(b.fabStopProxy, b.fabStartProxy).forEach { fab ->
-                (fab.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
-                    lp.bottomMargin = fabBottom
-                    lp.marginEnd    = fabMarginPx
-                    fab.layoutParams = lp
-                }
+        var navBarBottom = 0
+        val viewLocation = IntArray(2)
+        fun updateNavigationClearance() {
+            val bounds = tourAnchors.find(R.id.nav_view)
+            view.getLocationInWindow(viewLocation)
+            // The Home shell reserves the entire bar, including system insets. Only
+            // actual viewport overlap needs padding; standalone hosts retain their inset.
+            val overlap = if (bounds != null) {
+                navigationOverlapBottomPx(viewLocation[1] + view.height, bounds.top)
+            } else navBarBottom
+            ui.fabBottomPx = overlap + dpPx(16)
+            ui.scrollBottomPx = if (bounds != null) overlap + dpPx(24) else 0
+        }
+        val reposition = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateNavigationClearance()
+        }
+        view.addOnLayoutChangeListener(reposition)
+        val stopObservingNavigation = tourAnchors.observeBounds(R.id.nav_view) {
+            updateNavigationClearance()
+        }
+        viewLifecycleOwner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                stopObservingNavigation()
+                view.removeOnLayoutChangeListener(reposition)
+                owner.lifecycle.removeObserver(this)
             }
+        })
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+            navBarBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            updateNavigationClearance()
             insets
         }
-
-        // FAB position is handled exclusively via bottomMargin in the listener above.
-        ViewCompat.setOnApplyWindowInsetsListener(b.fabStopProxy)  { _, _ -> WindowInsetsCompat.CONSUMED }
-        ViewCompat.setOnApplyWindowInsetsListener(b.fabStartProxy) { _, _ -> WindowInsetsCompat.CONSUMED }
-
-        // Force inset dispatch, needed on some OEM devices where the system does not
-        // automatically re-dispatch insets after the fragment view is attached.
-        ViewCompat.requestApplyInsets(b.root)
-
-        applyScrollPadding()
+        ViewCompat.requestApplyInsets(view)
 
         setupNavigationButtons()
         setupSearchBar()
@@ -421,36 +422,21 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
         }
         setupRpnState()
-        registerEntitlementRecoveryResultListener()
         setupQuickSettings()
         setupStatsChip()
         setupRpnHeatmapClicks()
         setupSwipeToRefresh()
         loadRpnHeatmap()
+        // Center the QS pill row once its real (measured) width is known.
 
         // Show the correct FAB immediately (no animation on first load).
         if (isProxyStopped) {
             applyProxyStoppedUi()
-            b.fabStopProxy.visibility  = View.GONE
-            b.fabStartProxy.visibility = View.VISIBLE
+            ui.fabStopProxy.visibility  = View.GONE
+            ui.fabStartProxy.visibility = View.VISIBLE
         } else {
-            b.fabStopProxy.visibility  = View.VISIBLE
-            b.fabStartProxy.visibility = View.GONE
-        }
-
-        // Apply bottom padding so the last list item is not hidden behind the
-        // BottomNavigationView (which floats over the fragment container).
-        requireActivity().findViewById<View>(R.id.nav_view)?.let { navView ->
-            val scrollView = b.serversScrollView
-            navView.post {
-                if (view == null) return@post
-                scrollView.setPadding(
-                    scrollView.paddingLeft,
-                    scrollView.paddingTop,
-                    scrollView.paddingRight,
-                    navView.height + dpPx(24)
-                )
-            }
+            ui.fabStopProxy.visibility  = View.VISIBLE
+            ui.fabStartProxy.visibility = View.GONE
         }
 
         animateHeaderEntry()
@@ -501,11 +487,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun isDashboardReadyForTour(): Boolean {
         if (!isAdded || isDetached || view == null) return false
-        if (isSubscriptionExpired) return false
         // Initial load still in progress (shimmer, registration, server fetch).
         if (isLoading) return false
         // Error or empty state visible — the retry path may still recover.
-        if (b.errorStateContainer.isVisible) return false
+        if (ui.errorStateContainer.isVisible) return false
         return true
     }
 
@@ -515,6 +500,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             TourOverlayController(
                 activity   = host,
                 steps      = RpnOnboardingManager.rpnOnboardingSteps(),
+                composeAnchor = tourAnchors::find,
                 onComplete = {
                     RpnOnboardingManager.markCompleted(persistentState)
                     Logger.v(LOG_TAG_UI, "$TAG: RPN onboarding tour completed")
@@ -525,17 +511,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
     }
 
-    private fun applyScrollPadding() {
-        val scrollView = b.serversScrollView
-        scrollView.post {
-            scrollView.setPadding(
-                scrollView.paddingLeft,
-                0,
-                scrollView.paddingRight,
-                scrollView.paddingBottom
-            )
-        }
-    }
+
 
     /**
      * pull-to-refresh on the whole screen.
@@ -543,18 +519,11 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * or a stopped proxy is active.
      */
     private fun setupSwipeToRefresh() {
-        // Require a deliberate, hard pull before the refresh fires (the
-        // framework default of ~64dp triggers on small accidental swipes),
-        // and cap the slingshot so the spinner stays put during deep drags.
-        val density = resources.displayMetrics.density
-        b.swipeRefresh.setDistanceToTriggerSync((SWIPE_REFRESH_TRIGGER_DP * density).toInt())
-        b.swipeRefresh.setSlingshotDistance((SWIPE_REFRESH_SLINGSHOT_DP * density).toInt())
-        b.swipeRefresh.setOnRefreshListener {
+        ui.swipeRefresh.onRefresh = {
             Logger.i(LOG_TAG_UI, "$TAG.setupSwipeToRefresh: pull-to-refresh triggered")
             handleSwipeRefresh()
         }
-        // Pull is meaningless until the initial list has loaded.
-        b.swipeRefresh.isEnabled = !isLoading
+        ui.swipeRefresh.isEnabled = !isLoading
     }
 
     /**
@@ -568,13 +537,13 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         // Coalesce: ignore a second pull while one refresh is already running.
         if (swipeRefreshInFlight) return
         swipeRefreshInFlight = true
-        b.swipeRefresh.isRefreshing = true
+        ui.swipeRefresh.isRefreshing = true
         startRefreshSwim()
 
         io {
             val refreshed = if (RpnProxyManager.isRpnActive()) {
                 try {
-                    VpnController.refreshRpnProxy(Backend.RpnWin, "ui:serverSelection")
+                    VpnController.refreshRpnProxy(Backend.RpnWin)
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_UI, "$TAG.handleSwipeRefresh: refreshRpnProxy failed: ${e.message}", e)
                     false
@@ -593,7 +562,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 swipeRefreshInFlight = false
                 stopRefreshSwim()
                 if (!isAdded) return@uiCtx
-                b.swipeRefresh.isRefreshing = false
+                ui.swipeRefresh.isRefreshing = false
                 if (refreshed) {
                     showToast(getString(R.string.dc_refresh_toast))
                 } else {
@@ -628,9 +597,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     /** Loads registration state and the server list, then re-renders. */
     private fun refreshServerState() {
         io {
-            val rpnActive = RpnProxyManager.isRpnActive() &&
-                !RpnProxyManager.hasExpiredSubscription() &&
-                RpnProxyManager.hasValidSubscription()
+            val rpnActive = RpnProxyManager.isRpnActive()
 
             // Always try to load the server list from cache/DB so the list is visible
             // even when the proxy is stopped (items will be dimmed and non-interactive).
@@ -643,11 +610,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 RpnProxyManager.registerProxy(RpnProxyManager.RpnType.WIN)
             }
 
-            val servers = if (rpnActive) {
-                RpnProxyManager.getWinServers()
-            } else {
-                RpnProxyManager.getCachedWinServers()
-            }
+            val servers = RpnProxyManager.getWinServers()
             Logger.v(LOG_TAG_UI, "$TAG; fetched ${servers.size} servers from RPN")
             val hasRealServers = servers.any { it.id != AUTO_SERVER_ID }
 
@@ -706,7 +669,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         loadRpnHeatmap()
         // Same for the Stats chip: connections logged while away.
         refreshStatsChipState()
-        // Remote service tile: the service may have been started/stopped elsewhere.
+        // DEBUG-only laptop tile: the service may have been started/stopped elsewhere.
         refreshRemoteServiceTileState()
     }
 
@@ -714,7 +677,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         super.onStart()
         blinkAnimator?.let { if (it.isPaused) it.resume() }
         errorDolphinAnimator?.let { if (it.isPaused) it.resume() }
-        listOf(b.shimmerHeader, b.shimmerServerList, b.shimmerSubscriptionBanner).forEach {
+        listOf(ui.shimmerHeader, ui.shimmerServerList, ui.shimmerSubscriptionBanner).forEach {
             if (it.isVisible) it.startShimmer()
         }
         setupHeaderUI()
@@ -723,7 +686,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     override fun onStop() {
         blinkAnimator?.pause()
         errorDolphinAnimator?.pause()
-        listOf(b.shimmerHeader, b.shimmerServerList, b.shimmerSubscriptionBanner).forEach {
+        listOf(ui.shimmerHeader, ui.shimmerServerList, ui.shimmerSubscriptionBanner).forEach {
             if (it.isVisible) it.stopShimmer()
         }
         statusUpdateJob?.cancel()
@@ -795,17 +758,17 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                             // Always disable FABs while reset is running so the user
                             // cannot start/stop the proxy mid-operation.
                             if (isAdded && view != null) {
-                                b.fabStopProxy.isClickable  = false
-                                b.fabStartProxy.isClickable = false
+                                ui.fabStopProxy.isClickable  = false
+                                ui.fabStartProxy.isClickable = false
                                 // Block pull-to-refresh while a reset is in flight.
-                                b.swipeRefresh.isEnabled = false
+                                ui.swipeRefresh.isEnabled = false
                             }
                             if (resetDialogDismissedByUser) {
                                 // User explicitly dismissed the dialog; show inline bar
                                 // as a subtle indicator; the dialog will NOT re-appear.
                                 Logger.i(LOG_TAG_UI, "$TAG.observeResetState: InProgress, dialog dismissed, showing inline bar")
                                 if (isAdded && view != null) {
-                                    b.registrationProgressBar.show()
+                                    ui.registrationProgressBar.show()
                                     // Disable search and action icons while reset is in progress
                                     setSearchAndActionsEnabled(false)
                                 }
@@ -822,10 +785,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                             resetDialogDismissedByUser = false
                             dismissRpnResetDialog()
                             if (isAdded && view != null) {
-                                b.registrationProgressBar.hide()
-                                b.fabStopProxy.isClickable  = true
-                                b.fabStartProxy.isClickable = true
-                                b.swipeRefresh.isEnabled = true
+                                ui.registrationProgressBar.hide()
+                                ui.fabStopProxy.isClickable  = true
+                                ui.fabStartProxy.isClickable = true
+                                ui.swipeRefresh.isEnabled = true
                                 // Restore search and action icons now that reset is done
                                 setSearchAndActionsEnabled(true)
                             }
@@ -837,10 +800,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                             resetDialogDismissedByUser = false
                             dismissRpnResetDialog()
                             if (isAdded && view != null) {
-                                b.registrationProgressBar.hide()
-                                b.fabStopProxy.isClickable  = true
-                                b.fabStartProxy.isClickable = true
-                                b.swipeRefresh.isEnabled = true
+                                ui.registrationProgressBar.hide()
+                                ui.fabStopProxy.isClickable  = true
+                                ui.fabStartProxy.isClickable = true
+                                ui.swipeRefresh.isEnabled = true
                                 // Restore search and action icons
                                 setSearchAndActionsEnabled(true)
                             }
@@ -849,9 +812,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                         is ServerSelectionViewModel.ResetState.Idle -> {
                             // Ensure FABs are interactive when no reset is active.
                             if (isAdded && view != null) {
-                                b.fabStopProxy.isClickable  = true
-                                b.fabStartProxy.isClickable = true
-                                b.swipeRefresh.isEnabled = !isLoading && !isProxyStopped
+                                ui.fabStopProxy.isClickable  = true
+                                ui.fabStartProxy.isClickable = true
+                                ui.swipeRefresh.isEnabled = !isLoading
                             }
                         }
                     }
@@ -872,22 +835,14 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         when (result) {
             is RpnProxyManager.ResetResult.Success -> {
-                isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
-                isProxyStopped = isSubscriptionExpired || RpnProxyManager.rpnMode().isNone()
+                isProxyStopped = false
                 showToast(getString(R.string.rpn_restore_success))
-                if (isSubscriptionExpired) {
-                    applyProxyStoppedUi()
-                } else {
-                    mismatchSheetAutoShown = false
-                    if (servers.isNotEmpty()) initServers(servers, selected)
-                    else applyProxyRunningUi()
-                }
+                if (servers.isNotEmpty()) initServers(servers, selected)
             }
             is RpnProxyManager.ResetResult.Failure -> {
                 Logger.w(LOG_TAG_UI, "$TAG.handleResetResult: reset failed, reason: ${result.reason}")
-                isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
                 showToast(getString(R.string.rpn_restore_failure, result.reason))
-                if (!RpnProxyManager.isRpnActive() || isSubscriptionExpired) {
+                if (!RpnProxyManager.isRpnActive()) {
                     isProxyStopped = true
                     applyProxyStoppedUi()
                 } else if (servers.isNotEmpty()) {
@@ -901,27 +856,16 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         // rederive proxy stopped state on every resume, external changes (notification,
         // BraveVPNService) may have changed rpnMode without going through the bottom sheet listener.
         val wasProxyStopped = isProxyStopped
-        val wasExpired = isSubscriptionExpired
-        isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
-        isProxyStopped = RpnProxyManager.rpnMode().isNone() || isSubscriptionExpired
+        isProxyStopped = RpnProxyManager.rpnMode().isNone()
 
         // If state changed while we were away, refresh the UI immediately.
-        if ((wasProxyStopped != isProxyStopped || wasExpired != isSubscriptionExpired) && !isLoading) {
+        if (wasProxyStopped != isProxyStopped && !isLoading) {
             if (isProxyStopped) {
                 dismissServerLoadingDialog()
                 applyProxyStoppedUi()
             } else {
                 applyProxyRunningUi()
             }
-        }
-
-        if (isSubscriptionExpired) {
-            if (!isLoading) {
-                dismissServerLoadingDialog()
-                applyProxyStoppedUi()
-            }
-            maybeAutoShowMismatchRecovery()
-            return
         }
 
         if (!RpnProxyManager.isRpnActive()) {
@@ -1021,58 +965,34 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             fabLoadingAnimator = null
             blinkAnimator?.cancel()
             blinkAnimator = null
-            b.fabStopProxy.animate().cancel()
-            b.fabStartProxy.animate().cancel()
-            b.statusIndicator.animate().cancel()
-            b.statusCard.animate().cancel()
-            b.searchCard.animate().cancel()
-            b.errorStateContainer.animate().cancel()
-            b.qsRelayTile.animate().cancel()
-            b.rvServers.animate().cancel()
-            b.rvSelectedServers.animate().cancel()
-            b.emptySelectionCard.animate().cancel()
-            b.statusChip.animate().cancel()
-        }
-        runCatching {
-            b.rvServers.suppressLayout(false)
-            b.rvSelectedServers.suppressLayout(false)
+            ui.fabStopProxy.animate().cancel()
+            ui.fabStartProxy.animate().cancel()
+            ui.statusIndicator.animate().cancel()
+            ui.statusCard.animate().cancel()
+            ui.searchCard.animate().cancel()
         }
         statusUpdateJob?.cancel()
         statusUpdateJob = null
         tunnelWatchJob?.cancel()
         tunnelWatchJob = null
-        mismatchCheckJob?.cancel()
-        mismatchCheckJob = null
-        expiredActionCheckJob?.cancel()
-        expiredActionCheckJob = null
-        toggleProxyInFlight = false
         refreshSwimAnimator?.cancel()
         refreshSwimAnimator = null
         connectArcAnimator?.cancel()
         connectArcAnimator = null
-        rpnRestoreConfirmDialog?.dismiss()
-        rpnRestoreConfirmDialog = null
         dismissServerLoadingDialog()
         dismissRpnResetDialog()
         super.onDestroyView()
     }
 
-    private fun stoppedContentAlpha(): Float = if (isSubscriptionExpired) 0.45f else 0.5f
-
     /** Slides/fades a section in; hidden views are skipped unless [forceShow]. */
-    private fun animateSectionIn(
-        view: View,
-        delayMs: Long = 0L,
-        forceShow: Boolean = false,
-        targetAlpha: Float = 1f
-    ) {
+    private fun animateSectionIn(view: RpnControlState, delayMs: Long = 0L, forceShow: Boolean = false) {
         if (!isAdded) return
         if (!view.isVisible && !forceShow) return
         view.alpha = 0f
         view.translationY = 12f
         view.isVisible = true
         view.animate()
-            .alpha(targetAlpha)
+            .alpha(1f)
             .translationY(0f)
             .setStartDelay(delayMs)
             .setDuration(CONTENT_FADE_IN_MS)
@@ -1088,53 +1008,51 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (loading) {
             // Header shimmer
             if (!skipHeader) {
-                b.shimmerHeader.isVisible = true
-                b.shimmerHeader.startShimmer()
-                b.locationContent.isVisible = false
+                ui.shimmerHeader.isVisible = true
+                ui.shimmerHeader.startShimmer()
+                ui.locationContent.isVisible = false
             } else {
-                b.shimmerHeader.stopShimmer()
-                b.shimmerHeader.isVisible = false
-                b.locationContent.isVisible = true
+                ui.shimmerHeader.stopShimmer()
+                ui.shimmerHeader.isVisible = false
+                ui.locationContent.isVisible = true
             }
 
             // hide real list and hint cards
-            b.shimmerServerList.isVisible = true
-            b.shimmerServerList.startShimmer()
-            b.rvServers.isVisible = false
-            b.emptySelectionCard.isVisible = false
-            b.rvSelectedServers.isVisible = false
-            b.frequentCountriesSection.isVisible = false
-            b.errorStateContainer.isVisible = false
+            ui.shimmerServerList.isVisible = true
+            ui.shimmerServerList.startShimmer()
+            ui.rvServers.isVisible = false
+            ui.emptySelectionCard.isVisible = false
+            ui.rvSelectedServers.isVisible = false
+            ui.frequentCountriesSection.isVisible = false
+            ui.locationCapacityIndicator.isVisible = false
+            ui.errorStateContainer.isVisible = false
 
             // Disable search bar and action icons while data is loading
             setSearchAndActionsEnabled(false)
             // Pull-to-refresh is meaningless during the initial load.
-            b.swipeRefresh.isEnabled = false
-            b.swipeRefresh.isRefreshing = false
+            ui.swipeRefresh.isEnabled = false
+            ui.swipeRefresh.isRefreshing = false
         } else {
             // Stop and hide header shimmer, reveal real content
-            b.shimmerHeader.stopShimmer()
-            b.shimmerHeader.isVisible = false
-            b.locationContent.isVisible = true
+            ui.shimmerHeader.stopShimmer()
+            ui.shimmerHeader.isVisible = false
+            ui.locationContent.isVisible = true
 
             // Stop and hide list shimmer, reveal real list
-            b.shimmerServerList.stopShimmer()
-            b.shimmerServerList.isVisible = false
-            b.rvServers.isVisible = true
+            ui.shimmerServerList.stopShimmer()
+            ui.shimmerServerList.isVisible = false
+            ui.rvServers.isVisible = true
 
             // Coordinated settle cascade; silent reloads skip it.
-            val contentAlpha = if (isProxyStopped) stoppedContentAlpha() else 1f
             if (wasLoading) {
-                animateSectionIn(b.locationContent, forceShow = true)
-                animateSectionIn(b.rvSelectedServers, CONTENT_STAGGER_MS, targetAlpha = contentAlpha)
-                animateSectionIn(b.rvServers, CONTENT_STAGGER_MS, forceShow = true, targetAlpha = contentAlpha)
+                animateSectionIn(ui.locationContent, forceShow = true)
+                animateSectionIn(ui.rvSelectedServers, CONTENT_STAGGER_MS)
+                animateSectionIn(ui.rvServers, CONTENT_STAGGER_MS, forceShow = true)
             }
 
-            // Re-enable search bar and action icons once data is ready unless stopped/expired.
-            if (!isProxyStopped) {
-                setSearchAndActionsEnabled(true)
-                b.swipeRefresh.isEnabled = true
-            }
+            // Re-enable search bar and action icons once data is ready
+            setSearchAndActionsEnabled(true)
+            ui.swipeRefresh.isEnabled = true
         }
     }
 
@@ -1146,51 +1064,16 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun setSearchAndActionsEnabled(enabled: Boolean) {
         if (!isAdded) return
-        val alpha = if (enabled) 1f else stoppedContentAlpha()
-        b.searchCard.alpha = alpha
-        setSearchBarInteractive(enabled)
-        b.settingsBtn.alpha = alpha
-        b.settingsBtn.isEnabled = enabled
-        b.searchFilterBtn.alpha = alpha
-        b.searchFilterBtn.isEnabled = enabled
+        val alpha = if (enabled) 1f else 0.5f
+        ui.searchCard.alpha = alpha
+        ui.searchCard.isEnabled = enabled
+        ui.searchBar.isEnabled = enabled
+        ui.searchBar.isFocusable = enabled
+        ui.settingsBtn.alpha = alpha
+        ui.settingsBtn.isEnabled = enabled
+        ui.searchFilterBtn.alpha = alpha
+        ui.searchFilterBtn.isEnabled = enabled
         setQuickSettingsEnabled(enabled)
-    }
-
-    private fun setSearchBarInteractive(enabled: Boolean) {
-        if (!enabled) {
-            b.searchBar.clearFocus()
-            val imm = context?.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(b.searchBar.windowToken, 0)
-        }
-        b.searchCard.isEnabled = enabled
-        b.searchCard.isClickable = enabled
-        b.searchBar.isEnabled = enabled
-        b.searchBar.isClickable = enabled
-        b.searchBar.isFocusable = enabled
-        b.searchBar.isFocusableInTouchMode = false
-        b.searchBar.descendantFocusability =
-            if (enabled) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        b.searchBar.findViewById<EditText>(androidx.appcompat.R.id.search_src_text)?.apply {
-            isEnabled = enabled
-            isClickable = enabled
-            isFocusable = enabled
-            isFocusableInTouchMode = enabled
-            isCursorVisible = enabled
-            if (!enabled) clearFocus()
-        }
-        intArrayOf(
-            androidx.appcompat.R.id.search_button,
-            androidx.appcompat.R.id.search_close_btn,
-            androidx.appcompat.R.id.search_mag_icon,
-            androidx.appcompat.R.id.search_edit_frame,
-            androidx.appcompat.R.id.search_plate
-        ).forEach { id ->
-            b.searchBar.findViewById<View>(id)?.apply {
-                isEnabled = enabled
-                isClickable = enabled
-                isFocusable = enabled
-            }
-        }
     }
 
     private fun initServers(servers: List<CountryConfig>, selectedList: Set<CountryConfig> = emptySet()) {
@@ -1251,7 +1134,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 groupedByKey.forEach { (key, serversWithSameKey) ->
                     // Skip if already at the non-AUTO limit
                     val nonAutoCount = localSelected.count { it.id != AUTO_SERVER_ID }
-                    if (nonAutoCount >= MAX_WIN_SERVERS) return@forEach
+                    if (nonAutoCount >= MAX_SELECTIONS) return@forEach
                     val best = serversWithSameKey.minByOrNull { it.load } ?: serversWithSameKey.first()
 
                     if (VpnController.getWinByKey(Backend.RpnWin + key) == null) {
@@ -1287,6 +1170,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 selectedAdapter.updateServers(selectedServers)
                 serverAdapter.updateCountries(buildCountries(unselectedServers))
                 updateAllServersCount()
+                updateSelectedSectionVisibility()
                 serverSelectionViewModel.dashboardSnapshot =
                     ServerSelectionViewModel.DashboardSnapshot(
                         servers = servers.toList(),
@@ -1294,7 +1178,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                         isWinRegistered = isWinRegistered
                     )
                 setLoadingState(false)
-                updateSelectedSectionVisibility()
                 // isLoading must be false before the summary refresh so the
                 // location-capacity scale becomes visible with the loaded data.
                 updateVpnStatus()
@@ -1305,10 +1188,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 // then start a short-lived polling job to clear them as they come up.
                 selectedAdapter.setLoadingTunnelKeys(pendingTunnelKeys)
                 if (pendingTunnelKeys.isNotEmpty()) startTunnelWatchJob(pendingTunnelKeys)
-                val rvServers = b.rvServers
-                val rvSelectedServers = b.rvSelectedServers
-                rvServers.post { rvServers.requestLayout() }
-                rvSelectedServers.post { rvSelectedServers.requestLayout() }
                 // Show frequently-selected countries as quick-pick chips
                 if (!isProxyStopped) loadAndShowFrequentChips()
             }
@@ -1385,7 +1264,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                     if (!isAdded) return@uiCtx
                     val since = stats?.since ?: 0L
                     if (since <= 0L) {
-                        b.tvActiveDuration.text = ""
+                        ui.tvActiveDuration.text = ""
                         return@uiCtx
                     }
                     // returns a string describing 'since' as a time relative to 'now'
@@ -1395,7 +1274,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                         DateUtils.MINUTE_IN_MILLIS,
                         DateUtils.FORMAT_ABBREV_RELATIVE
                     )
-                    b.tvActiveDuration.text = getString(
+                    ui.tvActiveDuration.text = getString(
                         R.string.two_argument_space,
                         getString(R.string.lbl_separator_dot),
                         relative.toString()
@@ -1413,8 +1292,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun applyTunnelGatedVisibility() {
         if (!isAdded) return
         val tunnelUp = VpnController.hasTunnel()
-        b.quickSettingsRow.isVisible = tunnelUp
-        b.searchCard.isVisible = tunnelUp
+        ui.quickSettingsRow.isVisible = tunnelUp
+        ui.searchCard.isVisible = tunnelUp
     }
 
     private fun updateConnectionStatus(uiState: ConnectionUiState) {
@@ -1422,12 +1301,12 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         applyTunnelGatedVisibility()
         when (uiState) {
             ConnectionUiState.CONNECTED -> {
-                b.tvConnectionStatus.text = getString(R.string.lbl_active)
+                ui.tvConnectionStatus.text = getString(R.string.lbl_active)
                 // attr-based lookup so every app theme variant supplies its own accent
-                b.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.chipTextPositive))
-                b.statusIndicator.backgroundTintList =
+                ui.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.chipTextPositive))
+                ui.statusIndicator.backgroundTintList =
                     ColorStateList.valueOf(resolveAttrColor(R.attr.chipTextPositive))
-                b.tvActiveDuration.alpha = 1f
+                ui.tvActiveDuration.alpha = 1f
                 startStatusBlink()
                 // a fresh CONNECTED transition (after CONNECTING/REGISTERING) pulses
                 // the dot once; repeat calls from the status poller stay silent
@@ -1438,40 +1317,36 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 }
             }
             ConnectionUiState.CONNECTING -> {
-                b.tvConnectionStatus.text = getString(R.string.lbl_connecting)
-                val warningColor = resolveAttrColor(R.attr.accentWarning)
-                b.tvConnectionStatus.setTextColor(warningColor)
-                b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
+                ui.tvConnectionStatus.text = getString(R.string.lbl_connecting)
+                ui.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
+                ui.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
                 stopStatusBlink()
                 // Pulse animation to indicate in-progress state
-                b.statusIndicator.animate().scaleX(1.2f).scaleY(1.2f).setDuration(600).withEndAction {
-                    if (isAdded) b.statusIndicator.animate().scaleX(0.8f).scaleY(0.8f).setDuration(600).withEndAction {
-                        if (isAdded) b.statusIndicator.animate().scaleX(1f).scaleY(1f).setDuration(300).start()
+                ui.statusIndicator.animate().scaleX(1.2f).scaleY(1.2f).setDuration(600).withEndAction {
+                    if (isAdded) ui.statusIndicator.animate().scaleX(0.8f).scaleY(0.8f).setDuration(600).withEndAction {
+                        if (isAdded) ui.statusIndicator.animate().scaleX(1f).scaleY(1f).setDuration(300).start()
                     }.start()
                 }.start()
             }
             ConnectionUiState.REGISTERING -> {
-                b.tvConnectionStatus.text = getString(R.string.rpn_restore_dialog_status_registering)
-                val warningColor = resolveAttrColor(R.attr.accentWarning)
-                b.tvConnectionStatus.setTextColor(warningColor)
-                b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
-                b.tvActiveDuration.alpha = 1f
+                ui.tvConnectionStatus.text = getString(R.string.rpn_restore_dialog_status_registering)
+                ui.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
+                ui.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                ui.tvActiveDuration.alpha = 1f
                 startStatusBlink()
             }
             ConnectionUiState.FAILED -> {
-                b.tvConnectionStatus.text = getString(R.string.ping_status_failed)
-                b.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.accentBad))
-                b.statusIndicator.backgroundTintList =
+                ui.tvConnectionStatus.text = getString(R.string.ping_status_failed)
+                ui.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.accentBad))
+                ui.statusIndicator.backgroundTintList =
                     ColorStateList.valueOf(resolveAttrColor(R.attr.accentBad))
                 stopStatusBlink()
-                b.tvActiveDuration.text = ""
+                ui.tvActiveDuration.text = ""
             }
             ConnectionUiState.DISCONNECTED -> {
-                b.tvConnectionStatus.text = getString(
-                    if (isSubscriptionExpired) R.string.lbl_expired else R.string.lbl_inactive
-                )
-                b.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.accentBad))
-                b.statusIndicator.backgroundTintList =
+                ui.tvConnectionStatus.text = getString(R.string.lbl_inactive)
+                ui.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.accentBad))
+                ui.statusIndicator.backgroundTintList =
                     ColorStateList.valueOf(resolveAttrColor(R.attr.accentBad))
                 stopStatusBlink()
             }
@@ -1483,8 +1358,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun startStatusBlink() {
         if (!isAdded) return
         if (blinkAnimator?.isRunning == true) return
-        b.statusIndicator.alpha = 1f
-        blinkAnimator = ObjectAnimator.ofFloat(b.statusIndicator, View.ALPHA, 1f, 0.25f).apply {
+        ui.statusIndicator.alpha = 1f
+        blinkAnimator = ObjectAnimator.ofFloat(ui.statusIndicator, "alpha", 1f, 0.25f).apply {
             duration = 2000L
             repeatCount = ObjectAnimator.INFINITE
             repeatMode = ObjectAnimator.REVERSE
@@ -1496,7 +1371,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun stopStatusBlink() {
         blinkAnimator?.cancel()
         blinkAnimator = null
-        if (isAdded) b.statusIndicator.alpha = 1f
+        if (isAdded) ui.statusIndicator.alpha = 1f
     }
 
     /**
@@ -1505,7 +1380,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun updateHeaderSummary() {
         if (!isAdded) return
-        b.locationContent.visibility = View.VISIBLE
+        ui.locationContent.visibility = View.VISIBLE
 
         val nonAutoServers = selectedServers.filter { !it.id.equals(AUTO_SERVER_ID, ignoreCase = true) }
         val distinctCountries = nonAutoServers.distinctBy { it.cc }
@@ -1519,42 +1394,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun populateAvatarRow(countries: List<CountryConfig>) {
         if (!isAdded) return
-        val row = b.avatarRow
-        row.removeAllViews()
-        val density = resources.displayMetrics.density
-        countries.take(MAX_WIN_SERVERS).forEachIndexed { index, config ->
-            if (config.cc.isBlank()) return@forEachIndexed
-            val avatar = FrameLayout(requireContext()).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    (38f * density).toInt(), (38f * density).toInt()
-                ).apply { marginStart = if (index == 0) 0 else -(10f * density).toInt() }
-                background = AppCompatResources.getDrawable(requireContext(), R.drawable.bg_avatar_circle)
-                clipChildren = false
-            }
-            val flag = AppCompatTextView(requireContext()).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                gravity = Gravity.CENTER
-                textSize = 22f
-                alpha = 0.75f
-                text = config.flagEmoji
-            }
-            val iso = AppCompatTextView(requireContext()).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                gravity = Gravity.CENTER
-                textSize = 10f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                setShadowLayer(2f * density, 0f, 1f * density, Color.argb(128, 0, 0, 0))
-                text = config.cc.uppercase(Locale.US)
-            }
-            avatar.addView(flag)
-            avatar.addView(iso)
-            row.addView(avatar)
-        }
+        ui.avatars = countries.take(MAX_SELECTIONS)
     }
 
     private fun loadRpnHeatmap() {
@@ -1614,45 +1454,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun renderRpnHeatmap(counts: LongArray) {
         if (!isAdded || view == null) return
-        val grid = b.rpnHeatmapGrid
-        grid.removeAllViews()
-
-        val ctx = requireContext()
-        val base = UIUtils.fetchColor(ctx, R.attr.primaryLightColorText)
-        // higher alpha in light mode for readability (mirrors HomeScreenFragment)
-        val alphas =
-            if (isLightTheme()) intArrayOf(0x40, 0x80, 0x80, 0xB3, 0xE6)
-            else intArrayOf(0x24, 0x52, 0x52, 0x85, 0xCC)
-        val gap = (2f * resources.displayMetrics.density).toInt()
-        val cellBase = RPN_HEATMAP_DOT_SIZE_DP * resources.displayMetrics.density
-
-        for (i in 0 until RPN_HEATMAP_SLOTS) {
-            // chronological index -> (hour column, 10-min row within the hour)
-            val hourCol = i / RPN_HEATMAP_ROWS_PER_HOUR
-            val rowInHour = i % RPN_HEATMAP_ROWS_PER_HOUR
-            val lvl = rpnHeatmapIntensityLevel(counts[i])
-            val frac = RPN_HEATMAP_CELL_SIZE_FRACTION[lvl]
-            val cell = View(ctx)
-            cell.background =
-                GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(ColorUtils.setAlphaComponent(base, alphas[lvl]))
-                }
-            cell.isClickable = false
-            cell.isFocusable = false
-            cell.layoutParams =
-                GridLayout.LayoutParams().apply {
-                    width = (cellBase * frac).toInt()
-                    height = (cellBase * frac).toInt()
-                    // column = the clock hour this bucket belongs to
-                    columnSpec = GridLayout.spec(hourCol, 1f)
-                    // row = the 10-minute interval within that hour
-                    rowSpec = GridLayout.spec(rowInHour)
-                    setMargins(gap, gap, gap, gap)
-                    setGravity(Gravity.CENTER)
-                }
-            grid.addView(cell)
-        }
+        ui.heatmap = counts.copyOf()
     }
 
     // logarithmic scale so skewed traffic distributions stay visually
@@ -1673,18 +1475,17 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun setupRpnHeatmapClicks() {
-        b.rpnHeatmapGrid.setOnTouchListener { _, event ->
-            lastHeatmapTouchX = event.x
-            lastHeatmapTouchY = event.y
-            false
+        ui.onHeatmapTap = { x, y ->
+            lastHeatmapTouchX = x
+            lastHeatmapTouchY = y
+            openRpnHeatmapDetails()
         }
-        b.rpnHeatmapGrid.setOnClickListener { openRpnHeatmapDetails() }
     }
 
     private fun openRpnHeatmapDetails() {
-        if (!isAdded || isSubscriptionExpired) return
+        if (!isAdded) return
         if (heatmapWindowEndMs <= 0L) return
-        val grid = b.rpnHeatmapGrid
+        val grid = ui.rpnHeatmapGrid
         if (grid.width <= 0 || grid.height <= 0) return
 
         // GridLayout mirrors column order in RTL (oldest hour renders on the
@@ -1713,12 +1514,109 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) !=
             Configuration.UI_MODE_NIGHT_YES
 
+    /**
+     * Updates the minimalist "N of M" capacity indicator: the capacity
+     * pills below the connection list mirror the number of active
+     * (non-AUTO) locations visually.
+     */
+    private fun updateCapacityIndicator() {
+        if (!isAdded) return
+        val filled = selectedServers.count { !it.id.equals(AUTO_SERVER_ID, ignoreCase = true) }
+            .coerceIn(0, MAX_SELECTIONS)
+        if (!isLoading && !isProxyStopped) {
+            if (!ui.locationCapacityIndicator.isVisible) {
+                animateSectionIn(ui.locationCapacityIndicator, forceShow = true)
+            }
+        } else {
+            ui.locationCapacityIndicator.isVisible = false
+        }
+        val dots = listOf(
+            ui.capacityDotOne, ui.capacityDotTwo, ui.capacityDotThree,
+            ui.capacityDotFour, ui.capacityDotFive
+        )
+        dots.forEachIndexed { index, dot ->
+            if (index < filled) {
+                dot.alpha = 1f
+                dot.backgroundTintList =
+                    ColorStateList.valueOf(resolveAttrColor(R.attr.accentGood))
+            } else {
+                // Theme-aware "empty" tint: white is invisible on the light theme's
+                // background, so use the adaptive on-surface-variant color instead.
+                dot.alpha = 0.25f
+                dot.backgroundTintList =
+                    ColorStateList.valueOf(resolveAttrColor(R.attr.primaryLightColorText))
+            }
+        }
+        // Pop the newly-filled pill when a location was added (never on load,
+        // removal, or when the scale itself is hidden). lastFilledCapacity is
+        // -1 right after a (re)load, suppressing the pop until the next user
+        // action changes the count.
+        if (lastFilledCapacity in 0..<filled &&
+            filled in 1..dots.size &&
+            ui.locationCapacityIndicator.isVisible &&
+            !isLoading
+        ) {
+            popCapacityDot(dots[filled - 1])
+            emitCapacityBubbles(dots[filled - 1])
+        }
+        lastFilledCapacity = filled
+    }
+
+    /** Small overshoot pop on a capacity pill that just filled. */
+    private fun popCapacityDot(dot: RpnControlState) {
+        if (isReducedMotionPreferred()) return
+        dot.animate().cancel()
+        dot.scaleX = 0.4f
+        dot.scaleY = 0.4f
+        dot.animate()
+            .scaleX(1f).scaleY(1f)
+            .setDuration(260)
+            .setInterpolator(OvershootInterpolator(1.6f))
+            .start()
+    }
+
+    /**
+     * Emits a couple of tiny accent bubbles that drift up and fade from a
+     * just-filled capacity pill.
+     */
+    private fun emitCapacityBubbles(dot: RpnControlState) {
+        if (isReducedMotionPreferred()) return
+        val overlay = ui.fxOverlay
+        if (overlay.width <= 0 || overlay.height <= 0) return
+        val color = resolveAttrColor(R.attr.accentGood)
+        val loc = IntArray(2)
+        dot.getLocationInWindow(loc)
+        val rootLoc = IntArray(2)
+        overlay.getLocationInWindow(rootLoc)
+        val baseX = loc[0] + dot.width / 2f - rootLoc[0]
+        val baseY = (loc[1] - rootLoc[1]).toFloat()
+
+        repeat(CAPACITY_BUBBLE_COUNT) { i ->
+            val bubble = RpnControlState().apply {
+                setBackgroundColor(color)
+                alpha = 0.7f
+            }
+            val size = dpPx(4)
+            bubble.width = size; bubble.height = size
+            overlay.children.add(bubble)
+            bubble.translationX = baseX - size / 2f + (i - (CAPACITY_BUBBLE_COUNT - 1) / 2f) * dpPx(6)
+            bubble.translationY = baseY
+            bubble.animate()
+                .translationY(baseY - dpPx(14))
+                .alpha(0f)
+                .setStartDelay(60L * i)
+                .setDuration(520)
+                .withEndAction { if (isAdded) overlay.children.remove(bubble) }
+                .start()
+        }
+    }
+
     private fun animateHeaderEntry() {
         if (!isAdded) return
-        b.statusCard.alpha = 0f
-        b.statusCard.scaleX = 0.9f
-        b.statusCard.scaleY = 0.9f
-        b.statusCard.animate()
+        ui.statusCard.alpha = 0f
+        ui.statusCard.scaleX = 0.9f
+        ui.statusCard.scaleY = 0.9f
+        ui.statusCard.animate()
             .alpha(1f).scaleX(1f).scaleY(1f)
             .setDuration(400)
             .setInterpolator(AccelerateDecelerateInterpolator())
@@ -1746,30 +1644,29 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun playConnectArc() {
         if (!isAdded || view == null) return
         if (isReducedMotionPreferred()) return
-        val overlay = b.fxOverlay
+        val overlay = ui.fxOverlay
         if (overlay.width <= 0 || overlay.height <= 0) return
 
         connectArcAnimator?.cancel()
 
         val rootLoc = IntArray(2)
-        overlay.getLocationOnScreen(rootLoc)
+        overlay.getLocationInWindow(rootLoc)
         val from = IntArray(2)
-        b.rvSelectedServers.getLocationOnScreen(from)
+        ui.rvSelectedServers.getLocationInWindow(from)
         val to = IntArray(2)
-        b.statusIndicator.getLocationOnScreen(to)
+        ui.statusIndicator.getLocationInWindow(to)
 
-        val startX = from[0] + b.rvSelectedServers.width / 2f - rootLoc[0]
+        val startX = from[0] + ui.rvSelectedServers.width / 2f - rootLoc[0]
         val startY = (from[1] + dpPx(28) - rootLoc[1]).toFloat()
-        val endX = to[0] + b.statusIndicator.width / 2f - rootLoc[0]
-        val endY = (to[1] + b.statusIndicator.height / 2f - rootLoc[1]).toFloat()
+        val endX = to[0] + ui.statusIndicator.width / 2f - rootLoc[0]
+        val endY = (to[1] + ui.statusIndicator.height / 2f - rootLoc[1]).toFloat()
 
-        val dolphin = AppCompatImageView(requireContext()).apply {
+        val dolphin = RpnControlState().apply {
             setImageResource(R.drawable.dolphin_secure)
-            layoutParams = FrameLayout.LayoutParams(dpPx(28), dpPx(22))
+            width = dpPx(28); height = dpPx(22)
             alpha = 0f
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        overlay.addView(dolphin)
+        overlay.children.add(dolphin)
         dolphin.translationX = startX
         dolphin.translationY = startY
 
@@ -1786,14 +1683,14 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
         val swim = ObjectAnimator.ofFloat(
             dolphin,
-            View.TRANSLATION_X,
-            View.TRANSLATION_Y,
+            "translationX",
+            "translationY",
             swimPath
         ).apply {
             duration = CONNECT_ARC_DURATION_MS
             interpolator = PathInterpolator(0.2f, 0.7f, 0.3f, 1f)
         }
-        val fadeIn = ObjectAnimator.ofFloat(dolphin, View.ALPHA, 0f, 0.9f).apply {
+        val fadeIn = ObjectAnimator.ofFloat(dolphin, "alpha", 0f, 0.9f).apply {
             duration = CONNECT_ARC_DURATION_MS / 3
         }
 
@@ -1808,7 +1705,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
 
                 override fun onAnimationEnd(animation: Animator) {
                     connectArcAnimator = null
-                    if (isAdded) overlay.removeView(dolphin)
+                    if (isAdded) overlay.children.remove(dolphin)
                     if (!cancelled && isAdded) pulseStatusDot()
                 }
             })
@@ -1819,16 +1716,16 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     /** One-shot pulse on the hero status dot (arrival beat of the connect arc). */
     private fun pulseStatusDot() {
         if (!isAdded || isReducedMotionPreferred()) return
-        b.statusIndicator.animate().cancel()
-        b.statusIndicator.scaleX = 1f
-        b.statusIndicator.scaleY = 1f
-        b.statusIndicator.animate()
+        ui.statusIndicator.animate().cancel()
+        ui.statusIndicator.scaleX = 1f
+        ui.statusIndicator.scaleY = 1f
+        ui.statusIndicator.animate()
             .scaleX(1.9f).scaleY(1.9f)
             .setDuration(140)
             .setInterpolator(AccelerateDecelerateInterpolator())
             .withEndAction {
                 if (isAdded) {
-                    b.statusIndicator.animate()
+                    ui.statusIndicator.animate()
                         .scaleX(1f).scaleY(1f)
                         .setDuration(200)
                         .setInterpolator(OvershootInterpolator(1.2f))
@@ -1846,27 +1743,26 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded || view == null) return
         if (isReducedMotionPreferred()) return
         if (refreshSwimAnimator?.isRunning == true) return
-        val overlay = b.fxOverlay
+        val overlay = ui.fxOverlay
         if (overlay.width <= 0 || overlay.height <= 0) return
 
-        val dolphin = AppCompatImageView(requireContext()).apply {
+        val dolphin = RpnControlState().apply {
             setImageResource(EmbeddedDolphinContent.DOLPHINS.random())
-            layoutParams = FrameLayout.LayoutParams(dpPx(36), dpPx(30))
+            width = dpPx(36); height = dpPx(30)
             alpha = 0.75f
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        overlay.addView(dolphin)
+        overlay.children.add(dolphin)
 
         val heroLoc = IntArray(2)
-        b.statusCard.getLocationOnScreen(heroLoc)
+        ui.statusCard.getLocationInWindow(heroLoc)
         val rootLoc = IntArray(2)
-        overlay.getLocationOnScreen(rootLoc)
-        val baseY = (heroLoc[1] + b.statusCard.height - rootLoc[1]) + dpPx(10)
+        overlay.getLocationInWindow(rootLoc)
+        val baseY = (heroLoc[1] + ui.statusCard.height - rootLoc[1]) + dpPx(10)
         val fromX = -dpPx(40).toFloat()
         val toX = overlay.width + dpPx(40).toFloat()
 
         dolphin.translationY = baseY.toFloat()
-        val travel = ObjectAnimator.ofFloat(dolphin, View.TRANSLATION_X, fromX, toX).apply {
+        val travel = ObjectAnimator.ofFloat(dolphin, "translationX", fromX, toX).apply {
             duration = REFRESH_SWIM_DURATION_MS
             repeatCount = ObjectAnimator.INFINITE
             repeatMode = ObjectAnimator.RESTART
@@ -1874,7 +1770,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
         val bob = ObjectAnimator.ofFloat(
             dolphin,
-            View.TRANSLATION_Y,
+            "translationY",
             baseY.toFloat(),
             (baseY - dpPx(6)).toFloat()
         ).apply {
@@ -1887,7 +1783,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     refreshSwimAnimator = null
-                    if (isAdded) overlay.removeView(dolphin)
+                    if (isAdded) overlay.children.remove(dolphin)
                 }
             })
             start()
@@ -1901,16 +1797,13 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun setupNavigationButtons() {
-        b.supportBtn.setOnClickListener { openAccount() }
-        b.settingsBtn.setOnClickListener { showServerSettingsBottomSheet() }
-        b.emptySelectionActionBtn.setOnClickListener { handleExpiredStartRpnTap() }
-        b.fabStopProxy.setOnClickListener  { onToggleProxyFabClicked() }
-        b.fabStartProxy.setOnClickListener { onToggleProxyFabClicked() }
-        // Status chip: open settings when running, show a hint when stopped, locked when expired
-        b.statusChip.setOnClickListener {
-            if (isSubscriptionExpired) {
-                return@setOnClickListener
-            } else if (isProxyStopped) {
+        ui.supportBtn.setOnClickListener { openAccount() }
+        ui.settingsBtn.setOnClickListener { showServerSettingsBottomSheet() }
+        ui.fabStopProxy.setOnClickListener  { onToggleProxyFabClicked() }
+        ui.fabStartProxy.setOnClickListener { onToggleProxyFabClicked() }
+        // Status chip: open settings when running, show a hint when stopped
+        ui.statusChip.setOnClickListener {
+            if (isProxyStopped) {
                 showToast(getString(R.string.server_settings_proxy_stopped))
             } else {
                 showServerSettingsBottomSheet()
@@ -1937,20 +1830,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun focusLocationSearch() {
-        if (!isAdded || !b.searchCard.isEnabled) return
-        b.serversScrollView.smoothScrollTo(0, b.searchCard.top)
-        // Expanding an iconified SearchView focuses its query editor.
-        b.searchBar.isIconified = false
-        // Focus alone doesn't raise the keyboard; ask the IME explicitly once
-        // the scroll has settled.
-        val searchBar = b.searchBar
-        searchBar.post {
-            if (view == null) return@post
-            val imm =
-                searchBar.context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                    as? InputMethodManager
-            imm?.showSoftInput(searchBar, InputMethodManager.SHOW_IMPLICIT)
-        }
+        if (!isAdded || !ui.searchCard.isEnabled) return
+        ui.focusSearchRequest++
     }
 
     /**
@@ -1958,79 +1839,60 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * Bypass apps and Stats. Mirrors the Android quick-settings tile look.
      */
     private fun setupQuickSettings() {
-        b.qsRelayTile.setOnClickListener { onRelayQuickSettingClicked() }
-        b.qsBypassAppsTile.setOnClickListener { openRpnBypassApps() }
+        ui.qsRelayTile.setOnClickListener { onRelayQuickSettingClicked() }
+        ui.qsBypassAppsTile.setOnClickListener { openRpnBypassApps() }
         setupRemoteServiceTile()
         refreshQuickSettingCaptions()
     }
 
     private fun setupRemoteServiceTile() {
-        b.qsRemoteServiceTile.isVisible = true
-        b.qsRemoteServiceTile.setOnClickListener { openRemoteServiceScreen() }
+        if (!DEBUG) return
+        ui.qsRemoteServiceTile.visibility = View.VISIBLE
+        ui.qsRemoteServiceTile.setOnClickListener { showRemoteServiceSheet() }
         refreshRemoteServiceTileState()
     }
 
     private fun refreshRemoteServiceTileState() {
+        if (!DEBUG) return
         io {
-            val activeServerCount = try {
-                VpnController.getActiveRemoteServices().keys
-                    .map { RemoteServiceConfig.normalizeServerKey(it.serverKey) }
-                    .distinct()
-                    .size
+            val status = try {
+                VpnController.remoteServiceStatus()
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
-                0
+                null
             }
-            val anyRunning = activeServerCount > 0
             uiCtx {
                 if (!isAdded) return@uiCtx
-                b.qsRemoteServiceState.text = when {
-                    activeServerCount > 1 -> getString(
-                        R.string.two_argument_parenthesis,
-                        getString(R.string.lbl_on),
-                        activeServerCount.toString()
-                    )
-                    anyRunning -> getString(R.string.lbl_on)
-                    else -> getString(R.string.lbl_off)
-                }
-                b.qsRemoteServiceTile.setBackgroundResource(
-                    if (anyRunning) R.drawable.bg_qs_dock_tile_active else R.drawable.bg_qs_dock_tile
-                )
-                if (anyRunning) {
-                    val onColor = resolveAttrColor(R.attr.chipTextPositive)
-                    b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(onColor)
-                    b.qsRemoteServiceIcon.alpha = 1f
-                    b.qsRemoteServiceLabel.setTextColor(onColor)
-                    b.qsRemoteServiceState.setTextColor(onColor)
-                } else {
-                    val offColor = resolveAttrColor(R.attr.primaryLightColorText)
-                    val valueColor = resolveAttrColor(R.attr.primaryTextColor)
-                    b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(offColor)
-                    b.qsRemoteServiceIcon.alpha = 0.75f
-                    b.qsRemoteServiceLabel.setTextColor(offColor)
-                    b.qsRemoteServiceState.setTextColor(valueColor)
-                }
+                ui.qsRemoteServiceState.text =
+                    if (status != null && status != -2) getString(R.string.lbl_on) else getString(R.string.lbl_off)
             }
         }
     }
 
-    private fun openRemoteServiceScreen() {
-        if (!isAdded || isSubscriptionExpired) return
-        startActivity(Intent(requireContext(), RpnRemoteServiceActivity::class.java))
+    private fun showRemoteServiceSheet() {
+        if (!isAdded || isStateSaved) return
+        if (parentFragmentManager.findFragmentByTag(RpnRemoteServiceBottomSheet.TAG) != null) return
+        RpnRemoteServiceBottomSheet.newInstance().show(parentFragmentManager, RpnRemoteServiceBottomSheet.TAG)
     }
 
     private fun setupStatsChip() {
-        b.qsStatsTile.setOnClickListener { showStatsSheet() }
+        ui.qsStatsTile.setOnClickListener { showStatsSheet() }
         refreshStatsChipState()
     }
 
     /** Stats sheet over the same window the Stats chip counts. */
     private fun showStatsSheet() {
-        if (!isAdded || isStateSaved || isSubscriptionExpired) return
+        if (!isAdded || isStateSaved) return
         if (parentFragmentManager.findFragmentByTag(RpnStatsBottomSheet.TAG) != null) return
         RpnStatsBottomSheet.newInstance(PULSE_STATS_WINDOW_MS)
             .show(parentFragmentManager, RpnStatsBottomSheet.TAG)
     }
+
+    /**
+     * Center the pills when they fit; start-align when they overflow so the
+     * scroll view can still reach the first pill.
+     */
+
 
     /** Compact RPN connection count for the Stats chip (e.g. "812", "2.4K"). */
     private fun refreshStatsChipState() {
@@ -2044,7 +1906,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
             uiCtx {
                 if (!isAdded) return@uiCtx
-                b.qsStatsState.text = formatCompactCount(connCount)
+                ui.qsStatsState.text = formatCompactCount(connCount)
             }
         }
     }
@@ -2083,7 +1945,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             val bypassed = apps.count { it.isProxyExcluded }
             uiCtx {
                 if (!isAdded) return@uiCtx
-                b.qsBypassAppsState.text =
+                ui.qsBypassAppsState.text =
                     String.format(Locale.US, "%d/%d", bypassed, total)
             }
         }
@@ -2123,17 +1985,17 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun applyRelayTileUi(relayOnCount: Int, totalCount: Int) {
         if (!isAdded) return
         val caption = String.format(Locale.US, "%d/%d", relayOnCount, totalCount)
-        b.qsRelayState.text = caption
+        ui.qsRelayState.text = caption
         // pop the count when it actually changes so the eye is drawn to the
         // new state (skipped on first bind, reloads, and reduced motion)
         if (lastRelayCaption != null &&
             caption != lastRelayCaption &&
             !isReducedMotionPreferred()
         ) {
-            b.qsRelayState.animate().cancel()
-            b.qsRelayState.scaleX = 0.7f
-            b.qsRelayState.scaleY = 0.7f
-            b.qsRelayState.animate()
+            ui.qsRelayState.animate().cancel()
+            ui.qsRelayState.scaleX = 0.7f
+            ui.qsRelayState.scaleY = 0.7f
+            ui.qsRelayState.animate()
                 .scaleX(1f).scaleY(1f)
                 .setDuration(220)
                 .setInterpolator(OvershootInterpolator(1.5f))
@@ -2141,24 +2003,20 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
         lastRelayCaption = caption
         val allOn = totalCount > 0 && relayOnCount == totalCount
-        b.qsRelayTile.setBackgroundResource(
-            if (allOn) R.drawable.bg_qs_dock_tile_active else R.drawable.bg_qs_dock_tile
-        )
         if (allOn) {
             val onColor = resolveAttrColor(R.attr.chipTextPositive)
-            b.qsRelayIcon.imageTintList = ColorStateList.valueOf(onColor)
+            ui.qsRelayIcon.imageTintList = ColorStateList.valueOf(onColor)
             // full-strength icon so the accent tint reads clearly in the on state
-            b.qsRelayIcon.alpha = 1f
-            b.qsRelayLabel.setTextColor(onColor)
-            b.qsRelayState.setTextColor(onColor)
+            ui.qsRelayIcon.alpha = 1f
+            ui.qsRelayLabel.setTextColor(onColor)
+            ui.qsRelayState.setTextColor(onColor)
         } else {
             val offColor = resolveAttrColor(R.attr.primaryLightColorText)
-            val valueColor = resolveAttrColor(R.attr.primaryTextColor)
-            b.qsRelayIcon.imageTintList = ColorStateList.valueOf(offColor)
+            ui.qsRelayIcon.imageTintList = ColorStateList.valueOf(offColor)
             // match the resting alpha of the other quick-setting tile icons
-            b.qsRelayIcon.alpha = 0.75f
-            b.qsRelayLabel.setTextColor(offColor)
-            b.qsRelayState.setTextColor(valueColor)
+            ui.qsRelayIcon.alpha = 0.5f
+            ui.qsRelayLabel.setTextColor(offColor)
+            ui.qsRelayState.setTextColor(offColor)
         }
     }
 
@@ -2172,7 +2030,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * AUTO's automation (and its paused state) affects every relayed location.
      */
     private fun onRelayQuickSettingClicked() {
-        if (isSubscriptionExpired) return
         if (isProxyStopped) {
             showToast(getString(R.string.server_settings_proxy_stopped))
             return
@@ -2211,7 +2068,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     /** Confirmation dialog shown when AUTO automation (mobileOnly/ssidBased) is active. */
     private fun showRelayAutomationDialog(onProceed: () -> Unit) {
         if (!isAdded || isStateSaved) return
-        val dialog = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
+        val dialog = WgAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
             .setTitle(getString(R.string.qs_relay_automation_dialog_title))
             .setMessage(getString(R.string.qs_relay_automation_dialog_message))
             .setPositiveButton(getString(R.string.lbl_proceed)) { _, _ -> onProceed() }
@@ -2265,14 +2122,14 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     /** Small overshoot pop on the relay tile (result-landed beat). */
     private fun popRelayTile() {
         if (!isAdded || isReducedMotionPreferred()) return
-        b.qsRelayTile.animate().cancel()
-        b.qsRelayTile.animate()
+        ui.qsRelayTile.animate().cancel()
+        ui.qsRelayTile.animate()
             .scaleX(1.1f).scaleY(1.1f)
             .setDuration(120)
             .setInterpolator(AccelerateDecelerateInterpolator())
             .withEndAction {
                 if (isAdded) {
-                    b.qsRelayTile.animate()
+                    ui.qsRelayTile.animate()
                         .scaleX(1f).scaleY(1f)
                         .setDuration(200)
                         .setInterpolator(OvershootInterpolator(1.4f))
@@ -2284,13 +2141,13 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
 
     /** Opens the bypass-apps screen (apps excluded from RPN via FirewallManager). */
     private fun openRpnBypassApps() {
-        if (!isAdded || isSubscriptionExpired) return
+        if (!isAdded) return
         startActivity(Intent(requireContext(), RpnBypassAppsActivity::class.java))
     }
 
     /** Opens the RPN live-stats bottom sheet (guarded against duplicate sheets). */
     private fun showRpnStatsBottomSheet() {
-        if (!isAdded || isStateSaved || isSubscriptionExpired) return
+        if (!isAdded || isStateSaved) return
         if (parentFragmentManager.findFragmentByTag(RpnStatsBottomSheet.TAG) != null) return
         RpnStatsBottomSheet.newInstance().show(parentFragmentManager, RpnStatsBottomSheet.TAG)
     }
@@ -2298,16 +2155,16 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     /** Dims / enables the quick-settings tiles together with the search bar & actions. */
     private fun setQuickSettingsEnabled(enabled: Boolean) {
         if (!isAdded) return
-        val alpha = if (enabled) 1f else stoppedContentAlpha()
-        b.quickSettingsRow.alpha = alpha
-        listOf(b.qsRelayTile, b.qsBypassAppsTile, b.qsStatsTile, b.qsRemoteServiceTile).forEach { tile ->
+        val alpha = if (enabled) 1f else 0.5f
+        ui.quickSettingsRow.alpha = alpha
+        listOf(ui.qsRelayTile, ui.qsBypassAppsTile).forEach { tile ->
             tile.isEnabled = enabled
         }
     }
 
     /** Opens the unified server-settings bottom sheet. */
     private fun showServerSettingsBottomSheet() {
-        if (!isAdded || isSubscriptionExpired) return
+        if (!isAdded) return
         // Guard: avoid stacking duplicate sheets
         if (parentFragmentManager.findFragmentByTag("ServerSettings") != null) return
         val sheet = ServerSettingsBottomSheet.newInstance(isProxyStopped)
@@ -2337,71 +2194,12 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun onToggleProxyFabClicked() {
-        if (isSubscriptionExpired) {
-            handleExpiredStartRpnTap()
-            return
-        }
-        if (isProxyStopped && !RpnProxyManager.hasValidSubscription()) {
-            openResubscribePaymentScreen(resubscribeMode = false)
-            return
-        }
         if (toggleProxyInFlight) return
         toggleProxyInFlight = true
-        b.fabStopProxy.isClickable  = false
-        b.fabStartProxy.isClickable = false
+        ui.fabStopProxy.isClickable  = false
+        ui.fabStartProxy.isClickable = false
         applyFabLoadingState()
         if (isProxyStopped) doStartProxy() else doStopProxy()
-    }
-
-    private fun handleExpiredStartRpnTap() {
-        if (!isAdded || isStateSaved) return
-        if (Utilities.isFdroidFlavour()) {
-            openResubscribePaymentScreen()
-            return
-        }
-        if (expiredActionCheckJob?.isActive == true || toggleProxyInFlight) return
-        toggleProxyInFlight = true
-        b.fabStopProxy.isClickable = false
-        b.fabStartProxy.isClickable = false
-        applyFabLoadingState()
-        expiredActionCheckJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val activePlaySub = withContext(Dispatchers.IO) {
-                    InAppBillingHandler.queryPlayActiveSubscription()
-                }
-                if (!isAdded || isStateSaved || !isSubscriptionExpired) return@launch
-                if (activePlaySub != null) {
-                    showEntitlementRecoveryBottomSheet()
-                } else {
-                    openResubscribePaymentScreen()
-                }
-            } finally {
-                expiredActionCheckJob = null
-                if (isAdded && view != null) {
-                    stopFabLoadingState()
-                } else {
-                    toggleProxyInFlight = false
-                }
-            }
-        }
-    }
-
-    private fun openResubscribePaymentScreen(resubscribeMode: Boolean = true) {
-        if (!isAdded || isStateSaved) return
-        val args = if (resubscribeMode) {
-            Bundle().apply {
-                putBoolean(RethinkPlusFragment.ARG_RESUBSCRIBE_MODE, true)
-            }
-        } else {
-            null
-        }
-        startActivity(
-            FragmentHostActivity.createIntent(
-                context = requireContext(),
-                fragmentClass = RethinkPlusFragment::class.java,
-                args = args
-            )
-        )
     }
 
     private fun applyFabLoadingState() {
@@ -2412,7 +2210,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         // Determine the currently visible FAB and reset it to a known state so
         // any previously-running ViewPropertyAnimator is cleanly cancelled before
         // we take over with the ObjectAnimator pulse.
-        val activeFab: View = if (isProxyStopped) b.fabStartProxy else b.fabStopProxy
+        val activeFab: RpnControlState = if (isProxyStopped) ui.fabStartProxy else ui.fabStopProxy
         activeFab.animate().cancel()
         activeFab.alpha  = 1f
         activeFab.scaleX = 1f
@@ -2435,18 +2233,18 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         fabLoadingAnimator = null
 
         // Re-enable interaction immediately.
-        b.fabStopProxy.isClickable  = true
-        b.fabStartProxy.isClickable = true
+        ui.fabStopProxy.isClickable  = true
+        ui.fabStartProxy.isClickable = true
         toggleProxyInFlight = false
 
         if (isAdded) {
             // Cancel any ViewPropertyAnimator still running on either FAB and reset
             // all transform properties to their resting state so the subsequent
             // applyFabRunningState / applyFabStoppedState swap animations start clean.
-            b.fabStopProxy.animate().cancel()
-            b.fabStartProxy.animate().cancel()
-            b.fabStopProxy.alpha  = 1f; b.fabStopProxy.scaleX  = 1f; b.fabStopProxy.scaleY  = 1f
-            b.fabStartProxy.alpha = 1f; b.fabStartProxy.scaleX = 1f; b.fabStartProxy.scaleY = 1f
+            ui.fabStopProxy.animate().cancel()
+            ui.fabStartProxy.animate().cancel()
+            ui.fabStopProxy.alpha  = 1f; ui.fabStopProxy.scaleX  = 1f; ui.fabStopProxy.scaleY  = 1f
+            ui.fabStartProxy.alpha = 1f; ui.fabStartProxy.scaleX = 1f; ui.fabStartProxy.scaleY = 1f
         }
     }
 
@@ -2454,25 +2252,25 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun applyFabRunningState() {
         if (!isAdded) return
         // Cancel any running animation so we start from a clean resting state.
-        b.fabStartProxy.animate().cancel()
-        b.fabStartProxy.scaleX = 1f
-        b.fabStartProxy.scaleY = 1f
-        b.fabStartProxy.alpha  = 1f
+        ui.fabStartProxy.animate().cancel()
+        ui.fabStartProxy.scaleX = 1f
+        ui.fabStartProxy.scaleY = 1f
+        ui.fabStartProxy.alpha  = 1f
         // Shrink + fade the start FAB out.
-        b.fabStartProxy.animate()
+        ui.fabStartProxy.animate()
             .scaleX(0f).scaleY(0f).alpha(0f)
             .setDuration(200)
             .setInterpolator(AccelerateDecelerateInterpolator())
-            .withEndAction { if (isAdded) b.fabStartProxy.visibility = View.GONE }
+            .withEndAction { if (isAdded) ui.fabStartProxy.visibility = View.GONE }
             .start()
         // Pop the stop FAB in with a short delay so both animations overlap and the
         // screen is never empty
-        b.fabStopProxy.scaleX = 0f
-        b.fabStopProxy.scaleY = 0f
-        b.fabStopProxy.alpha  = 0f
-        b.fabStopProxy.visibility = View.VISIBLE
-        b.fabStopProxy.animate().cancel()
-        b.fabStopProxy.animate()
+        ui.fabStopProxy.scaleX = 0f
+        ui.fabStopProxy.scaleY = 0f
+        ui.fabStopProxy.alpha  = 0f
+        ui.fabStopProxy.visibility = View.VISIBLE
+        ui.fabStopProxy.animate().cancel()
+        ui.fabStopProxy.animate()
             .scaleX(1f).scaleY(1f).alpha(1f)
             .setStartDelay(80)
             .setDuration(240)
@@ -2484,24 +2282,24 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun applyFabStoppedState() {
         if (!isAdded) return
         // Cancel any running animation so we start from a clean resting state.
-        b.fabStopProxy.animate().cancel()
-        b.fabStopProxy.scaleX = 1f
-        b.fabStopProxy.scaleY = 1f
-        b.fabStopProxy.alpha  = 1f
+        ui.fabStopProxy.animate().cancel()
+        ui.fabStopProxy.scaleX = 1f
+        ui.fabStopProxy.scaleY = 1f
+        ui.fabStopProxy.alpha  = 1f
         // Shrink + fade the stop FAB out.
-        b.fabStopProxy.animate()
+        ui.fabStopProxy.animate()
             .scaleX(0f).scaleY(0f).alpha(0f)
             .setDuration(200)
             .setInterpolator(AccelerateDecelerateInterpolator())
-            .withEndAction { if (isAdded) b.fabStopProxy.visibility = View.GONE }
+            .withEndAction { if (isAdded) ui.fabStopProxy.visibility = View.GONE }
             .start()
         // Pop the start FAB in with overlap.
-        b.fabStartProxy.scaleX = 0f
-        b.fabStartProxy.scaleY = 0f
-        b.fabStartProxy.alpha  = 0f
-        b.fabStartProxy.visibility = View.VISIBLE
-        b.fabStartProxy.animate().cancel()
-        b.fabStartProxy.animate()
+        ui.fabStartProxy.scaleX = 0f
+        ui.fabStartProxy.scaleY = 0f
+        ui.fabStartProxy.alpha  = 0f
+        ui.fabStartProxy.visibility = View.VISIBLE
+        ui.fabStartProxy.animate().cancel()
+        ui.fabStartProxy.animate()
             .scaleX(1f).scaleY(1f).alpha(1f)
             .setStartDelay(80)
             .setDuration(240)
@@ -2578,59 +2376,46 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun applyProxyStoppedUi() {
         if (!isAdded) return
 
-        val statusRes = if (isSubscriptionExpired) R.string.lbl_expired else R.string.server_settings_proxy_stopped
-        val statusColorAttr = if (isSubscriptionExpired) R.attr.accentBad else R.attr.accentWarning
-        b.tvConnectionStatus.text = getString(statusRes)
-        val statusColor = resolveAttrColor(statusColorAttr)
-        b.tvConnectionStatus.setTextColor(statusColor)
+        ui.tvConnectionStatus.text = getString(R.string.server_settings_proxy_stopped)
+        ui.tvConnectionStatus.setTextColor(
+            ContextCompat.getColor(requireContext(), R.color.colorAmber_900)
+        )
         stopStatusBlink()
-        b.statusIndicator.backgroundTintList = ColorStateList.valueOf(statusColor)
+        ui.statusIndicator.backgroundTintList =
+            ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
 
         // Hero summary: stopped state, no avatars, no duration.
-        b.tvActiveDuration.text = ""
+        ui.tvActiveDuration.text = ""
         populateAvatarRow(emptyList())
+        ui.locationCapacityIndicator.isVisible = false
 
-        val stoppedAlpha = stoppedContentAlpha()
-        b.rvServers.animate().cancel()
-        b.rvSelectedServers.animate().cancel()
-        b.emptySelectionCard.animate().cancel()
-        b.statusChip.animate().cancel()
-        b.rvServers.alpha = stoppedAlpha
-        b.rvSelectedServers.alpha = stoppedAlpha
-        updateSelectedSectionVisibility()
-        val nonExpiredControlsEnabled = !isSubscriptionExpired
-        val nonExpiredAlpha = if (nonExpiredControlsEnabled) 1f else stoppedAlpha
-        b.statusChip.alpha = nonExpiredAlpha
-        b.statusChip.isEnabled = nonExpiredControlsEnabled
-        b.statusChip.isClickable = nonExpiredControlsEnabled
-        b.rpnHeatmapGrid.isEnabled = nonExpiredControlsEnabled
-        b.rpnHeatmapGrid.isClickable = nonExpiredControlsEnabled
-        b.supportBtn.alpha = 1f
-        b.supportBtn.isEnabled = true
+        val stoppedAlpha = 0.5f
+        ui.rvServers.alpha         = stoppedAlpha
+        ui.rvSelectedServers.alpha = stoppedAlpha
         // Disable search bar and action icons while proxy is stopped
         setSearchAndActionsEnabled(false)
         // Also disable pull-to-refresh: re-fetching server status is not
         // meaningful while the proxy is stopped.
-        b.swipeRefresh.isEnabled = false
+        ui.swipeRefresh.isEnabled = false
 
         // Adapters replace click handlers so tapping any server item opens the
         // settings sheet instead of selecting/deselecting or opening detail.
         selectedAdapter.setProxyStopped(true)
         serverAdapter.setProxyStopped(true)
 
-        b.errorStateContainer.visibility = View.GONE
+        ui.errorStateContainer.visibility = View.GONE
 
-        b.errorRetryBtn.isEnabled = false
-        b.errorRetryBtn.isClickable = false
-        b.errorRetryBtn.setOnClickListener(null)
-        b.errorResetBtn.isEnabled = false
-        b.errorResetBtn.isClickable = false
-        b.errorResetBtn.setOnClickListener(null)
+        ui.errorRetryBtn.isEnabled = false
+        ui.errorRetryBtn.isClickable = false
+        ui.errorRetryBtn.setOnClickListener(null)
+        ui.errorResetBtn.isEnabled = false
+        ui.errorResetBtn.isClickable = false
+        ui.errorResetBtn.setOnClickListener(null)
 
-        b.serverCountLayout.isVisible = false
+        ui.serverCountLayout.isVisible = false
 
         // Hide frequent chips while proxy is stopped
-        b.frequentCountriesSection.isVisible = false
+        ui.frequentCountriesSection.isVisible = false
 
         // FAB: switch to "Start" (green VPN icon)
         applyFabStoppedState()
@@ -2639,35 +2424,23 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun applyProxyRunningUi() {
         if (!isAdded) return
 
-        b.rvServers.animate().cancel()
-        b.rvSelectedServers.animate().cancel()
-        b.emptySelectionCard.animate().cancel()
-        b.statusChip.animate().cancel()
-        b.rvServers.alpha = 1f
-        b.rvSelectedServers.alpha = 1f
-        updateSelectedSectionVisibility()
-        b.statusChip.alpha = 1f
-        b.statusChip.isEnabled = true
-        b.statusChip.isClickable = true
-        b.rpnHeatmapGrid.isEnabled = true
-        b.rpnHeatmapGrid.isClickable = true
-        b.supportBtn.alpha = 1f
-        b.supportBtn.isEnabled = true
+        ui.rvServers.alpha              = 1f
+        ui.rvSelectedServers.alpha      = 1f
         // Re-enable search bar and action icons when proxy resumes
         setSearchAndActionsEnabled(true)
         // Re-enable pull-to-refresh (unless the initial load is still running;
         // setLoadingState() owns the enabled state in that case).
-        b.swipeRefresh.isEnabled = !isLoading
+        ui.swipeRefresh.isEnabled = !isLoading
 
         selectedAdapter.setProxyStopped(false)
         serverAdapter.setProxyStopped(false)
 
-        b.errorRetryBtn.isEnabled = true
-        b.errorRetryBtn.isClickable = true
-        b.errorResetBtn.isEnabled = true
-        b.errorResetBtn.isClickable = true
+        ui.errorRetryBtn.isEnabled = true
+        ui.errorRetryBtn.isClickable = true
+        ui.errorResetBtn.isEnabled = true
+        ui.errorResetBtn.isClickable = true
 
-        b.serverCountLayout.isVisible = true
+        ui.serverCountLayout.isVisible = true
 
         updateConnectionStatus(deriveConnectionUiState())
 
@@ -2715,86 +2488,33 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun setupRecyclerViews() {
-        b.rvServers.layoutManager = LinearLayoutManager(requireContext())
         serverAdapter = CountryServerAdapter(buildCountries(unselectedServers), this)
-        b.rvServers.adapter = serverAdapter
-        b.rvServers.itemAnimator?.apply { changeDuration = 200; moveDuration = 200; addDuration = 200; removeDuration = 200 }
-
-        // Selected locations render as half-width cards, two per row, with a
-        // trailing "Add location" tile managed by the adapter itself.
-        b.rvSelectedServers.layoutManager = GridLayoutManager(requireContext(), 2)
+        ui.countryAdapter = serverAdapter
         selectedAdapter = VpnServerAdapter(requireContext(), buildSelectedServerGroups(selectedServers), this)
-        b.rvSelectedServers.adapter = selectedAdapter
-        b.rvSelectedServers.itemAnimator?.apply { changeDuration = 200; moveDuration = 200; addDuration = 200; removeDuration = 200 }
+        ui.selectedAdapter = selectedAdapter
     }
 
     private fun setupSearchBar() {
-        // The SearchView's internal editor defaults to a large text size, which
-        // inflates the bar's height; slim it down to match the card's density.
-        b.searchBar.findViewById<EditText>(androidx.appcompat.R.id.search_src_text)?.apply {
-            textSize = 14f
-            includeFontPadding = false
-            setPadding(0, 0, 0, 0)
-        }
-        b.searchBar.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextChange(newText: String?): Boolean {
-                if (isSubscriptionExpired || isProxyStopped) return true
-                filterServers(newText.orEmpty())
-                return true
-            }
-
-            override fun onQueryTextSubmit(query: String?): Boolean {
-                if (isSubscriptionExpired || isProxyStopped) return true
-                return true
-            }
-        })
-        b.searchFilterBtn.setOnClickListener { showFilterDialog() }
-        b.tvActiveFilterSummary.setOnClickListener { clearFilters() }
-        b.searchBar.setOnQueryTextFocusChangeListener { _, hasFocus ->
-            if (hasFocus && (isSubscriptionExpired || isProxyStopped)) {
-                b.searchBar.clearFocus()
-                return@setOnQueryTextFocusChangeListener
-            }
-            b.searchCard.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(150).start()
-        }
-    }
-
-    private fun bindEmptySelectionCard() {
-        if (!isAdded) return
-        if (isSubscriptionExpired) {
-            b.emptySelectionCard.alpha = 1f
-            b.emptySelectionIcon.setImageResource(R.drawable.ic_cloud_error)
-            b.emptySelectionIcon.alpha = 1f
-            b.emptySelectionIcon.imageTintList = ColorStateList.valueOf(resolveAttrColor(R.attr.accentBad))
-            b.emptySelectionTitle.setText(R.string.rpn_recovery_expired_title)
-            b.emptySelectionTitle.setTextColor(resolveAttrColor(R.attr.primaryTextColor))
-            b.emptySelectionMeta.isVisible = false
-            b.emptySelectionActionBtn.isVisible = true
-            b.emptySelectionActionBtn.isEnabled = true
-        } else {
-            b.emptySelectionCard.alpha = if (isProxyStopped) stoppedContentAlpha() else 1f
-            b.emptySelectionIcon.setImageResource(R.drawable.ic_vpn)
-            b.emptySelectionIcon.alpha = 0.6f
-            b.emptySelectionIcon.imageTintList = ColorStateList.valueOf(resolveAttrColor(R.attr.primaryLightColorText))
-            b.emptySelectionTitle.setText(R.string.server_selection_tap_to_select)
-            b.emptySelectionTitle.setTextColor(resolveAttrColor(R.attr.primaryLightColorText))
-            b.emptySelectionMeta.isVisible = true
-            b.emptySelectionActionBtn.isVisible = false
+        ui.searchBar.onQueryChanged = { filterServers(it) }
+        ui.searchFilterBtn.setOnClickListener { showFilterDialog() }
+        ui.tvActiveFilterSummary.setOnClickListener { clearFilters() }
+        ui.searchBar.onFocusChanged = { hasFocus ->
+            ui.searchCard.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(150).start()
         }
     }
 
     private fun updateSelectedSectionVisibility() {
         if (!isAdded) return
         val hasSelection = selectedServers.isNotEmpty()
-        b.rvSelectedServers.isVisible = hasSelection
-        b.emptySelectionCard.isVisible = (!hasSelection || isSubscriptionExpired) && !isLoading
-        bindEmptySelectionCard()
+        ui.rvSelectedServers.isVisible = hasSelection
+
+        ui.emptySelectionCard.isVisible = !hasSelection && !isLoading
     }
 
     private fun updateAllServersCount() {
         if (!isAdded) return
         val count = unselectedServers.distinctBy { it.key }.size
-        b.tvServerCount.text = if (count == 0) ""
+        ui.tvServerCount.text = if (count == 0) ""
         else resources.getQuantityString(R.plurals.server_count, count, count)
     }
 
@@ -2842,47 +2562,48 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         noTunnel: Boolean = false
     ) {
         if (!isAdded) return
-        b.rvServers.isVisible = false
-        b.searchCard.isVisible = true
-        b.searchCard.isEnabled = false
-        b.searchCard.alpha = 0.5f
-        b.searchBar.isEnabled = false
+        ui.rvServers.isVisible = false
+        ui.searchCard.isVisible = true
+        ui.searchCard.isEnabled = false
+        ui.searchCard.alpha = 0.5f
+        ui.searchBar.isEnabled = false
 
-        b.supportBtn.isVisible = true
-        b.settingsBtn.isVisible = true
+        ui.supportBtn.isVisible = true
+        ui.settingsBtn.isVisible = true
 
         // Keep the status card visible but update it for a premium feel.
-        b.statusCard.isVisible = true
+        ui.statusCard.isVisible = true
         updateConnectionStatus(if (isError) ConnectionUiState.FAILED else ConnectionUiState.DISCONNECTED)
         populateAvatarRow(emptyList())
 
-        b.serverCountLayout.isVisible = false
-        b.rvSelectedServers.isVisible = false
-        b.emptySelectionCard.isVisible = false
-        b.frequentCountriesSection.isVisible = false
+        ui.serverCountLayout.isVisible = false
+        ui.rvSelectedServers.isVisible = false
+        ui.emptySelectionCard.isVisible = false
+        ui.frequentCountriesSection.isVisible = false
+        ui.locationCapacityIndicator.isVisible = false
 
         // Update content: the sad-dolphin artwork is full-colour, so it is
         // rendered untinted and reads correctly in both light and dark themes.
-        b.errorIllustration.setImageResource(illustration)
-        b.errorIllustration.imageTintList = null
-        b.errorTitle.text = title
-        b.errorHint.text = hint
-        b.errorHint.isVisible = hint.isNotEmpty()
+        ui.errorIllustration.setImageResource(illustration)
+        ui.errorIllustration.imageTintList = null
+        ui.errorTitle.text = title
+        ui.errorHint.text = hint
+        ui.errorHint.isVisible = hint.isNotEmpty()
 
         // Animate the container sliding up from below
-        b.errorStateContainer.visibility = View.VISIBLE
-        b.errorStateContainer.alpha = 0f
-        b.errorStateContainer.translationY = 60f
-        b.errorStateContainer.animate()
+        ui.errorStateContainer.visibility = View.VISIBLE
+        ui.errorStateContainer.alpha = 0f
+        ui.errorStateContainer.translationY = 60f
+        ui.errorStateContainer.animate()
             .alpha(1f).translationY(0f)
             .setDuration(450)
             .setInterpolator(AccelerateDecelerateInterpolator())
             .start()
 
-        b.errorIllustration.alpha = 0f
-        b.errorIllustration.scaleX = 0.6f
-        b.errorIllustration.scaleY = 0.6f
-        b.errorIllustration.animate()
+        ui.errorIllustration.alpha = 0f
+        ui.errorIllustration.scaleX = 0.6f
+        ui.errorIllustration.scaleY = 0.6f
+        ui.errorIllustration.animate()
             .alpha(1f).scaleX(1f).scaleY(1f)
             .setStartDelay(180)
             .setDuration(500)
@@ -2892,49 +2613,49 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         startErrorDolphinAnimation()
 
         if (noTunnel) {
-            b.errorRetryBtn.isVisible = true
-            b.errorRetryBtn.isEnabled = true
-            b.errorRetryBtn.isClickable = true
-            b.errorRetryBtn.text = getString(R.string.ssv_toast_start_rethink)
-            b.errorRetryBtn.setOnClickListener { startRethinkFromErrorCard() }
-            b.errorResetBtn.isVisible = false
-            b.errorReportBtn.isVisible = true
-            b.errorReportBtn.setOnClickListener { openHelpAndSupport() }
+            ui.errorRetryBtn.isVisible = true
+            ui.errorRetryBtn.isEnabled = true
+            ui.errorRetryBtn.isClickable = true
+            ui.errorRetryBtn.text = getString(R.string.ssv_toast_start_rethink)
+            ui.errorRetryBtn.setOnClickListener { startRethinkFromErrorCard() }
+            ui.errorResetBtn.isVisible = false
+            ui.errorReportBtn.isVisible = true
+            ui.errorReportBtn.setOnClickListener { openHelpAndSupport() }
         } else if (isError) {
-            b.errorRetryBtn.isVisible = true
-            b.errorRetryBtn.isEnabled = true
-            b.errorRetryBtn.isClickable = true
-            b.errorRetryBtn.text = getString(R.string.server_selection_error_retry)
-            b.errorRetryBtn.setOnClickListener { retryLoadingServers() }
+            ui.errorRetryBtn.isVisible = true
+            ui.errorRetryBtn.isEnabled = true
+            ui.errorRetryBtn.isClickable = true
+            ui.errorRetryBtn.text = getString(R.string.server_selection_error_retry)
+            ui.errorRetryBtn.setOnClickListener { retryLoadingServers() }
 
-            b.errorResetBtn.isVisible = false
-            b.errorResetBtn.isEnabled = true
-            b.errorResetBtn.isClickable = true
-            b.errorResetBtn.setOnClickListener {
+            ui.errorResetBtn.isVisible = false
+            ui.errorResetBtn.isEnabled = true
+            ui.errorResetBtn.isClickable = true
+            ui.errorResetBtn.setOnClickListener {
                 serverSelectionViewModel.reset()
                 showRpnResetDialog()
             }
 
-            b.errorReportBtn.isVisible = true
-            b.errorReportBtn.setOnClickListener { openHelpAndSupport() }
+            ui.errorReportBtn.isVisible = true
+            ui.errorReportBtn.setOnClickListener { openHelpAndSupport() }
 
             // Show reset only if proxy test passes
             io {
                 val shouldShowReset = VpnController.testRpnProxy()
                 uiCtx {
-                    if (isAdded && b.errorStateContainer.isVisible && isError) {
-                        b.errorResetBtn.isVisible = shouldShowReset
+                    if (isAdded && ui.errorStateContainer.isVisible && isError) {
+                        ui.errorResetBtn.isVisible = shouldShowReset
                     }
                 }
             }
         } else {
             // Empty state (no servers found)
-            b.errorRetryBtn.isVisible = true
-            b.errorRetryBtn.text = getString(R.string.server_selection_error_retry)
-            b.errorRetryBtn.setOnClickListener { retryLoadingServers() }
-            b.errorResetBtn.isVisible = false
-            b.errorReportBtn.isVisible = true
-            b.errorReportBtn.setOnClickListener { openHelpAndSupport() }
+            ui.errorRetryBtn.isVisible = true
+            ui.errorRetryBtn.text = getString(R.string.server_selection_error_retry)
+            ui.errorRetryBtn.setOnClickListener { retryLoadingServers() }
+            ui.errorResetBtn.isVisible = false
+            ui.errorReportBtn.isVisible = true
+            ui.errorReportBtn.setOnClickListener { openHelpAndSupport() }
         }
     }
 
@@ -2945,23 +2666,24 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         stopErrorDolphinAnimation()
         errorTunnelWaitJob?.cancel()
         errorTunnelWaitJob = null
-        if (b.errorStateContainer.isVisible) {
-            b.errorStateContainer.animate()
+        if (ui.errorStateContainer.isVisible) {
+            ui.errorStateContainer.animate()
                 .alpha(0f).translationY(-40f)
                 .setDuration(250)
                 .setInterpolator(AccelerateDecelerateInterpolator())
-                .withEndAction { if (isAdded) b.errorStateContainer.visibility = View.GONE }
+                .withEndAction { if (isAdded) ui.errorStateContainer.visibility = View.GONE }
                 .start()
         }
-        b.rvServers.isVisible = true
-        b.searchCard.isVisible = true
-        b.searchCard.alpha = 1f
-        b.supportBtn.isVisible = true
-        b.settingsBtn.isVisible = true
-        b.statusCard.isVisible = true
+        ui.rvServers.isVisible = true
+        ui.searchCard.isVisible = true
+        ui.searchCard.alpha = 1f
+        ui.supportBtn.isVisible = true
+        ui.settingsBtn.isVisible = true
+        ui.statusCard.isVisible = true
         updateVpnStatus()
-        b.searchCard.isEnabled = true
-        b.searchBar.isEnabled = true
+        ui.searchCard.isEnabled = true
+        ui.searchBar.isEnabled = true
+        if (!isProxyStopped) updateCapacityIndicator()
     }
 
     /**
@@ -2975,7 +2697,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (isReducedMotionPreferred()) return
         val bobPx = ERROR_DOLPHIN_BOB_DP * resources.displayMetrics.density
         errorDolphinAnimator = ObjectAnimator.ofFloat(
-            b.errorIllustration, View.TRANSLATION_Y, 0f, -bobPx
+            ui.errorIllustration, "translationY", 0f, -bobPx
         ).apply {
             duration = ERROR_DOLPHIN_BOB_HALF_MS
             repeatCount = ObjectAnimator.INFINITE
@@ -2988,7 +2710,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun stopErrorDolphinAnimation() {
         errorDolphinAnimator?.cancel()
         errorDolphinAnimator = null
-        if (isAdded) b.errorIllustration.translationY = 0f
+        if (isAdded) ui.errorIllustration.translationY = 0f
     }
 
     /**
@@ -3002,13 +2724,13 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         Logger.i(LOG_TAG_UI, "$TAG.startRethinkFromErrorCard: requesting VPN start")
         errorTunnelWaitJob?.cancel()
-        // Use the interactive path so a stale running service can receive a
-        // recovery intent when its tunnel is absent.
+        // user-initiated: never pass autoAttempt=true, it drops the start
+        // request when the service is alive without a tunnel
         VpnController.start(requireContext())
 
-        b.errorRetryBtn.isEnabled = false
-        b.errorRetryBtn.isClickable = false
-        b.errorRetryBtn.text = getString(R.string.lbl_connecting)
+        ui.errorRetryBtn.isEnabled = false
+        ui.errorRetryBtn.isClickable = false
+        ui.errorRetryBtn.text = getString(R.string.lbl_connecting)
         updateConnectionStatus(ConnectionUiState.CONNECTING)
 
         errorTunnelWaitJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -3061,16 +2783,16 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             return
         }
 
-        b.errorRetryBtn.isEnabled = false
-        b.errorResetBtn.isEnabled = false
-        b.errorRetryBtn.text = getString(R.string.lbl_connecting)
+        ui.errorRetryBtn.isEnabled = false
+        ui.errorResetBtn.isEnabled = false
+        ui.errorRetryBtn.text = getString(R.string.lbl_connecting)
 
         SnackbarHelper.dismiss()
 
         // Hide error container and show shimmer for immediate visual feedback.
-        b.errorStateContainer.animate()
+        ui.errorStateContainer.animate()
             .alpha(0f).setDuration(200)
-            .withEndAction { if (isAdded) b.errorStateContainer.visibility = View.GONE }
+            .withEndAction { if (isAdded) ui.errorStateContainer.visibility = View.GONE }
             .start()
 
         updateConnectionStatus(ConnectionUiState.CONNECTING)
@@ -3101,9 +2823,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
 
             uiCtx {
                 if (!isAdded) return@uiCtx
-                b.errorRetryBtn.isEnabled = true
-                b.errorResetBtn.isEnabled = true
-                b.errorRetryBtn.text = getString(R.string.server_selection_error_retry)
+                ui.errorRetryBtn.isEnabled = true
+                ui.errorResetBtn.isEnabled = true
+                ui.errorRetryBtn.text = getString(R.string.server_selection_error_retry)
                 when {
                     // WIN not yet registered or server list still empty; check tunnel first.
                     (!isWinRegistered || !hasRealServers) && RpnProxyManager.isRpnActive() -> {
@@ -3177,7 +2899,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun refreshUnselectedList() {
         if (!isAdded) return
-        val q = b.searchBar.query?.toString()?.trim()?.lowercase().orEmpty()
+        val q = ui.searchBar.query?.toString()?.trim()?.lowercase().orEmpty()
         val filtered = unselectedServers.filter { matchesFilters(it, q) }
         serverAdapter.updateCountries(buildCountries(filtered))
         updateFilterButtonState()
@@ -3233,14 +2955,14 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         val active = isFilterActive()
         val accent = resolveAttrColor(R.attr.accentGood)
 
-        b.searchFilterBtn.iconTint = ColorStateList.valueOf(
+        ui.searchFilterBtn.iconTint = ColorStateList.valueOf(
             resolveAttrColor(if (active) R.attr.accentGood else R.attr.primaryTextColor)
         )
-        b.searchFilterBtn.backgroundTintList = ColorStateList.valueOf(
+        ui.searchFilterBtn.backgroundTintList = ColorStateList.valueOf(
             if (active) ColorUtils.setAlphaComponent(accent, 0x33)
             else resolveAttrColor(R.attr.colorSurfaceVariant)
         )
-        b.searchFilterBtn.contentDescription = if (active) {
+        ui.searchFilterBtn.contentDescription = if (active) {
             getString(
                 R.string.server_selection_filter_active_desc,
                 describeActiveFilter().orEmpty()
@@ -3257,16 +2979,16 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         val summary = describeActiveFilter()
         if (summary == null || isProxyStopped) {
-            b.tvActiveFilterSummary.isVisible = false
+            ui.tvActiveFilterSummary.isVisible = false
             return
         }
         // Re-tint the pill's translucent shape with the accent so its wash
         // matches the accent text/icon instead of the unrelated positive hue.
-        b.tvActiveFilterSummary.backgroundTintList = ColorStateList.valueOf(
+        ui.tvActiveFilterSummary.backgroundTintList = ColorStateList.valueOf(
             ColorUtils.setAlphaComponent(resolveAttrColor(R.attr.accentGood), 0x33)
         )
-        b.tvActiveFilterSummary.text = summary
-        b.tvActiveFilterSummary.isVisible = true
+        ui.tvActiveFilterSummary.text = summary
+        ui.tvActiveFilterSummary.isVisible = true
     }
 
     /** Resets all filters to their defaults and refreshes all indicators. */
@@ -3291,98 +3013,29 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * "positive" palette so the active filter is immediately obvious.
      */
     private fun showFilterDialog() {
-        if (!isAdded || isSubscriptionExpired) return
-        val density = resources.displayMetrics.density
-
-        val container = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(
-                (22f * density).toInt(), (6f * density).toInt(),
-                (22f * density).toInt(), 0
-            )
-        }
-
-        val loadLabel = buildDialogTitleLabel(getString(R.string.server_selection_filter_by_load))
-        container.addView(loadLabel)
-
-        val loadTiers = listOf(LoadFilter.ALL, LoadFilter.LOW, LoadFilter.MEDIUM, LoadFilter.HIGH)
-        val loadGroup = ChipGroup(requireContext()).apply {
-            isSingleSelection = true
-            isSelectionRequired = true
-        }
-        val loadChipsById = mutableMapOf<LoadFilter, Chip>()
-        loadTiers.forEach { tier ->
-            val label =
-                if (tier == LoadFilter.ALL) getString(R.string.server_selection_filter_load_any)
-                else tier.label
-            val chip = createFilterChip(label, isChecked = loadFilter == tier)
-            loadChipsById[tier] = chip
-            loadGroup.addView(chip)
-        }
-        container.addView(loadGroup)
-
-        val speedLabel = buildDialogTitleLabel(getString(R.string.server_selection_filter_by_speed))
-        container.addView(speedLabel)
-
-        // Offer one chip per distinct speed present in the server list (e.g. "Any",
-        // "1 Gbps", "10 Gbps", "20 Gbps") so users only ever see speeds that exist.
-        val speedOptions = distinctSpeedOptions()
-        val speedGroup = ChipGroup(requireContext()).apply {
-            isSingleSelection = true
-            isSelectionRequired = true
-        }
-        val speedChipsByValue = mutableMapOf<Int, Chip>()
-        val anyChip = createFilterChip(
-            getString(R.string.server_selection_filter_load_any), isChecked = speedFilter == 0
-        )
-        speedChipsByValue[0] = anyChip
-        speedGroup.addView(anyChip)
-        speedOptions.forEach { linkMbps ->
-            val chip = createFilterChip(
-                formatLinkSpeed(linkMbps), isChecked = speedFilter == linkMbps
-            )
-            speedChipsByValue[linkMbps] = chip
-            speedGroup.addView(chip)
-        }
-        container.addView(speedGroup)
-
-        val favLabel = buildDialogTitleLabel(getString(R.string.server_selection_filter_favourites))
-        container.addView(favLabel)
-
-        val favChip = createFilterChip(
-            getString(R.string.server_selection_filter_favourites_only),
-            isChecked = favouritesOnly
-        )
-        container.addView(favChip)
-
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.server_selection_filter_locations))
-            .setView(container)
-            .setPositiveButton(getString(R.string.lbl_apply)) { _, _ ->
-                loadFilter = loadChipsById.entries
-                    .firstOrNull { it.value.isChecked }?.key ?: LoadFilter.ALL
-                speedFilter = speedChipsByValue.entries
-                    .firstOrNull { it.value.isChecked }?.key ?: 0
-                favouritesOnly = favChip.isChecked
+        if (!isAdded) return
+        val tiers = listOf(LoadFilter.ALL, LoadFilter.LOW, LoadFilter.MEDIUM, LoadFilter.HIGH)
+        val speeds = listOf(0) + distinctSpeedOptions()
+        rpnFilterDialog(
+            requireActivity(),
+            tiers.map { if (it == LoadFilter.ALL) getString(R.string.server_selection_filter_load_any) else it.label },
+            tiers.indexOf(loadFilter),
+            speeds.map { if (it == 0) getString(R.string.server_selection_filter_load_any) else formatLinkSpeed(it) },
+            speeds.indexOf(speedFilter),
+            favouritesOnly,
+            onApply = { load, speed, favourite ->
+                loadFilter = tiers.getOrElse(load) { LoadFilter.ALL }
+                speedFilter = speeds.getOrElse(speed) { 0 }
+                favouritesOnly = favourite
                 refreshUnselectedList()
-            }
-            .setNeutralButton(getString(R.string.lbl_reset)) { _, _ ->
+            },
+            onReset = {
                 loadFilter = LoadFilter.ALL
                 speedFilter = 0
                 favouritesOnly = false
                 refreshUnselectedList()
             }
-            .setNegativeButton(getString(R.string.lbl_cancel), null)
-            .create()
-        dialog.show()
-        UIUtils.capDialogWidth(dialog)
-        // Same accent as the checked chips, so the whole filter flow reads as
-        // one colour story instead of mixed palettes.
-        val accent = resolveAttrColor(R.attr.accentGood)
-        val neutral = resolveAttrColor(R.attr.primaryLightColorText)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(neutral)
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(neutral)
+        )
     }
 
     /**
@@ -3419,62 +3072,13 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * so every app theme (dark / light / black / plus variants) gets correct contrast
      * without any hard-coded values.
      */
-    private fun createFilterChip(label: String, isChecked: Boolean): Chip {
-        val density = resources.displayMetrics.density
-        // One accent carries the whole filter feature: the chips, the Apply
-        // button and the summary pill all use this single hue.
-        val accent = resolveAttrColor(R.attr.accentGood)
-        return Chip(requireContext()).apply {
-            text = label
-            isCheckable = true
-            this.isChecked = isChecked
-            // The color + stroke contrast carries the selection state; the default
-            // checkmark would be redundant (and low-contrast on some themes).
-            isCheckedIconVisible = false
-            chipBackgroundColor = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(
-                    ColorUtils.setAlphaComponent(accent, 0x33),
-                    resolveAttrColor(R.attr.background)
-                )
-            )
-            setTextColor(
-                ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(
-                        accent,
-                        resolveAttrColor(R.attr.primaryTextColor)
-                    )
-                )
-            )
-            chipStrokeColor = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(accent, Color.TRANSPARENT)
-            )
-            chipStrokeWidth = 1f * density
-            // Compact but accessible touch target, matching the frequent-country chips.
-            chipMinHeight = 40f * density
-            chipStartPadding = 12f * density
-            chipEndPadding = 12f * density
-        }
-    }
+
 
     /**
      * Builds the small all-caps section label used inside the filter dialog,
      * mirroring the `RethinkPlus.SectionLabel` style used across this screen.
      */
-    private fun buildDialogTitleLabel(text: String): AppCompatTextView {
-        return AppCompatTextView(requireContext()).apply {
-            this.text = text
-            textSize = 10.5f
-            setAllCaps(true)
-            letterSpacing = 0.13f
-            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
-            setTextColor(resolveAttrColor(R.attr.primaryLightColorText))
-            val density = resources.displayMetrics.density
-            setPadding(0, (10f * density).toInt(), 0, (6f * density).toInt())
-        }
-    }
+
 
 
     private fun onServerSelected(server: CountryConfig, isEnabled: Boolean) {
@@ -3504,8 +3108,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
 
             val nonAutoCount = selectedServers.count { it.id != AUTO_SERVER_ID }
-            if (nonAutoCount >= MAX_WIN_SERVERS) {
-                showToast(getString(R.string.server_selection_max_reached, MAX_WIN_SERVERS))
+            if (nonAutoCount >= MAX_SELECTIONS) {
+                showToast(getString(R.string.server_selection_max_reached, MAX_SELECTIONS))
                 return
             }
 
@@ -3611,98 +3215,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * calls this method.  We show a brief hint pointing the user to the FAB.
      */
     override fun onProxyStoppedItemTapped() {
-        if (isSubscriptionExpired) return
         showToast(getString(R.string.server_settings_proxy_stopped))
     }
 
-    private fun registerEntitlementRecoveryResultListener() {
-        parentFragmentManager.setFragmentResultListener(
-            RpnEntitlementRecoveryBottomSheet.REQUEST_KEY,
-            viewLifecycleOwner
-        ) { _, bundle ->
-            if (!isAdded || view == null) return@setFragmentResultListener
-            when (bundle.getString(RpnEntitlementRecoveryBottomSheet.KEY_ACTION)) {
-                RpnEntitlementRecoveryBottomSheet.ACTION_RECOVERED -> {
-                    isSubscriptionExpired = false
-                    mismatchSheetAutoShown = false
-                    mismatchCheckJob?.cancel()
-                    mismatchCheckJob = null
-                    expiredActionCheckJob?.cancel()
-                    expiredActionCheckJob = null
-                    isProxyStopped = RpnProxyManager.rpnMode().isNone()
-                    if (isProxyStopped) {
-                        applyProxyStoppedUi()
-                        refreshServerState()
-                    } else {
-                        applyProxyRunningUi()
-                    }
-                }
-                RpnEntitlementRecoveryBottomSheet.ACTION_RESTORE_DEFAULTS -> {
-                    if (!VpnController.hasTunnel()) {
-                        showToast(getString(R.string.ssv_toast_start_rethink))
-                    } else {
-                        showRpnRestoreConfirmDialog()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun showRpnRestoreConfirmDialog() {
-        if (!isAdded || isStateSaved) return
-        rpnRestoreConfirmDialog?.dismiss()
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.rpn_restore_confirm_title))
-            .setMessage(getString(R.string.rpn_restore_confirm_message))
-            .setPositiveButton(getString(R.string.brbs_restore_dialog_positive)) { d, _ ->
-                d.dismiss()
-                serverSelectionViewModel.reset()
-                showRpnResetDialog()
-            }
-            .setNegativeButton(getString(R.string.lbl_cancel), null)
-            .create()
-        dialog.setOnDismissListener {
-            if (rpnRestoreConfirmDialog === dialog) {
-                rpnRestoreConfirmDialog = null
-            }
-        }
-        rpnRestoreConfirmDialog = dialog
-        dialog.show()
-    }
-
-    private fun maybeAutoShowMismatchRecovery() {
-        if (!isSubscriptionExpired || mismatchSheetAutoShown || Utilities.isFdroidFlavour()) return
-        if (!isAdded || view == null) return
-        if (mismatchCheckJob?.isActive == true) return
-        mismatchCheckJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val activePlaySub = withContext(Dispatchers.IO) {
-                    InAppBillingHandler.queryPlayActiveSubscription()
-                }
-                if (activePlaySub != null &&
-                    isAdded &&
-                    !isStateSaved &&
-                    isSubscriptionExpired &&
-                    !mismatchSheetAutoShown
-                ) {
-                    mismatchSheetAutoShown = true
-                    showEntitlementRecoveryBottomSheet()
-                }
-            } finally {
-                mismatchCheckJob = null
-            }
-        }
-    }
-
-    private fun showEntitlementRecoveryBottomSheet() {
-        if (!isAdded || isStateSaved) return
-        if (parentFragmentManager.findFragmentByTag(RpnEntitlementRecoveryBottomSheet.TAG) != null) return
-        RpnEntitlementRecoveryBottomSheet.newInstance()
-            .show(parentFragmentManager, RpnEntitlementRecoveryBottomSheet.TAG)
-    }
-
     override fun onAddServerTapped() {
-        if (isSubscriptionExpired) return
         // Surface the location picker: scroll to and focus the search bar that
         // drives the "All locations" list (same entry point as the quick-settings tile).
         focusLocationSearch()
@@ -3715,7 +3231,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     override fun onFavouriteToggled(countryCode: String, countryName: String, isFavourite: Boolean) {
-        if (isSubscriptionExpired) return
         // Mutate the in-memory CountryConfig objects immediately so every subsequent
         // call to buildCountries() reads the correct isFavourite value.  Without this
         // the star icon reverts the next time refreshAfterSelectionChange() is called
@@ -3739,13 +3254,12 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     override fun onServerGroupRemoved(group: VpnServerAdapter.ServerGroup) {
-        if (isSubscriptionExpired) return
         // AUTO is always kept connected
         if (group.key.equals(AUTO_SERVER_ID, true) || group.servers.any { it.id.equals(AUTO_SERVER_ID, true) }) {
             showToast(getString(R.string.server_selection_auto_always_on))
             return
         }
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(requireContext())
+        val dialog = WgAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.server_selection_remove_title))
             .setMessage(getString(R.string.server_selection_remove_message, group.countryName, group.cityName))
             .setPositiveButton(getString(R.string.lbl_remove)) { _, _ ->
@@ -3820,8 +3334,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun populateFrequentChips(topCcs: List<String>) {
         if (!isAdded) return
-        val chipGroup = b.frequentChipGroup
-        chipGroup.removeAllViews()
+        val chipGroup = ui.frequentChipGroup
+        chipGroup.children.clear()
 
         val selectedCcs = selectedServers.map { it.cc }.toSet()
 
@@ -3829,24 +3343,24 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         for (cc in topCcs) {
             if (cc in selectedCcs) continue
             val rep = allServers.firstOrNull { it.cc == cc && !it.id.equals(AUTO_SERVER_ID, true) } ?: continue
-            chipGroup.addView(buildFrequentChip(rep))
+            chipGroup.children.add(buildFrequentChip(rep))
             visibleCount++
         }
 
         val show = visibleCount > 0
-        if (show && !b.frequentCountriesSection.isVisible) {
+        if (show && !ui.frequentCountriesSection.isVisible) {
             // Animate the strip sliding in from below.
-            b.frequentCountriesSection.alpha = 0f
-            b.frequentCountriesSection.translationY = 12f
-            b.frequentCountriesSection.isVisible = true
-            b.frequentCountriesSection.animate()
+            ui.frequentCountriesSection.alpha = 0f
+            ui.frequentCountriesSection.translationY = 12f
+            ui.frequentCountriesSection.isVisible = true
+            ui.frequentCountriesSection.animate()
                 .alpha(1f)
                 .translationY(0f)
                 .setDuration(250)
                 .setInterpolator(AccelerateDecelerateInterpolator())
                 .start()
         } else if (!show) {
-            b.frequentCountriesSection.isVisible = false
+            ui.frequentCountriesSection.isVisible = false
         }
         // If already visible and chips changed, no animation needed — the chip group
         // was just rebuilt in-place (removeAllViews + addView) which is already fast.
@@ -3859,36 +3373,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      * is starred (favourite) has no effect on chip appearance — the star is managed
      * exclusively by the full country list in [CountryServerAdapter].
      */
-    private fun buildFrequentChip(server: CountryConfig): Chip {
-        val density = resources.displayMetrics.density
-
-        val chip = Chip(requireContext())
+    private fun buildFrequentChip(server: CountryConfig): RpnControlState {
+        val chip = RpnControlState()
         chip.text = getString(R.string.two_argument_space, server.flagEmoji, server.countryName)
-        chip.isClickable = true
-        chip.isCheckable = false
-        chip.isCloseIconVisible = false
-
-        // Neutral surface styling: these chips are navigation shortcuts, not
-        // status indicators, so the positive (green) accents are reserved for
-        // genuinely connected states elsewhere on the screen.
-        val bgColor = UIUtils.fetchColor(requireContext(), R.attr.colorSurfaceVariant)
-        chip.chipBackgroundColor = android.content.res.ColorStateList.valueOf(bgColor)
-
-        val textColor = UIUtils.fetchColor(requireContext(), R.attr.primaryTextColor)
-        chip.setTextColor(textColor)
-        chip.textSize = 13f
-
-        val strokeColor = UIUtils.fetchColor(requireContext(), R.attr.border)
-        chip.chipStrokeWidth = 1f * density
-        chip.chipStrokeColor = android.content.res.ColorStateList.valueOf(strokeColor)
-
-        // Compact but accessible sizing.
-        chip.chipMinHeight = 40f * density
-        chip.chipStartPadding = 12f * density
-        chip.chipEndPadding = 12f * density
-
         chip.setOnClickListener {
-            if (isSubscriptionExpired) return@setOnClickListener
             if (isProxyStopped) {
                 showToast(getString(R.string.server_settings_proxy_stopped))
                 return@setOnClickListener
@@ -3904,57 +3392,21 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun observeSubscription() {
         // Show shimmer banner while data hasn't arrived yet
-        b.shimmerSubscriptionBanner.visibility = View.VISIBLE
-        b.shimmerSubscriptionBanner.startShimmer()
-        b.subscriptionBanner.visibility = View.GONE
+        ui.shimmerSubscriptionBanner.visibility = View.VISIBLE
+        ui.shimmerSubscriptionBanner.startShimmer()
+        ui.subscriptionBanner.visibility = View.GONE
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    subscriptionStatusDao.observeCurrentSubscription().collectLatest { sub ->
-                        if (!isAdded) return@collectLatest
-                        uiCtx {
-                            b.shimmerSubscriptionBanner.stopShimmer()
-                            b.shimmerSubscriptionBanner.visibility = View.GONE
-                            // Subscription details belong to the account surface, not the
-                            // compact RPN connection header.
-                            b.subscriptionBanner.visibility = View.GONE
-                            maybeShowResubscribePrompt(sub)
-                        }
-                    }
-                }
-                launch {
-                    RpnProxyManager.collectSubscriptionState().collectLatest { _ ->
-                        if (!isAdded) return@collectLatest
-                        val nowExpired = RpnProxyManager.hasExpiredSubscription()
-                        val wasExpired = isSubscriptionExpired
-                        isSubscriptionExpired = nowExpired
-                        if (nowExpired) {
-                            isProxyStopped = true
-                            if (!wasExpired && !isLoading) {
-                                dismissServerLoadingDialog()
-                                applyProxyStoppedUi()
-                            }
-                            maybeAutoShowMismatchRecovery()
-                        } else if (wasExpired) {
-                            mismatchSheetAutoShown = false
-                            mismatchCheckJob?.cancel()
-                            mismatchCheckJob = null
-                            expiredActionCheckJob?.cancel()
-                            expiredActionCheckJob = null
-                            if (RpnProxyManager.hasValidSubscription()) {
-                                isProxyStopped = RpnProxyManager.rpnMode().isNone()
-                                if (!isLoading) {
-                                    if (isProxyStopped) applyProxyStoppedUi() else applyProxyRunningUi()
-                                }
-                            } else {
-                                isProxyStopped = true
-                                if (!isLoading) {
-                                    dismissServerLoadingDialog()
-                                    applyProxyStoppedUi()
-                                }
-                            }
-                        }
+                subscriptionStatusDao.observeCurrentSubscription().collectLatest { sub ->
+                    if (!isAdded) return@collectLatest
+                    uiCtx {
+                        ui.shimmerSubscriptionBanner.stopShimmer()
+                        ui.shimmerSubscriptionBanner.visibility = View.GONE
+                        // Subscription details belong to the account surface, not the
+                        // compact RPN connection header.
+                        ui.subscriptionBanner.visibility = View.GONE
+                        maybeShowResubscribePrompt(sub)
                     }
                 }
             }
@@ -3966,7 +3418,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
      */
     private fun updateSubscriptionBanner(sub: SubscriptionStatus?) {
         if (sub == null || sub.purchaseToken.isEmpty()) {
-            b.subscriptionBanner.visibility = View.GONE
+            ui.subscriptionBanner.visibility = View.GONE
             return
         }
 
@@ -4002,17 +3454,17 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
 
         if (!showDateRow) {
-            b.tvExpiryLabel.text = getString(R.string.lbl_plan)
-            b.tvExpiryDate.text  = sub.planId.capitalizeWords()
-            b.tvDaysRemaining.isVisible = false
+            ui.tvExpiryLabel.text = getString(R.string.lbl_plan)
+            ui.tvExpiryDate.text  = sub.planId.capitalizeWords()
+            ui.tvDaysRemaining.isVisible = false
         } else if (!hasExpiry) {
             // Date row needed but expiry not yet known
-            b.tvExpiryDate.text = "-"
-            b.tvExpiryLabel.text = if (isOneTime)
+            ui.tvExpiryDate.text = "-"
+            ui.tvExpiryLabel.text = if (isOneTime)
                 getString(R.string.lbl_expires_on)
             else
                 getString(R.string.server_selection_sub_ends_on)
-            b.tvDaysRemaining.isVisible = false
+            ui.tvDaysRemaining.isVisible = false
         } else {
             val dateStr = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
                 .format(Date(billingExpiry))
@@ -4025,36 +3477,36 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                     R.string.server_selection_sub_ends_on
                 else -> R.string.server_selection_sub_ends_on
             }
-            b.tvExpiryLabel.text = getString(expiryLabelRes)
-            b.tvExpiryDate.text  = dateStr
+            ui.tvExpiryLabel.text = getString(expiryLabelRes)
+            ui.tvExpiryDate.text  = dateStr
 
             if (!isEffectivelyExpired) {
                 val daysLeft = TimeUnit.MILLISECONDS.toDays(billingExpiry - now)
                 if (daysLeft >= 0) {
-                    b.tvDaysRemaining.text = if (daysLeft == 0L)
+                    ui.tvDaysRemaining.text = if (daysLeft == 0L)
                         getString(R.string.server_selection_sub_expires_today)
                     else
                         getString(R.string.server_selection_sub_days_left, daysLeft)
-                    b.tvDaysRemaining.setTextColor(
+                    ui.tvDaysRemaining.setTextColor(
                         if (daysLeft <= 7)
                             resolveAttrColor(R.attr.colorGolden)
                         else
                             resolveAttrColor(R.color.primaryText)
                     )
-                    b.tvDaysRemaining.isVisible = true
+                    ui.tvDaysRemaining.isVisible = true
                 } else {
-                    b.tvDaysRemaining.isVisible = false
+                    ui.tvDaysRemaining.isVisible = false
                 }
             } else {
-                b.tvDaysRemaining.isVisible = false
+                ui.tvDaysRemaining.isVisible = false
             }
         }
 
         // Animate banner in if it was previously hidden
-        if (!b.subscriptionBanner.isVisible) {
-            b.subscriptionBanner.alpha = 0f
-            b.subscriptionBanner.visibility = View.VISIBLE
-            b.subscriptionBanner.animate()
+        if (!ui.subscriptionBanner.isVisible) {
+            ui.subscriptionBanner.alpha = 0f
+            ui.subscriptionBanner.visibility = View.VISIBLE
+            ui.subscriptionBanner.animate()
                 .alpha(1f).setDuration(300)
                 .setInterpolator(AccelerateDecelerateInterpolator())
                 .start()
@@ -4210,10 +3662,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
 
         setLoadingState(true, skipHeader = true)
-        b.registrationProgressBar.show()
+        ui.registrationProgressBar.show()
         // Prevent start/stop proxy FAB taps while registration is in progress.
-        b.fabStopProxy.isClickable  = false
-        b.fabStartProxy.isClickable = false
+        ui.fabStopProxy.isClickable  = false
+        ui.fabStartProxy.isClickable = false
 
         Logger.i(
             LOG_TAG_UI,
@@ -4271,7 +3723,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                     return@launch
                 }
 
-                delay(LOADING_DIALOG_POLL_INTERVAL_MS.milliseconds)
+                delay(LOADING_DIALOG_POLL_INTERVAL_MS)
             }
 
             // Timed out; hide the bar and surface whatever state we have.
@@ -4301,9 +3753,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         serverLoadingJob = null
         runCatching {
             if (isAdded && view != null) {
-                b.registrationProgressBar.hide()
-                b.fabStopProxy.isClickable  = true
-                b.fabStartProxy.isClickable = true
+                ui.registrationProgressBar.hide()
+                ui.fabStopProxy.isClickable  = true
+                ui.fabStartProxy.isClickable = true
                 updateVpnStatus()
             }
         }
@@ -4317,21 +3769,18 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
         dismissRpnResetDialog()
 
-        val dialogView = layoutInflater.inflate(R.layout.dialog_server_loading, null)
-        val tvTitle    = dialogView.findViewById<android.widget.TextView>(R.id.tv_server_loading_title)
-        val tvStatus   = dialogView.findViewById<android.widget.TextView>(R.id.tv_server_loading_status)
-        val tvHint     = dialogView.findViewById<android.widget.TextView>(R.id.tv_server_loading_hint)
-        val timeoutBar = dialogView.findViewById<LinearProgressIndicator>(R.id.server_loading_timeout_bar)
+        val progress = RpnProgressState(requireContext())
+        val tvTitle = progress.title
+        val tvStatus = progress.status
+        val tvHint = progress.hint
+        val timeoutBar = progress.timeout
 
         tvTitle.text  = getString(R.string.rpn_restore_dialog_title)
         tvHint.text   = getString(R.string.rpn_restore_dialog_hint)
         timeoutBar.max = LOADING_DIALOG_TIMEOUT_MS.toInt()
         timeoutBar.setProgressCompat(0, false)
 
-        val dialog = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
-            .setView(dialogView)
-            .setCancelable(true)
-            .create()
+        val dialog = rpnProgressDialog(requireActivity(), progress)
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
         UIUtils.capDialogWidth(dialog)
@@ -4339,7 +3788,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             Logger.i(LOG_TAG_UI, "$TAG: reset dialog dismissed by user, switching to inline bar")
             resetDialogDismissedByUser = true
             dismissRpnResetDialog()
-            if (isAdded && view != null) b.registrationProgressBar.show()
+            if (isAdded && view != null) ui.registrationProgressBar.show()
         }
         rpnResetDialog = dialog
 
