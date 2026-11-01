@@ -14,14 +14,18 @@
  * limitations under the License.
  */
 package com.celzero.bravedns.ui.fragment
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.purchase.*
+import com.celzero.bravedns.ui.compose.rpn.RpnControlState
 
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
-import androidx.appcompat.widget.AppCompatImageView
-import androidx.appcompat.widget.AppCompatTextView
-import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -29,7 +33,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusRepository
-import com.celzero.bravedns.databinding.FragmentRethinkPlusManagePurchaseBinding
 import com.celzero.bravedns.iab.AckFailureInfo
 import com.celzero.bravedns.iab.DeviceAuthErrorNotifier
 import com.celzero.bravedns.iab.DeviceNotRegisteredNotifier
@@ -42,7 +45,6 @@ import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.CustomerSupportActivity
-import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.ServerOrderHistoryActivity
 import com.celzero.bravedns.ui.bottomsheet.DeviceAuthErrorBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.DeviceNotRegisteredBottomSheet
@@ -56,8 +58,6 @@ import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.viewmodel.ManagePurchaseViewModel
 import com.celzero.bravedns.viewmodel.ManagePurchaseViewModel.OperationState
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,8 +67,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plus_manage_purchase) {
-    private val b by viewBinding(FragmentRethinkPlusManagePurchaseBinding::bind)
+class RethinkPlusManagePurchaseFragment : Fragment() {
+    private var b = ManagePurchaseState()
 
     private val subscriptionStatusRepository by inject<SubscriptionStatusRepository>()
     private val persistentState by inject<com.celzero.bravedns.service.PersistentState>()
@@ -80,6 +80,16 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
 
         fun newInstance(): RethinkPlusManagePurchaseFragment {
             return RethinkPlusManagePurchaseFragment()
+        }
+    }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        b = ManagePurchaseState()
+        return ComposeView(inflater.context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { RethinkTheme { ManagePurchaseContent(b, onConfirm = { isCancel ->
+                if (isCancel) viewModel.cancelSubscription() else viewModel.revokeSubscription()
+            }) } }
         }
     }
 
@@ -104,7 +114,6 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
     /** Dolphin signature: bottom overlay revealed at the end of the content scroll. */
     private fun setDolphinSignature() {
         b.dolphinSignature.setContent(EmbeddedDolphinContent.random())
-        b.dolphinSignature.revealAtScrollEndOf(b.managePurchaseScroll)
     }
 
     override fun onResume() {
@@ -120,7 +129,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
             val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
             val state = RpnProxyManager.getSubscriptionState()
             val subscriptionData = RpnProxyManager.getSubscriptionData()
-            val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
+            val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
             val expiry = VpnController.getWinExpiryTs() ?: 0L
             val hex = expiry.toString(16)
             val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
@@ -220,7 +229,6 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
 
         showCancelOrRevokeButton(subscriptionData, state, effectivelyCancelled)
         gateActionRows(model, sub)
-        gateResubscribeRow(model, state, effectivelyCancelled)
         gateManageOnPlayRow(sub, subscriptionData)
 
         if (!Utilities.isFdroidFlavour()) {
@@ -256,18 +264,6 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
         setRowAvailability(b.rowManageOnPlay, enabled = model !is PurchaseUiModel.NoPurchase)
     }
 
-    private fun gateResubscribeRow(
-        model: PurchaseUiModel,
-        state: SubscriptionStateMachineV2.SubscriptionState,
-        effectivelyCancelled: Boolean
-    ) {
-        val showResubscribe = !Utilities.isFdroidFlavour() &&
-            model !is PurchaseUiModel.NoPurchase &&
-            (state.isCancelled || effectivelyCancelled)
-        b.rowResubscribe.isVisible = showResubscribe
-        b.dividerResubscribe.isVisible = showResubscribe
-    }
-
     /**
      * Manage-on-Play is only relevant to auto-renewing Play subscriptions: hide the
      * row (and its divider) entirely for one-time (in-app) purchases.
@@ -284,7 +280,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
         b.dividerManagePlay.isVisible = !isOneTimePurchase
     }
 
-    private fun setRowAvailability(row: View, enabled: Boolean) {
+    private fun setRowAvailability(row: RpnControlState, enabled: Boolean) {
         row.isEnabled = enabled
         row.alpha = if (enabled) 1f else ROW_DISABLED_ALPHA
         if (!enabled) row.contentDescription = getString(R.string.rpn_unavailable_without_plan)
@@ -292,7 +288,6 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
 
     private fun setupClickListeners() {
         b.rowOrderHistory.setOnClickListener { openServerOrderHistory() }
-        b.rowResubscribe.setOnClickListener { openResubscribeScreen() }
         b.rowManageOnPlay.setOnClickListener { managePlayStoreSubs() }
         b.rowReportBillingIssue.setOnClickListener { CustomerSupportActivity.start(requireContext()) }
         b.rowRequestRefund.setOnClickListener { showDialogConfirmCancelOrRevoke(isCancel = false) }
@@ -304,12 +299,10 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
     private fun copyWhoToClipboard() {
         val text = b.tvHeroWho.text?.toString().orEmpty()
         if (text.isBlank()) return
-        val copied = UIUtils.clipboardCopy(requireContext(), text, "who")
-        showToastUiCentered(
-            requireContext(),
-            getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast),
-            Toast.LENGTH_SHORT
-        )
+        val clipboard =
+            requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("who", text))
+        showToastUiCentered(requireContext(), getString(R.string.copied_clipboard), Toast.LENGTH_SHORT)
     }
 
     private fun showCancelOrRevokeButton(
@@ -381,15 +374,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
     }
 
     private fun showDialogConfirmCancelOrRevoke(isCancel: Boolean) {
-        MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
-            .setTitle(if (isCancel) getString(R.string.confirm_cancel_title) else getString(R.string.confirm_revoke_title))
-            .setMessage(if (isCancel) getString(R.string.confirm_cancel_message) else getString(R.string.confirm_revoke_message))
-            .setPositiveButton(if (isCancel) getString(R.string.cancel_subscription) else getString(R.string.revoke_subscription)) { _, _ ->
-                if (isCancel) viewModel.cancelSubscription() else viewModel.revokeSubscription()
-            }
-            .setNegativeButton(getString(R.string.lbl_cancel), null)
-            .setCancelable(true)
-            .show()
+        b.confirmCancel = isCancel
     }
 
     private fun showPurchaseAlreadyEndedDialog() {
@@ -439,36 +424,9 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
             getString(R.string.manage_sub_cancelling)
         else
             getString(R.string.manage_sub_revoking)
-
         b.tvLoadingMessage.text = opLabel
         b.tvLoadingSubMessage.text = getString(R.string.progress_do_not_close)
-
-        val currentOrdinal = state.step.ordinal
-        data class StepViews(val icon: AppCompatImageView, val label: AppCompatTextView)
-
-        val steps = listOf(
-            StepViews(b.stepIconValidating, b.stepLabelValidating),
-            StepViews(b.stepIconServer,     b.stepLabelServer),
-            StepViews(b.stepIconLocal,      b.stepLabelLocal),
-            StepViews(b.stepIconRefresh,    b.stepLabelRefresh)
-        )
-
-        val colorDone    = UIUtils.fetchColor(requireContext(), R.attr.accentGood)
-        val colorPending = UIUtils.fetchColor(requireContext(), R.attr.primaryTextColor)
-
-        steps.forEachIndexed { index, sv ->
-            val isDone    = index < currentOrdinal
-            val isCurrent = index == currentOrdinal
-            val tint      = if (isDone || isCurrent) colorDone else colorPending
-            sv.icon.setColorFilter(tint)
-            if (isDone || isCurrent) {
-                sv.label.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.primaryTextColor))
-                sv.label.alpha = 1f
-            } else {
-                sv.label.setTextColor(colorPending)
-                sv.label.alpha = 0.5f
-            }
-        }
+        b.operationStep = state.step.ordinal
     }
 
     private fun hideProgressOverlay() {
@@ -499,7 +457,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 RpnProxyManager.collectSubscriptionState().collect { state ->
                     val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
-                    val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
+                    val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
                     val subscriptionData = RpnProxyManager.getSubscriptionData()
                     val expiry = VpnController.getWinExpiryTs() ?: 0L
                     val hex = expiry.toString(16)
@@ -611,24 +569,6 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
         }
     }
 
-    private fun openResubscribeScreen() {
-        try {
-            val args = Bundle().apply {
-                putBoolean(RethinkPlusFragment.ARG_RESUBSCRIBE_MODE, true)
-            }
-            startActivity(
-                FragmentHostActivity.createIntent(
-                    context = requireContext(),
-                    fragmentClass = RethinkPlusFragment::class.java,
-                    args = args
-                )
-            )
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_UI, "$TAG openResubscribeScreen error: ${e.message}", e)
-            showToastUiCentered(requireContext(), getString(R.string.resubscribe_error), Toast.LENGTH_SHORT)
-        }
-    }
-
     private fun resolvePlanName(subscriptionData: SubscriptionStateMachineV2.SubscriptionData?): String {
         if (subscriptionData == null) return ""
         return resolvePlanName(
@@ -650,14 +590,8 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
             InAppBillingHandler.ONE_TIME_PRODUCT_5YRS -> getString(R.string.plan_5yr)
             InAppBillingHandler.SUBS_PRODUCT_YEARLY -> getString(R.string.billing_yearly)
             InAppBillingHandler.SUBS_PRODUCT_MONTHLY -> getString(R.string.monthly_plan)
-            else -> resolveUnmappedPlanName(productId, planId, fallbackTitle)
+            else -> fallbackTitle.ifEmpty { productId }
         }
-    }
-
-    // one-time purchase titles are derived durations and can be wrong; prefer the raw plan id
-    private fun resolveUnmappedPlanName(productId: String, planId: String, fallbackTitle: String): String {
-        if (isInAppProduct(productId, planId)) return planId.ifBlank { productId }
-        return fallbackTitle.ifEmpty { productId }
     }
 
     private fun isInAppProduct(productId: String, planId: String): Boolean {
