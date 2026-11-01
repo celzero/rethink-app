@@ -15,6 +15,11 @@
  */
 package com.celzero.bravedns.ui.activity
 
+import androidx.activity.compose.setContent
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.networksettings.*
+import com.celzero.bravedns.ui.compose.wireguard.WgControlState
+
 import android.Manifest
 import android.app.LocaleManager
 import android.content.ActivityNotFoundException
@@ -27,8 +32,7 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.provider.Settings
 import android.view.View
-import android.widget.CompoundButton
-import android.widget.LinearLayout
+import com.celzero.bravedns.ui.compose.wireguard.WgControlState as CompoundButton
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
@@ -49,7 +53,6 @@ import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.Severity
-import com.celzero.bravedns.databinding.ActivityMiscSettingsBinding
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.EventLogger
@@ -62,6 +65,7 @@ import com.celzero.bravedns.ui.activity.AppLockActivity.Companion.HOME_ALIAS
 import com.celzero.bravedns.ui.activity.ConnectionCheckActivity
 import com.celzero.bravedns.ui.bottomsheet.BackupRestoreBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.PcapFilesBottomSheet
+import com.celzero.bravedns.ui.bottomsheet.TaskerAutomationBottomSheet
 import com.celzero.bravedns.util.BubbleHelper
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.FirebaseErrorReporting
@@ -72,14 +76,12 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.bravedns.util.Logger.updateConfigLevel
-import com.celzero.bravedns.util.NewSettingsManager
 import com.celzero.bravedns.util.NotificationActionType
 import com.celzero.bravedns.util.PcapMode
 import com.celzero.bravedns.util.SnackbarHelper
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Themes.Companion.getCurrentTheme
 import com.celzero.bravedns.util.UIUtils.openUrl
-import com.celzero.bravedns.util.UIUtils.setBadgeDotVisible
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.delay
 import com.celzero.bravedns.util.Utilities.getRandomString
@@ -90,10 +92,7 @@ import com.celzero.bravedns.util.Utilities.isFdroidFlavour
 import com.celzero.bravedns.util.Utilities.isPlayStoreFlavour
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
-import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
-import com.google.android.material.checkbox.MaterialCheckBox
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import dev.androidbroadcast.vbpd.viewBinding
+import com.celzero.bravedns.ui.compose.networksettings.NetworkAlertDialogBuilder as MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -106,9 +105,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
-    PcapFilesBottomSheet.PcapModeSelectListener {
-    private val b by viewBinding(ActivityMiscSettingsBinding::bind)
+class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelectListener {
+    private val b by lazy { MiscSettingsState(this) }
 
     private val persistentState by inject<PersistentState>()
     private val appConfig by inject<AppConfig>()
@@ -160,7 +158,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+        setContent { RethinkTheme { NetworkSettingsScreen(b.layout) } }
         if (savedInstanceState != null) {
             isThemeChanged = savedInstanceState.getBoolean(KEY_THEME_CHANGE, false)
         }
@@ -181,7 +179,13 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        b.saveChecks(outState)
         outState.putBoolean(KEY_THEME_CHANGE, isThemeChanged)
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        b.restoreChecks(savedInstanceState)
     }
 
     private fun setupOnBackPressed() {
@@ -242,10 +246,9 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
             if (goLogLevel == GO_LOG_LEVEL_EXTREME) GO_LOG_LEVEL_EXTREME_DISPLAY else goLogLevel
         b.genSettingsGoLogDesc.text =
             Logger.LoggerLevel.fromId(goLogLevelDisplay)?.name?.lowercase()
-                ?.replaceFirstChar(Char::titlecase)?.replace("_", " ")
+                ?.replaceFirstChar(Char::titlecase)?.replace("_", " ").orEmpty()
         // set log lifespan name in the description
         b.genSettingsLogLifespanDesc.text = LogLifespan.getLifespanString(persistentState.logLifespan, this)
-        updateAutomationSummary()
 
         // for app locale (default system/user selected locale)
         if (isAtleastT()) {
@@ -331,8 +334,6 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
         b.tombstoneAppSwitch.isChecked = persistentState.tombstoneApps
 
         b.settingsFirewallBubbleSwitch.isChecked = persistentState.firewallBubbleEnabled
-        b.settingsActivityNotificationStatsSwitch.isChecked =
-            persistentState.showNotificationTrafficStats
 
         displayPcapUi()
         displayAppThemeUi()
@@ -627,25 +628,6 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
             showNotificationActionDialog()
         }
 
-        b.settingsActivityNotificationStatsRl.setOnClickListener {
-            NewSettingsManager.markSettingSeen(
-                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
-            )
-            b.genSettingsNotificationStatsTxt.setBadgeDotVisible(this, false)
-            b.settingsActivityNotificationStatsSwitch.isChecked =
-                !b.settingsActivityNotificationStatsSwitch.isChecked
-        }
-
-        b.settingsActivityNotificationStatsSwitch.setOnCheckedChangeListener { _: CompoundButton,
-                                                                               isChecked: Boolean ->
-            NewSettingsManager.markSettingSeen(
-                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
-            )
-            b.genSettingsNotificationStatsTxt.setBadgeDotVisible(this, false)
-            persistentState.showNotificationTrafficStats = isChecked
-            logEvent("Notification activity summary set to $isChecked")
-        }
-
         b.settingsActivityAppNotificationPersistentRl.setOnClickListener {
             b.settingsActivityAppNotificationPersistentSwitch.isChecked =
                 !b.settingsActivityAppNotificationPersistentSwitch.isChecked
@@ -692,16 +674,14 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
             if (isChecked) {
                 // Enable experimental-dependent settings when experimental features are enabled
                 if (persistentState.enableStabilityDependentSettings()) {
-                    SnackbarHelper.showStabilityProgram(b.root, persistentState)
+                    SnackbarHelper.showStabilityProgram(window.decorView, persistentState)
                 }
             }
             logEvent("Auto start on boot set to $b")
         }
 
         b.settingsTaskerRl.setOnClickListener {
-            NewSettingsManager.markSettingSeen(NewSettingsManager.DNS_AUTOMATION_SETTING)
-            b.genSettingsTaskerTxt.setBadgeDotVisible(this, false)
-            openAutomationActivity()
+            showTaskerAutomationBottomSheet()
         }
 
         b.settingsIpInfoRl.setOnClickListener {
@@ -872,11 +852,11 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
             updateConfigLevel(persistentState.goLoggerLevel)
             val logLevel = if (persistentState.goLoggerLevel.toInt() == GO_LOG_LEVEL_EXTREME) GO_LOG_LEVEL_EXTREME_DISPLAY else persistentState.goLoggerLevel.toInt()
             b.genSettingsGoLogDesc.text = Logger.LoggerLevel.fromId(logLevel)?.name?.lowercase()
-                    ?.replaceFirstChar(Char::titlecase)?.replace("_", " ")
+                    ?.replaceFirstChar(Char::titlecase)?.replace("_", " ").orEmpty()
             logEvent("Go log level set to ${Logger.LoggerLevel.fromId(logLevel)?.name}")
         }
 
-        val cb = MaterialCheckBox(this)
+        val cb = WgControlState(this, checkable = true)
         cb.text = getString(R.string.console_log_include_file_trace)
         cb.isChecked = persistentState.includeFileTrace
         cb.setOnCheckedChangeListener { _, isChecked ->
@@ -887,17 +867,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
             )
             logEvent("File trace set to $isChecked")
         }
-        val density = resources.displayMetrics.density
-        val margin = (20 * density).toInt()
-        val container = LinearLayout(this)
-        val params =
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        params.setMargins(margin, 0, margin, 0)
-        container.addView(cb, params)
-        alertBuilder.setView(container)
+        alertBuilder.setContent { NetworkCheckRow(cb) }
 
         alertBuilder.create().show()
     }
@@ -968,6 +938,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
 
     private fun invokeChangeLocaleDialog() {
         val alertBuilder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        alertBuilder.setMaxHeightFraction(0.6f)
         alertBuilder.setTitle(getString(R.string.settings_locale_dialog_title))
         val languages = getLocaleEntries()
         val items = languages.keys.toTypedArray()
@@ -1049,37 +1020,15 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
           bottomSheetFragment.show(this.supportFragmentManager, bottomSheetFragment.tag)
       }
 
-      private fun openAutomationActivity() {
+      private fun showTaskerAutomationBottomSheet() {
           if (this.isFinishing || this.isDestroyed) {
-              Logger.w(LOG_TAG_UI, "err opening automation activity, activity is destroyed")
+              Logger.w(LOG_TAG_UI, "err opening tasker btmsheet, activity is destroyed")
               return
           }
 
-          startActivity(Intent(this, AutomationActivity::class.java))
-          logEvent("Automation settings opened")
-      }
-
-      private fun updateAutomationSummary() {
-          val packages = AutomationActivity.parsePackages(persistentState.appTriggerPackages)
-          if (packages.isEmpty()) {
-              b.genSettingsTaskerDesc.text = getString(R.string.adv_taster_desc)
-              return
-          }
-          val modules = buildList {
-              add(getString(R.string.app_mode_wireguard))
-              if (persistentState.wgTaskerAutomationEnabled) add(getString(R.string.lbl_wireguard))
-              if (persistentState.dnsTaskerAutomationEnabled) add(getString(R.string.dns_mode_info_title))
-          }
-          val countText = resources.getQuantityString(
-              R.plurals.automation_status_apps_allowed,
-              packages.size,
-              packages.size
-          )
-          b.genSettingsTaskerDesc.text = getString(
-              R.string.two_argument_dot,
-              countText,
-              modules.joinToString(", ")
-          )
+          val bottomSheetFragment = TaskerAutomationBottomSheet()
+          bottomSheetFragment.show(this.supportFragmentManager, TaskerAutomationBottomSheet.TAG)
+          logEvent("Tasker automation bottom sheet opened")
       }
 
       private fun openConsoleLogActivity() {
@@ -1239,8 +1188,6 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
 
     override fun onResume() {
         super.onResume()
-        updateAutomationSummary()
-        showNewBadgeIfNeeded()
         // app notification permission android 13
         showEnableNotificationSettingIfNeeded()
 
@@ -1258,19 +1205,6 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
                 }
             }
         }
-    }
-
-    private fun showNewBadgeIfNeeded() {
-        b.genSettingsTaskerTxt.setBadgeDotVisible(
-            this,
-            NewSettingsManager.shouldShowBadge(NewSettingsManager.DNS_AUTOMATION_SETTING)
-        )
-        b.genSettingsNotificationStatsTxt.setBadgeDotVisible(
-            this,
-            NewSettingsManager.shouldShowBadge(
-                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
-            )
-        )
     }
 
     private fun registerForActivityResult() {
@@ -1425,14 +1359,14 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
                 PackageManager.PERMISSION_GRANTED
     }
 
-    private fun enableAfterDelay(ms: Long, vararg views: View) {
+    private fun enableAfterDelay(ms: Long, vararg views: WgControlState) {
         for (v in views) v.isEnabled = false
 
         delay(ms, lifecycleScope) { for (v in views) v.isEnabled = true }
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Misc settings", EventSource.UI, true, details)
+        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Misc settings", EventSource.UI, false, details)
     }
 
     private fun io(f: suspend () -> Unit) = lifecycleScope.launch(Dispatchers.IO) { f() }
