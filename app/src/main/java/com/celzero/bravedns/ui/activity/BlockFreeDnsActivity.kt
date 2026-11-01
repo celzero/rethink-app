@@ -34,7 +34,6 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_DNS
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
-import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
 import com.celzero.bravedns.viewmodel.BlockFreeDnsViewModel
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -55,7 +54,7 @@ class BlockFreeDnsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -121,7 +120,7 @@ class BlockFreeDnsActivity : BaseActivity() {
         }
         // get display name from the current list or fallback to URL portion
         val items = viewModel.allItems.value
-        val found = items?.find { it.key == key }
+        val found = items?.find { it.matchesSelection(key) }
         val displayName = found?.name ?: BlockFreeDnsType.urlFromKey(key)
         b.bfdSelectedName.text = displayName
         b.bfdSelectedCard.visibility = View.VISIBLE
@@ -146,4 +145,3 @@ class BlockFreeDnsActivity : BaseActivity() {
         updateSelectedCard()
     }
 }
-

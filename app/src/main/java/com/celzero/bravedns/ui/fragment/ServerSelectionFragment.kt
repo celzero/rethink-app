@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.ui.fragment
 
+import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.ui.compose.rpn.*
 import com.celzero.bravedns.ui.compose.home.HomeTourAnchors
 import com.celzero.bravedns.ui.compose.RethinkTheme
@@ -68,6 +69,7 @@ import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusDao
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+import com.celzero.bravedns.rpnproxy.RpnProxyManager.MAX_WIN_SERVERS
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
@@ -76,7 +78,9 @@ import com.celzero.bravedns.ui.activity.RpnBypassAppsActivity
 import com.celzero.bravedns.ui.adapter.CountryServerAdapter
 import com.celzero.bravedns.ui.adapter.VpnServerAdapter
 import com.celzero.bravedns.ui.bottomsheet.RpnLogActivityIntervalBottomSheet
-import com.celzero.bravedns.ui.bottomsheet.RpnRemoteServiceBottomSheet
+import com.celzero.bravedns.ui.activity.RpnRemoteServiceActivity
+import com.celzero.bravedns.iab.InAppBillingHandler
+import com.celzero.bravedns.ui.bottomsheet.RpnEntitlementRecoveryBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.RpnStatsBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerRemovalNotificationBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerSettingsBottomSheet
@@ -238,6 +242,11 @@ class ServerSelectionFragment : Fragment(),
      * - Status chip is still tappable → opens settings sheet to restart
      */
     private var isProxyStopped = false
+    private var isSubscriptionExpired = false
+    private var mismatchSheetAutoShown = false
+    private var mismatchCheckJob: Job? = null
+    private var expiredActionCheckJob: Job? = null
+    private var rpnRestoreConfirmDialog: android.app.Dialog? = null
 
     /**
      * Prevents the bottom sheet from re-opening every time the subscription DB
@@ -270,12 +279,6 @@ class ServerSelectionFragment : Fragment(),
 
     companion object {
         private const val TAG = "ServerSelectionFragment"
-
-        /**
-         * Maximum number of NON-AUTO servers the user can select simultaneously.
-         * AUTO is always kept connected on top of this limit.
-         */
-        private const val MAX_SELECTIONS = 5
 
         /** Half of the error card dolphin's bob cycle (down + up = one loop). */
         private const val ERROR_DOLPHIN_BOB_HALF_MS = 1_000L
@@ -373,8 +376,10 @@ class ServerSelectionFragment : Fragment(),
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        registerEntitlementRecoveryResultListener()
 
-        isProxyStopped = RpnProxyManager.rpnMode().isNone()
+        isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
+        isProxyStopped = isSubscriptionExpired || RpnProxyManager.rpnMode().isNone()
 
         var navBarBottom = 0
         val viewLocation = IntArray(2)
@@ -670,6 +675,7 @@ class ServerSelectionFragment : Fragment(),
         // Same for the Stats chip: connections logged while away.
         refreshStatsChipState()
         // DEBUG-only laptop tile: the service may have been started/stopped elsewhere.
+        maybeAutoShowMismatchRecovery()
         refreshRemoteServiceTileState()
     }
 
@@ -856,7 +862,8 @@ class ServerSelectionFragment : Fragment(),
         // rederive proxy stopped state on every resume, external changes (notification,
         // BraveVPNService) may have changed rpnMode without going through the bottom sheet listener.
         val wasProxyStopped = isProxyStopped
-        isProxyStopped = RpnProxyManager.rpnMode().isNone()
+        isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
+        isProxyStopped = isSubscriptionExpired || RpnProxyManager.rpnMode().isNone()
 
         // If state changed while we were away, refresh the UI immediately.
         if (wasProxyStopped != isProxyStopped && !isLoading) {
@@ -959,6 +966,8 @@ class ServerSelectionFragment : Fragment(),
     }
 
     override fun onDestroyView() {
+        rpnRestoreConfirmDialog?.dismiss()
+        rpnRestoreConfirmDialog = null
         // Cancel animations before the binding is torn down
         runCatching {
             fabLoadingAnimator?.cancel()
@@ -1024,7 +1033,6 @@ class ServerSelectionFragment : Fragment(),
             ui.emptySelectionCard.isVisible = false
             ui.rvSelectedServers.isVisible = false
             ui.frequentCountriesSection.isVisible = false
-            ui.locationCapacityIndicator.isVisible = false
             ui.errorStateContainer.isVisible = false
 
             // Disable search bar and action icons while data is loading
@@ -1134,7 +1142,7 @@ class ServerSelectionFragment : Fragment(),
                 groupedByKey.forEach { (key, serversWithSameKey) ->
                     // Skip if already at the non-AUTO limit
                     val nonAutoCount = localSelected.count { it.id != AUTO_SERVER_ID }
-                    if (nonAutoCount >= MAX_SELECTIONS) return@forEach
+                    if (nonAutoCount >= MAX_WIN_SERVERS) return@forEach
                     val best = serversWithSameKey.minByOrNull { it.load } ?: serversWithSameKey.first()
 
                     if (VpnController.getWinByKey(Backend.RpnWin + key) == null) {
@@ -1394,7 +1402,7 @@ class ServerSelectionFragment : Fragment(),
      */
     private fun populateAvatarRow(countries: List<CountryConfig>) {
         if (!isAdded) return
-        ui.avatars = countries.take(MAX_SELECTIONS)
+        ui.avatars = countries.take(MAX_WIN_SERVERS)
     }
 
     private fun loadRpnHeatmap() {
@@ -1513,103 +1521,6 @@ class ServerSelectionFragment : Fragment(),
     private fun isLightTheme(): Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) !=
             Configuration.UI_MODE_NIGHT_YES
-
-    /**
-     * Updates the minimalist "N of M" capacity indicator: the capacity
-     * pills below the connection list mirror the number of active
-     * (non-AUTO) locations visually.
-     */
-    private fun updateCapacityIndicator() {
-        if (!isAdded) return
-        val filled = selectedServers.count { !it.id.equals(AUTO_SERVER_ID, ignoreCase = true) }
-            .coerceIn(0, MAX_SELECTIONS)
-        if (!isLoading && !isProxyStopped) {
-            if (!ui.locationCapacityIndicator.isVisible) {
-                animateSectionIn(ui.locationCapacityIndicator, forceShow = true)
-            }
-        } else {
-            ui.locationCapacityIndicator.isVisible = false
-        }
-        val dots = listOf(
-            ui.capacityDotOne, ui.capacityDotTwo, ui.capacityDotThree,
-            ui.capacityDotFour, ui.capacityDotFive
-        )
-        dots.forEachIndexed { index, dot ->
-            if (index < filled) {
-                dot.alpha = 1f
-                dot.backgroundTintList =
-                    ColorStateList.valueOf(resolveAttrColor(R.attr.accentGood))
-            } else {
-                // Theme-aware "empty" tint: white is invisible on the light theme's
-                // background, so use the adaptive on-surface-variant color instead.
-                dot.alpha = 0.25f
-                dot.backgroundTintList =
-                    ColorStateList.valueOf(resolveAttrColor(R.attr.primaryLightColorText))
-            }
-        }
-        // Pop the newly-filled pill when a location was added (never on load,
-        // removal, or when the scale itself is hidden). lastFilledCapacity is
-        // -1 right after a (re)load, suppressing the pop until the next user
-        // action changes the count.
-        if (lastFilledCapacity in 0..<filled &&
-            filled in 1..dots.size &&
-            ui.locationCapacityIndicator.isVisible &&
-            !isLoading
-        ) {
-            popCapacityDot(dots[filled - 1])
-            emitCapacityBubbles(dots[filled - 1])
-        }
-        lastFilledCapacity = filled
-    }
-
-    /** Small overshoot pop on a capacity pill that just filled. */
-    private fun popCapacityDot(dot: RpnControlState) {
-        if (isReducedMotionPreferred()) return
-        dot.animate().cancel()
-        dot.scaleX = 0.4f
-        dot.scaleY = 0.4f
-        dot.animate()
-            .scaleX(1f).scaleY(1f)
-            .setDuration(260)
-            .setInterpolator(OvershootInterpolator(1.6f))
-            .start()
-    }
-
-    /**
-     * Emits a couple of tiny accent bubbles that drift up and fade from a
-     * just-filled capacity pill.
-     */
-    private fun emitCapacityBubbles(dot: RpnControlState) {
-        if (isReducedMotionPreferred()) return
-        val overlay = ui.fxOverlay
-        if (overlay.width <= 0 || overlay.height <= 0) return
-        val color = resolveAttrColor(R.attr.accentGood)
-        val loc = IntArray(2)
-        dot.getLocationInWindow(loc)
-        val rootLoc = IntArray(2)
-        overlay.getLocationInWindow(rootLoc)
-        val baseX = loc[0] + dot.width / 2f - rootLoc[0]
-        val baseY = (loc[1] - rootLoc[1]).toFloat()
-
-        repeat(CAPACITY_BUBBLE_COUNT) { i ->
-            val bubble = RpnControlState().apply {
-                setBackgroundColor(color)
-                alpha = 0.7f
-            }
-            val size = dpPx(4)
-            bubble.width = size; bubble.height = size
-            overlay.children.add(bubble)
-            bubble.translationX = baseX - size / 2f + (i - (CAPACITY_BUBBLE_COUNT - 1) / 2f) * dpPx(6)
-            bubble.translationY = baseY
-            bubble.animate()
-                .translationY(baseY - dpPx(14))
-                .alpha(0f)
-                .setStartDelay(60L * i)
-                .setDuration(520)
-                .withEndAction { if (isAdded) overlay.children.remove(bubble) }
-                .start()
-        }
-    }
 
     private fun animateHeaderEntry() {
         if (!isAdded) return
@@ -1848,31 +1759,34 @@ class ServerSelectionFragment : Fragment(),
     private fun setupRemoteServiceTile() {
         if (!DEBUG) return
         ui.qsRemoteServiceTile.visibility = View.VISIBLE
-        ui.qsRemoteServiceTile.setOnClickListener { showRemoteServiceSheet() }
+        ui.qsRemoteServiceTile.setOnClickListener { openRemoteServiceScreen() }
         refreshRemoteServiceTileState()
     }
 
     private fun refreshRemoteServiceTileState() {
         if (!DEBUG) return
         io {
-            val status = try {
-                VpnController.remoteServiceStatus()
-            } catch (e: Exception) {
-                Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
-                null
+            val statuses = GoVpnAdapter.RemoteServiceType.entries.map { type ->
+                try {
+                    VpnController.remoteServiceStatus(type)
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
+                    null
+                }
+            }
+            val anyRunning = statuses.any {
+                it == GoVpnAdapter.SVC_OK || it == GoVpnAdapter.SVC_NOT_OK
             }
             uiCtx {
                 if (!isAdded) return@uiCtx
                 ui.qsRemoteServiceState.text =
-                    if (status != null && status != -2) getString(R.string.lbl_on) else getString(R.string.lbl_off)
+                    if (anyRunning) getString(R.string.lbl_on) else getString(R.string.lbl_off)
             }
         }
     }
 
-    private fun showRemoteServiceSheet() {
-        if (!isAdded || isStateSaved) return
-        if (parentFragmentManager.findFragmentByTag(RpnRemoteServiceBottomSheet.TAG) != null) return
-        RpnRemoteServiceBottomSheet.newInstance().show(parentFragmentManager, RpnRemoteServiceBottomSheet.TAG)
+    private fun openRemoteServiceScreen() {
+        startActivity(Intent(requireContext(), RpnRemoteServiceActivity::class.java))
     }
 
     private fun setupStatsChip() {
@@ -2194,12 +2108,153 @@ class ServerSelectionFragment : Fragment(),
     }
 
     private fun onToggleProxyFabClicked() {
+        if (isSubscriptionExpired) {
+            handleExpiredStartRpnTap()
+            return
+        }
         if (toggleProxyInFlight) return
         toggleProxyInFlight = true
         ui.fabStopProxy.isClickable  = false
         ui.fabStartProxy.isClickable = false
         applyFabLoadingState()
         if (isProxyStopped) doStartProxy() else doStopProxy()
+    }
+
+    private fun handleExpiredStartRpnTap() {
+        if (!isAdded || isStateSaved) return
+        if (Utilities.isFdroidFlavour()) {
+            openResubscribePaymentScreen()
+            return
+        }
+        if (expiredActionCheckJob?.isActive == true || toggleProxyInFlight) return
+        toggleProxyInFlight = true
+        ui.fabStopProxy.isClickable = false
+        ui.fabStartProxy.isClickable = false
+        applyFabLoadingState()
+        expiredActionCheckJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val activePlaySub = withContext(Dispatchers.IO) {
+                    InAppBillingHandler.queryPlayActiveSubscription()
+                }
+                if (!isAdded || isStateSaved || !isSubscriptionExpired) return@launch
+                if (activePlaySub != null) {
+                    showEntitlementRecoveryBottomSheet()
+                } else {
+                    openResubscribePaymentScreen()
+                }
+            } finally {
+                expiredActionCheckJob = null
+                if (isAdded && view != null) {
+                    stopFabLoadingState()
+                } else {
+                    toggleProxyInFlight = false
+                }
+            }
+        }
+    }
+
+    private fun openResubscribePaymentScreen(resubscribeMode: Boolean = true) {
+        if (!isAdded || isStateSaved) return
+        val args = if (resubscribeMode) {
+            Bundle().apply {
+                putBoolean(RethinkPlusFragment.ARG_RESUBSCRIBE_MODE, true)
+            }
+        } else {
+            null
+        }
+        startActivity(
+            FragmentHostActivity.createIntent(
+                context = requireContext(),
+                fragmentClass = RethinkPlusFragment::class.java,
+                args = args
+            )
+        )
+    }
+
+    private fun registerEntitlementRecoveryResultListener() {
+        parentFragmentManager.setFragmentResultListener(
+            RpnEntitlementRecoveryBottomSheet.REQUEST_KEY,
+            viewLifecycleOwner
+        ) { _, bundle ->
+            if (!isAdded || view == null) return@setFragmentResultListener
+            when (bundle.getString(RpnEntitlementRecoveryBottomSheet.KEY_ACTION)) {
+                RpnEntitlementRecoveryBottomSheet.ACTION_RECOVERED -> {
+                    isSubscriptionExpired = false
+                    mismatchSheetAutoShown = false
+                    mismatchCheckJob?.cancel()
+                    mismatchCheckJob = null
+                    expiredActionCheckJob?.cancel()
+                    expiredActionCheckJob = null
+                    isProxyStopped = RpnProxyManager.rpnMode().isNone()
+                    if (isProxyStopped) {
+                        applyProxyStoppedUi()
+                        refreshServerState()
+                    } else {
+                        applyProxyRunningUi()
+                    }
+                }
+                RpnEntitlementRecoveryBottomSheet.ACTION_RESTORE_DEFAULTS -> {
+                    if (!VpnController.hasTunnel()) {
+                        showToast(getString(R.string.ssv_toast_start_rethink))
+                    } else {
+                        showRpnRestoreConfirmDialog()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showRpnRestoreConfirmDialog() {
+        if (!isAdded || isStateSaved) return
+        rpnRestoreConfirmDialog?.dismiss()
+        val dialog = WgAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.rpn_restore_confirm_title))
+            .setMessage(getString(R.string.rpn_restore_confirm_message))
+            .setPositiveButton(getString(R.string.brbs_restore_dialog_positive)) { d, _ ->
+                d.dismiss()
+                serverSelectionViewModel.reset()
+                showRpnResetDialog()
+            }
+            .setNegativeButton(getString(R.string.lbl_cancel), null)
+            .create()
+        dialog.setOnDismissListener {
+            if (rpnRestoreConfirmDialog === dialog) {
+                rpnRestoreConfirmDialog = null
+            }
+        }
+        rpnRestoreConfirmDialog = dialog
+        dialog.show()
+    }
+
+    private fun maybeAutoShowMismatchRecovery() {
+        if (!isSubscriptionExpired || mismatchSheetAutoShown || Utilities.isFdroidFlavour()) return
+        if (!isAdded || view == null) return
+        if (mismatchCheckJob?.isActive == true) return
+        mismatchCheckJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val activePlaySub = withContext(Dispatchers.IO) {
+                    InAppBillingHandler.queryPlayActiveSubscription()
+                }
+                if (activePlaySub != null &&
+                    isAdded &&
+                    !isStateSaved &&
+                    isSubscriptionExpired &&
+                    !mismatchSheetAutoShown
+                ) {
+                    mismatchSheetAutoShown = true
+                    showEntitlementRecoveryBottomSheet()
+                }
+            } finally {
+                mismatchCheckJob = null
+            }
+        }
+    }
+
+    private fun showEntitlementRecoveryBottomSheet() {
+        if (!isAdded || isStateSaved) return
+        if (parentFragmentManager.findFragmentByTag(RpnEntitlementRecoveryBottomSheet.TAG) != null) return
+        RpnEntitlementRecoveryBottomSheet.newInstance()
+            .show(parentFragmentManager, RpnEntitlementRecoveryBottomSheet.TAG)
     }
 
     private fun applyFabLoadingState() {
@@ -2387,7 +2442,6 @@ class ServerSelectionFragment : Fragment(),
         // Hero summary: stopped state, no avatars, no duration.
         ui.tvActiveDuration.text = ""
         populateAvatarRow(emptyList())
-        ui.locationCapacityIndicator.isVisible = false
 
         val stoppedAlpha = 0.5f
         ui.rvServers.alpha         = stoppedAlpha
@@ -2580,7 +2634,6 @@ class ServerSelectionFragment : Fragment(),
         ui.rvSelectedServers.isVisible = false
         ui.emptySelectionCard.isVisible = false
         ui.frequentCountriesSection.isVisible = false
-        ui.locationCapacityIndicator.isVisible = false
 
         // Update content: the sad-dolphin artwork is full-colour, so it is
         // rendered untinted and reads correctly in both light and dark themes.
@@ -2683,7 +2736,6 @@ class ServerSelectionFragment : Fragment(),
         updateVpnStatus()
         ui.searchCard.isEnabled = true
         ui.searchBar.isEnabled = true
-        if (!isProxyStopped) updateCapacityIndicator()
     }
 
     /**
@@ -3108,8 +3160,8 @@ class ServerSelectionFragment : Fragment(),
             }
 
             val nonAutoCount = selectedServers.count { it.id != AUTO_SERVER_ID }
-            if (nonAutoCount >= MAX_SELECTIONS) {
-                showToast(getString(R.string.server_selection_max_reached, MAX_SELECTIONS))
+            if (nonAutoCount >= MAX_WIN_SERVERS) {
+                showToast(getString(R.string.server_selection_max_reached, MAX_WIN_SERVERS))
                 return
             }
 

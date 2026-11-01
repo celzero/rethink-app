@@ -275,7 +275,6 @@ class VpnServerAdapter(
      */
     private fun hasAddTile(): Boolean = serverGroups.size < MAX_LOCATION_TILES
 
-import android.util.LruCache
     // holders currently bound with live polling; main-thread confined. Three shared
     // tickers (stats / routed-apps / server-info) poll all of them per tick instead of
     // three while-loops per visible row.
@@ -717,6 +716,7 @@ import android.util.LruCache
                     key, ROUTED_APP_STACK_SIZE
                 )
                 val config = RpnProxyManager.getCountryConfigByKey(group.key)
+                ProxyManager.ensureLoaded()
                 val apps = ProxyManager.getAppCountForProxy(Backend.RpnWin + group.key)
 
                 val iconEntries = recents.map { ct ->
@@ -852,6 +852,7 @@ import android.util.LruCache
             ui.appsActionContainer.visibility = View.INVISIBLE
             io {
                 val config = RpnProxyManager.getCountryConfigByKey(group.key)
+                ProxyManager.ensureLoaded()
                 val apps = ProxyManager.getAppCountForProxy(Backend.RpnWin + group.key)
                 uiCtx {
                     if (!attached) return@uiCtx

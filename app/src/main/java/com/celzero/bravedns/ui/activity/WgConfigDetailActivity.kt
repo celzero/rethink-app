@@ -366,7 +366,7 @@ class WgConfigDetailActivity : BaseActivity() {
         }
     }
 
-    private fun setAutomationRowEnabled(row: View, toggle: View, enabled: Boolean) {
+    private fun setAutomationRowEnabled(row: WgControlState, toggle: WgControlState, enabled: Boolean) {
         row.isEnabled = enabled
         row.alpha = if (enabled) 1.0f else 0.5f
         toggle.isEnabled = enabled
@@ -660,7 +660,7 @@ class WgConfigDetailActivity : BaseActivity() {
         return DateUtils.getRelativeTimeSpanString(
             stats.lastOK,
             now,
-            DateUtils.MINUTE_IN_MILLIS,
+            DateUtils.SECOND_IN_MILLIS,
             DateUtils.FORMAT_ABBREV_RELATIVE
         )
     }
@@ -804,19 +804,19 @@ class WgConfigDetailActivity : BaseActivity() {
         }*/
 
         b.publicKeyLabel.setOnClickListener {
-            UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
+            val copied = UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
             Utilities.showToastUiCentered(
                 this,
-                getString(R.string.public_key_copy_toast_msg),
+                getString(if (copied) R.string.public_key_copy_toast_msg else R.string.copy_failed_toast),
                 Toast.LENGTH_SHORT
             )
         }
 
         b.publicKeyText.setOnClickListener {
-            UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
+            val copied = UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
             Utilities.showToastUiCentered(
                 this,
-                getString(R.string.public_key_copy_toast_msg),
+                getString(if (copied) R.string.public_key_copy_toast_msg else R.string.copy_failed_toast),
                 Toast.LENGTH_SHORT
             )
         }
@@ -1492,6 +1492,6 @@ class WgConfigDetailActivity : BaseActivity() {
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, true, details)
     }
 }

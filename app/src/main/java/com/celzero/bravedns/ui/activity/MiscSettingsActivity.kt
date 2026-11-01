@@ -65,7 +65,6 @@ import com.celzero.bravedns.ui.activity.AppLockActivity.Companion.HOME_ALIAS
 import com.celzero.bravedns.ui.activity.ConnectionCheckActivity
 import com.celzero.bravedns.ui.bottomsheet.BackupRestoreBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.PcapFilesBottomSheet
-import com.celzero.bravedns.ui.bottomsheet.TaskerAutomationBottomSheet
 import com.celzero.bravedns.util.BubbleHelper
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.FirebaseErrorReporting
@@ -76,6 +75,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.bravedns.util.Logger.updateConfigLevel
+import com.celzero.bravedns.util.NewSettingsManager
 import com.celzero.bravedns.util.NotificationActionType
 import com.celzero.bravedns.util.PcapMode
 import com.celzero.bravedns.util.SnackbarHelper
@@ -249,6 +249,7 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
                 ?.replaceFirstChar(Char::titlecase)?.replace("_", " ").orEmpty()
         // set log lifespan name in the description
         b.genSettingsLogLifespanDesc.text = LogLifespan.getLifespanString(persistentState.logLifespan, this)
+        updateAutomationSummary()
 
         // for app locale (default system/user selected locale)
         if (isAtleastT()) {
@@ -334,6 +335,8 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
         b.tombstoneAppSwitch.isChecked = persistentState.tombstoneApps
 
         b.settingsFirewallBubbleSwitch.isChecked = persistentState.firewallBubbleEnabled
+        b.settingsActivityNotificationStatsSwitch.isChecked =
+            persistentState.showNotificationTrafficStats
 
         displayPcapUi()
         displayAppThemeUi()
@@ -465,9 +468,14 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
     }
 
     private fun showPcapOptionsDialog() {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        val tag = PcapFilesBottomSheet::class.java.simpleName
+        if (supportFragmentManager.findFragmentByTag(tag) != null) return
         val sheet = PcapFilesBottomSheet()
         sheet.modeSelectListener = this
-        sheet.show(supportFragmentManager, PcapFilesBottomSheet::class.java.simpleName)
+        // Add synchronously so another callback cannot enqueue a second sheet before
+        // FragmentManager processes the first, or after the row's debounce expires.
+        sheet.showNow(supportFragmentManager, tag)
     }
 
     override fun onPcapModeSelected(mode: PcapMode) {
@@ -628,6 +636,25 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
             showNotificationActionDialog()
         }
 
+        b.settingsActivityNotificationStatsRl.setOnClickListener {
+            NewSettingsManager.markSettingSeen(
+                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+            )
+            b.genSettingsNotificationStatsTxt.setBadgeDotVisible(false)
+            b.settingsActivityNotificationStatsSwitch.isChecked =
+                !b.settingsActivityNotificationStatsSwitch.isChecked
+        }
+
+        b.settingsActivityNotificationStatsSwitch.setOnCheckedChangeListener { _: CompoundButton,
+                                                                               isChecked: Boolean ->
+            NewSettingsManager.markSettingSeen(
+                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+            )
+            b.genSettingsNotificationStatsTxt.setBadgeDotVisible(false)
+            persistentState.showNotificationTrafficStats = isChecked
+            logEvent("Notification activity summary set to $isChecked")
+        }
+
         b.settingsActivityAppNotificationPersistentRl.setOnClickListener {
             b.settingsActivityAppNotificationPersistentSwitch.isChecked =
                 !b.settingsActivityAppNotificationPersistentSwitch.isChecked
@@ -681,7 +708,9 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
         }
 
         b.settingsTaskerRl.setOnClickListener {
-            showTaskerAutomationBottomSheet()
+            NewSettingsManager.markSettingSeen(NewSettingsManager.DNS_AUTOMATION_SETTING)
+            b.genSettingsTaskerTxt.setBadgeDotVisible(false)
+            openAutomationActivity()
         }
 
         b.settingsIpInfoRl.setOnClickListener {
@@ -1020,15 +1049,37 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
           bottomSheetFragment.show(this.supportFragmentManager, bottomSheetFragment.tag)
       }
 
-      private fun showTaskerAutomationBottomSheet() {
+      private fun openAutomationActivity() {
           if (this.isFinishing || this.isDestroyed) {
-              Logger.w(LOG_TAG_UI, "err opening tasker btmsheet, activity is destroyed")
+              Logger.w(LOG_TAG_UI, "err opening automation activity, activity is destroyed")
               return
           }
 
-          val bottomSheetFragment = TaskerAutomationBottomSheet()
-          bottomSheetFragment.show(this.supportFragmentManager, TaskerAutomationBottomSheet.TAG)
-          logEvent("Tasker automation bottom sheet opened")
+          startActivity(Intent(this, AutomationActivity::class.java))
+          logEvent("Automation settings opened")
+      }
+
+      private fun updateAutomationSummary() {
+          val packages = AutomationActivity.parsePackages(persistentState.appTriggerPackages)
+          if (packages.isEmpty()) {
+              b.genSettingsTaskerDesc.text = getString(R.string.adv_taster_desc)
+              return
+          }
+          val modules = buildList {
+              add(getString(R.string.app_mode_wireguard))
+              if (persistentState.wgTaskerAutomationEnabled) add(getString(R.string.lbl_wireguard))
+              if (persistentState.dnsTaskerAutomationEnabled) add(getString(R.string.dns_mode_info_title))
+          }
+          val countText = resources.getQuantityString(
+              R.plurals.automation_status_apps_allowed,
+              packages.size,
+              packages.size
+          )
+          b.genSettingsTaskerDesc.text = getString(
+              R.string.two_argument_dot,
+              countText,
+              modules.joinToString(", ")
+          )
       }
 
       private fun openConsoleLogActivity() {
@@ -1188,6 +1239,8 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
 
     override fun onResume() {
         super.onResume()
+        updateAutomationSummary()
+        showNewBadgeIfNeeded()
         // app notification permission android 13
         showEnableNotificationSettingIfNeeded()
 
@@ -1205,6 +1258,17 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
                 }
             }
         }
+    }
+
+    private fun showNewBadgeIfNeeded() {
+        b.genSettingsTaskerTxt.setBadgeDotVisible(
+            NewSettingsManager.shouldShowBadge(NewSettingsManager.DNS_AUTOMATION_SETTING)
+        )
+        b.genSettingsNotificationStatsTxt.setBadgeDotVisible(
+            NewSettingsManager.shouldShowBadge(
+                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+            )
+        )
     }
 
     private fun registerForActivityResult() {
@@ -1366,7 +1430,7 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Misc settings", EventSource.UI, false, details)
+        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Misc settings", EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) = lifecycleScope.launch(Dispatchers.IO) { f() }

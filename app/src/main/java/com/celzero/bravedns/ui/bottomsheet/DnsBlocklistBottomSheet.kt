@@ -15,6 +15,7 @@ limitations under the License.
 */
 package com.celzero.bravedns.ui.bottomsheet
 
+import android.widget.Toast
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.celzero.bravedns.ui.compose.RethinkTheme
@@ -31,12 +32,11 @@ import android.os.Bundle
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.format.DateUtils
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import androidx.core.content.ContextCompat
-import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
 import com.bumptech.glide.RequestBuilder
@@ -56,6 +56,8 @@ import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallRuleset
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.ui.activity.AppInfoActivity
+import com.celzero.bravedns.ui.activity.ConnIdLogsActivity
 import com.celzero.bravedns.ui.activity.DomainConnectionsActivity
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Themes
@@ -64,6 +66,7 @@ import com.celzero.bravedns.util.UIUtils.fetchColor
 import com.celzero.bravedns.util.UIUtils.htmlToSpannedText
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.getIcon
+import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.viewmodel.DomainConnectionsViewModel
 import com.celzero.bravedns.ui.compose.wireguard.WgAlertDialogBuilder
 import com.google.common.collect.HashMultimap
@@ -150,9 +153,9 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
             b.dnsBlockedTarget.text = log?.blockedTarget
             b.dnsBlockedTargetHeader.visibility = View.VISIBLE
         }
-        if (Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
-                ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
-        ) {
+        val isLogLvlDebugOrBelow = Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
+            ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
+        if (isLogLvlDebugOrBelow) {
             b.dnsMessage.text = "${log?.msg}; ${log?.proxyId}; ${log?.relayIP}"
         } else {
             b.dnsMessage.text = log?.msg.orEmpty()
@@ -215,7 +218,7 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
                 }
                 return@io
             }
-            val pkgName = FirewallManager.getPackageNameByAppName(appNames[0])
+            val pkgName = FirewallManager.getPackageNameByUid(log.uid)
 
             val appCount = appNames.count()
             uiCtx {
@@ -250,7 +253,7 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
 
     private fun setupResponseIpsArrow() {
         val currentLog = log ?: return
-        val ips = currentLog.responseIps.split(",")
+        val ips = currentLog.responseIps.split(",").filter { it.isNotBlank() }
         if (ips.count() <= 1) return
         b.dnsBlockIpArrow.visibility = View.VISIBLE
         // the selectable ip text consumes taps, so it needs its own listener
@@ -265,37 +268,17 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
             return
         }
 
-        val dialogBinding = DialogIpDetailsLayoutBinding.inflate(layoutInflater)
-
-        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim).setView(dialogBinding.root)
-        val lp = WindowManager.LayoutParams()
-        val dialog = builder.create()
-        dialog.show()
-        lp.copyFrom(dialog.window?.attributes)
-        lp.width = WindowManager.LayoutParams.MATCH_PARENT
-        lp.height = WindowManager.LayoutParams.WRAP_CONTENT
-
-        dialog.setCancelable(true)
-        dialog.window?.attributes = lp
-        UIUtils.capDialogWidth(dialog)
-
-        if (b.dnsBlockFavIcon.isVisible) {
-            dialogBinding.ipDetailsFavIcon.setImageDrawable(b.dnsBlockFavIcon.drawable)
-        } else {
-            dialogBinding.ipDetailsFavIcon.visibility = View.GONE
-        }
-
-        dialogBinding.ipDetailsFqdnTxt.text = currentLog.queryStr
-        dialogBinding.ipDetailsIpDetailsTxt.text = formatIps(currentLog.responseIps)
-
-        dialogBinding.infoRulesDialogCancelImg.setOnClickListener { dialog.dismiss() }
-        dialog.show()
+        b.infoDialog = LogInfoDialogState(
+            title = currentLog.queryStr,
+            description = formatIps(currentLog.responseIps),
+            iconNode = b.dnsBlockFavIcon.takeIf { it.isVisible }
+        )
     }
 
     private fun formatIps(ips: String): Spanned {
         var text = ""
-        ips.split(",").forEach {
-            text += getString(R.string.dns_btm_sheet_dialog_ips, Utilities.getFlag(it.slice(0..1)), it)
+        ips.split(",").map(String::trim).filter(String::isNotEmpty).forEach {
+            text += getString(R.string.dns_btm_sheet_dialog_ips, Utilities.getFlag(it.take(2)), TextUtils.htmlEncode(it))
         }
         return htmlToSpannedText(text)
     }
@@ -333,10 +316,31 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
             log?.queryStr?.let { query -> startDomainConnectionsActivity(query) }
         }
 
+        b.dnsAppNameHeader.setOnClickListener {
+            val uid = log?.uid ?: return@setOnClickListener
+            io {
+                val ai = FirewallManager.getAppInfoByUid(uid)
+                uiCtx {
+                    // case: app is uninstalled but still available in RethinkDNS database
+                    if (ai == null || uid == Constants.INVALID_UID) {
+                        showToastUiCentered(
+                            requireContext(),
+                            getString(R.string.ct_bs_app_info_error),
+                            Toast.LENGTH_SHORT
+                        )
+                        return@uiCtx
+                    }
+                    openAppInfoActivity(uid)
+                }
+            }
+        }
+
         // one rules card, one row per scope; tapping a row cycles its domain
         // rule no rule → block → trust → no rule, no dialog in between
         b.bsdlRuleRowApp.setOnClickListener { cycleAppRule() }
         b.bsdlRuleRowGlobal.setOnClickListener { cycleGlobalRule() }
+
+        setupConnIdClick()
     }
 
     /**
@@ -689,6 +693,32 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
         this.dismiss()
     }
 
+    private fun openAppInfoActivity(uid: Int) {
+        val intent = Intent(requireContext(), AppInfoActivity::class.java)
+        intent.putExtra(AppInfoActivity.INTENT_UID, uid)
+        requireContext().startActivity(intent)
+        this.dismiss()
+    }
+
+    // DnsLog.msg is "fid; origin; msg; extra" (see DnsLogTracker#processOnResponse)
+    private fun connId(): String? {
+        val msg = log?.msg.orEmpty()
+        if (!msg.contains("; ")) return null
+        return msg.substringBefore("; ").ifBlank { null }
+    }
+
+    private fun setupConnIdClick() {
+        val cid = connId().orEmpty()
+        b.dnsMessage.setOnClickListener(if (cid.isEmpty()) null else { _ -> openConnIdLogs(cid) })
+    }
+
+    private fun openConnIdLogs(cid: String) {
+        val intent = Intent(requireContext(), ConnIdLogsActivity::class.java)
+        intent.putExtra(ConnIdLogsActivity.EXTRA_CONN_ID, cid)
+        requireContext().startActivity(intent)
+        this.dismiss()
+    }
+
     private fun showBlocklistDialog(groupNames: Multimap<String, String>) {
         b.infoDialog = LogInfoDialogState(null, formatText(groupNames), fullWidth = false)
     }
@@ -961,7 +991,7 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) {

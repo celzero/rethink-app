@@ -62,7 +62,7 @@ class UniversalFirewallSettingsActivity :
     private val eventLogger by inject<EventLogger>()
     private val connTrackerRepository by inject<ConnectionTrackerRepository>()
 
-    private var blockedUniversalRules : List<String> = emptyList()
+    private var blockedUniversalRules: Map<String, Int> = emptyMap()
 
     companion object {
         const val RULES_SEARCH_ID = "R:"
@@ -71,7 +71,7 @@ class UniversalFirewallSettingsActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -371,44 +371,29 @@ class UniversalFirewallSettingsActivity :
             // update the UI with the stats
             // 1. device locked - 2. background mode - 3. unknown 4. udp 5. dns bypass 6. new app 7.
             // metered 8. http 9. universal lockdown
-            // instead get all the stats in one go and update the UI
+            // instead get all the stats aggregated in SQL and update the UI
             blockedUniversalRules = connTrackerRepository.getBlockedUniversalRulesCount()
-            val deviceLocked =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE3.id) }
-            val backgroundMode =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE4.id) }
-            val unknown =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE5.id) }
-            val udp =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE6.id) }
-            val dnsBypass =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE7.id) }
-            val newApp =
-                blockedUniversalRules.filter { it.contains(FirewallRuleset.RULE1B.id) }
-            val metered =
-                blockedUniversalRules.filter {
-                    it.contains(FirewallRuleset.RULE1F.id)
-                }
-            val http =
-                blockedUniversalRules.filter {
-                    it.contains(FirewallRuleset.RULE10.id)
-                }
-            val universalLockdown =
-                blockedUniversalRules.filter {
-                    it.contains(FirewallRuleset.RULE11.id)
-                }
+            val deviceLocked = blockedUniversalRules[FirewallRuleset.RULE3.id] ?: 0
+            val backgroundMode = blockedUniversalRules[FirewallRuleset.RULE4.id] ?: 0
+            val unknown = blockedUniversalRules[FirewallRuleset.RULE5.id] ?: 0
+            val udp = blockedUniversalRules[FirewallRuleset.RULE6.id] ?: 0
+            val dnsBypass = blockedUniversalRules[FirewallRuleset.RULE7.id] ?: 0
+            val newApp = blockedUniversalRules[FirewallRuleset.RULE1B.id] ?: 0
+            val metered = blockedUniversalRules[FirewallRuleset.RULE1F.id] ?: 0
+            val http = blockedUniversalRules[FirewallRuleset.RULE10.id] ?: 0
+            val universalLockdown = blockedUniversalRules[FirewallRuleset.RULE11.id] ?: 0
 
             val blockedCountList =
                 listOf(
-                    deviceLocked.size,
-                    backgroundMode.size,
-                    unknown.size,
-                    udp.size,
-                    dnsBypass.size,
-                    newApp.size,
-                    metered.size,
-                    http.size,
-                    universalLockdown.size
+                    deviceLocked,
+                    backgroundMode,
+                    unknown,
+                    udp,
+                    dnsBypass,
+                    newApp,
+                    metered,
+                    http,
+                    universalLockdown
                 )
 
             maxValue = blockedCountList.maxOrNull()?.toDouble() ?: 0.0
@@ -439,15 +424,15 @@ class UniversalFirewallSettingsActivity :
                         b.lockdownProgress.progress =
                             calculatePercentage(blockedCountList[8].toDouble())
 
-                        b.firewallDeviceLockedStats.text = deviceLocked.size.toString()
-                        b.firewallNotInUseStats.text = backgroundMode.size.toString()
-                        b.firewallUnknownStats.text = unknown.size.toString()
-                        b.firewallUdpStats.text = udp.size.toString()
-                        b.firewallDnsBypassStats.text = dnsBypass.size.toString()
-                        b.firewallNewAppStats.text = newApp.size.toString()
-                        b.firewallMeteredStats.text = metered.size.toString()
-                        b.firewallHttpStats.text = http.size.toString()
-                        b.firewallLockdownStats.text = universalLockdown.size.toString()
+                        b.firewallDeviceLockedStats.text = deviceLocked.toString()
+                        b.firewallNotInUseStats.text = backgroundMode.toString()
+                        b.firewallUnknownStats.text = unknown.toString()
+                        b.firewallUdpStats.text = udp.toString()
+                        b.firewallDnsBypassStats.text = dnsBypass.toString()
+                        b.firewallNewAppStats.text = newApp.toString()
+                        b.firewallMeteredStats.text = metered.toString()
+                        b.firewallHttpStats.text = http.toString()
+                        b.firewallLockdownStats.text = universalLockdown.toString()
                     },
                     500
                 )
@@ -499,8 +484,8 @@ class UniversalFirewallSettingsActivity :
         if (rule.isNullOrEmpty()) return
 
         // if the rules are not blocked, then no need to start the activity
-        val size = blockedUniversalRules.filter { it.contains(rule) }.size
-        if (size == 0) return
+        val count = blockedUniversalRules[rule] ?: 0
+        if (count == 0) return
 
         val intent = Intent(this, NetworkLogsActivity::class.java)
         val searchParam = RULES_SEARCH_ID + rule
@@ -509,7 +494,7 @@ class UniversalFirewallSettingsActivity :
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Univ firewall setting", EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Univ firewall setting", EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit): Job {

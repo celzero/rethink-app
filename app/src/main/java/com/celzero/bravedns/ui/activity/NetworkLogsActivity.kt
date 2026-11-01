@@ -70,6 +70,7 @@ class NetworkLogsActivity : BaseActivity() {
     // to handle the wireguard connections
     private var isWireGuardLogs = false
     private var isRpnLogs = false
+    private var isProxyLogs = false
 
     private val persistentState by inject<PersistentState>()
     private val appConfig by inject<AppConfig>()
@@ -84,12 +85,13 @@ class NetworkLogsActivity : BaseActivity() {
     companion object {
         const val RULES_SEARCH_ID_WIREGUARD = "W:"
         const val RULES_SEARCH_ID_RPN = "RPN:"
+        const val RULES_SEARCH_ID_PROXY = "PX:"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -107,6 +109,8 @@ class NetworkLogsActivity : BaseActivity() {
             isWireGuardLogs = true
         } else if (searchParam.contains(RULES_SEARCH_ID_RPN)) {
             isRpnLogs = true
+        } else if (searchParam.contains(RULES_SEARCH_ID_PROXY)) {
+            isProxyLogs = true
         }
         init()
     }
@@ -156,6 +160,9 @@ class NetworkLogsActivity : BaseActivity() {
         if (isWireGuardLogs) {
             return 3
         }
+        if (isProxyLogs) {
+            return 2
+        }
 
         var count = 0
         if (persistentState.routeRethinkInRethink && !MERGE_RETHINK_LOGS) {
@@ -181,6 +188,13 @@ class NetworkLogsActivity : BaseActivity() {
             }
         }
         if (isRpnLogs) {
+            return when(position) {
+                0 -> ConnectionTrackerFragment.newInstance(searchParam)
+                1 -> DnsLogFragment.newInstance(searchParam)
+                else -> ConnectionTrackerFragment.newInstance(searchParam)
+            }
+        }
+        if (isProxyLogs) {
             return when(position) {
                 0 -> ConnectionTrackerFragment.newInstance(searchParam)
                 1 -> DnsLogFragment.newInstance(searchParam)
@@ -222,6 +236,13 @@ class NetworkLogsActivity : BaseActivity() {
                 0 -> getString(R.string.firewall_act_network_monitor_tab)
                 1 -> getString(R.string.dns_mode_info_title)
                 2 -> getString(R.string.title_statistics)
+                else -> getString(R.string.firewall_act_network_monitor_tab)
+            }
+        }
+        if (isProxyLogs) {
+            return when(position) {
+                0 -> getString(R.string.firewall_act_network_monitor_tab)
+                1 -> getString(R.string.dns_mode_info_title)
                 else -> getString(R.string.firewall_act_network_monitor_tab)
             }
         }

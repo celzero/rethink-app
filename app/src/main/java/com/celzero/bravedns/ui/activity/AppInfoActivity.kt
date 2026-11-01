@@ -50,7 +50,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.PagingData
 import androidx.paging.PagingDataAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -68,9 +70,11 @@ import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallManager.updateFirewallStatus
+import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.ProxyManager.ID_NONE
@@ -83,6 +87,7 @@ import com.celzero.bravedns.ui.stats.StatsViewMode
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Constants.Companion.RETHINK_PACKAGE
+import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.Constants.Companion.VIEW_PAGER_SCREEN_TO_LOAD
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -95,7 +100,6 @@ import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
-import com.celzero.bravedns.util.SnackbarHelper.applyTopInsetOnly
 import com.celzero.bravedns.viewmodel.AppConnectionsViewModel
 import com.celzero.bravedns.viewmodel.AppInfoViewModel
 import com.celzero.bravedns.viewmodel.CustomDomainViewModel
@@ -138,8 +142,7 @@ class AppInfoActivity : BaseActivity() {
     private var notesDialog: android.app.Dialog? = null
     private var notesEditText: AppNotesDraft? = null
 
-    // ticks the temp-allow countdown label until expiry
-    private var tempAllowTickerJob: Job? = null
+    // The RESUMED lifecycle ticker reads the current expiry on the main thread.
     private var tempAllowExpiryMs: Long = 0L
     private var suppressTempAllowListener: Boolean = false
 
@@ -196,6 +199,23 @@ class AppInfoActivity : BaseActivity() {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
         setContent { RethinkTheme { AppDetailsContent(b) } }
+        // Register once for this Activity. repeatOnLifecycle cancels only its active
+        // child on pause and restarts it on resume; new grants/revocations simply
+        // change tempAllowExpiryMs, without stacking observers or timer jobs.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    if (tempAllowExpiryMs > 0L) {
+                        if (System.currentTimeMillis() >= tempAllowExpiryMs) {
+                            onTempAllowExpiredOrDisabled()
+                        } else {
+                            renderTempAllowLabel()
+                        }
+                    }
+                    delay(TEMP_ALLOW_TICK_INTERVAL_MS)
+                }
+            }
+        }
         handleFrostEffectIfNeeded(persistentState.theme)
         if (isAtleastQ()) {
             val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -342,7 +362,11 @@ class AppInfoActivity : BaseActivity() {
                 val isTempAllowed = tempAllowExpiry > 0L
                 if (b.tempAllowSwitch.isChecked != isTempAllowed) {
                     suppressTempAllowListener = true
-                    b.tempAllowSwitch.isChecked = isTempAllowed
+                    try {
+                        b.tempAllowSwitch.isChecked = isTempAllowed
+                    } finally {
+                        suppressTempAllowListener = false
+                    }
                 }
                 updateTempAllowDescription(isTempAllowed, tempAllowExpiry)
                 
@@ -589,27 +613,52 @@ class AppInfoActivity : BaseActivity() {
      * matching Insights section (only when the Insights view is visible).
      */
     private fun hookInsightsSnapshot(section: AppInsightsSection, adapter: AppConnectionsPresenter) {
-        val observer: () -> Unit = { insightsSnapshots[section] = adapter.snapshot().items }
+        val observer: () -> Unit = {
+            val items = adapter.snapshot().items
+            insightsSnapshots[section] = items
+            b.insightColors[section] = items.take(5).map { insightColor(section, it) }
+        }
         adapter.addSnapshotListener(observer)
         insightsObservers.add(adapter to observer)
     }
 
+    private fun insightColor(section: AppInsightsSection, item: AppConnection): Int {
+        return when (section) {
+            AppInsightsSection.DOMAINS, AppInsightsSection.BLOCKED_DOMAINS -> {
+                val domain = item.appOrDnsName?.takeIf { it.isNotEmpty() } ?: return R.attr.colorOnSurfaceVariant
+                val rule = DomainRulesManager.status(domain, uid)
+                val effective = if (rule == DomainRulesManager.Status.NONE) DomainRulesManager.status(domain, UID_EVERYBODY) else rule
+                when (effective) {
+                    DomainRulesManager.Status.BLOCK -> R.attr.accentBad
+                    DomainRulesManager.Status.TRUST -> R.attr.accentGood
+                    DomainRulesManager.Status.NONE -> R.attr.colorOnSurfaceVariant
+                }
+            }
+            AppInsightsSection.ACTIVE_CONNS, AppInsightsSection.IPS, AppInsightsSection.BLOCKED_IPS -> {
+                val rule = IpRulesManager.getMostSpecificRuleMatch(item.uid, item.ipAddress)
+                val effective = if (rule == IpRulesManager.IpRuleStatus.NONE)
+                    IpRulesManager.getMostSpecificRuleMatch(UID_EVERYBODY, item.ipAddress) else rule
+                when (effective) {
+                    IpRulesManager.IpRuleStatus.BLOCK -> R.attr.accentBad
+                    IpRulesManager.IpRuleStatus.TRUST, IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL -> R.attr.accentGood
+                    IpRulesManager.IpRuleStatus.NONE -> R.attr.colorOnSurfaceVariant
+                }
+            }
+            else -> R.attr.colorOnSurfaceVariant
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        // ticker is cancelled in onPause; re-render (or lapse) and restart it here
+        insightsObservers.forEach { (_, refresh) -> refresh() }
+        // Refresh immediately; the single lifecycle-owned ticker resumes after ON_RESUME.
         if (tempAllowExpiryMs > 0L) {
             if (System.currentTimeMillis() >= tempAllowExpiryMs) {
                 onTempAllowExpiredOrDisabled()
             } else {
                 renderTempAllowLabel()
-                startTempAllowTicker()
             }
         }
-    }
-
-    override fun onPause() {
-        stopTempAllowTicker()
-        super.onPause()
     }
 
     override fun onDestroy() {
@@ -952,7 +1001,6 @@ class AppInfoActivity : BaseActivity() {
         if (isAllowed && expiryTime > System.currentTimeMillis()) {
             tempAllowExpiryMs = expiryTime
             renderTempAllowLabel()
-            startTempAllowTicker()
         } else {
             onTempAllowExpiredOrDisabled()
         }
@@ -969,35 +1017,16 @@ class AppInfoActivity : BaseActivity() {
     }
 
     private fun onTempAllowExpiredOrDisabled() {
-        stopTempAllowTicker()
         tempAllowExpiryMs = 0L
         if (b.tempAllowSwitch.isChecked) {
             suppressTempAllowListener = true
-            b.tempAllowSwitch.isChecked = false
-        }
-        b.tempAllowDesc.text = getString(R.string.temp_allow_desc)
-    }
-
-    // ticks only while resumed (cancelled in onPause); refreshes the countdown label
-    // and resets the toggle ui when the window lapses
-    private fun startTempAllowTicker() {
-        if (tempAllowTickerJob?.isActive == true) return
-        tempAllowTickerJob = lifecycleScope.launch(Dispatchers.Main) {
-            while (isActive) {
-                delay(TEMP_ALLOW_TICK_INTERVAL_MS)
-                if (tempAllowExpiryMs <= 0L) break
-                if (System.currentTimeMillis() >= tempAllowExpiryMs) {
-                    onTempAllowExpiredOrDisabled()
-                    break
-                }
-                renderTempAllowLabel()
+            try {
+                b.tempAllowSwitch.isChecked = false
+            } finally {
+                suppressTempAllowListener = false
             }
         }
-    }
-
-    private fun stopTempAllowTicker() {
-        tempAllowTickerJob?.cancel()
-        tempAllowTickerJob = null
+        b.tempAllowDesc.text = getString(R.string.temp_allow_desc)
     }
 
     private fun openAppWiseDomainLogsActivity(
@@ -1333,12 +1362,17 @@ class AppInfoActivity : BaseActivity() {
         cStat: FirewallManager.ConnectionStatus,
         prevConnStat: FirewallManager.ConnectionStatus = FirewallManager.ConnectionStatus.ALLOW
     ) {
+        if (!::appInfo.isInitialized) {
+            Logger.w(LOG_TAG_UI, "AppInfo not initialized in updateFirewallStatus, uid: $uid")
+            return
+        }
+        val info = appInfo
         io {
-            val appNames = FirewallManager.getAppNamesByUid(appInfo.uid)
+            val appNames = FirewallManager.getAppNamesByUid(info.uid)
             if (appNames.count() > 1) {
                 // guard only the dialog: showing it is pointless once the
                 // activity is finishing
-                uiCtx { showDialog(appNames, appInfo, aStat, cStat, prevConnStat) }
+                uiCtx { showDialog(appNames, info, aStat, cStat, prevConnStat) }
                 return@io
             }
             completeFirewallChanges(aStat, cStat)
@@ -1349,12 +1383,17 @@ class AppInfoActivity : BaseActivity() {
         aStat: FirewallManager.FirewallStatus,
         cStat: FirewallManager.ConnectionStatus
     ) {
+        if (!::appInfo.isInitialized) {
+            Logger.w(LOG_TAG_UI, "AppInfo not initialized in completeFirewallChanges, uid: $uid")
+            return
+        }
+        val info = appInfo
         appStatus = aStat
         connStatus = cStat
-        io { updateFirewallStatus(appInfo.uid, aStat, cStat) }
+        io { updateFirewallStatus(info.uid, aStat, cStat) }
         logEvent(
             "firewall rule change",
-            "Firewall status changed for ${appInfo.appName} (${appInfo.uid}), new status: $aStat, conn status: $cStat"
+            "Firewall status changed for ${info.appName} (${info.uid}), new status: $aStat, conn status: $cStat"
         )
         lifecycleScope.launch(Dispatchers.Main) {
             if (!isFinishing && !isDestroyed) updateFirewallStatusUi(aStat, cStat)
@@ -1465,6 +1504,7 @@ class AppInfoActivity : BaseActivity() {
     }
 
     private fun appName(packageCount: Int): String {
+        if (!::appInfo.isInitialized) return ""
         return if (packageCount >= 2) {
             getString(
                 R.string.ctbs_app_other_apps,

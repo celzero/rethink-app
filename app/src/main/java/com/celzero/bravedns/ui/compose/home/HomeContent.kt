@@ -98,6 +98,7 @@ fun HomeContent(b: HomePresentation) {
                     ProxyCard(b, Modifier.weight(1f).padding(end = 2.dp), false)
                 }
                 LogsCard(b, false, Modifier.fillMaxWidth().padding(horizontal = 2.dp))
+                AssistCard(b)
                 AppsCard(b, false, Modifier.fillMaxWidth().padding(horizontal = 2.dp))
             }
         }
@@ -116,6 +117,7 @@ private fun WideHomeCards(b: HomePresentation) {
         Box(propagateMinConstraints = true) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ProxyCard(b, Modifier.fillMaxWidth(), true)
+                AssistCard(b)
                 AppsCard(b, true)
             }
         }
@@ -205,9 +207,17 @@ private fun RulesCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
 @Composable
 private fun ProxyCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
     HomeCard(b.fhsCardProxyLl, modifier, wide = wide) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(12.dp)) {
+        if (b.fhsProxyInactiveTxt.isVisible) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(12.dp), contentAlignment = Alignment.Center) {
+                BasicText(b.fhsProxyInactiveTxt.text?.toString().orEmpty(), Modifier.alpha(b.fhsProxyInactiveTxt.alpha),
+                    style = utilityTextStyle(size = if (wide) 24f else 12f, family = if (wide) "monospace" else null, weight = if (wide) 700 else null, spacing = if (wide) 0f else .02f)
+                        .copy(color = themeColor(R.attr.primaryTextColor), textAlign = TextAlign.Center),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    autoSize = TextAutoSize.StepBased(8.sp, if (wide) 24.sp else 12.sp, 1.sp))
+            }
+        } else Column(Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(12.dp)) {
             HomeText(b.fhsCardOtherProxyCount, animated = true)
-            Spacer(Modifier.height(18.dp))
+            if (b.fhsProxyHeaderSpace.isVisible) Spacer(Modifier.height(18.dp))
             if (b.fhsProxyHealthContainer.isVisible) {
                 val counts = listOf(b.fhsProxyLiveCount, b.fhsProxyIdleCount, b.fhsProxyFailingCount, b.fhsProxyStoppedCount)
                 val bars = listOf(b.fhsProxyBarActive, b.fhsProxyBarIdle, b.fhsProxyBarFailing, b.fhsProxyBarStopped)
@@ -229,6 +239,13 @@ private fun ProxyCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AssistCard(b: HomePresentation) {
+    TextButton(onClick = { b.fhsCardAssist.performClick() }, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.assist_blocked_title))
     }
 }
 
@@ -439,7 +456,7 @@ private fun HomeHistogramCanvas(histogram: HomeHistogram) {
         } }
         .semantics {
             customActions = entries.mapIndexed { index, entry -> CustomAccessibilityAction(entry.appName) { histogram.select(index); true } }
-            contentDescription = entries.joinToString { entry -> if (histogram.blocked) "${entry.appName}: ${entry.blockedCount}" else "${entry.appName}: ${entry.unmeteredBytes + entry.meteredBytes}" }
+            contentDescription = entries.joinToString { entry -> if (histogram.blocked) "${entry.appName}: ${entry.blockedCount}" else "${entry.appName}: ${entry.unmeteredTotalBytes() + entry.meteredTotalBytes()}" }
         }.testTag("home_apps_histogram")) {
         if (entries.isEmpty()) return@Canvas
         val slot = minOf(size.width / entries.size, 40.dp.toPx()).coerceAtLeast(1f)
@@ -447,7 +464,7 @@ private fun HomeHistogramCanvas(histogram: HomeHistogram) {
         val barWidth = minOf(10.dp.toPx(), slot - 3.dp.toPx()).coerceAtLeast(2f)
         val barTop = 19.dp.toPx()
         val barHeight = max(1f, size.height - barTop)
-        val maxValue = max(1f, entries.maxOf { if (histogram.blocked) it.blockedCount else it.unmeteredBytes + it.meteredBytes }.toFloat())
+        val maxValue = max(1f, entries.maxOf { if (histogram.blocked) it.blockedCount else it.unmeteredTotalBytes() + it.meteredTotalBytes() }.toFloat())
         fun segmentHeight(value: Long): Float = if (value <= 0) 0f else max(barHeight * value / maxValue, 2.dp.toPx())
         entries.forEachIndexed { index, entry ->
             val center = start + (index + .5f) * slot
@@ -461,10 +478,10 @@ private fun HomeHistogramCanvas(histogram: HomeHistogram) {
                     val h = segmentHeight(entry.blockedCount)
                     drawRect(Color(histogram.unmeteredColor()), Offset(rect.left, bottom - h), Size(barWidth, h))
                 } else {
-                    val wifiH = segmentHeight(entry.unmeteredBytes)
+                    val wifiH = segmentHeight(entry.unmeteredTotalBytes())
                     drawRect(Color(histogram.unmeteredColor()), Offset(rect.left, bottom - wifiH), Size(barWidth, wifiH))
                     bottom -= wifiH
-                    val mobileH = segmentHeight(entry.meteredBytes)
+                    val mobileH = segmentHeight(entry.meteredTotalBytes())
                     drawRect(Color(histogram.meteredColor()), Offset(rect.left, bottom - mobileH), Size(barWidth, mobileH))
                 }
             }

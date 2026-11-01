@@ -65,7 +65,7 @@ class RpnWinProxyDetailsActivity: BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -99,6 +99,7 @@ class RpnWinProxyDetailsActivity: BaseActivity() {
         // get ips which are part of this proxy
         // get domains which are part of this proxy
         io {
+            ProxyManager.ensureLoaded()
             val apps = ProxyManager.getAppsCountForProxy(cc)
             val ipCount = IpRulesManager.getRulesCountByCC(cc)
             val domainCount = DomainRulesManager.getRulesCountByCC(cc)

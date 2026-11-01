@@ -90,7 +90,7 @@ class CustomRulesActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -131,9 +131,9 @@ class CustomRulesActivity : BaseActivity() {
                             onSelect = { page -> scope.launch { pager.animateScrollToPage(page) } },
                             pageOffset = pager.currentPageOffsetFraction)
                         HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
-                            if (page == Tabs.IP_RULES.screen) RulesPage(false, uid, rules, ipSource, ipCount, ipModel::setFilter, eventLogger, pager.settledPage == page) { ip ->
+                            if (page == Tabs.IP_RULES.screen) RulesPage(false, uid, rules, ipSource, ipCount, ipModel::setFilter, eventLogger, supportFragmentManager, pager.settledPage == page) { ip ->
                                 CustomIpRulesBtmSheet.newInstance(ip).let { it.show(supportFragmentManager, it.tag) }
-                            } else RulesPage(true, uid, rules, domainSource, domainCount, domainModel::setFilter, eventLogger, pager.settledPage == page) { domain ->
+                            } else RulesPage(true, uid, rules, domainSource, domainCount, domainModel::setFilter, eventLogger, supportFragmentManager, pager.settledPage == page) { domain ->
                                 CustomDomainRulesBtmSheet.newInstance(domain).let { it.show(supportFragmentManager, it.tag) }
                             }
                         }

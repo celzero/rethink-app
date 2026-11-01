@@ -43,8 +43,8 @@ import com.celzero.bravedns.iab.ProductDetail
 import com.celzero.bravedns.iab.PurchaseDetail
 import com.celzero.bravedns.iab.PurchaseConflictNotifier
 import com.celzero.bravedns.iab.ServerApiError
+import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.ui.activity.CustomerSupportActivity
-import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.bottomsheet.DeviceAuthErrorBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.DeviceNotRegisteredBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.PurchaseConflictBottomSheet
@@ -59,6 +59,7 @@ import com.celzero.bravedns.viewmodel.RethinkPlusViewModel
 import com.celzero.bravedns.viewmodel.SubscriptionUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -73,7 +74,11 @@ class RethinkPlusFragment : Fragment(),
     private var processingBottomSheet: PurchaseProcessingBottomSheet? = null
 
     // dismiss the processing sheet after 60 s if no callback arrives.
-    private var processingTimeoutJob: kotlinx.coroutines.Job? = null
+    private var processingTimeoutJob: Job? = null
+    // active pre-flight purchase launch coroutine (product fetch / identity resolution / launchFlow).
+    private var purchaseLaunchJob: Job? = null
+    // delayed post-resume check that reconciles orphaned PurchaseInitiated state after a dropped Play callback.
+    private var stalePurchaseReconcileJob: Job? = null
     // flag set when a timeout fires so we re-check billing on next resume.
     private var shouldRecheckOnResume: Boolean = false
     // guard against double-taps on the subscribe button while a purchase is in flight.
@@ -82,6 +87,7 @@ class RethinkPlusFragment : Fragment(),
     companion object {
         private const val TAG = "R+Ui"
         private const val PROCESSING_TIMEOUT_MS = 60_000L
+        private const val STALE_PURCHASE_RECONCILE_DELAY_MS = 2_000L
 
         /**
          * When this argument is `true` the fragment opens in *extend mode*:
@@ -90,6 +96,7 @@ class RethinkPlusFragment : Fragment(),
          *   purchase can buy an additional access window before their current one expires.
          */
         const val ARG_EXTEND_MODE = "arg_extend_mode"
+        const val ARG_RESUBSCRIBE_MODE = "arg_resubscribe_mode"
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -102,11 +109,15 @@ class RethinkPlusFragment : Fragment(),
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        // Read extend mode argument before any other setup so the ViewModel and UI are
+        // Read mode arguments before any other setup so the ViewModel and UI are
         // configured correctly from the start.
         val extendMode = arguments?.getBoolean(ARG_EXTEND_MODE, false) ?: false
         if (extendMode) {
             viewModel.extendMode = true
+        }
+        val resubscribeMode = arguments?.getBoolean(ARG_RESUBSCRIBE_MODE, false) ?: false
+        if (resubscribeMode) {
+            viewModel.resubscribeMode = true
         }
         setupUI()
         setupObservers()
@@ -133,10 +144,13 @@ class RethinkPlusFragment : Fragment(),
         }
         // Show any pending Play Billing in-app messages (e.g. payment recovery overlay).
         InAppBillingHandler.enableInAppMessaging(requireActivity())
+        scheduleStalePurchaseReconcile()
     }
 
     override fun onPause() {
         super.onPause()
+        stalePurchaseReconcileJob?.cancel()
+        stalePurchaseReconcileJob = null
         stopShimmer()
         stopHeaderAnimations()
     }
@@ -144,6 +158,11 @@ class RethinkPlusFragment : Fragment(),
     override fun onDestroyView() {
         super.onDestroyView()
         Logger.d(Logger.LOG_IAB, "$TAG: onDestroyView called")
+        stalePurchaseReconcileJob?.cancel()
+        stalePurchaseReconcileJob = null
+        purchaseLaunchJob?.cancel()
+        purchaseLaunchJob = null
+        purchaseInFlight = false
         stopHeaderAnimations()
         cancelProcessingTimeout()
         dismissProcessingBottomSheet()
@@ -199,14 +218,16 @@ class RethinkPlusFragment : Fragment(),
         b.termsText.text = getString(R.string.rethink_terms)
     }
 
-    private fun adjustCtaBottomMargin() {
-        b.hosted = activity is FragmentHostActivity
-    }
-
     private fun syncScrollBottomPaddingWithCta() { /* Scaffold measures the CTA. */ }
 
     private fun setupProductTypeToggle() {
-        updateToggleState(RethinkPlusViewModel.ProductTypeFilter.ONE_TIME)
+        updateToggleState(
+            if (viewModel.extendMode) {
+                RethinkPlusViewModel.ProductTypeFilter.ONE_TIME
+            } else {
+                viewModel.selectedProductType.value
+            }
+        )
 
         if (!viewModel.extendMode) {
             b.btnSubscription.setOnClickListener {
@@ -324,7 +345,7 @@ class RethinkPlusFragment : Fragment(),
             InAppBillingHandler.transactionErrorLiveData.value = null
             purchaseInFlight = false
             cancelProcessingTimeout()
-            viewModel.onTransactionError()
+            viewModel.onTransactionError(billingResult.responseCode)
 
             val response = com.celzero.bravedns.iab.BillingResponse(billingResult.responseCode)
             when {
@@ -349,7 +370,10 @@ class RethinkPlusFragment : Fragment(),
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 InAppBillingHandler.itemAlreadyOwnedFlow.collect {
                     Logger.d(Logger.LOG_IAB, "$TAG: item already owned, restoring")
+                    purchaseInFlight = false
+                    cancelProcessingTimeout()
                     dismissProcessingBottomSheet()
+                    viewModel.resetInFlightPurchase()
                     showTransactionError(getString(R.string.item_already_owned_restoring))
                 }
             }
@@ -366,6 +390,7 @@ class RethinkPlusFragment : Fragment(),
             purchaseInFlight = false
             cancelProcessingTimeout()
             dismissProcessingBottomSheet()
+            viewModel.resetInFlightPurchase()
             when (error) {
                 is ServerApiError.Conflict409 -> showConflictBottomSheet(error)
                 is ServerApiError.Unauthorized401 -> showDeviceAuthErrorBottomSheet(error)
@@ -687,8 +712,15 @@ class RethinkPlusFragment : Fragment(),
             val navController = findNavController()
             navController.navigate(R.id.action_switch_to_rethinkPlusDashboardFragment)
         } catch (_: IllegalStateException) {
-            Logger.w(Logger.LOG_IAB, "$TAG: no NavController found, finishing host activity")
-            if (isAdded) requireActivity().finish()
+            if (isAdded && activity is FragmentHostActivity && !parentFragmentManager.isStateSaved) {
+                Logger.i(Logger.LOG_IAB, "$TAG: no NavController; replacing with ServerSelectionFragment")
+                parentFragmentManager.beginTransaction()
+                    .replace(R.id.fragment_container, ServerSelectionFragment())
+                    .commit()
+            } else {
+                Logger.w(Logger.LOG_IAB, "$TAG: no NavController found, finishing host activity")
+                if (isAdded) requireActivity().finish()
+            }
         } catch (e: Exception) {
             Logger.e(Logger.LOG_IAB, "$TAG: navigation failed: ${e.message}", e)
             if (isAdded) requireActivity().finish()
@@ -719,12 +751,12 @@ class RethinkPlusFragment : Fragment(),
     }
 
     private fun initializeBilling() {
-        viewModel.initializeBilling()
         if (!InAppBillingHandler.isBillingClientSetup()) {
+            viewModel.initializeBilling()
             InAppBillingHandler.initiate(requireContext().applicationContext, this)
         } else {
             InAppBillingHandler.registerListener(this)
-            viewModel.onBillingConnected(true, "already connected")
+            viewModel.initializeBilling()
         }
     }
 
@@ -762,18 +794,44 @@ class RethinkPlusFragment : Fragment(),
         }
 
         val (productId, planId) = selection
-        lifecycleScope.launch {
-            when (viewModel.selectedProductType.value) {
-                RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION ->
-                    InAppBillingHandler.purchaseSubs(requireActivity(), productId, planId)
-                RethinkPlusViewModel.ProductTypeFilter.ONE_TIME -> {
-                    // In extend mode the state machine stays in Active (no PurchaseInitiated
-                    // transition from Active), so purchaseFlowActive would never be set by the
-                    // state change observer. Set it manually so the Active callback shows Success.
-                    if (viewModel.extendMode) viewModel.markPurchaseFlowActive()
-                    Logger.vv(Logger.LOG_IAB, "$TAG: Initiating one-time purchase for productId=$productId, planId=$planId, extendMode=${viewModel.extendMode}")
-                    InAppBillingHandler.purchaseOneTime(requireActivity(), productId, planId, forceExtend = viewModel.extendMode)
+        purchaseLaunchJob?.cancel()
+        purchaseLaunchJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val canMakePurchase = InAppBillingHandler.getSubscriptionState().canMakePurchase
+                val forceResub = viewModel.resubscribeMode && !canMakePurchase
+                when (viewModel.selectedProductType.value) {
+                    RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION -> {
+                        if (forceResub) {
+                            viewModel.markPurchaseFlowActive()
+                        }
+                        InAppBillingHandler.purchaseSubs(
+                            requireActivity(),
+                            productId,
+                            planId,
+                            forceResubscribe = forceResub
+                        )
+                    }
+                    RethinkPlusViewModel.ProductTypeFilter.ONE_TIME -> {
+                        // In extend/resubscribe mode the state machine stays in Active or Cancelled,
+                        // so purchaseFlowActive would not be set via PurchaseInitiated.
+                        val forceOneTime = viewModel.extendMode || forceResub
+                        if (viewModel.extendMode || viewModel.resubscribeMode) {
+                            viewModel.markPurchaseFlowActive()
+                        }
+                        Logger.vv(
+                            Logger.LOG_IAB,
+                            "$TAG: Initiating one-time purchase for productId=$productId, planId=$planId, extendMode=${viewModel.extendMode}, resubscribeMode=${viewModel.resubscribeMode}"
+                        )
+                        InAppBillingHandler.purchaseOneTime(
+                            requireActivity(),
+                            productId,
+                            planId,
+                            forceExtend = forceOneTime
+                        )
+                    }
                 }
+            } finally {
+                purchaseLaunchJob = null
             }
         }
     }
@@ -789,10 +847,17 @@ class RethinkPlusFragment : Fragment(),
             processingBottomSheet =
                 childFragmentManager.findFragmentByTag("processing") as? PurchaseProcessingBottomSheet
         }
+        val cancelHandler: () -> Unit = {
+            Logger.d(Logger.LOG_IAB, "$TAG: processing sheet cancelled by user")
+            cancelInFlightPurchaseLaunch()
+        }
         if (processingBottomSheet == null || processingBottomSheet?.isAdded != true) {
-            processingBottomSheet = PurchaseProcessingBottomSheet.newInstance(state, message)
+            processingBottomSheet = PurchaseProcessingBottomSheet.newInstance(state, message).also {
+                it.onUserCancelled = cancelHandler
+            }
             processingBottomSheet?.show(childFragmentManager, "processing")
         } else {
+            processingBottomSheet?.onUserCancelled = cancelHandler
             processingBottomSheet?.updateState(state, message)
         }
     }
@@ -812,12 +877,65 @@ class RethinkPlusFragment : Fragment(),
         cancelProcessingTimeout()
         processingTimeoutJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(PROCESSING_TIMEOUT_MS.milliseconds)
-            if (isAdded && processingBottomSheet?.isAdded == true) {
+            if (isAdded && purchaseInFlight) {
                 Logger.w(Logger.LOG_IAB, "$TAG: processing timeout, dismissing sheet")
+                val activeJob = purchaseLaunchJob
+                purchaseLaunchJob = null
+                activeJob?.cancel()
                 purchaseInFlight = false
                 dismissProcessingBottomSheet()
+                viewModel.resetInFlightPurchase()
                 shouldRecheckOnResume = true
                 showTransactionError(getString(R.string.subscription_processing_timeout))
+                viewLifecycleOwner.lifecycleScope.launch {
+                    activeJob?.join()
+                    if (!InAppBillingHandler.isPreFlightPurchaseLaunchActive()) {
+                        InAppBillingHandler.reconcileStalePurchaseInitiated()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelInFlightPurchaseLaunch() {
+        val activeJob = purchaseLaunchJob
+        purchaseLaunchJob = null
+        activeJob?.cancel()
+        purchaseInFlight = false
+        cancelProcessingTimeout()
+        processingBottomSheet = null
+        viewModel.resetInFlightPurchase()
+        if (view != null) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                activeJob?.join()
+                if (!InAppBillingHandler.isPreFlightPurchaseLaunchActive()) {
+                    InAppBillingHandler.reconcileStalePurchaseInitiated()
+                }
+            }
+        }
+    }
+
+    private fun scheduleStalePurchaseReconcile() {
+        stalePurchaseReconcileJob?.cancel()
+        if (InAppBillingHandler.getSubscriptionState() !is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated) {
+            return
+        }
+        if (InAppBillingHandler.isPreFlightPurchaseLaunchActive()) {
+            return
+        }
+        stalePurchaseReconcileJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(STALE_PURCHASE_RECONCILE_DELAY_MS.milliseconds)
+            if (!isResumed) return@launch
+            if (InAppBillingHandler.isPreFlightPurchaseLaunchActive()) return@launch
+            if (InAppBillingHandler.getSubscriptionState() !is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated) {
+                return@launch
+            }
+            val reconciled = InAppBillingHandler.reconcileStalePurchaseInitiated()
+            if (reconciled && isAdded) {
+                Logger.w(Logger.LOG_IAB, "$TAG: reconciled stale PurchaseInitiated on resume; resetting UI")
+                purchaseInFlight = false
+                dismissProcessingBottomSheet()
+                viewModel.resetInFlightPurchase()
             }
         }
     }
@@ -935,13 +1053,30 @@ class RethinkPlusFragment : Fragment(),
     }
 
     override fun purchasesResult(isSuccess: Boolean, purchaseDetailList: List<PurchaseDetail>) {
-        // handled by state machine via InAppBillingHandler.
+        if (!isSuccess && purchaseInFlight) {
+            purchaseInFlight = false
+            dismissProcessingBottomSheet()
+            viewModel.resetInFlightPurchase()
+        }
+    }
+
+    override fun purchaseInProgress() {
+        Logger.d(Logger.LOG_IAB, "$TAG: purchase already in progress; reconciling state")
+        purchaseInFlight = false
+        dismissProcessingBottomSheet()
+        viewModel.resetInFlightPurchase()
+        if (view != null && !InAppBillingHandler.isPreFlightPurchaseLaunchActive()) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                InAppBillingHandler.reconcileStalePurchaseInitiated()
+            }
+        }
     }
 
     override fun purchaseRejected() {
         Logger.d(Logger.LOG_IAB, "$TAG: purchase rejected by state machine")
         purchaseInFlight = false
-        cancelProcessingTimeout()
+        dismissProcessingBottomSheet()
+        viewModel.resetInFlightPurchase()
     }
 
     override fun productResult(isSuccess: Boolean, productList: List<ProductDetail>) {
