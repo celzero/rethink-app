@@ -17,6 +17,8 @@ package com.celzero.bravedns.service
 
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.iab.SecureIdentityStore
+import com.celzero.bravedns.net.go.P2TrafficQuantiles
+import com.celzero.bravedns.net.go.TrafficQuantiles
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
@@ -25,6 +27,8 @@ object ServiceModule {
         single { PersistentState(androidContext()) }
         single { EventLogger(get()) }
         single { LogActivityAggregator(get(), get(), get()) }
+        single<TrafficQuantiles> { P2TrafficQuantiles() }
+        single { TrafficStatsAggregator(get(), get()) }
         single { NetLogTracker(androidContext(), get(), get(), get(), get(), get(), get()) }
         single { RefreshDatabase(androidContext(), get(), get(), get(), get(), get()) }
         // SecureIdentityStore: encrypted file-backed store for accountId + deviceId.

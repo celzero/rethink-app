@@ -60,6 +60,7 @@ object DatabaseModule {
         single { get<LogDatabase>().statsSummaryDAO() }
         single { get<LogDatabase>().ipInfoDao() }
         single { get<LogDatabase>().eventDao() }
+        single { get<LogDatabase>().trafficStatsDAO() }
 
         single { get<ConsoleLogDatabase>().consoleLogDAO() }
         single { get<RpnLogDatabase>().rpnLogDAO() }
@@ -98,6 +99,7 @@ object DatabaseModule {
         single { get<LogDatabase>().connectionTrackerRepository() }
         single { get<LogDatabase>().dnsLogRepository() }
         single { get<LogDatabase>().ipInfoRepository() }
+        single { get<LogDatabase>().trafficStatsRepository() }
 
         single { get<ConsoleLogDatabase>().consoleLogRepository() }
         single { get<RpnLogDatabase>().rpnLogRepository() }
