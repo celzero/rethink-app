@@ -429,6 +429,16 @@ class PcapFilesBottomSheet : BaseBottomSheetDialogFragment() {
             holder.bind(files[position])
         }
 
+        override fun onViewRecycled(holder: ViewHolder) {
+            holder.itemView.clearFocus()
+            super.onViewRecycled(holder)
+        }
+
+        override fun onViewDetachedFromWindow(holder: ViewHolder) {
+            holder.itemView.clearFocus()
+            super.onViewDetachedFromWindow(holder)
+        }
+
         override fun getItemCount(): Int = files.size
     }
 }
