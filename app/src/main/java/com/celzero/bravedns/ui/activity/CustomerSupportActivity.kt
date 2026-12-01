@@ -47,12 +47,14 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.ProcessInfoCollector
+import com.celzero.bravedns.util.SupportDiagnostics
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.TraceLogExporter
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import dev.androidbroadcast.vbpd.viewBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -270,6 +272,16 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
 
                 val allStatuses: List<SubscriptionStatus> =
                     runCatching { subscriptionStatusDao.getAllSubscriptions() }.getOrElse { emptyList() }
+                val currentValidStatus = try {
+                    subscriptionStatusDao.getCurrentValidSubscription()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_UI, "$TAG current subscription lookup failed", e)
+                    null
+                }
+                val deviceIdsByAccountId = SupportDiagnostics.resolveStoredDeviceIds(allStatuses)
+                val emailStatus = currentValidStatus ?: allStatuses.firstOrNull()
 
                 val recentHistory = runCatching {
                     subscriptionStateHistoryDao.getRecentHistory(MAX_HISTORY_ENTRIES)
@@ -282,7 +294,7 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                     } else {
                         val sb = StringBuilder()
                         sb.append("cid: " + details.cid()?.take(12) + "\n")
-                        sb.append("did: " + details.did().take(4) + "\n")
+                        sb.append("did: " + SupportDiagnostics.redactDid(details.did()) + "\n")
                         sb.append("expiry: " + Utilities.convertLongToTime(details.expiry(),
                             Constants.TIME_FORMAT_4) + "\n")
                         sb.append("providerId: " + details.providerID() + "\n")
@@ -297,7 +309,8 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                     category     = category,
                     statuses     = allStatuses,
                     history      = recentHistory,
-                    entitlementJson = entitlementJson
+                    entitlementJson = entitlementJson,
+                    deviceIdsByAccountId = deviceIdsByAccountId,
                 )
 
                 val diagFile = writeDiagFile(diagContent)
@@ -455,12 +468,12 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                     throw IllegalStateException("Support attachment exceeds the email size limit")
                 }
 
-                val emailBody = buildEmailBody(description, category)
+                val emailBody = buildEmailBody(description, category, emailStatus)
 
                 withContext(Dispatchers.Main) {
                     if (isFinishing || isDestroyed) return@withContext
                     setLoading(false)
-                    launchEmailIntent(emailBody, supportZip, category)
+                    launchEmailIntent(emailBody, supportZip, category, currentValidStatus)
                 }
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "$TAG collectAndSend error: ${e.message}", e)
@@ -482,7 +495,8 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
         category: String?,
         statuses: List<SubscriptionStatus>,
         history: List<com.celzero.bravedns.database.SubscriptionStateHistory>,
-        entitlementJson: String? = null
+        entitlementJson: String? = null,
+        deviceIdsByAccountId: Map<String, String> = emptyMap(),
     ): String {
         // Use plain ASCII separators only: Unicode box-drawing characters (===, ---, arrows)
         // get mangled by email clients and devices that mis-detect encoding.
@@ -527,7 +541,12 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                 sb.append("  orderId          : ${s.orderId.ifEmpty { "N/A" }}\n")
                 // accountId: max 12 chars visible, rest redacted
                 sb.append("  accountId        : ${redactId(s.accountId)}\n")
-                sb.append("  deviceId         : ${redactDid(s.deviceId)}\n")
+                val deviceId = if (SubscriptionStatus.hasDeviceId(s.deviceId)) {
+                    deviceIdsByAccountId[s.accountId].orEmpty()
+                } else {
+                    ""
+                }
+                sb.append("  deviceId         : ${SupportDiagnostics.redactDid(deviceId)}\n")
                 sb.append("  purchaseTime     : ${formatTs(s.purchaseTime)}\n")
                 sb.append("  billingExpiry    : ${formatTs(s.billingExpiry)}\n")
                 sb.append("  accountExpiry    : ${formatTs(s.accountExpiry)}\n")
@@ -577,7 +596,11 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
     /**
      * All subscription data, stats, and history are in the attached diagnostic file.
      */
-    private fun buildEmailBody(description: String, category: String?): String {
+    private fun buildEmailBody(
+        description: String,
+        category: String?,
+        supportStatus: SubscriptionStatus?,
+    ): String {
         val sb = StringBuilder()
 
         sb.append("Hello Rethink Support,\n\n")
@@ -591,12 +614,12 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
         )
 
         sb.append("\n\n")
-        sb.append("--- Device info ---\n")
+        sb.append("--- App info ---\n")
         sb.append("App version : ${appVersionName()}\n")
         sb.append("Flavour     : ${appFlavour()}\n")
-        sb.append("Device      : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n")
         sb.append("Android     : ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n")
         sb.append("\n")
+        sb.append(SupportDiagnostics.formatAccountInfo(supportStatus))
         sb.append("Subscription status, state history, proxy statistics, and available recent console logs\n")
         sb.append("are included in the attached diagnostic ZIP.\n\n")
         sb.append("--\nSent via RPN Support")
@@ -771,9 +794,14 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
         }
     }
 
-    private fun launchEmailIntent(body: String, supportZip: File?, category: String?) {
+    private fun launchEmailIntent(
+        body: String,
+        supportZip: File?,
+        category: String?,
+        currentValidStatus: SubscriptionStatus?,
+    ) {
         try {
-            val subject = buildSubject(category)
+            val subject = SupportDiagnostics.buildSubject(category, currentValidStatus)
             val email = getString(R.string.about_mail_to)
             val zipUri = getFileUri(supportZip)
 
@@ -803,13 +831,6 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
             Logger.e(LOG_TAG_UI, "$TAG launchEmailIntent error: ${e.message}", e)
             Toast.makeText(this, getString(R.string.support_error_email), Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun buildSubject(category: String?): String {
-        // Subject is kept minimal: no user data or subscription details in the subject line.
-        // All diagnostic data lives in the attachment.
-        val catPart = if (category != null) " [$category]" else ""
-        return "RPN Support Request: $catPart"
     }
 
     /** Returns the app version name, falling back to "?" on error. */
@@ -846,11 +867,6 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
     private fun redactId(id: String): String {
         if (id.isEmpty()) return "N/A"
         return if (id.length > 12) "${id.take(12)}***" else id
-    }
-
-    private fun redactDid(id: String): String {
-        if (id.isEmpty()) return "N/A"
-        return if (id.length > 4) "${id.take(4)}***" else id
     }
 
     private fun setLoading(loading: Boolean) {

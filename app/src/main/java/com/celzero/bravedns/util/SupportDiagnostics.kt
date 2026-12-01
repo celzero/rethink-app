@@ -26,7 +26,9 @@ import com.celzero.bravedns.database.ConsoleLogRepository
 import com.celzero.bravedns.database.RpnLogRepository
 import com.celzero.bravedns.database.SubscriptionStateHistory
 import com.celzero.bravedns.database.SubscriptionStatus
+import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.scheduler.BugReportZipper
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,6 +67,7 @@ object SupportDiagnostics {
         statuses: List<SubscriptionStatus>,
         history: List<SubscriptionStateHistory>,
         entitlementJson: String? = null,
+        deviceIdsByAccountId: Map<String, String> = emptyMap(),
     ): String {
         val heavy = "===========================================================\n"
         val light = "-----------------------------------------------------------\n"
@@ -107,7 +110,12 @@ object SupportDiagnostics {
                 sb.append("  orderId          : ${s.orderId.ifEmpty { "N/A" }}\n")
                 // accountId: max 12 chars visible, rest redacted
                 sb.append("  accountId        : ${redactId(s.accountId)}\n")
-                sb.append("  deviceId         : ${redactDid(s.deviceId)}\n")
+                val deviceId = if (SubscriptionStatus.hasDeviceId(s.deviceId)) {
+                    deviceIdsByAccountId[s.accountId].orEmpty()
+                } else {
+                    ""
+                }
+                sb.append("  deviceId         : ${redactDid(deviceId)}\n")
                 sb.append("  purchaseTime     : ${formatTs(s.purchaseTime)}\n")
                 sb.append("  billingExpiry    : ${formatTs(s.billingExpiry)}\n")
                 sb.append("  accountExpiry    : ${formatTs(s.accountExpiry)}\n")
@@ -154,8 +162,36 @@ object SupportDiagnostics {
         return sb.toString()
     }
 
+    suspend fun resolveStoredDeviceIds(
+        statuses: List<SubscriptionStatus>,
+    ): Map<String, String> {
+        val accountIds = statuses
+            .filter { SubscriptionStatus.hasDeviceId(it.deviceId) && it.accountId.isNotBlank() }
+            .map { it.accountId }
+            .distinct()
+        val deviceIds = mutableMapOf<String, String>()
+
+        for (accountId in accountIds) {
+            deviceIds[accountId] = try {
+                InAppBillingHandler.getStoredDeviceIdForCid(accountId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(Logger.LOG_TAG_UI, "$TAG resolveStoredDeviceIds failed", e)
+                ""
+            }
+        }
+
+        return deviceIds
+    }
+
     // all subscription data, stats, and history live in the attached diagnostic file
-    fun buildEmailBody(ctx: Context, description: String, category: String?): String {
+    fun buildEmailBody(
+        ctx: Context,
+        description: String,
+        category: String?,
+        supportStatus: SubscriptionStatus? = null,
+    ): String {
         val sb = StringBuilder()
 
         sb.append("Hello Rethink Support,\n\n")
@@ -169,12 +205,12 @@ object SupportDiagnostics {
         )
 
         sb.append("\n\n")
-        sb.append("--- Device info ---\n")
+        sb.append("--- App info ---\n")
         sb.append("App version : ${appVersionName(ctx)}\n")
         sb.append("Flavour     : ${appFlavour()}\n")
-        sb.append("Device      : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n")
         sb.append("Android     : ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n")
         sb.append("\n")
+        sb.append(formatAccountInfo(supportStatus))
         sb.append("Subscription status, state history, and proxy statistics\n")
         sb.append("are included in the attached diagnostic ZIP.\n\n")
         sb.append("--\nSent via Rethink Plus Support")
@@ -351,9 +387,15 @@ object SupportDiagnostics {
         }
     }
 
-    fun launchEmailIntent(ctx: Context, body: String, supportZip: File?, category: String?) {
+    fun launchEmailIntent(
+        ctx: Context,
+        body: String,
+        supportZip: File?,
+        category: String?,
+        currentValidStatus: SubscriptionStatus? = null,
+    ) {
         try {
-            val subject = buildSubject(category)
+            val subject = buildSubject(category, currentValidStatus)
             val email = ctx.getString(R.string.about_mail_to)
             val zipUri = getFileUri(ctx, supportZip)
 
@@ -385,10 +427,47 @@ object SupportDiagnostics {
         }
     }
 
-    // subject stays minimal: no user data; details live in the attachment
-    fun buildSubject(category: String?): String {
-        val catPart = if (category != null) " [$category]" else ""
-        return "Rethink Plus Support Request: $catPart"
+    // Subject tags classify the current purchase without including user-specific IDs.
+    fun buildSubject(category: String?, currentValidStatus: SubscriptionStatus? = null): String {
+        val purchaseType = purchaseTypeTag(currentValidStatus)
+        val tags = listOfNotNull(
+            purchaseType?.let { "[$it]" },
+            category?.takeIf { it.isNotBlank() }?.let { "[$it]" },
+        )
+        return "RPN Support Request:" + tags.takeIf { it.isNotEmpty() }?.joinToString(" ", " ").orEmpty()
+    }
+
+    fun purchaseTypeTag(status: SubscriptionStatus?): String? {
+        status ?: return null
+        val productIds = listOf(status.productId, status.planId)
+        return when {
+            productIds.any {
+                it in setOf(
+                    InAppBillingHandler.ONE_TIME_PRODUCT_ID,
+                    InAppBillingHandler.ONE_TIME_PRODUCT_2YRS,
+                    InAppBillingHandler.ONE_TIME_PRODUCT_5YRS,
+                    InAppBillingHandler.ONE_TIME_TEST_PRODUCT_ID,
+                )
+            } -> "2"
+            productIds.any {
+                it in setOf(
+                    InAppBillingHandler.STD_PRODUCT_ID,
+                    InAppBillingHandler.SUBS_PRODUCT_MONTHLY,
+                    InAppBillingHandler.SUBS_PRODUCT_YEARLY,
+                )
+            } -> "1"
+            else -> null
+        }
+    }
+
+    fun formatAccountInfo(status: SubscriptionStatus?): String {
+        val accountId = status?.accountId?.takeIf { it.isNotBlank() } ?: "N/A"
+        val orderId = status?.orderId?.takeIf { it.isNotBlank() } ?: "N/A"
+        return buildString {
+            append("--- RPN account ---\n")
+            append("Account (CID): $accountId\n")
+            append("Order ID     : $orderId\n\n")
+        }
     }
 
     /** Returns the app version name, falling back to "?" on error. */
@@ -414,7 +493,7 @@ object SupportDiagnostics {
     }
 
     fun redactDid(id: String): String {
-        if (id.isEmpty()) return "N/A"
+        if (id.isBlank() || SubscriptionStatus.hasDeviceId(id)) return "N/A"
         return if (id.length > 4) "${id.take(4)}***" else id
     }
 

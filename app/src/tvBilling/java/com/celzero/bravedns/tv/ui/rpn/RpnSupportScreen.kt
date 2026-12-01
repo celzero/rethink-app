@@ -137,6 +137,20 @@ fun RpnSupportScreen() {
                 } else {
                     emptyList()
                 }
+                val currentValidStatus = if (includeStatus) {
+                    try {
+                        subscriptionStatusDao.getCurrentValidSubscription()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.w(LOG_TAG_UI, "$TAG current subscription lookup failed", e)
+                        null
+                    }
+                } else {
+                    null
+                }
+                val deviceIdsByAccountId = SupportDiagnostics.resolveStoredDeviceIds(statuses)
+                val emailStatus = currentValidStatus ?: statuses.firstOrNull()
                 val recentHistory = if (includeStatus) {
                     runCatching {
                         subscriptionStateHistoryDao.getRecentHistory(SupportDiagnostics.MAX_HISTORY_ENTRIES)
@@ -152,7 +166,7 @@ fun RpnSupportScreen() {
                         } else {
                             buildString {
                                 append("cid: ").append(details.cid()?.take(12)).append('\n')
-                                append("did: ").append(details.did().take(4)).append('\n')
+                                append("did: ").append(SupportDiagnostics.redactDid(details.did())).append('\n')
                                 append("expiry: ").append(
                                     Utilities.convertLongToTime(details.expiry(), com.celzero.bravedns.util.Constants.TIME_FORMAT_4)
                                 ).append('\n')
@@ -173,6 +187,7 @@ fun RpnSupportScreen() {
                     statuses = statuses,
                     history = recentHistory,
                     entitlementJson = entitlementJson,
+                    deviceIdsByAccountId = deviceIdsByAccountId,
                 )
                 val diagFile = SupportDiagnostics.writeDiagFile(context, diagContent)
                 val procInfoBytes = if (includeProcInfo) {
@@ -209,11 +224,22 @@ fun RpnSupportScreen() {
                     }
                     return@launch
                 }
-                val emailBody = SupportDiagnostics.buildEmailBody(context, description.trim(), category)
+                val emailBody = SupportDiagnostics.buildEmailBody(
+                    ctx = context,
+                    description = description.trim(),
+                    category = category,
+                    supportStatus = emailStatus,
+                )
 
                 withContext(Dispatchers.Main) {
                     sending = false
-                    SupportDiagnostics.launchEmailIntent(context, emailBody, supportZip, category)
+                    SupportDiagnostics.launchEmailIntent(
+                        context,
+                        emailBody,
+                        supportZip,
+                        category,
+                        currentValidStatus,
+                    )
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

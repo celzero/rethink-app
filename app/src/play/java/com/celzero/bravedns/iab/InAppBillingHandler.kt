@@ -3065,6 +3065,11 @@ object InAppBillingHandler : KoinComponent {
         return billingBackendClient.didForCid(accountId, mintIfMissing = true).deviceId
     }
 
+    suspend fun getStoredDeviceIdForCid(accountId: String): String {
+        if (accountId.isBlank()) return ""
+        return billingBackendClient.getDeviceIdForCid(accountId)
+    }
+
     /**
      * Ensures valid accountId and deviceId are available before launching a purchase flow
      * or making any server API call.
