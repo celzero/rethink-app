@@ -76,6 +76,18 @@ interface ProxyApplicationMappingDAO {
     fun updateProxyNameForProxyId(proxyId: String, proxyName: String)
 
     @Transaction
+    fun migrateProxyId(oldId: String, newId: String) {
+        deleteDuplicateProxyMappings(oldId, newId)
+        updateProxyId(oldId, newId)
+    }
+
+    @Query("DELETE FROM ProxyApplicationMapping WHERE proxyId = :oldId AND EXISTS (SELECT 1 FROM ProxyApplicationMapping AS other WHERE other.uid = ProxyApplicationMapping.uid AND other.packageName = ProxyApplicationMapping.packageName AND other.proxyId = :newId)")
+    fun deleteDuplicateProxyMappings(oldId: String, newId: String)
+
+    @Query("UPDATE ProxyApplicationMapping SET proxyId = :newId WHERE proxyId = :oldId")
+    fun updateProxyId(oldId: String, newId: String)
+
+    @Transaction
     fun updateUidForApp(oldUid: Int, newUid: Int, packageName: String) {
         deleteConflictingMappingsForUidUpdate(newUid, packageName, oldUid)
         updateUidForAppInternal(oldUid, newUid, packageName)

@@ -20,6 +20,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.database.ProxyAppMappingRepository
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.database.ProxyApplicationMapping
 import com.celzero.bravedns.util.UIUtils.getRelativeTimeSpan
 import com.celzero.firestack.backend.Backend
@@ -119,7 +120,11 @@ object ProxyManager : KoinComponent {
     }
 
     private suspend fun loadLocked(): Int {
-        val a = db.getApps()
+        var a = db.getApps()
+        if (a.any { it.proxyId == Backend.RpnWin }) {
+            db.migrateProxyId(Backend.RpnWin, Backend.RpnWin + RpnProxyManager.AUTO_SERVER_ID)
+            a = db.getApps()
+        }
         val entries = a.map { ProxyAppMapTuple(it.uid, it.packageName, it.proxyId) }
         pamSet.clear()
         pamSet.addAll(entries)
