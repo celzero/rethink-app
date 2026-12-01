@@ -19,10 +19,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
@@ -41,6 +39,7 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.Constants.Companion.HTTP_PROXY_PORT
+import com.celzero.bravedns.util.Constants.Companion.SOCKS_DEFAULT_IP
 import com.celzero.bravedns.util.Constants.Companion.SOCKS_DEFAULT_PORT
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.bravedns.util.UIUtils.getRelativeTimeSpan
@@ -53,19 +52,16 @@ import com.celzero.bravedns.util.Utilities.isPlayStoreFlavour
 import com.celzero.bravedns.util.Utilities.isValidPort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
-import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * One-click Orbot setup.
  *
- * Broadcast receiver for Orbot's status change. adopted from:
+ * Orbot's start and install intents are adopted from:
  * github.com/guardianproject/NetCipher/blob/fee8571/libnetcipher/src/info/guardianproject/netcipher/proxy/OrbotHelper.java
  */
 class OrbotHelper(
@@ -81,33 +77,14 @@ class OrbotHelper(
         const val ORBOT_MARKET_URI = "market://details?id=$ORBOT_PACKAGE_NAME"
         const val PLAY_PACKAGE_NAME = "com.android.vending"
 
-        private const val ACTION_STATUS = "org.torproject.android.intent.action.STATUS"
         private const val ACTION_START = "org.torproject.android.intent.action.START"
         private const val ACTION_STOP_VPN = "org.torproject.android.intent.action.STOP_VPN"
 
         private const val EXTRA_PACKAGE_NAME = "org.torproject.android.intent.extra.PACKAGE_NAME"
 
-        private const val STATUS_ON = "ON"
-        private const val STATUS_STARTING = "STARTING"
-        private const val STATUS_STOPPING = "STOPPING"
-        private const val STATUS_OFF = "OFF"
-
         private const val ORBOT = "ORBOT"
 
         const val ORBOT_NOTIFICATION_ACTION_TEXT = "OPEN_ORBOT_INTENT"
-
-        // https://github.com/guardianproject/orbot/blob/master/orbotservice/src/main/java/org/torproject/android/service/TorServiceConstants.java
-        private const val EXTRA_SOCKS_PROXY_HOST =
-            "org.torproject.android.intent.extra.SOCKS_PROXY_HOST"
-        private const val EXTRA_SOCKS_PROXY_PORT =
-            "org.torproject.android.intent.extra.SOCKS_PROXY_PORT"
-        private const val EXTRA_HTTP_PROXY_HOST =
-            "org.torproject.android.intent.extra.HTTP_PROXY_HOST"
-        private const val EXTRA_HTTP_PROXY_PORT =
-            "org.torproject.android.intent.extra.HTTP_PROXY_PORT"
-        private const val EXTRA_DNS_PORT = "org.torproject.android.intent.extra.DNS_PORT"
-
-        private const val EXTRA_STATUS = "org.torproject.android.intent.extra.STATUS"
 
         // Orbot requestCode for PendingIntent.getBroadcast() for the notification action.
         private const val ORBOT_REQUEST_CODE = 200
@@ -179,12 +156,6 @@ class OrbotHelper(
     private var httpsPort: Int? = null
     private var socks5Ip: String? = null
     private var httpsIp: String? = null
-    private var dnsPort: Int? = null
-
-    @Volatile
-    private var isResponseReceivedFromOrbot: Boolean = false
-
-    private var retryCount = 3
 
     /** Returns the intent which will initiate the Orbot in non-vpn mode. */
     private fun getOrbotStartIntent(): Intent {
@@ -247,69 +218,22 @@ class OrbotHelper(
     }
 
     /**
-     * Sends the intent to initiate the start in Orbot and registers for the Orbot ACTION_STATUS.
+     * Routes the selected apps to Orbot's default endpoints. Orbot 17.9.6+ tells other apps
+     * neither its status nor its endpoints (guardianproject/orbot-android@3ae39bc), so there is
+     * nothing to wait for: if Tor is not up, their connections fail. Orbot's status broadcast
+     * is not listened to, as any app could send it. ACTION_START still starts Tor on
+     * Orbot < 17.9.6.
      */
     suspend fun startOrbot(type: String) {
         selectedProxyType = type
-        val intent = getOrbotStartIntent()
-        isResponseReceivedFromOrbot = false
-        ContextCompat.registerReceiver(
-            context,
-            orbotStatusReceiver,
-            IntentFilter(ACTION_STATUS),
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        context.sendBroadcast(intent)
-        waitForOrbot()
+        socks5Ip = SOCKS_DEFAULT_IP
+        socks5Port = SOCKS_DEFAULT_PORT
+        httpsIp = SOCKS_DEFAULT_IP
+        httpsPort = HTTP_PROXY_PORT
+        setOrbotMode()
+        context.sendBroadcast(getOrbotStartIntent())
         Logger.d(LOG_TAG_VPN, "request orbot start by broadcast")
     }
-
-    /**
-     * Broadcast receiver to listen on the status of the Orbot. The broadcast will be registered
-     * with the ACTION_STATUS. Orbot will be sending the status of the non-vpn mode of the app(ON,
-     * OFF, STARTING, STOPPING).
-     */
-    private val orbotStatusReceiver: BroadcastReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                Logger.i(LOG_TAG_VPN, "received status from orbot, action: ${intent.action}")
-                if (ACTION_STATUS != intent.action) {
-                    return
-                }
-
-                val status = intent.getStringExtra(EXTRA_STATUS)
-                Logger.d(
-                    LOG_TAG_VPN,
-                    "received status from orbot, action: ${intent.action}, status: $status"
-                )
-
-                when (status) {
-                    STATUS_ON -> {
-                        Logger.i(LOG_TAG_VPN, "Orbot is ON, update the proxy data")
-                        isResponseReceivedFromOrbot = true
-                        updateOrbotProxyData(intent)
-                        setOrbotMode()
-                    }
-
-                    STATUS_OFF -> {
-                        Logger.i(LOG_TAG_VPN, "Orbot is OFF, retry or stop the Orbot")
-                        io { waitForOrbot() }
-                        unregisterReceiver()
-                    }
-
-                    STATUS_STARTING -> {
-                        Logger.i(LOG_TAG_VPN, "Orbot is STARTING, update the proxy data")
-                        updateOrbotProxyData(intent)
-                    }
-
-                    STATUS_STOPPING -> {
-                        Logger.i(LOG_TAG_VPN, "Orbot is STOPPING, stop the Proxy")
-                        updateOrbotProxyData(intent)
-                        stopOrbot(isInteractive = false)
-                    }
-                }
-            }
-        }
 
     /**
      * Updates the shared preference related to Orbot Stop. Notifies the user about the Orbot
@@ -523,66 +447,6 @@ class OrbotHelper(
             modifiedDataTime = 0L,
             latency = 0
         )
-    }
-
-    /** Get the data from the received intent from the Orbot and assign the values. */
-    fun updateOrbotProxyData(data: Intent?) {
-        socks5Port = data?.getIntExtra(EXTRA_SOCKS_PROXY_PORT, SOCKS_DEFAULT_PORT)
-        httpsPort = data?.getIntExtra(EXTRA_HTTP_PROXY_PORT, HTTP_PROXY_PORT)
-        socks5Ip = data?.getStringExtra(EXTRA_SOCKS_PROXY_HOST)
-        httpsIp = data?.getStringExtra(EXTRA_HTTP_PROXY_HOST)
-        dnsPort = data?.getIntExtra(EXTRA_DNS_PORT, 0)
-
-        // mirror into the companion for callers without an instance reference
-        orbotSocks5Ip = socks5Ip
-        orbotSocks5Port = socks5Port
-        orbotHttpIp = httpsIp
-        orbotHttpPort = httpsPort
-
-        Logger.d(
-            LOG_TAG_VPN,
-            "OrbotHelper: new val socks5:$socks5Ip($socks5Port), http: $httpsIp($httpsPort), dns: $dnsPort"
-        )
-    }
-
-    /**
-     * Create a ScheduledExecutorService which will be executed after 30 sec of Orbot status
-     * initiation.
-     */
-    private suspend fun waitForOrbot() {
-        io {
-            delay(TimeUnit.SECONDS.toMillis(15L).milliseconds)
-            Logger.i(LOG_TAG_VPN, "after timeout, isOrbotUp? $isResponseReceivedFromOrbot")
-
-            // Execute a task in the background thread after 15 sec.
-            // If there is no response for the broadcast from the Orbot,
-            // then the executor will execute and will disable the Orbot settings.
-            // Some cases where the Orbot won't be responding -eg., force stop of application,
-            // user disabled auto-start of the application.
-            if (isResponseReceivedFromOrbot) {
-                retryCount = 3 // reset the retry count
-                return@io
-            }
-
-            retryCount--
-            if (retryCount > 0) {
-                Logger.i(LOG_TAG_VPN, "retrying orbot start")
-                startOrbot(selectedProxyType)
-            } else {
-                uiCtx {
-                    stopOrbot(isInteractive = false)
-                    unregisterReceiver()
-                }
-            }
-        }
-    }
-
-    fun unregisterReceiver() {
-        try {
-            context.unregisterReceiver(orbotStatusReceiver)
-        } catch (e: IllegalArgumentException) {
-            Logger.w(LOG_TAG_VPN, "orbot unregister not needed: ${e.message}")
-        }
     }
 
     // Throw intent to start the Orbot application.
