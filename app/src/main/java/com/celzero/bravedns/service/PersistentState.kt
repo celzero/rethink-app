@@ -21,6 +21,7 @@ import androidx.lifecycle.MutableLiveData
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.DnsCryptRelayEndpoint
+import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.ui.activity.AntiCensorshipActivity
 import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet
@@ -70,6 +71,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val DNS_ALG = "dns_alg"
         const val APP_VERSION = "app_version"
         const val PRIVATE_IPS = "private_ips"
+        const val EXCLUDE_CARRIER_IPS = "exclude_carrier_ips"
         const val RETHINK_IN_RETHINK = "route_rethink_in_rethink"
         const val PREVENT_DNS_LEAKS = "prevent_dns_leaks"
         const val CONNECTIVITY_CHECKS = "connectivity_check"
@@ -106,6 +108,14 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         // CSV of DnsMode.tunType values selected in the multi-select DNS filter UI
         // e.g. "default", "privacy,family", "privacy,family,security"
         const val RPN_DNS_TUN_TYPES = "rpn_dns_tun_types"
+
+        // debug-only remote service (connect a laptop) listener settings
+        const val REMOTE_SVC_SOCKS5_PORT = "remote_svc_socks5_port"
+        const val REMOTE_SVC_SOCKS5_USER = "remote_svc_socks5_user"
+        const val REMOTE_SVC_SOCKS5_PASSWORD = "remote_svc_socks5_password"
+        const val REMOTE_SVC_HTTP_PORT = "remote_svc_http_port"
+        const val REMOTE_SVC_HTTP_USER = "remote_svc_http_user"
+        const val REMOTE_SVC_HTTP_PASSWORD = "remote_svc_http_password"
 
         // -1 = no override; other values = ProtoTranslationMode.id override
         const val ADV_SETTINGS_FORCE_PT_MODE_ID = "adv_setting_force_pt_mode_id"
@@ -209,6 +219,14 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // user set http proxy ip / hostname
     var httpProxyHostAddress by
         stringPref("http_proxy_ipaddress").withDefault<String>("http://127.0.0.1:8118")
+
+    // debug-only remote service listener settings; port 0 lets go pick a free port
+    var remoteSvcSocks5Port by intPref(REMOTE_SVC_SOCKS5_PORT).withDefault<Int>(RemoteServiceConfig.AUTO_PORT)
+    var remoteSvcSocks5User by stringPref(REMOTE_SVC_SOCKS5_USER).withDefault<String>("")
+    var remoteSvcSocks5Password by stringPref(REMOTE_SVC_SOCKS5_PASSWORD).withDefault<String>("")
+    var remoteSvcHttpPort by intPref(REMOTE_SVC_HTTP_PORT).withDefault<Int>(RemoteServiceConfig.AUTO_PORT)
+    var remoteSvcHttpUser by stringPref(REMOTE_SVC_HTTP_USER).withDefault<String>("")
+    var remoteSvcHttpPassword by stringPref(REMOTE_SVC_HTTP_PASSWORD).withDefault<String>("")
 
     // whether the apps can bypass the tunnel on-demand
     // default: true for play store flavor
@@ -371,6 +389,9 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // private ips, default false (route private ips to tunnel)
     var privateIps by booleanPref("private_ips").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
+
+    // do not route the sim carrier's wi-fi calling ip ranges, on by default only on play-store builds
+    var excludeCarrierIps by booleanPref("exclude_carrier_ips").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
 
     // biometric last auth time
     var biometricAuthTime by longPref("biometric_auth_time").withDefault<Long>(INIT_TIME_MS)
@@ -927,6 +948,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         useMultipleNetworks = false
         // flavour dependent: on by default only on play-store builds
         privateIps = Utilities.isPlayStoreFlavour()
+        excludeCarrierIps = Utilities.isPlayStoreFlavour()
         excludeAppsInProxy = true
         protocolTranslationType = false
         treatOnlyMobileNetworkAsMetered = false
