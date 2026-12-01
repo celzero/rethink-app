@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +68,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.util.UIUtils
+import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.data.DataUsageSummary
 import com.celzero.bravedns.database.ActivityBucketRow
 import com.celzero.bravedns.database.ConnectionTracker
@@ -102,7 +105,9 @@ import com.celzero.bravedns.tv.ui.theme.TvSizes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import org.koin.compose.koinInject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -218,6 +223,39 @@ fun HomeScreen(navController: NavController? = null) {
         initial = persistentState.connectedDnsName,
     ) { it ?: persistentState.connectedDnsName }
 
+    // DNS status poll: same transport-id rule as the phone hero
+    // (System / Plus / Preferred), plus the RDNS blocklist count.
+    var dnsStatusId by remember { mutableStateOf<Int?>(null) }
+    var dnsP50 by remember { mutableStateOf<Long?>(null) }
+    var dnsBlocklistCount by remember { mutableStateOf(0) }
+    LaunchedEffect(isOn, connectedDns, modeOrdinal) {
+        while (true) {
+            val id = when {
+                appConfig.isSystemDns() -> com.celzero.firestack.backend.Backend.System
+                appConfig.isSmartDnsEnabled() -> com.celzero.firestack.backend.Backend.Plus
+                else -> com.celzero.firestack.backend.Backend.Preferred
+            }
+            val status = withContext(Dispatchers.IO) {
+                runCatching { VpnController.getDnsStatus(id) }.getOrNull()
+            }
+            val p50 = withContext(Dispatchers.IO) {
+                runCatching { VpnController.p50(id) }.getOrDefault(-1L)
+            }
+            if (p50 >= 0) dnsP50 = p50
+            dnsStatusId = status
+            delay(5_000)
+        }
+    }
+    LaunchedEffect(connectedDns) {
+        if (appConfig.isRethinkDnsConnected()) {
+            dnsBlocklistCount = withContext(Dispatchers.IO) {
+                runCatching { appConfig.getRemoteRethinkEndpoint()?.blocklistCount ?: 0 }.getOrDefault(0)
+            }
+        } else {
+            dnsBlocklistCount = 0
+        }
+    }
+
     // Project the proxy LiveData to just the endpoint name so a
     // mutate-in-place upstream emission still recomposes when the
     // name the user sees actually changes.
@@ -328,6 +366,9 @@ fun HomeScreen(navController: NavController? = null) {
             mode = mode,
             connectedDns = connectedDns,
             dnsActive = dnsActive,
+            dnsStatusId = dnsStatusId,
+            dnsP50 = dnsP50,
+            blocklistCount = dnsBlocklistCount,
             firewallActive = firewallActive,
             proxyName = connectedProxyName,
             wgNames = wgNames,
@@ -398,6 +439,9 @@ private fun ProtectionHero(
     mode: AppConfig.BraveMode,
     connectedDns: String,
     dnsActive: Boolean,
+    dnsStatusId: Int?,
+    dnsP50: Long?,
+    blocklistCount: Int,
     firewallActive: Boolean,
     proxyName: String?,
     wgNames: List<String>,
@@ -494,11 +538,33 @@ private fun ProtectionHero(
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap + 2.dp),
                     modifier = Modifier.width(200.dp),
                 ) {
+                    // DNS status word mirrors the phone hero:
+                    // starting / connected / no internet / dns error / failing.
                     TvStatusModule(
                         label = "DNS",
-                        value = if (dnsActive) "Active" else "Off",
-                        dotColor = if (dnsActive) TvColors.Success else TvColors.DisabledContent,
-                        detail = connectedDns,
+                        value = if (dnsActive) {
+                            stringResource(UIUtils.getDnsStatusStringRes(dnsStatusId))
+                                .replaceFirstChar(Char::titlecaseChar)
+                        } else {
+                            "Off"
+                        },
+                        dotColor = when {
+                            !dnsActive -> TvColors.DisabledContent
+                            dnsStatusId == null -> TvColors.Error
+                            Transaction.Status.fromId(dnsStatusId) in setOf(
+                                Transaction.Status.COMPLETE,
+                                Transaction.Status.START,
+                            ) -> TvColors.Success
+                            else -> TvColors.Error
+                        },
+                        detail = buildString {
+                            append(connectedDns)
+                            if (blocklistCount > 0) append(" · $blocklistCount lists")
+                            if (dnsP50 != null && dnsP50 > 0) {
+                                append(" · ")
+                                append(UIUtils.formatLatency(dnsP50))
+                            }
+                        },
                     )
                     TvStatusModule(
                         label = "Firewall",

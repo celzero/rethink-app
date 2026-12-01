@@ -196,6 +196,10 @@ internal fun RulesConfirmDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    neutralLabel: String? = null,
+    onNeutral: (() -> Unit)? = null,
+    dismissLabel: String = "Cancel",
+    confirmDestructive: Boolean = true,
 ) {
     val confirmFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { confirmFocus.requestFocus() } }
@@ -233,11 +237,14 @@ internal fun RulesConfirmDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                     RulePrimaryButton(
                         label = confirmLabel,
-                        destructive = true,
+                        destructive = confirmDestructive,
                         onClick = onConfirm,
                         modifier = Modifier.focusRequester(confirmFocus),
                     )
-                    RuleSecondaryButton(label = "Cancel", onClick = onDismiss)
+                    if (neutralLabel != null && onNeutral != null) {
+                        RuleSecondaryButton(label = neutralLabel, onClick = onNeutral)
+                    }
+                    RuleSecondaryButton(label = dismissLabel, onClick = onDismiss)
                 }
             }
         }

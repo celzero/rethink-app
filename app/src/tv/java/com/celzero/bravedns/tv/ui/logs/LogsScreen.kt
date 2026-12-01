@@ -178,9 +178,9 @@ private fun buildRuleSheetEntry(d: DnsLog): RuleSheetEntry {
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun LogsScreen() {
+fun LogsScreen(initialQuery: String? = null) {
     var activeTab by rememberSaveable { mutableStateOf(LogTab.CONNECTIONS) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf(initialQuery ?: "") }
     var selectedUid by rememberSaveable { mutableStateOf(ALL_APPS_UID) }
     var blockedOnly by rememberSaveable { mutableStateOf(false) }
     var showAppPicker by rememberSaveable { mutableStateOf(false) }

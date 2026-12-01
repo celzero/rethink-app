@@ -107,19 +107,27 @@ private enum class BulkAction { INCLUDE_ALL, REMOVE_ALL }
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
+fun WgIncludeAppsScreen(
+    configId: Int,
+    navController: NavController? = null,
+    proxyIdOverride: String? = null,
+    proxyNameOverride: String? = null,
+    onAppsModified: (() -> Unit)? = null,
+) {
     val appInfoRepository = koinInject<AppInfoRepository>()
     val scope = rememberCoroutineScope()
 
-    val proxyId = ProxyManager.ID_WG_BASE + configId
-    var proxyName by remember { mutableStateOf("tunnel #$configId") }
+    val proxyId = proxyIdOverride ?: (ProxyManager.ID_WG_BASE + configId)
+    var proxyName by remember { mutableStateOf(proxyNameOverride ?: "tunnel #$configId") }
 
     // Bumped after every mutation so the produceState below re-reads
     // ProxyManager's in-memory cache (pamSet), which does not emit.
     var reloadKey by remember { mutableStateOf(0) }
 
     // Load the tunnel name for display + proxy-name bookkeeping.
+    // Skipped for overrides (e.g. RPN locations), which carry their own name.
     LaunchedEffect(configId) {
+        if (proxyIdOverride != null) return@LaunchedEffect
         val mapping = withContext(Dispatchers.IO) {
             WireguardManager.getConfigFilesById(configId)
         }
@@ -167,17 +175,27 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
     var armedBulk by remember { mutableStateOf<BulkAction?>(null) }
     // true while a bulk write is in flight; blocks re-entry.
     var bulkBusy by remember { mutableStateOf(false) }
+    var mutationError by remember { mutableStateOf<String?>(null) }
 
     fun toggleApp(row: WgAppRow, include: Boolean) {
         scope.launch(Dispatchers.IO) {
-            runCatching {
+            val result = runCatching {
                 if (include) {
                     ProxyManager.addProxyToApp(row.uid, row.packageName, proxyId, proxyName)
                 } else {
                     ProxyManager.removeProxyFromApp(row.uid, row.packageName, proxyId)
                 }
             }
-            withContext(Dispatchers.Main) { reloadKey++ }
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    mutationError = null
+                    onAppsModified?.invoke()
+                } else {
+                    mutationError = "Could not update app routing."
+                }
+                reloadKey++
+            }
         }
     }
 
@@ -186,15 +204,22 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
         bulkBusy = true
         armedBulk = null
         scope.launch(Dispatchers.IO) {
-            runCatching {
+            val result = runCatching {
                 if (action == BulkAction.INCLUDE_ALL) {
                     ProxyManager.setProxyIdForAllApps(proxyId, proxyName)
                 } else {
                     ProxyManager.setNoProxyForAllAppsForProxy(proxyId)
                 }
             }
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             withContext(Dispatchers.Main) {
                 bulkBusy = false
+                if (result.isSuccess) {
+                    mutationError = null
+                    onAppsModified?.invoke()
+                } else {
+                    mutationError = "Could not update app routing."
+                }
                 reloadKey++
             }
         }
@@ -254,6 +279,13 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
 
             Spacer(Modifier.height(TvSpacing.RowGap))
             SettingSectionHeader("Apps (${visible.size})")
+            mutationError?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
 
             if (visible.isEmpty()) {
                 Box(
