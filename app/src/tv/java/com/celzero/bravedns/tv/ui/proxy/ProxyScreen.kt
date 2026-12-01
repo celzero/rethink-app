@@ -32,7 +32,10 @@ import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.AppInfoRepository
+import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.Text
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
@@ -81,11 +84,13 @@ import org.koin.compose.koinInject
 @Composable
 fun ProxyScreen(navController: NavController) {
     val appConfig = koinInject<AppConfig>()
+    val appInfoRepository = koinInject<AppInfoRepository>()
     val rpnVisible = remember { TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour() }
 
     val proxyDetails by produceState(initialValue = ProxyDetails()) {
         value = withContext(Dispatchers.IO) {
             val tunnels = loadTunnels()
+            val bypass = runCatching { appInfoRepository.getAppInfo() }.getOrDefault(emptyList())
             ProxyDetails(
                 socks5 = appConfig.getSocks5ProxyDetails()?.let { "${it.proxyIP}:${it.proxyPort}" },
                 http = appConfig.getHttpProxyDetails()?.let { "${it.proxyIP}:${it.proxyPort}" },
@@ -95,6 +100,8 @@ fun ProxyScreen(navController: NavController) {
                         .map { it.name.ifBlank { "tunnel #${it.id}" } },
                     tunnels.size,
                 ),
+                bypassCount = bypass.count { it.isProxyExcluded },
+                bypassTotal = bypass.size,
             )
         }
     }
@@ -102,6 +109,20 @@ fun ProxyScreen(navController: NavController) {
     val rpnStatus by produceState(initialValue = "Subscribe") {
         if (!rpnVisible) return@produceState
         value = withContext(Dispatchers.IO) { rpnStatusValue() }
+    }
+
+    // Debug-only remote service card; startRemoteService is a no-op
+    // outside debug builds, so the entry is hidden with the same flag.
+    val remoteServiceOn by produceState(false) {
+        if (!com.celzero.bravedns.RethinkDnsApplication.DEBUG) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                GoVpnAdapter.RemoteServiceType.entries.any { type ->
+                    val status = VpnController.remoteServiceStatus(type)
+                    status != null && !GoVpnAdapter.isRemoteServiceStopped(status)
+                }
+            }.getOrDefault(false)
+        }
     }
 
     TvScreenScaffold(
@@ -123,6 +144,15 @@ fun ProxyScreen(navController: NavController) {
                 )
             }
 
+            // Outside the paid gate: the bypass route lives in `tv/` and
+            // works on every TV variant.
+            SettingSectionHeader("RPN bypass")
+            ProxyStatusCard(
+                label = "Bypass apps",
+                value = "${proxyDetails.bypassCount}/${proxyDetails.bypassTotal} apps bypass RPN",
+                onClick = { navController.navigate("proxy/rpn-bypass") },
+            )
+
             SettingSectionHeader("WireGuard")
             ProxyStatusCard(
                 label = "WireGuard",
@@ -131,6 +161,13 @@ fun ProxyScreen(navController: NavController) {
             )
 
             SettingSectionHeader("Other proxies")
+            if (com.celzero.bravedns.RethinkDnsApplication.DEBUG) {
+                ProxyStatusCard(
+                    label = "Remote service",
+                    value = if (remoteServiceOn) "On" else "Off",
+                    onClick = { navController.navigate("proxy/rpn-remote-service") },
+                )
+            }
             ProxyStatusCard(
                 label = "SOCKS5",
                 value = proxyDetails.socks5,
@@ -163,6 +200,8 @@ private data class ProxyDetails(
     val http: String? = null,
     val orbot: Boolean = false,
     val wgSummary: String? = null,
+    val bypassCount: Int = 0,
+    val bypassTotal: Int = 0,
 )
 
 // "2 active · Home, Work" / "+3 more" once names exceed the cap;

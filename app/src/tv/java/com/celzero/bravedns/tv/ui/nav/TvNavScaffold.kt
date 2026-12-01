@@ -58,6 +58,9 @@ import com.celzero.bravedns.tv.ui.apps.AppsScreen
 import com.celzero.bravedns.tv.ui.apps.RpnBypassAppsScreen
 import com.celzero.bravedns.tv.ui.console.ConsoleLogScreen
 import com.celzero.bravedns.tv.ui.dns.DnsScreen
+import com.celzero.bravedns.tv.ui.dns.DnscryptRelaysScreen
+import com.celzero.bravedns.tv.ui.dns.RdnsEditScreen
+import com.celzero.bravedns.tv.ui.dns.RdnsAdvancedBlocklistScreen
 import com.celzero.bravedns.tv.ui.dns.DnscryptAddScreen
 import com.celzero.bravedns.tv.ui.dns.DohAddScreen
 import com.celzero.bravedns.tv.ui.dns.DotAddScreen
@@ -70,6 +73,7 @@ import com.celzero.bravedns.tv.ui.logs.LogsScreen
 import com.celzero.bravedns.tv.ui.proxy.ProxyEditorKind
 import com.celzero.bravedns.tv.ui.proxy.ProxyEditorScreen
 import com.celzero.bravedns.tv.ui.proxy.ProxyScreen
+import com.celzero.bravedns.tv.ui.proxy.RpnRemoteServiceScreen
 import com.celzero.bravedns.tv.ui.proxy.WgDetailScreen
 import com.celzero.bravedns.tv.ui.proxy.WgImportScreen
 import com.celzero.bravedns.tv.ui.proxy.WgIncludeAppsScreen
@@ -80,7 +84,9 @@ import com.celzero.bravedns.tv.ui.rules.AppPickerScreen
 import com.celzero.bravedns.tv.ui.rules.RulesScreen
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.tv.ui.settings.AntiCensorshipScreen
+import com.celzero.bravedns.tv.ui.settings.BlockFreeDnsScreen
 import com.celzero.bravedns.tv.ui.settings.DnsBypassScreen
+import com.celzero.bravedns.tv.ui.settings.DnsRecordTypesScreen
 import com.celzero.bravedns.tv.ui.settings.PauseVpnScreen
 import com.celzero.bravedns.tv.ui.settings.SettingsScreen
 import com.celzero.bravedns.tv.ui.stats.StatsDetailKind
@@ -200,12 +206,83 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                     ) {
                         composable(TvDestination.Home.route) { HomeScreen(navController) }
                         composable(TvDestination.Dns.route) { DnsScreen(navController) }
-                        composable("dns/odoh/add") { OdohAddScreen(navController) }
-                        composable("dns/doh/add") { DohAddScreen(navController) }
-                        composable("dns/dot/add") { DotAddScreen(navController) }
-                        composable("dns/dnscrypt/add") { DnscryptAddScreen(navController) }
-                        composable("dns/proxy/add") { ProxyAddScreen(navController) }
+                        composable(
+                            route = "dns/odoh/add?id={id}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("id") {
+                                    type = androidx.navigation.NavType.IntType
+                                    defaultValue = -1
+                                },
+                            ),
+                        ) { entry ->
+                            OdohAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
+                        }
+                        composable(
+                            route = "dns/doh/add?id={id}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("id") {
+                                    type = androidx.navigation.NavType.IntType
+                                    defaultValue = -1
+                                },
+                            ),
+                        ) { entry ->
+                            DohAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
+                        }
+                        composable(
+                            route = "dns/dot/add?id={id}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("id") {
+                                    type = androidx.navigation.NavType.IntType
+                                    defaultValue = -1
+                                },
+                            ),
+                        ) { entry ->
+                            DotAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
+                        }
+                        composable(
+                            route = "dns/dnscrypt/add?id={id}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("id") {
+                                    type = androidx.navigation.NavType.IntType
+                                    defaultValue = -1
+                                },
+                            ),
+                        ) { entry ->
+                            DnscryptAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
+                        }
+                        composable(
+                            route = "dns/proxy/add?id={id}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("id") {
+                                    type = androidx.navigation.NavType.IntType
+                                    defaultValue = -1
+                                },
+                            ),
+                        ) { entry ->
+                            ProxyAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
+                        }
+                        composable("dns/dnscrypt/relays") { DnscryptRelaysScreen(navController) }
+                        composable(
+                            route = "dns/rdns/edit?name={name}&url={url}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("name") {
+                                    type = androidx.navigation.NavType.StringType
+                                },
+                                androidx.navigation.navArgument("url") {
+                                    type = androidx.navigation.NavType.StringType
+                                },
+                            ),
+                        ) { entry ->
+                            RdnsEditScreen(
+                                name = entry.arguments?.getString("name").orEmpty(),
+                                url = entry.arguments?.getString("url").orEmpty(),
+                                navController = navController,
+                            )
+                        }
                         composable("dns/rdns-plus") { RdnsPlusBlocklistScreen(navController) }
+                        composable("dns/rdns-plus/advanced") {
+                            RdnsAdvancedBlocklistScreen(navController)
+                        }
                         composable(TvDestination.Firewall.route) { FirewallScreen() }
                         composable(TvDestination.Apps.route) { AppsScreen(navController) }
                         composable(TvDestination.Rules.route) { RulesScreen(navController) }
@@ -273,9 +350,21 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                         composable("proxy/socks5") { ProxyEditorScreen(kind = ProxyEditorKind.SOCKS5) }
                         composable("proxy/http") { ProxyEditorScreen(kind = ProxyEditorKind.HTTP) }
                         composable("proxy/rpn-bypass") { RpnBypassAppsScreen() }
+                        composable("proxy/rpn-remote-service") { RpnRemoteServiceScreen(navController) }
                         composable("wg/import") { WgImportScreen(navController) }
                         composable("wg/list") { WgListScreen(navController) }
                         composable(TvDestination.Logs.route) { LogsScreen() }
+                        composable(
+                            route = "logs?query={query}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("query") {
+                                    type = androidx.navigation.NavType.StringType
+                                    defaultValue = ""
+                                },
+                            ),
+                        ) { backStackEntry ->
+                            LogsScreen(initialQuery = backStackEntry.arguments?.getString("query").orEmpty())
+                        }
                         composable(TvDestination.Stats.route) { StatsScreen(navController) }
                         composable(
                             route = "stats/detail/{kind}/{value}",
@@ -297,6 +386,8 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                         composable("settings/anti-censorship") { AntiCensorshipScreen() }
                         composable("settings/pause") { PauseVpnScreen() }
                         composable("settings/dns-bypass") { DnsBypassScreen() }
+                        composable("settings/dns-record-types") { DnsRecordTypesScreen() }
+                        composable("settings/block-free-dns") { BlockFreeDnsScreen() }
                         composable("settings/console-log") { ConsoleLogScreen() }
 
                         // Paid RPN sub-graph (rpn/hub → checkout / servers /
