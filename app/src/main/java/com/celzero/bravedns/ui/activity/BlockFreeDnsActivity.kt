@@ -119,7 +119,7 @@ class BlockFreeDnsActivity : BaseActivity(R.layout.activity_block_free_dns) {
         }
         // get display name from the current list or fallback to URL portion
         val items = viewModel.allItems.value
-        val found = items?.find { it.key == key }
+        val found = items?.find { it.matchesSelection(key) }
         val displayName = found?.name ?: BlockFreeDnsType.urlFromKey(key)
         b.bfdSelectedName.text = displayName
         b.bfdSelectedCard.visibility = View.VISIBLE
@@ -131,4 +131,3 @@ class BlockFreeDnsActivity : BaseActivity(R.layout.activity_block_free_dns) {
         updateSelectedCard()
     }
 }
-

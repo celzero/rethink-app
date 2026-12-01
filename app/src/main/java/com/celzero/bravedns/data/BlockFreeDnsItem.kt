@@ -27,8 +27,12 @@ data class BlockFreeDnsItem(
     val key: String,
     val type: BlockFreeDnsType,
     val name: String,
-    val url: String
-)
+    val url: String,
+    val legacyKeys: Set<String> = emptySet()
+) {
+    fun matchesSelection(selectedKey: String): Boolean =
+        key == selectedKey || selectedKey in legacyKeys
+}
 
 enum class BlockFreeDnsType(val label: String, val prefix: String) {
     RETHINK("Rethink", "RETHINK"),
@@ -49,5 +53,10 @@ enum class BlockFreeDnsType(val label: String, val prefix: String) {
         fun urlFromKey(key: String): String = key.substringAfter("::", "")
 
         fun buildKey(type: BlockFreeDnsType, url: String): String = "${type.prefix}::$url"
+
+        fun odohKey(proxy: String, resolver: String): String =
+            buildKey(ODOH, "${proxy.length}:$proxy$resolver")
+
+        fun legacyOdohKey(proxy: String): String = buildKey(ODOH, proxy)
     }
 }

@@ -59,7 +59,7 @@ class BlockFreeDnsAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = getItem(position) ?: return
-        holder.bind(item, item.key == selectedKey)
+        holder.bind(item, item.matchesSelection(selectedKey))
     }
 
     inner class ViewHolder(private val b: ListItemBlockFreeDnsBinding) :
@@ -86,4 +86,3 @@ class BlockFreeDnsAdapter(
         }
     }
 }
-
