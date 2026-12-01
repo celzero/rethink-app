@@ -53,6 +53,7 @@ import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
+import com.celzero.bravedns.util.InstalledAppsPermission
 import com.celzero.bravedns.util.PlayStoreCategory
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
@@ -66,6 +67,7 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -99,6 +101,8 @@ internal constructor(
 
     private val randomNotifId: Random = Random
     private val actions: Channel<Action> = Channel(Channel.RENDEZVOUS)
+
+    val isPackageQueryRestricted = MutableStateFlow(false)
 
     data class Action(val action: Int, val uid: Int = NOBODY, val cb: suspend () -> Unit = {})
 
@@ -198,6 +202,20 @@ internal constructor(
                     installedApps.add(FirewallManager.AppInfoTuple(appInfo.uid, it.packageName))
                 }
             }
+            val queryRestricted =
+                InstalledAppsPermission.isPackageQueryRestricted(ctx, installedPackages)
+            isPackageQueryRestricted.value = queryRestricted
+            if (queryRestricted) {
+                Logger.w(
+                    LOG_TAG_APP_DB,
+                    "oem GET_INSTALLED_APPS permission restricted; skipping tombstone/delete of tracked apps"
+                )
+                logEvent(
+                    Severity.MEDIUM,
+                    "app refresh restricted",
+                    "GET_INSTALLED_APPS restricted; installed=${installedApps.size}, tracked=${trackedApps.size}"
+                )
+            }
             if (trackedApps.size != installedApps.size) {
                 logEvent(Severity.LOW, "app refresh", "installed apps: ${installedApps.size}, tracked apps: ${trackedApps.size}, restore? ${action == ACTION_REFRESH_RESTORE}")
             }
@@ -208,9 +226,25 @@ internal constructor(
             val packagesToAdd =
                 findPackagesToAdd(trackedApps, installedApps)
             val probableTombstonePkgs =
-                findPackagesToTombstone(trackedApps, installedApps, action != ACTION_REFRESH_RESTORE && canTombstone)
+                if (queryRestricted) {
+                    emptySet()
+                } else {
+                    findPackagesToTombstone(
+                        trackedApps,
+                        installedApps,
+                        action != ACTION_REFRESH_RESTORE && canTombstone
+                    )
+                }
             val packagesToDelete =
-                findPackagesToDelete(trackedApps, installedApps, action == ACTION_REFRESH_RESTORE || !canTombstone)
+                if (queryRestricted) {
+                    emptySet()
+                } else {
+                    findPackagesToDelete(
+                        trackedApps,
+                        installedApps,
+                        action == ACTION_REFRESH_RESTORE || !canTombstone
+                    )
+                }
             // remove packages from delete list which are part of the probable tombstone
             val packagesToTombstone = probableTombstonePkgs.filter {
                 !packagesToDelete.map { x -> x.packageName }.contains(it.packageName)

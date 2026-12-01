@@ -28,6 +28,10 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Chinese OEM ROMs (MIUI/HyperOS, ColorOS, MagicOS, OriginOS, etc.) gate
+         PackageManager#getInstalledPackages behind this runtime permission in
+         addition to QUERY_ALL_PACKAGES. Ignored on standard AOSP / Play devices. -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
     <!-- Allows the app to perform actions across different users on the device. -->
     <uses-permission
         android:name="android.permission.INTERACT_ACROSS_USERS"
