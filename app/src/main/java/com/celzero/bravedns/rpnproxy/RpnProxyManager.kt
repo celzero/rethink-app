@@ -3578,8 +3578,8 @@ object RpnProxyManager : KoinComponent {
              // Sync to DB and cache
              syncWinServers(newServers)
 
-             // Find the actual removed server objects for notification
-             val removedServers = existingServers.filter { removedSelectedIds.contains(it.id) && it.id.equals(AUTO_SERVER_ID, true) }
+            // Find the actual removed server objects for notification
+            val removedServers = existingServers.filter { removedSelectedIds.contains(it.id) && !it.id.equals(AUTO_SERVER_ID, true) }
 
              Logger.i(LOG_TAG_PROXY, "$TAG; refreshWinServers: refreshed ${newServers.size} servers, ${removedServers.size} selected servers removed")
              // Return the cache populated by syncWinServers (read from DB) instead of the
@@ -3598,7 +3598,7 @@ object RpnProxyManager : KoinComponent {
         var lockdown = false
         proxies.forEach { pid ->
             val config = winCacheMutex.withLock {
-                if (pid == Backend.RpnWin || pid.equals(AUTO_SERVER_ID, true)) winServersCache.find { pid.equals(AUTO_SERVER_ID, true) }
+                if (pid == Backend.RpnWin || pid.equals(AUTO_SERVER_ID, true)) winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
                 else winServersCache.find { it.id == pid || it.key == pid }
             }
             lockdown = config?.lockdown ?: false

@@ -39,6 +39,7 @@ import com.celzero.bravedns.shadows.ShadowBackend
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RpnEntitlement
 import io.mockk.Runs
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -79,7 +80,7 @@ class RpnProxyManagerTest : KoinTest {
     private lateinit var context: Context
     private val mockRpnProxyDb: RpnProxyRepository = mockk(relaxed = true)
     private val mockCountryConfigRepo: CountryConfigRepository = mockk(relaxed = true)
-    private val mockPersistentState: PersistentState = mockk(relaxed = true)
+    private lateinit var mockPersistentState: PersistentState
     private val mockBillingBackendClient: BillingBackendClient = mockk(relaxed = true)
     private val mockSubscriptionStatusDb: SubscriptionStatusRepository = mockk(relaxed = true)
     private val mockAppConfig: AppConfig = mockk(relaxed = true)
@@ -89,6 +90,7 @@ class RpnProxyManagerTest : KoinTest {
 
     @Before
     fun setUp() {
+        mockPersistentState = mockk(relaxed = true)
         mockStateMachine = mockk(relaxed = true)
         context = ApplicationProvider.getApplicationContext()
         try { stopKoin() } catch (_: Exception) {}
@@ -120,13 +122,14 @@ class RpnProxyManagerTest : KoinTest {
         // Mock properties correctly for a relaxed mock
         every { mockStateMachine.currentState } returns stateFlow
 
-        // RpnProxyManager is a Kotlin object whose `by inject()` delegates are STATIC
-        // Lazies initialized on first access — they would cache the first test's
-        // Koin-resolved mocks forever. Swap in the current test's mocks.
+        // RpnProxyManager is a Kotlin object whose `by inject()` delegates are static.
+        // Replace the delegates, then keep the exact PersistentState instance its getter resolves.
         setStaticFinalField(RpnProxyManager::class.java, "applicationContext\$delegate", lazyOf(context))
         setStaticFinalField(RpnProxyManager::class.java, "db\$delegate", lazyOf(mockRpnProxyDb))
         setStaticFinalField(RpnProxyManager::class.java, "countryConfigRepo\$delegate", lazyOf(mockCountryConfigRepo))
         setStaticFinalField(RpnProxyManager::class.java, "persistentState\$delegate", lazyOf(mockPersistentState))
+        mockPersistentState = getManagerPersistentState()
+        clearMocks(mockPersistentState)
         setStaticFinalField(RpnProxyManager::class.java, "billingBackendClient\$delegate", lazyOf(mockBillingBackendClient))
         setStaticFinalField(RpnProxyManager::class.java, "subscriptionStatusRepository\$delegate", lazyOf(mockSubscriptionStatusDb))
         setStaticFinalField(RpnProxyManager::class.java, "subscriptionStateMachine\$delegate", lazyOf(mockStateMachine))
@@ -174,6 +177,13 @@ class RpnProxyManagerTest : KoinTest {
         val field: Field = obj.javaClass.getDeclaredField(fieldName)
         field.isAccessible = true
         return field.get(obj) as T
+    }
+
+    @Suppress("DiscouragedPrivateApi", "PrivateApi")
+    private fun getManagerPersistentState(): PersistentState {
+        val getter = RpnProxyManager::class.java.getDeclaredMethod("getPersistentState")
+        getter.isAccessible = true
+        return getter.invoke(RpnProxyManager) as PersistentState
     }
 
     // =========================================================================
@@ -1028,6 +1038,28 @@ class RpnProxyManagerTest : KoinTest {
         val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
 
         assertTrue(ids.contains(Backend.RpnWin + "app-key"))
+    }
+
+    @Test
+    fun `auto app mapping routes through win and honors auto lockdown`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = false,
+            lockdown = true
+        )
+        val other = CountryConfig(id = "c2", cc = "IN", key = "other", isEnabled = true, catchAll = true)
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").addAll(listOf(auto, other))
+        every { ProxyManager.getProxyIdsForApp(100) } returns
+            setOf(Backend.RpnWin + RpnProxyManager.AUTO_SERVER_ID)
+        val win = mockk<com.celzero.firestack.backend.Proxy>()
+        every { win.id() } returns Backend.RpnWin
+        coEvery { VpnController.getWinByKey("") } returns win
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
+        assertEquals(listOf(Backend.RpnWin), ids)
     }
 
     @Test
