@@ -66,5 +66,9 @@ interface DnsCryptRelayEndpointDAO {
     @Query("select * from DNSCryptRelayEndpoint where isSelected = 1")
     fun getConnectedRelays(): List<DnsCryptRelayEndpoint>
 
+    @Transaction
+    @Query("select * from DNSCryptRelayEndpoint order by isSelected desc")
+    suspend fun getAll(): List<DnsCryptRelayEndpoint>
+
     @Transaction @Query("select count(*) from DNSCryptRelayEndpoint") fun getCount(): Int
 }

@@ -35,6 +35,10 @@ class RethinkDnsEndpointRepository(private val rethinkDnsEndpointDao: RethinkDns
         rethinkDnsEndpointDao.insertReplace(rethinkDnsEndpoint)
     }
 
+    suspend fun delete(rethinkDnsEndpoint: RethinkDnsEndpoint) {
+        rethinkDnsEndpointDao.delete(rethinkDnsEndpoint)
+    }
+
     suspend fun removeConnectionStatus() {
         rethinkDnsEndpointDao.removeConnectionStatus()
     }

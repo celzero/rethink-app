@@ -1008,6 +1008,24 @@ internal constructor(
         rethinkDnsEndpointRepository.updateEndpoint(name, url, count)
     }
 
+    suspend fun deleteRethinkEndpoint(endpoint: RethinkDnsEndpoint) {
+        rethinkDnsEndpointRepository.delete(endpoint)
+    }
+
+    /**
+     * Edits a custom RDNS endpoint and re-activates it when it is the
+     * connected one, so the tunnel picks up the new URL through the
+     * same handleRethinkChanges path the picker uses.
+     */
+    suspend fun editRethinkEndpoint(name: String, url: String, count: Int) {
+        rethinkDnsEndpointRepository.updateEndpoint(name, url, count)
+        val updated = rethinkDnsEndpointRepository.getGlobalRethinkEndpoints()
+            .firstOrNull { it.name == name && it.url == url }
+        if (updated != null && updated.isActive) {
+            handleRethinkChanges(updated)
+        }
+    }
+
     suspend fun insertDnsproxyEndpoint(endpoint: DnsProxyEndpoint): Long {
         return dnsProxyEndpointRepository.insertAsync(endpoint)
     }
@@ -1326,6 +1344,7 @@ internal constructor(
         sb.append("VPN \n")
         sb.append("   stall on nw loss: ${persistentState.stallOnNoNetwork}\n")
         sb.append("   do not route private ips: ${!persistentState.privateIps}\n")
+        sb.append("   do not route carrier ips: ${persistentState.excludeCarrierIps}\n")
         sb.append("   use all available nws: ${persistentState.useMultipleNetworks}\n")
         sb.append("   vpn tun metered? ${persistentState.setVpnBuilderToMetered}\n")
         sb.append("   meter mobile nw: ${persistentState.treatOnlyMobileNetworkAsMetered}\n")
