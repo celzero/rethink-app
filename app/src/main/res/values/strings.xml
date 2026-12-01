@@ -588,6 +588,9 @@
     <string name="settings_allow_lan_heading" translatable="true">Do not route Private IPs</string>
     <string name="settings_allow_lan_desc" translatable="true">Exclude LAN, loopback, broadcast, link-local routes from Rethink\'s VPN tunnel.</string>
 
+    <string name="settings_exclude_carrier_ips_heading" translatable="true">Do not route carrier IPs</string>
+    <string name="settings_exclude_carrier_ips_desc" translatable="true">Exclude the Wi-Fi calling IP ranges of your SIM carrier from Rethink\'s VPN tunnel.</string>
+
     <string name="settings_mobile_metered_heading" translatable="true">Meter mobile networks</string>
     <string name="settings_mobile_metered_desc" translatable="true">Only treat mobile networks as metered, rest as unmetered.</string>
 
@@ -896,11 +899,20 @@
     <string name="logs_card_apps_empty" translatable="true">Nothing to show yet</string>
     <string name="logs_card_apps_legend_wifi" translatable="true">Wi-Fi</string>
     <string name="logs_card_apps_legend_mobile" translatable="true">Mobile</string>
-    <string name="logs_card_pager_desc" translatable="true">Swipe to switch between activity and top apps</string>
+    <string name="logs_card_pager_desc" translatable="true">Swipe to switch between activity, top apps, and traffic history</string>
     <string name="logs_card_disabled_logs_hint" translatable="true">Enable logs to see your recent activity</string>
 
-    <string name="hsf_vpn_dialog_header" translatable="true">Attention!</string>
-    <string name="hsf_vpn_dialog_message" translatable="true">Rethink needs permission to set up a local VPN to encrypt the device\'s DNS requests, implement a network monitor, and enforce firewall rules.\n\nWi-Fi-based proxy automation requires Location permission to identify the connected Wi-Fi network (SSID). This permission is requested only when you enable the feature.\n\nRethink does not collect any information or spy on you in any way.</string>
+    <!-- traffic spline page of the home-screen logs card -->
+    <string name="logs_card_traffic_legend_rx" translatable="true">Down (RX)</string>
+    <string name="logs_card_traffic_legend_tx" translatable="true">Up (TX)</string>
+    <string name="logs_card_traffic_rx_scale" translatable="true">RX log max %1$s</string>
+    <string name="logs_card_traffic_tx_scale" translatable="true">TX log max %1$s</string>
+    <string name="logs_card_traffic_legend_range" translatable="true">P25-P99 range</string>
+    <string name="logs_card_traffic_legend_p50" translatable="true">Median</string>
+    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide download (RX) and upload (TX) over the last 24 hours in one chart. Blue and amber waves use separate logarithmic scales. The shaded P25-P99 range is smoothed for display only, and dimmed solid lines show the unsmoothed P50 median.</string>
+
+    <string name="hsf_vpn_dialog_header" translatable="true">Local VPN Permission</string>
+    <string name="hsf_vpn_dialog_message" translatable="true">Rethink uses a local on-device VPN tunnel to encrypt DNS, monitor connections, and enforce firewall rules. No traffic leaves your device unless you configure a proxy.</string>
 
     <string name="hsf_vpn_prepare_failure" translatable="true">Either VPN permission missing, or another app is in Always-on VPN mode.</string>
 
@@ -1346,6 +1358,9 @@
 
     <string name="fapps_firewall_filter_desc" translatable="true"><![CDATA[Showing <u>%1$s</u> %2$s apps]]></string>
     <string name="fapps_firewall_filter_desc_category" translatable="true"><![CDATA[Showing <u>%1$s</u> %2$s apps in categories: %3$s]]></string>
+
+    <string name="fapps_installed_apps_perm_banner_msg" translatable="true">User-installed apps may be hidden by your device\'s permissions. Grant \"Read installed apps\" permission to list all apps.</string>
+    <string name="fapps_installed_apps_perm_dialog_msg" translatable="true">%1$s needs the \"Read installed apps\" (Get installed apps) permission on this device to list user-installed apps. Open App Info → Permissions and allow access, then return.</string>
 
     <!-- Unicode -->
     <string name="unicode_warning_sign" translatable="false">\u26a0</string>
@@ -3036,7 +3051,6 @@
     <string name="rpn_remote_service_title" translatable="false">Connect any device</string>
     <string name="rpn_remote_service_subtitle" translatable="false">Proxy through the Rethink tunnel on this phone</string>
     <string name="rpn_remote_service_section_proxy_type" translatable="false">Proxy type</string>
-    <string name="rpn_remote_service_section_endpoints" translatable="false">Endpoints</string>
     <string name="rpn_remote_service_mode_socks5" translatable="false">SOCKS5</string>
     <string name="rpn_remote_service_mode_http" translatable="false">HTTP</string>
     <string name="rpn_remote_service_mode_both" translatable="false">Both</string>
@@ -3063,6 +3077,9 @@
     <string name="rpn_remote_service_no_addr" translatable="false">Could not determine address</string>
     <string name="rpn_remote_service_hint_socks5" translatable="false">curl --proxy %1$s https://example.com</string>
     <string name="rpn_remote_service_hint_http" translatable="false">curl -x %1$s https://example.com</string>
+    <string name="rpn_remote_service_settings_locked_hint" translatable="false">Stop the service to change settings</string>
+    <string name="rpn_remote_service_error_same_port" translatable="false">SOCKS5 and HTTP cannot use the same port</string>
+    <string name="rpn_remote_service_error_credentials" translatable="false">Enter both username and password, or leave both empty</string>
 
 
     <!-- RPN bypass apps -->
@@ -3162,4 +3179,8 @@
     <string name="tv_rpn_stats_empty_fmt" translatable="true">No connections have gone through selected servers in the last %1$dh.</string>
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">Inspect individual RPN-routed connections.</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
+
+    <!-- Welcome / Onboarding -->
+    <string name="welcome_grant_and_start" translatable="true">Grant &amp; Start</string>
+    <string name="welcome_perm_local_net_desc" translatable="true">Needed on Android 16+ for private routing</string>
 </resources>
