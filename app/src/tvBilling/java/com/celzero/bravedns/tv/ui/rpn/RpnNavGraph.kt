@@ -34,6 +34,7 @@ const val RPN_HUB_ROUTE = "rpn"
 
 internal const val RPN_CHECKOUT_PATTERN = "rpn/checkout?extend={extend}"
 internal const val RPN_DASHBOARD_ROUTE = "rpn/dashboard"
+internal const val RPN_APPS_MODIFIED_KEY = "rpnAppsModified"
 
 /**
  * Registers the paid RPN destinations into the main TV NavHost. Called
@@ -63,12 +64,55 @@ fun NavGraphBuilder.rpnNavGraph(navController: NavController) {
         )
     }
     composable("rpn/servers") { RpnServersScreen(navController) }
+    composable("rpn/settings") { RpnSettingsScreen(navController) }
+    composable("rpn/exclude-countries") { RpnExcludeCountriesScreen(navController) }
+    composable(
+        route = "rpn/server/{key}",
+        arguments = listOf(navArgument("key") { type = NavType.StringType }),
+    ) { entry ->
+        RpnServerDetailScreen(
+            configKey = entry.arguments?.getString("key").orEmpty(),
+            navController = navController,
+        )
+    }
+    composable(
+        route = "rpn/server/{key}/apps",
+        arguments = listOf(navArgument("key") { type = NavType.StringType }),
+    ) { entry ->
+        val key = entry.arguments?.getString("key").orEmpty()
+        val isAuto = key.isBlank() || key.equals(RpnProxyManager.AUTO_SERVER_ID, ignoreCase = true)
+        com.celzero.bravedns.tv.ui.proxy.WgIncludeAppsScreen(
+            configId = -1,
+            navController = navController,
+            proxyIdOverride = com.celzero.firestack.backend.Backend.RpnWin +
+                if (isAuto) RpnProxyManager.AUTO_SERVER_ID else key,
+            proxyNameOverride = if (isAuto) "RPN Auto" else "RPN $key",
+            onAppsModified = {
+                navController.previousBackStackEntry
+                    ?.savedStateHandle
+                    ?.set(RPN_APPS_MODIFIED_KEY, true)
+            },
+        )
+    }
     composable(RPN_DASHBOARD_ROUTE) { RpnDashboardScreen(navController) }
     composable("rpn/manage") { RpnManageScreen(navController) }
     composable("rpn/support") { RpnSupportScreen() }
     composable("rpn/orders") { RpnOrderHistoryScreen() }
+    composable("rpn/history") { RpnLocalHistoryScreen() }
+    composable("rpn/entitlement") { RpnEntitlementScreen(navController) }
     composable("rpn/ping") { RpnPingScreen() }
     composable("rpn/stats") { RpnStatsScreen(navController) }
+    composable(
+        route = "rpn/stats?key={key}",
+        arguments = listOf(navArgument("key") { type = NavType.StringType; defaultValue = "" }),
+    ) { entry ->
+        val key = entry.arguments?.getString("key").orEmpty()
+        val isAuto = key.isBlank() || key.equals(RpnProxyManager.AUTO_SERVER_ID, ignoreCase = true)
+        RpnStatsScreen(
+            navController = navController,
+            proxyId = com.celzero.firestack.backend.Backend.RpnWin + if (isAuto) "" else key,
+        )
+    }
 }
 
 /**

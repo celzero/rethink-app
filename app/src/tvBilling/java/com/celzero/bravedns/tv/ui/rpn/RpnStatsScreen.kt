@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -24,7 +27,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavController
@@ -32,6 +37,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.celzero.bravedns.R
+import com.celzero.bravedns.data.AppConnection
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
@@ -50,12 +56,13 @@ private const val TAG = "RpnTvStats"
 /**
  * RPN stats — window rx/tx, connection / blocked / app counts, and top
  * apps by usage, queried with the same DAO the phone sheet uses
- * (`proxyDetails LIKE '%RPNWIN%'`). The phone offers 1h (pulse card)
- * and 24h; the TV screen exposes both plus 6h via the window chip row.
+ * (`proxyDetails LIKE '%<proxyId>%'`). [proxyId] defaults to the RPN
+ * aggregate; `RpnServerDetailScreen` passes a per-location id.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun RpnStatsScreen(navController: NavController) {
+fun RpnStatsScreen(navController: NavController, proxyId: String = Backend.RpnWin) {
+    val context = LocalContext.current
     val connDao: ConnectionTrackerDAO = koinInject()
 
     var timeWindowMs by remember { mutableStateOf(DEFAULT_WINDOW_MS) }
@@ -68,17 +75,18 @@ fun RpnStatsScreen(navController: NavController) {
         val upload: Long = 0L,
         val blocked: Int = 0,
         val apps: Int = 0,
-        val topApps: List<String> = emptyList(),
+        val topApps: List<AppConnection> = emptyList(),
+        val packagesByUid: Map<Int, String> = emptyMap(),
     )
 
-    val stats by produceState(Stats(), timeWindowMs) {
+    val stats by produceState(Stats(), timeWindowMs, proxyId) {
         value = withContext(Dispatchers.IO) {
             val since = System.currentTimeMillis() - timeWindowMs
             val summaryResult = runCatching {
-                connDao.getRpnConnStats(Backend.RpnWin, since)
+                connDao.getRpnConnStats(proxyId, since)
             }
             val topAppsResult = runCatching {
-                connDao.getRpnTopAppsForProxy(Backend.RpnWin, since, 10)
+                connDao.getRpnTopAppsForProxy(proxyId, since, 10)
             }
             if (summaryResult.isFailure) {
                 Logger.w(LOG_TAG_UI, "$TAG: getRpnConnStats failed: ${summaryResult.exceptionOrNull()?.message}")
@@ -88,6 +96,11 @@ fun RpnStatsScreen(navController: NavController) {
             }
             val summary = summaryResult.getOrNull()
             val topApps = topAppsResult.getOrDefault(emptyList())
+            // Resolve package names off the main thread; the rows render
+            // through the shared AppIcon composable.
+            val packagesByUid = topApps.associate { app ->
+                app.uid to (context.packageManager.getPackagesForUid(app.uid)?.firstOrNull().orEmpty())
+            }
             Stats(
                 queriedWindowMs = timeWindowMs,
                 error = summaryResult.isFailure || topAppsResult.isFailure,
@@ -96,9 +109,8 @@ fun RpnStatsScreen(navController: NavController) {
                 upload = summary?.totalUpload ?: 0L,
                 blocked = summary?.blockedCount ?: 0,
                 apps = summary?.appCount ?: 0,
-                topApps = topApps.mapNotNull { app ->
-                    app.appOrDnsName?.takeIf { it.isNotBlank() }
-                },
+                topApps = topApps,
+                packagesByUid = packagesByUid,
             )
         }
     }
@@ -176,13 +188,36 @@ fun RpnStatsScreen(navController: NavController) {
                 )
             } else {
                 stats.topApps.forEach { app ->
-                    Text(
-                        text = app,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    val pkg = stats.packagesByUid[app.uid].orEmpty()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        com.celzero.bravedns.tv.ui.apps.AppIcon(packageName = pkg, size = 36)
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = app.appOrDnsName?.takeIf { it.isNotBlank() }
+                                    ?: stringResource(R.string.lbl_unknown),
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.rpn_stats_conn_count, formatCount(app.count)) +
+                                    " · " + formatBytes(app.downloadBytes ?: 0L) +
+                                    " / " + formatBytes(app.uploadBytes ?: 0L),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = formatBytes(app.totalBytes ?: 0L),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
 
@@ -212,4 +247,10 @@ private fun formatBytes(bytes: Long): String = when {
     bytes < 1024L * 1024L -> String.format("%.1f KB", bytes / 1024.0)
     bytes < 1024L * 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
     else -> String.format("%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+private fun formatCount(count: Int): String = when {
+    count >= 1_000_000 -> String.format("%.1fM", count / 1_000_000.0)
+    count >= 1_000 -> String.format("%.1fK", count / 1_000.0)
+    else -> count.toString()
 }

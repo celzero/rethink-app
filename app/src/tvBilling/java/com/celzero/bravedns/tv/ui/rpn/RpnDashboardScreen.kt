@@ -38,6 +38,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import com.celzero.bravedns.R
+import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusRepository
 import com.celzero.bravedns.iab.DeviceNotRegisteredNotifier
@@ -64,6 +67,7 @@ import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
+import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
@@ -72,6 +76,7 @@ import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.viewmodel.ServerSelectionViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
@@ -88,6 +93,7 @@ private data class DashboardUi(
     val expiryDateText: String,
     val model: PurchaseUiModel,
     val isActiveEntitlement: Boolean,
+    val resubscribeReady: Boolean = false,
 )
 
 private data class ServerErrorUi(val title: String, val message: String)
@@ -105,12 +111,16 @@ fun RpnDashboardScreen(navController: NavController) {
     val context = LocalContext.current
     val repo = koinInject<SubscriptionStatusRepository>()
     val vm: ServerSelectionViewModel = viewModel()
+    val scope = rememberCoroutineScope()
 
     var reloadKey by remember { mutableIntStateOf(0) }
+    var toggleInFlight by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var resetInProgress by remember { mutableStateOf(false) }
     var resetStatusIndex by remember { mutableIntStateOf(0) }
     var serverError by remember { mutableStateOf<ServerErrorUi?>(null) }
+    var resubscribePromptShown by rememberSaveable { mutableStateOf(false) }
+    var showResubscribe by remember { mutableStateOf(false) }
 
     val banner by produceState<DashboardUi?>(initialValue = null, reloadKey) {
         RpnProxyManager.collectSubscriptionState().collect { st ->
@@ -193,6 +203,45 @@ fun RpnDashboardScreen(navController: NavController) {
     }
 
     val ui = banner
+    val proxyStopped = !RpnProxyManager.isRpnActive()
+
+    fun toggleProxy() {
+        if (toggleInFlight) return
+        toggleInFlight = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { toggleRpn() }
+            toggleInFlight = false
+            if (ok) {
+                reloadKey++
+            } else {
+                tvToast(context, context.getString(R.string.something_went_wrong))
+            }
+        }
+    }
+
+    // Live 1h connection count for the stats row, same DAO call the
+    // phone's pulse chip uses; refreshed when the dashboard reloads.
+    val connDao: ConnectionTrackerDAO = koinInject()
+    val liveCount by produceState("", ui?.who ?: "", reloadKey) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                formatCompact(
+                    connDao.countConnectionsByProxyPrefix(
+                        com.celzero.firestack.backend.Backend.RpnWin,
+                        System.currentTimeMillis() - 3_600_000L,
+                    ),
+                )
+            }.getOrDefault("")
+        }
+    }
+
+    // One-time resubscribe prompt for a confirmed cancelled subscription.
+    LaunchedEffect(ui?.resubscribeReady) {
+        if (ui?.resubscribeReady == true && !resubscribePromptShown) {
+            resubscribePromptShown = true
+            showResubscribe = true
+        }
+    }
     TvScreenScaffold(
         title = "RPN dashboard",
         subtitle = when {
@@ -210,7 +259,12 @@ fun RpnDashboardScreen(navController: NavController) {
                 AckFailureBanner(info = info, onSupport = { navController.navigate("rpn/support") })
             }
 
-            HeroCard(ui)
+            HeroCard(
+                ui = ui,
+                proxyStopped = proxyStopped,
+                toggleInFlight = toggleInFlight,
+                onToggle = ::toggleProxy,
+            )
 
             SettingSectionHeader("Your plan")
 
@@ -228,6 +282,13 @@ fun RpnDashboardScreen(navController: NavController) {
                     icon = Icons.Filled.AddCard,
                     onClick = { navController.navigate("rpn/checkout?extend=true") },
                 )
+            } else if (ui?.resubscribeReady == true) {
+                RpnActionRow(
+                    label = "Resubscribe",
+                    support = "Renew your RPN subscription.",
+                    icon = Icons.Filled.AddCard,
+                    onClick = { navController.navigate("rpn/checkout") },
+                )
             }
 
             RpnActionRow(
@@ -243,6 +304,17 @@ fun RpnDashboardScreen(navController: NavController) {
                 onClick = { navController.navigate("rpn/manage") },
             )
             RpnActionRow(
+                label = "Entitlement details",
+                support = "Compare stored and server entitlement; restore when they differ.",
+                icon = Icons.Filled.ManageAccounts,
+                onClick = { navController.navigate("rpn/entitlement") },
+            )
+            RpnActionRow(
+                label = "Device history",
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                onClick = { navController.navigate("rpn/history") },
+            )
+            RpnActionRow(
                 label = "Order history",
                 icon = Icons.AutoMirrored.Filled.ReceiptLong,
                 onClick = { navController.navigate("rpn/orders") },
@@ -256,6 +328,7 @@ fun RpnDashboardScreen(navController: NavController) {
                 label = "View RPN stats",
                 support = "Windowed traffic totals for RPN-routed connections.",
                 icon = Icons.Filled.QueryStats,
+                trailing = liveCount,
                 onClick = { navController.navigate("rpn/stats") },
             )
             RpnActionRow(
@@ -277,6 +350,20 @@ fun RpnDashboardScreen(navController: NavController) {
             )
             Spacer(Modifier.height(TvSpacing.SectionGap))
         }
+    }
+
+    if (showResubscribe) {
+        TvMessageDialog(
+            title = stringResource(R.string.lbl_cancelled),
+            message = stringResource(R.string.rpn_overhauled_cancel_purchase_desc),
+            onDismiss = { showResubscribe = false },
+            confirmLabel = "Manage purchase",
+            onConfirm = {
+                showResubscribe = false
+                navController.navigate("rpn/manage")
+            },
+            dismissLabel = stringResource(R.string.lbl_cancel),
+        )
     }
 
     if (confirmReset) {
@@ -327,7 +414,12 @@ fun RpnDashboardScreen(navController: NavController) {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun HeroCard(ui: DashboardUi?) {
+private fun HeroCard(
+    ui: DashboardUi?,
+    proxyStopped: Boolean,
+    toggleInFlight: Boolean,
+    onToggle: () -> Unit,
+) {
     androidx.tv.material3.Surface(
         shape = TvShapes.Medium,
         colors = SurfaceDefaults.colors(
@@ -357,6 +449,13 @@ private fun HeroCard(ui: DashboardUi?) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Spacer(Modifier.weight(1f))
+                TvButton(
+                    text = if (proxyStopped) "Start RPN" else "Stop RPN",
+                    enabled = ui != null && !toggleInFlight,
+                    destructive = !proxyStopped,
+                    onClick = onToggle,
+                )
             }
             Text(
                 text = ui?.planName ?: stringResource(R.string.rpn_status_syncing),
@@ -403,6 +502,27 @@ private suspend fun buildDashboardUi(
             runCatching { RpnProxyManager.getSubscriptionData()?.purchaseDetail?.isAutoRenewing }
                 .getOrNull() == true
         val effectivelyCancelled = dbRowCancelled && !playConfirmsRenewal
+
+        // Resubscribe prompt gate, mirroring
+        // ServerSelectionFragment.maybeShowResubscribePrompt(): DB row
+        // cancelled, the machine or its data confirming it, Play not
+        // auto-renewing, not a one-time product, and the DB row belonging
+        // to the purchase the machine knows about.
+        val machineStateCancelled = state.isCancelled
+        val machineDataCancelled = runCatching {
+            RpnProxyManager.getSubscriptionData()?.subscriptionStatus?.status ==
+                SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id
+        }.getOrDefault(false)
+        val purchaseDetail = runCatching { RpnProxyManager.getSubscriptionData()?.purchaseDetail }.getOrNull()
+        val productId = sub?.productId ?: purchaseDetail?.productId.orEmpty()
+        val isOneTime = productId.contains("onetime", true) || productId.contains("inapp", true)
+        val dbToken = sub?.purchaseToken.orEmpty()
+        val machineToken = purchaseDetail?.purchaseToken.orEmpty()
+        val tokensMatch = dbToken.isNotBlank() &&
+            machineToken.isNotBlank() &&
+            dbToken == machineToken
+        val resubscribeReady = dbRowCancelled && !playConfirmsRenewal && !isOneTime &&
+            purchaseDetail != null && (machineStateCancelled || machineDataCancelled) && tokensMatch
 
         val (statusText, kind) = resolveStatusChip(ctx, state, model, effectivelyCancelled)
         val fmt = heroDateFormat()
@@ -455,6 +575,7 @@ private suspend fun buildDashboardUi(
             expiryDateText = formatHeroDate(fmt, expiry).orEmpty(),
             model = model,
             isActiveEntitlement = state.isActive && !effectivelyCancelled,
+            resubscribeReady = resubscribeReady,
         )
     }
 }
@@ -478,4 +599,11 @@ private fun resolvePlanFromData(ctx: Context, productId: String?, planId: String
 
 private fun tvToast(ctx: Context, msg: String) {
     Utilities.showToastUiCentered(ctx, msg, Toast.LENGTH_LONG)
+}
+
+/** Compact count rendering shared with the phone's pulse chip. */
+private fun formatCompact(count: Int): String = when {
+    count >= 1_000_000 -> String.format("%.1fM", count / 1_000_000.0)
+    count >= 1_000 -> String.format("%.1fK", count / 1_000.0)
+    else -> count.toString()
 }

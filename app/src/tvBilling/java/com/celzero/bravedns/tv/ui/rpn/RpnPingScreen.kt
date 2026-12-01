@@ -33,9 +33,12 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,9 +79,9 @@ private const val MIN_TEST_DURATION_MS = 1500L
  * TV-native counterpart of `PingTestActivity`: runs the default RPN
  * reachability probes via [VpnController.testRpnProxy] and shows the
  * outcome, total latency and the in-memory test history from
- * [RpnProxyManager.pingTestHistory]. Custom per-domain targets are a
- * phone-only affordance (soft-keyboard heavy) and are intentionally not
- * offered here.
+ * [RpnProxyManager.pingTestHistory]. Custom comma-separated targets are
+ * supported when the tunnel is up and RPN is active, matching the
+ * phone's `PingTestActivity.performTest()` branches.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -89,24 +92,66 @@ fun RpnPingScreen() {
     var testing by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<PingTestOutcome?>(null) }
     var latencyMs by remember { mutableStateOf(0L) }
+    var noProxy by remember { mutableStateOf(false) }
+    var targetText by rememberSaveable { mutableStateOf("") }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    // Custom targets need the tunnel up and RPN active; re-derive on
+    // entry so the field enables after the user starts RPN elsewhere.
+    val allowCustom by produceState(false, reloadKey) {
+        value = withContext(Dispatchers.IO) {
+            VpnController.hasTunnel() && RpnProxyManager.isRpnActive()
+        }
+    }
+    LaunchedEffect(Unit) { reloadKey++ }
 
     val history by RpnProxyManager.pingTestHistory.collectAsStateWithLifecycle()
 
     fun runTest() {
         if (testing) return
+        val csv = targetText.trim()
+        val domains = csv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (!RpnProxyManager.isRpnEnabled() && domains.isNotEmpty()) {
+            tvToast(context, context.getString(R.string.ping_reach_rpn_disabled))
+            return
+        }
         testing = true
         outcome = null
+        noProxy = false
         scope.launch(Dispatchers.IO) {
             val startTime = System.currentTimeMillis()
             try {
-                val result = VpnController.testRpnProxy()
+                if (!RpnProxyManager.isRpnActive() && domains.isNotEmpty()) {
+                    // phone: showNoProxyState, no history entry
+                    latencyMs = 0L
+                    outcome = null
+                    noProxy = true
+                    return@launch
+                }
+                val result: Boolean
+                val passed: Int
+                val total: Int
+                if (domains.isEmpty()) {
+                    result = VpnController.testRpnProxy()
+                    passed = if (result) 1 else 0
+                    total = 1
+                } else {
+                    val results = domains.map { it to VpnController.isRpnReachable(it) }
+                    passed = results.count { it.second }
+                    total = results.size
+                    result = passed == total
+                }
                 val latency = System.currentTimeMillis() - startTime
                 RpnProxyManager.recordPingTest(
-                    targets = "",
-                    outcome = if (result) PingTestOutcome.SUCCESS else PingTestOutcome.FAILURE,
+                    targets = csv,
+                    outcome = when {
+                        result -> PingTestOutcome.SUCCESS
+                        passed > 0 -> PingTestOutcome.PARTIAL
+                        else -> PingTestOutcome.FAILURE
+                    },
                     latencyMs = latency,
-                    passed = if (result) 1 else 0,
-                    total = 1,
+                    passed = passed,
+                    total = total,
                 )
                 // honour the phone screen's minimum animation duration
                 val elapsed = System.currentTimeMillis() - startTime
@@ -114,16 +159,20 @@ fun RpnPingScreen() {
                     delay((MIN_TEST_DURATION_MS - elapsed).milliseconds)
                 }
                 latencyMs = latency
-                outcome = if (result) PingTestOutcome.SUCCESS else PingTestOutcome.FAILURE
+                outcome = when {
+                    result -> PingTestOutcome.SUCCESS
+                    passed > 0 -> PingTestOutcome.PARTIAL
+                    else -> PingTestOutcome.FAILURE
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 RpnProxyManager.recordPingTest(
-                    targets = "",
+                    targets = csv,
                     outcome = PingTestOutcome.FAILURE,
                     latencyMs = System.currentTimeMillis() - startTime,
                     passed = 0,
-                    total = 1,
+                    total = maxOf(1, domains.size),
                 )
                 latencyMs = 0L
                 outcome = PingTestOutcome.FAILURE
@@ -135,8 +184,11 @@ fun RpnPingScreen() {
 
     val (statusTitle, statusDesc) = when {
         testing -> stringResource(R.string.ping_testing_title) to stringResource(R.string.ping_testing_desc)
+        noProxy -> stringResource(R.string.ping_no_proxy_title) to stringResource(R.string.ping_reach_rpn_disabled)
         outcome == PingTestOutcome.SUCCESS ->
             stringResource(R.string.ping_success_title) to stringResource(R.string.ping_success_desc)
+        outcome == PingTestOutcome.PARTIAL ->
+            stringResource(R.string.ping_partial_title) to stringResource(R.string.ping_partial_desc)
         outcome == PingTestOutcome.FAILURE ->
             stringResource(R.string.ping_failure_title) to stringResource(R.string.ping_failure_desc)
         else -> "Ready" to stringResource(R.string.ping_ready_desc)
@@ -157,6 +209,27 @@ fun RpnPingScreen() {
                 testing = testing,
                 outcome = if (!testing) outcome else null,
             )
+
+            if (allowCustom) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = targetText,
+                    onValueChange = { targetText = it },
+                    label = { Text(stringResource(R.string.ping_reach_hint)) },
+                    singleLine = true,
+                    enabled = !testing,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.ping_vpn_inactive_note),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
 
             Surface(
                 onClick = { runTest() },
@@ -324,4 +397,8 @@ private fun HistoryRow(entry: RpnProxyManager.PingTestHistoryEntry) {
             )
         }
     }
+}
+
+private fun tvToast(ctx: Context, msg: String) {
+    Utilities.showToastUiCentered(ctx, msg, Toast.LENGTH_LONG)
 }

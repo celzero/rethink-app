@@ -54,6 +54,7 @@ import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import androidx.tv.material3.Text
+import kotlinx.coroutines.CancellationException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,20 +64,40 @@ internal enum class RpnStatusKind { GOOD, BAD, DIM }
 
 private const val TAG = "RpnTv;"
 
+internal suspend fun toggleRpn(): Boolean {
+    return try {
+        if (RpnProxyManager.isRpnActive()) {
+            RpnProxyManager.stopProxy()
+        } else {
+            RpnProxyManager.startProxy()
+        }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.w(LOG_TAG_PROXY, "$TAG err changing RPN state: ${e.message}")
+        false
+    }
+}
+
 /**
  * Registers the WIN proxy in the tunnel when RPN is active but missing.
  * TV screens have no phone-style refresh self-heal, so the catalog fetch
  * would otherwise fail with "rpn not found" until the next VPN restart.
+ * Returns whether the proxy is registered after the attempt.
  */
-internal suspend fun ensureWinRegisteredForUi() {
-    try {
+internal suspend fun ensureWinRegisteredForUi(): Boolean {
+    return try {
         val rpnActive = RpnProxyManager.isRpnActive()
         val hasTunnel = VpnController.hasTunnel()
-        if (!rpnActive || !hasTunnel || VpnController.isWinRegistered()) return
+        if (!rpnActive || !hasTunnel) return false
+        if (VpnController.isWinRegistered()) return true
         Logger.i(LOG_TAG_PROXY, "$TAG win(rpn) not registered, attempting registration")
         RpnProxyManager.registerProxy(RpnProxyManager.RpnType.WIN)
+        VpnController.isWinRegistered()
     } catch (e: Exception) {
         Logger.w(LOG_TAG_PROXY, "$TAG err win(rpn) registration: ${e.message}")
+        false
     }
 }
 
