@@ -22,7 +22,9 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.WindowCountRow
@@ -33,6 +35,7 @@ import com.celzero.bravedns.ui.adapter.AppActivityAdapter
 import com.celzero.bravedns.ui.adapter.AppActivityEntry
 import com.celzero.bravedns.ui.adapter.AppActivitySummary
 import com.celzero.bravedns.ui.custom.EmbeddedDolphinContent
+import com.celzero.bravedns.ui.custom.EmbeddedDolphinSignature
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Themes.Companion.getBottomSheetCurrentTheme
 import com.celzero.bravedns.util.Utilities.convertLongToTime
@@ -157,16 +160,11 @@ class RpnLogActivityIntervalBottomSheet : BaseBottomSheetDialogFragment() {
         ) { summary ->
             viewLifecycleOwner.lifecycleScope.launch { onAppExpandRequested(summary) }
         }
+        val footerAdapter = DolphinFooterAdapter(EmbeddedDolphinContent.random())
         b.bsLaiRecycler.layoutManager = LinearLayoutManager(requireContext())
-        b.bsLaiRecycler.adapter = adapter
-        setDolphinSignature()
+        b.bsLaiRecycler.adapter = ConcatAdapter(adapter, footerAdapter)
 
         load(currentWindow)
-    }
-
-    /** Dolphin signature (at the end of the sheet content.); random pairing, fresh on every visit. */
-    private fun setDolphinSignature() {
-        b.dolphinSignature.setContent(EmbeddedDolphinContent.random())
     }
 
     private fun load(window: LogActivityWindow) {
@@ -248,10 +246,8 @@ class RpnLogActivityIntervalBottomSheet : BaseBottomSheetDialogFragment() {
         if (d.apps.isEmpty()) {
             b.bsLaiEmpty.visibility = View.VISIBLE
             b.bsLaiRecycler.visibility = View.GONE
-            b.dolphinSignature.visibility = View.GONE
         } else {
             b.bsLaiEmpty.visibility = View.GONE
-            b.dolphinSignature.visibility = View.VISIBLE
             b.bsLaiRecycler.visibility = View.VISIBLE
             adapter.submit(d.apps)
         }
@@ -269,4 +265,27 @@ class RpnLogActivityIntervalBottomSheet : BaseBottomSheetDialogFragment() {
         val counts: WindowCountRow,
         val apps: List<AppActivitySummary>
     )
+
+    /** Dolphin signature rendered at the end of the scrollable list content. */
+    private class DolphinFooterAdapter(
+        private val signature: EmbeddedDolphinContent.Signature
+    ) : RecyclerView.Adapter<DolphinFooterAdapter.VH>() {
+
+        class VH(view: EmbeddedDolphinSignature) : RecyclerView.ViewHolder(view)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val view = EmbeddedDolphinSignature(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                setContent(signature)
+            }
+            return VH(view)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) = Unit
+
+        override fun getItemCount(): Int = 1
+    }
 }

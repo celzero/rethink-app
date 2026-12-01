@@ -1,205 +1,223 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/bs_lai_top_layout"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:clickable="true"
     android:focusable="true"
-    android:overScrollMode="never">
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp">
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/bs_lai_handle"
+        android:layout_width="60dp"
+        android:layout_height="3dp"
+        android:layout_marginTop="10dp"
+        android:background="?attr/border"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/bs_lai_range"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="@dimen/large_font_text_view"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bs_lai_handle" />
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/bs_lai_range_card"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        app:cardCornerRadius="22dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bs_lai_range"
+        app:strokeColor="?attr/border"
+        app:strokeWidth="1dp">
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/bs_lai_range_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bs_lai_chip_10m"
+                style="@style/ActivityTimeSegment"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="2dp"
+                android:layout_weight="1"
+                android:checkable="true" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bs_lai_chip_1h"
+                style="@style/ActivityTimeSegment"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="2dp"
+                android:layout_weight="1"
+                android:checkable="true" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bs_lai_chip_24h"
+                style="@style/ActivityTimeSegment"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:checkable="true" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+    </com.google.android.material.card.MaterialCardView>
 
     <LinearLayout
-        android:layout_width="match_parent"
+        android:id="@+id/bs_lai_counts_row"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingBottom="28dp">
-
-        <androidx.appcompat.widget.AppCompatTextView
-            android:layout_width="60dp"
-            android:layout_height="3dp"
-            android:layout_gravity="center"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="14dp"
-            android:background="?attr/border" />
-
-        <androidx.appcompat.widget.AppCompatTextView
-            android:id="@+id/bs_lai_range"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="?attr/colorOnSurfaceVariant"
-            android:textSize="@dimen/large_font_text_view" />
+        android:layout_marginTop="8dp"
+        android:baselineAligned="false"
+        android:orientation="horizontal"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bs_lai_range_card">
 
         <com.google.android.material.card.MaterialCardView
-            android:id="@+id/bs_lai_range_card"
-            android:layout_width="match_parent"
+            android:id="@+id/bs_lai_allowed_card"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            app:cardCornerRadius="22dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            app:cardCornerRadius="16dp"
             app:cardElevation="0dp"
             app:strokeColor="?attr/border"
             app:strokeWidth="1dp">
 
-            <com.google.android.material.button.MaterialButtonToggleGroup
-                android:id="@+id/bs_lai_range_group"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:selectionRequired="true"
-                app:singleSelection="true">
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="14dp">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/bs_lai_chip_10m"
-                    style="@style/ActivityTimeSegment"
-                    android:layout_width="0dp"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/bs_lai_allowed_count"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="2dp"
-                    android:layout_weight="1"
-                    android:checkable="true" />
+                    android:text="0"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="@dimen/heading_font_text_view"
+                    android:textStyle="bold" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/bs_lai_chip_1h"
-                    style="@style/ActivityTimeSegment"
-                    android:layout_width="0dp"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="2dp"
-                    android:layout_weight="1"
-                    android:checkable="true" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/bs_lai_chip_24h"
-                    style="@style/ActivityTimeSegment"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:checkable="true" />
-            </com.google.android.material.button.MaterialButtonToggleGroup>
+                    android:alpha="0.7"
+                    android:text="@string/lbl_allowed"
+                    android:textAllCaps="true"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="@dimen/small_font_subheading_text" />
+            </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <LinearLayout
-            android:id="@+id/bs_lai_counts_row"
-            android:layout_width="match_parent"
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:baselineAligned="false"
-            android:orientation="horizontal">
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeColor="?attr/border"
+            app:strokeWidth="1dp">
 
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/bs_lai_allowed_card"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="0dp"
-                app:strokeColor="?attr/border"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:padding="14dp">
-
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/bs_lai_allowed_count"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="?attr/colorPrimary"
-                        android:textSize="@dimen/heading_font_text_view"
-                        android:textStyle="bold" />
-
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:alpha="0.7"
-                        android:text="@string/lbl_allowed"
-                        android:textAllCaps="true"
-                        android:textColor="?attr/primaryLightColorText"
-                        android:textSize="@dimen/small_font_subheading_text" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="0dp"
-                app:strokeColor="?attr/border"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:padding="14dp">
-
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/bs_lai_blocked_count"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="?attr/accentBad"
-                        android:textSize="@dimen/heading_font_text_view"
-                        android:textStyle="bold" />
-
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:alpha="0.7"
-                        android:text="@string/lbl_blocked"
-                        android:textAllCaps="true"
-                        android:textColor="?attr/primaryLightColorText"
-                        android:textSize="@dimen/small_font_subheading_text" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/bs_lai_empty"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <androidx.appcompat.widget.AppCompatImageView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="30dp"
-                android:layout_marginEnd="30dp"
-                android:contentDescription="@string/log_activity_interval_empty"
-                android:src="@drawable/illustrations_no_record" />
-
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:alpha="0.6"
                 android:gravity="center"
-                android:text="@string/log_activity_interval_empty"
-                android:textColor="?attr/primaryLightColorText"
-                android:textSize="@dimen/small_font_subheading_text" />
-        </LinearLayout>
+                android:orientation="vertical"
+                android:padding="14dp">
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/bs_lai_recycler"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/bs_lai_blocked_count"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0"
+                    android:textColor="?attr/accentBad"
+                    android:textSize="@dimen/heading_font_text_view"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:alpha="0.7"
+                    android:text="@string/lbl_blocked"
+                    android:textAllCaps="true"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="@dimen/small_font_subheading_text" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/bs_lai_empty"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingBottom="28dp"
+        android:visibility="gone"
+        app:layout_constrainedHeight="true"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bs_lai_counts_row"
+        app:layout_constraintVertical_bias="0"
+        app:layout_goneMarginTop="16dp">
+
+        <androidx.appcompat.widget.AppCompatImageView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:nestedScrollingEnabled="false"
-            android:overScrollMode="never" />
+            android:layout_marginStart="30dp"
+            android:layout_marginEnd="30dp"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/log_activity_interval_empty"
+            android:maxHeight="180dp"
+            android:src="@drawable/illustrations_no_record" />
 
-        <com.celzero.bravedns.ui.custom.EmbeddedDolphinSignature
-            android:id="@+id/dolphin_signature"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
+        <androidx.appcompat.widget.AppCompatTextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:alpha="0.6"
+            android:gravity="center"
+            android:text="@string/log_activity_interval_empty"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/small_font_subheading_text" />
     </LinearLayout>
-</androidx.core.widget.NestedScrollView>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/bs_lai_recycler"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:clipToPadding="false"
+        android:nestedScrollingEnabled="true"
+        android:overScrollMode="ifContentScrolls"
+        android:paddingBottom="28dp"
+        app:layout_constrainedHeight="true"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/bs_lai_counts_row"
+        app:layout_constraintVertical_bias="0"
+        app:layout_goneMarginTop="16dp" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

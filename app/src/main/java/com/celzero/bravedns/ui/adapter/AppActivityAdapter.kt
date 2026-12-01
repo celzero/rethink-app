@@ -22,6 +22,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.Toast
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
@@ -335,7 +336,29 @@ class AppActivityAdapter(
                 R.string.log_activity_domain_recent,
                 Utilities.convertLongToTime(entry.lastSeenMs, TIME_FORMAT_1)
             )
+            if (entry.label.isNotBlank()) {
+                b.root.setOnClickListener { copyDomain(entry.label) }
+                b.root.setOnLongClickListener {
+                    copyDomain(entry.label)
+                    true
+                }
+            } else {
+                b.root.setOnClickListener(null)
+                b.root.setOnLongClickListener(null)
+                b.root.isClickable = false
+                b.root.isLongClickable = false
+            }
             displayIcon(entry)
+        }
+
+        private fun copyDomain(label: String) {
+            if (label.isBlank()) return
+            val ctx = b.root.context
+            val copied = UIUtils.clipboardCopy(ctx, label, ctx.getString(R.string.lbl_domain))
+            val msg = ctx.getString(
+                if (copied) R.string.copied_clipboard else R.string.copy_failed_toast
+            )
+            Utilities.showToastUiCentered(ctx, msg, Toast.LENGTH_SHORT)
         }
 
         private fun displayIcon(entry: AppActivityEntry) {
