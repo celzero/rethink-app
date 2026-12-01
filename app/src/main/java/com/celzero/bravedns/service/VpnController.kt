@@ -29,6 +29,7 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
@@ -122,14 +123,10 @@ object VpnController : KoinComponent {
             persistentState.setVpnEnabled(true)
             return
         }
-        // below check is to avoid multiple calls to start the vpn when always-on is enabled
-        // case: after a device reboot, vpn?.isAlwaysOnEnabled() may return false even though
-        // always-on is actually enabled; this causes the VPN to start twice and fails doing so.
-        // one approach is to store the always-on state in persistent state and check it here.
-        // another is to check whether the vpn is already running.
-        // todo: see whether changing the persistent state is really necessary.
-        if (b != null && autoAttempt) {
-            Logger.i(LOG_TAG_VPN, "vpn service already running, no need to start")
+        // Avoid duplicate auto-start intents while the service is already processing one.
+        // A live service without a tunnel must still receive a start intent so it can recover.
+        if (b != null && autoAttempt && b.isStartCommandInProgress()) {
+            Logger.i(LOG_TAG_VPN, "vpn service start already in progress, skipping duplicate auto-start")
             return
         }
         try {
@@ -246,8 +243,11 @@ object VpnController : KoinComponent {
         return rvpn?.getProxyAddrById(id)
     }
 
-    suspend fun startRemoteService(type: GoVpnAdapter.RemoteServiceType): GoVpnAdapter.RemoteServiceInfo? {
-        return rvpn?.startRemoteService(type)
+    suspend fun startRemoteService(
+        type: GoVpnAdapter.RemoteServiceType,
+        config: RemoteServiceConfig
+    ): GoVpnAdapter.RemoteServiceInfo? {
+        return rvpn?.startRemoteService(type, config)
     }
 
     suspend fun stopRemoteService(type: GoVpnAdapter.RemoteServiceType) {

@@ -3053,10 +3053,8 @@
     <string name="rpn_remote_service_section_proxy_type" translatable="false">Proxy type</string>
     <string name="rpn_remote_service_mode_socks5" translatable="false">SOCKS5</string>
     <string name="rpn_remote_service_mode_http" translatable="false">HTTP</string>
-    <string name="rpn_remote_service_mode_both" translatable="false">Both</string>
     <string name="rpn_remote_service_caption_socks5" translatable="false">Works with most apps, browsers and curl</string>
     <string name="rpn_remote_service_caption_http" translatable="false">Plain HTTP proxy for browsers and curl</string>
-    <string name="rpn_remote_service_caption_both" translatable="false">Run the SOCKS5 and HTTP proxies together</string>
     <string name="rpn_remote_service_hero_stopped" translatable="false">Service stopped</string>
     <string name="rpn_remote_service_hero_stopped_hint" translatable="false">Pick a proxy type, then start</string>
     <string name="rpn_remote_service_hero_starting" translatable="false">Starting…</string>
@@ -3078,7 +3076,6 @@
     <string name="rpn_remote_service_hint_socks5" translatable="false">curl --proxy %1$s https://example.com</string>
     <string name="rpn_remote_service_hint_http" translatable="false">curl -x %1$s https://example.com</string>
     <string name="rpn_remote_service_settings_locked_hint" translatable="false">Stop the service to change settings</string>
-    <string name="rpn_remote_service_error_same_port" translatable="false">SOCKS5 and HTTP cannot use the same port</string>
     <string name="rpn_remote_service_error_credentials" translatable="false">Enter both username and password, or leave both empty</string>
 
 

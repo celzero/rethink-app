@@ -1877,6 +1877,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         b.qsRemoteServiceTile.setOnClickListener { showRemoteServiceSheet() }
         revealRemoteServiceTile()
         refreshRemoteServiceTileState()
+        parentFragmentManager.setFragmentResultListener(
+            RpnRemoteServiceBottomSheet.RESULT_KEY,
+            viewLifecycleOwner
+        ) { _, _ -> refreshRemoteServiceTileState() }
     }
 
     private fun refreshRemoteServiceTileState() {
@@ -1891,7 +1895,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
                 }
             }
             val anyRunning = statuses.any {
-                it == GoVpnAdapter.SVC_OK || it == GoVpnAdapter.SVC_NOT_OK
+                it != null && !GoVpnAdapter.isRemoteServiceStopped(it)
             }
             uiCtx {
                 if (!isAdded) return@uiCtx
@@ -2798,8 +2802,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         Logger.i(LOG_TAG_UI, "$TAG.startRethinkFromErrorCard: requesting VPN start")
         errorTunnelWaitJob?.cancel()
-        // user-initiated: never pass autoAttempt=true, it drops the start
-        // request when the service is alive without a tunnel
+        // Use the interactive path so a stale running service can receive a
+        // recovery intent when its tunnel is absent.
         VpnController.start(requireContext())
 
         b.errorRetryBtn.isEnabled = false
