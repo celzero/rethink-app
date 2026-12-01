@@ -582,7 +582,7 @@
                         <androidx.viewpager2.widget.ViewPager2
                             android:id="@+id/fhs_logs_pager"
                             android:layout_width="match_parent"
-                            android:layout_height="160dp"
+                            android:layout_height="176dp"
                             android:contentDescription="@string/logs_card_pager_desc" />
 
                         <LinearLayout
@@ -605,6 +605,15 @@
 
                             <View
                                 android:id="@+id/fhs_logs_dot_1"
+                                android:layout_width="4dp"
+                                android:layout_height="4dp"
+                                android:layout_marginStart="6dp"
+                                android:alpha="0.35"
+                                android:background="@drawable/ic_circle"
+                                android:backgroundTint="?attr/primaryLightColorText" />
+
+                            <View
+                                android:id="@+id/fhs_logs_dot_2"
                                 android:layout_width="4dp"
                                 android:layout_height="4dp"
                                 android:layout_marginStart="6dp"

@@ -79,6 +79,7 @@ import com.celzero.bravedns.databinding.FragmentHomeScreenBinding
 import com.celzero.bravedns.databinding.ItemHomeFirewallRulesPageBinding
 import com.celzero.bravedns.databinding.ViewHomeLogsActivityBinding
 import com.celzero.bravedns.databinding.ViewHomeLogsAppsBinding
+import com.celzero.bravedns.databinding.ViewHomeLogsTrafficBinding
 import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
@@ -92,6 +93,8 @@ import com.celzero.bravedns.service.LogActivityInterval
 import com.celzero.bravedns.service.LogActivityState
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
+import com.celzero.bravedns.service.TrafficPulseState
+import com.celzero.bravedns.service.TrafficStatsAggregator
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.service.WireguardManager.WG_UPTIME_THRESHOLD
@@ -113,6 +116,7 @@ import com.celzero.bravedns.ui.activity.WgMainActivity
 import com.celzero.bravedns.ui.bottomsheet.HomeScreenSettingBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.LogActivityIntervalBottomSheet
 import com.celzero.bravedns.ui.custom.AppHistogramView
+import com.celzero.bravedns.ui.custom.TrafficSplineView
 import com.celzero.bravedns.ui.tour.GuidedTourManager
 import com.celzero.bravedns.ui.tour.TourOverlayController
 import com.celzero.bravedns.util.Constants
@@ -169,6 +173,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private val workScheduler by inject<WorkScheduler>()
     private val eventLogger by inject<EventLogger>()
     private val activityAggregator by inject<LogActivityAggregator>()
+    private val trafficStatsAggregator by inject<TrafficStatsAggregator>()
     private val connectionTrackerRepository by inject<ConnectionTrackerRepository>()
     private val dnsLogRepository by inject<DnsLogRepository>()
 
@@ -206,6 +211,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     // (re)attached by LogsPagesAdapter on bind
     private lateinit var logsPage: ViewHomeLogsActivityBinding
     private lateinit var topAppsPage: ViewHomeLogsAppsBinding
+    private lateinit var trafficPage: ViewHomeLogsTrafficBinding
 
     // top-apps histogram state: blocked mode re-ranks by blocked attempts
     // (dns-log + connection-tracker rows), allowed mode by total data usage
@@ -404,6 +410,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         updateCardsUi()
         updateLogsToggleUi(savedLogsDisplayMode == ActivityDisplayMode.BLOCKED)
         observeLogActivity()
+        observeTrafficPulse()
         // one listener on the grid container itself: every tap anywhere inside
         logsPage.fhsLogsGrid.isClickable = true
         logsPage.fhsLogsGrid.contentDescription = getString(R.string.logs_card_grid_desc)
@@ -1602,6 +1609,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private fun setupLogsPager() {
         logsPage = ViewHomeLogsActivityBinding.inflate(layoutInflater)
         topAppsPage = ViewHomeLogsAppsBinding.inflate(layoutInflater)
+        trafficPage = ViewHomeLogsTrafficBinding.inflate(layoutInflater)
 
         // restore the histogram chip selection before wiring listeners so the
         // initial check state matches without triggering a redundant reload
@@ -1616,6 +1624,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         updatePagerDots(0)
         b.fhsLogsDot0.setOnClickListener { b.fhsLogsPager.setCurrentItem(0, true) }
         b.fhsLogsDot1.setOnClickListener { b.fhsLogsPager.setCurrentItem(1, true) }
+        b.fhsLogsDot2.setOnClickListener { b.fhsLogsPager.setCurrentItem(2, true) }
 
         logsPagerCallback = object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
@@ -1623,18 +1632,19 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 // a swipe (or dot tap) re-reveals the dots for another dwell
                 showLogsDotsTemporarily()
                 savedLogsPagePosition = position
-                // load/refresh the histogram lazily: it sits at position 1
-                // (only when the two-page layout applies; DNS-only mode has
-                // no histogram page)
-                if (position == 1 && pagerPageCount() > 1) refreshTopAppsHistogram()
+                // load/refresh pages lazily: the histogram sits at position 1
+                // and the traffic chart trails last (DNS-only mode has no
+                // histogram page, so its last page is the chart at position 1)
+                if (position == 1 && pagerPageCount() > 2) refreshTopAppsHistogram()
+                if (position == pagerPageCount() - 1) refreshTrafficChart()
             }
         }
         b.fhsLogsPager.registerOnPageChangeCallback(logsPagerCallback!!)
 
         // restore the page the user last viewed (in-memory until the
         // process dies); the callback above syncs the dots for the jump
-        if (pagerPageCount() > 1 && savedLogsPagePosition == 1) {
-            b.fhsLogsPager.setCurrentItem(1, false)
+        if (savedLogsPagePosition in 1 until pagerPageCount()) {
+            b.fhsLogsPager.setCurrentItem(savedLogsPagePosition, false)
         }
         updateLogsDotsVisibility()
 
@@ -1644,11 +1654,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         // own interactions)
         logsPage.root.setOnClickListener { openNetworkLogs() }
         topAppsPage.root.setOnClickListener { openNetworkLogs() }
+        trafficPage.root.setOnClickListener { openNetworkLogs() }
 
         topAppsPage.fhsTopAppsHistogram.setLightTheme(isLightTheme())
         topAppsPage.fhsTopAppsHistogram.onEntrySelected = { entry ->
             showTopAppsEntry(entry)
         }
+
+        trafficPage.fhsTrafficChart.setLightTheme(isLightTheme())
 
         topAppsPage.fhsTopAppsToggleGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val blocked = checkedIds.contains(R.id.fhs_top_apps_blocked_chip)
@@ -1666,18 +1679,20 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         refreshTopAppsHistogram()
     }
 
-    /** Re-applies the firewall-only page rule after a brave-mode change. */
+    /** Re-applies the page rule after a brave-mode change. */
     private fun refreshLogsPagerMode() {
-        if (!this::logsPage.isInitialized || !this::topAppsPage.isInitialized) return
-        val twoPages = pagerPageCount() > 1
+        if (!this::logsPage.isInitialized ||
+            !this::topAppsPage.isInitialized ||
+            !this::trafficPage.isInitialized
+        ) return
         // re-assigning the adapter rebuilds the page list; position 0 is the
         // activity wall (heatmap) in both layouts, the histogram trails at
-        // position 1 in the two-page layout.
+        // position 1 in the three-page layout, the traffic chart trails last.
         // The user's last page is restored when it still exists.
         b.fhsLogsPager.adapter = LogsPagesAdapter(pageViews())
         updateLogsDotsVisibility()
-        if (twoPages && savedLogsPagePosition == 1) {
-            b.fhsLogsPager.setCurrentItem(1, false)
+        if (savedLogsPagePosition in 1 until pagerPageCount()) {
+            b.fhsLogsPager.setCurrentItem(savedLogsPagePosition, false)
         }
         updatePagerDots(b.fhsLogsPager.currentItem)
     }
@@ -1719,15 +1734,17 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun pagerPageCount(): Int {
-        return if (appConfig.getBraveMode().isFirewallActive()) 2 else 1
+        return if (appConfig.getBraveMode().isFirewallActive()) 3 else 2
     }
 
     private fun pageViews(): List<View> {
-        return if (pagerPageCount() > 1) {
-            // heatmap (activity wall) first, histogram one swipe to the right
-            listOf(logsPage.root, topAppsPage.root)
+        return if (pagerPageCount() > 2) {
+            // heatmap (activity wall) first, histogram one swipe right, the
+            // traffic chart trails last
+            listOf(logsPage.root, topAppsPage.root, trafficPage.root)
         } else {
-            listOf(logsPage.root)
+            // DNS-only mode has no histogram; the chart is page 2
+            listOf(logsPage.root, trafficPage.root)
         }
     }
 
@@ -1736,7 +1753,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
         // the dot keeps its circular shape at all times; selection is shown
         // purely by filling the color (full opacity vs dimmed)
-        listOf(b.fhsLogsDot0, b.fhsLogsDot1).forEachIndexed { index, dot ->
+        listOf(b.fhsLogsDot0, b.fhsLogsDot1, b.fhsLogsDot2).forEachIndexed { index, dot ->
             dot.alpha = if (index == position) 1f else DOT_UNSELECTED_ALPHA
         }
     }
@@ -2042,6 +2059,85 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsPage.fhsLogsHourStartPlus6.text = labels[1]
         logsPage.fhsLogsHourStartPlus12.text = labels[2]
         logsPage.fhsLogsHourStartPlus18.text = labels[3]
+    }
+
+    /**
+     * Collects [TrafficStatsAggregator.pulse]; the fragment never queries the
+     * traffic database nor samples TrafficStats itself. Re-anchors the
+     * in-memory window before collecting so the chart stays aligned with its
+     * trailing-24h axis after VPN-off gaps.
+     */
+    private fun observeTrafficPulse() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                trafficStatsAggregator.reanchor()
+                trafficStatsAggregator.pulse.collect { state ->
+                    renderTrafficPulse(state)
+                }
+            }
+        }
+    }
+
+    /** Swiping to the chart page re-anchors the window; the collector picks up any change. */
+    private fun refreshTrafficChart() {
+        if (!this::trafficPage.isInitialized) return
+        io { trafficStatsAggregator.reanchor() }
+    }
+
+    /**
+     * Renders the traffic chart page: separate RX/TX percentile lanes,
+     * 24-hour totals, hour-axis labels and the empty state.
+     */
+    private fun renderTrafficPulse(state: TrafficPulseState) {
+        if (view == null || !isAdded) return
+
+        val slots = state.slots.map { slot ->
+            TrafficSplineView.Slot(
+                txP25 = slot.txP25.toFloat(),
+                txP50 = slot.txP50.toFloat(),
+                txP99 = slot.txP99.toFloat(),
+                rxP25 = slot.rxP25.toFloat(),
+                rxP50 = slot.rxP50.toFloat(),
+                rxP99 = slot.rxP99.toFloat(),
+                sampled = slot.sampleCount > 0
+            )
+        }
+        trafficPage.fhsTrafficChart.submit(slots)
+
+        val anySampled = state.slots.any { it.sampleCount > 0 }
+        trafficPage.fhsTrafficEmpty.isVisible = !anySampled
+
+        var txTotal = 0L
+        var rxTotal = 0L
+        for (slot in state.slots) {
+            txTotal += slot.txBytes
+            rxTotal += slot.rxBytes
+        }
+        trafficPage.fhsTrafficRxValue.text = formatBytesCompact(rxTotal)
+        trafficPage.fhsTrafficTxValue.text = formatBytesCompact(txTotal)
+        val chart = trafficPage.fhsTrafficChart
+        chart.setScaleLabels(
+            getString(
+                R.string.logs_card_traffic_rx_scale,
+                chart.rateLabel(chart.rxRangeMaxRate())
+            ),
+            getString(
+                R.string.logs_card_traffic_tx_scale,
+                chart.rateLabel(chart.txRangeMaxRate())
+            )
+        )
+
+        bindTrafficLegend()
+    }
+
+    private fun bindTrafficLegend() {
+        val chart = trafficPage.fhsTrafficChart
+        trafficPage.fhsTrafficRxLabel.setTextColor(chart.rxColor())
+        trafficPage.fhsTrafficTxLabel.setTextColor(chart.txColor())
+        trafficPage.fhsTrafficLegendRangeDot.backgroundTintList =
+            ColorStateList.valueOf(chart.rangeColor())
+        trafficPage.fhsTrafficLegendP50Line.backgroundTintList =
+            ColorStateList.valueOf(chart.waveColor())
     }
 
     /**
@@ -3282,9 +3378,8 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         }
         // runtime permission for notification (Android 13)
         getNotificationPermissionIfNeeded()
-        // user-initiated start must always reach the service: autoAttempt=true
-        // would silently drop the request when the service instance is alive
-        // but the tunnel is down, leaving the button stuck on START
+        // Use the interactive path so a stale running service can receive a
+        // recovery intent when its tunnel is absent.
         VpnController.start(requireContext())
     }
 

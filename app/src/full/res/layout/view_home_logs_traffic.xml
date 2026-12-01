@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:id="@+id/fhs_traffic_header"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:gravity="bottom"
+        android:orientation="horizontal"
+        android:layout_marginEnd="8dp"
+        app:layout_constraintEnd_toStartOf="@id/fhs_traffic_window"
+        app:layout_constraintHorizontal_bias="0"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <LinearLayout
+            android:id="@+id/fhs_traffic_rx_header"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:orientation="vertical">
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/fhs_traffic_rx_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:textColor="?attr/primaryTextColor"
+                android:textSize="@dimen/heading_font_text_view"
+                tools:text="700 MB" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/fhs_traffic_rx_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:alpha="0.8"
+                android:ellipsize="end"
+                android:letterSpacing="0.15"
+                android:maxLines="1"
+                android:text="@string/logs_card_traffic_legend_rx"
+                android:textAllCaps="true"
+                android:textColor="?attr/primaryLightColorText"
+                android:textSize="@dimen/small_font_text_view" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/fhs_traffic_tx_header"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:orientation="vertical">
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/fhs_traffic_tx_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:textColor="?attr/primaryTextColor"
+                android:textSize="@dimen/heading_font_text_view"
+                tools:text="300 MB" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/fhs_traffic_tx_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:alpha="0.8"
+                android:ellipsize="end"
+                android:letterSpacing="0.15"
+                android:maxLines="1"
+                android:text="@string/logs_card_traffic_legend_tx"
+                android:textAllCaps="true"
+                android:textColor="?attr/primaryLightColorText"
+                android:textSize="@dimen/small_font_text_view" />
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/fhs_traffic_legend"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:layout_marginTop="4dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/fhs_traffic_top_row_barrier">
+
+        <View
+            android:id="@+id/fhs_traffic_legend_range_dot"
+            android:layout_width="10dp"
+            android:layout_height="6dp"
+            android:background="@drawable/ic_traffic_percentile_band" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_legend_range_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="3dp"
+            android:alpha="0.85"
+            android:maxLines="1"
+            android:text="@string/logs_card_traffic_legend_range"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/small_font_text_view" />
+
+        <View
+            android:id="@+id/fhs_traffic_legend_p50_line"
+            android:layout_width="12dp"
+            android:layout_height="2dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/ic_traffic_percentile_line" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_legend_p50_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="3dp"
+            android:alpha="0.85"
+            android:maxLines="1"
+            android:text="@string/logs_card_traffic_legend_p50"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/small_font_text_view" />
+    </LinearLayout>
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/fhs_traffic_window"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:alpha="0.8"
+        android:ellipsize="end"
+        android:gravity="end"
+        android:maxLines="1"
+        android:text="@string/logs_card_heatmap_window"
+        android:textColor="?attr/primaryLightColorText"
+        android:textSize="@dimen/extra_small_font_text_view"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/fhs_traffic_header"
+        tools:text="Last 24 hours" />
+
+    <androidx.constraintlayout.widget.Barrier
+        android:id="@+id/fhs_traffic_top_row_barrier"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:barrierDirection="bottom"
+        app:constraint_referenced_ids="fhs_traffic_header,fhs_traffic_window" />
+
+    <androidx.constraintlayout.widget.Barrier
+        android:id="@+id/fhs_traffic_top_barrier"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:barrierDirection="bottom"
+        app:constraint_referenced_ids="fhs_traffic_header,fhs_traffic_window,fhs_traffic_legend" />
+
+    <com.celzero.bravedns.ui.custom.TrafficSplineView
+        android:id="@+id/fhs_traffic_chart"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:contentDescription="@string/logs_card_traffic_chart_desc"
+        app:layout_constraintBottom_toTopOf="@id/fhs_traffic_hour_axis"
+        app:layout_constraintHeight_min="80dp"
+        app:layout_constraintTop_toBottomOf="@id/fhs_traffic_top_barrier"
+        tools:background="#11000000" />
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/fhs_traffic_empty"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:alpha="0.7"
+        android:text="@string/logs_card_apps_empty"
+        android:textColor="?attr/primaryLightColorText"
+        android:textSize="@dimen/default_font_text_view"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@id/fhs_traffic_chart"
+        app:layout_constraintEnd_toEndOf="@id/fhs_traffic_chart"
+        app:layout_constraintStart_toStartOf="@id/fhs_traffic_chart"
+        app:layout_constraintTop_toTopOf="@id/fhs_traffic_chart"
+        tools:visibility="visible" />
+
+    <LinearLayout
+        android:id="@+id/fhs_traffic_hour_axis"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:orientation="horizontal"
+        android:weightSum="8"
+        app:layout_constraintBottom_toBottomOf="parent"
+        tools:ignore="HardcodedText">
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_hour_start"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:alpha="0.55"
+            android:layout_marginStart="4dp"
+            android:fontFamily="monospace"
+            android:gravity="start"
+            android:letterSpacing="0.05"
+            android:maxLines="1"
+            android:text="24h"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/extra_small_font_text_view" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_hour_start_plus_6"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2"
+            android:alpha="0.55"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:letterSpacing="0.05"
+            android:maxLines="1"
+            android:text="18h"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/extra_small_font_text_view" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_hour_start_plus_12"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2"
+            android:alpha="0.55"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:letterSpacing="0.05"
+            android:maxLines="1"
+            android:text="12h"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/extra_small_font_text_view" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_hour_start_plus_18"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2"
+            android:alpha="0.55"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:letterSpacing="0.05"
+            android:maxLines="1"
+            android:text="6h"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/extra_small_font_text_view" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/fhs_traffic_hour_now"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:alpha="0.55"
+            android:fontFamily="monospace"
+            android:gravity="end"
+            android:layout_marginEnd="4dp"
+            android:letterSpacing="0.05"
+            android:maxLines="1"
+            android:text="now"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="@dimen/extra_small_font_text_view" />
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>
