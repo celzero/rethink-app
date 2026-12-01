@@ -22,6 +22,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
@@ -100,8 +101,10 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
                 restored.filter { it.id !in oneTimeIds }.forEach { sub ->
                     try {
-                        statusDao.deleteById(sub.id)
-                        historyDao.deleteHistoryBySubscriptionId(sub.id)
+                        appDb.withTransaction {
+                            statusDao.deleteById(sub.id)
+                            historyDao.deleteHistoryBySubscriptionId(sub.id)
+                        }
                     } catch (e: Exception) {
                         Logger.crash(
                             LOG_TAG_BACKUP_RESTORE,

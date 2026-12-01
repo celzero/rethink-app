@@ -1350,14 +1350,190 @@ object InAppBillingHandler : KoinComponent {
                     loge(mname, "err processing one-time purchase ${purchase.purchaseToken.take(8)}: ${e.message}", e)
                 }
             }
+
             // Expire any DB rows that are past their access window or absent from Play.
+            // Consumed one-time tokens are not returned by Play on a new device, so
+            // validate absent rows with the server before allowing the sweep to expire them.
             val oneTimePlayTokens = oneTimePurchases.map { it.purchaseToken }.toSet()
+            val preservedRowIds = try {
+                val activeInAppRows = subscriptionStateMachine.getActiveInAppPurchase()
+                val missingRows = activeInAppRows.filter { sub ->
+                    sub.purchaseToken.isNotBlank() &&
+                        sub.purchaseToken !in oneTimePlayTokens &&
+                        sub.status in listOf(
+                            SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+                            SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id
+                        )
+                }
+                validateInAppRowsMissingFromPlay(missingRows)
+            } catch (e: Exception) {
+                loge(mname, "err validating INAPP rows absent from Play snapshot: ${e.message}", e)
+                emptySet()
+            }
             try {
-                subscriptionStateMachine.expireStaleInAppFromDb(oneTimePlayTokens)
+                subscriptionStateMachine.expireStaleInAppFromDb(
+                    playTokens = oneTimePlayTokens,
+                    preservedRowIds = preservedRowIds
+                )
             } catch (e: Exception) {
                 loge(mname, "err expiring stale one-time DB rows: ${e.message}", e)
             }
         }
+    }
+
+    /**
+     * Validates active/cancelled INAPP rows that are absent from the current Play
+     * snapshot before the non-empty INAPP expiry sweep can mark them expired.
+     *
+     * Google Play does not return consumed one-time purchases on a new device, so an
+     * absent token is not by itself proof that the purchase is no longer valid. Returns
+     * the row ids that must be preserved from [SubscriptionStateMachineV2.expireStaleInAppFromDb].
+     */
+    private suspend fun validateInAppRowsMissingFromPlay(
+        missingRows: List<SubscriptionStatus>
+    ): Set<Int> {
+        if (missingRows.isEmpty()) return emptySet()
+
+        val mname = this::validateInAppRowsMissingFromPlay.name
+        val preservedRowIds = mutableSetOf<Int>()
+        val now = System.currentTimeMillis()
+
+        fun preserve(sub: SubscriptionStatus) {
+            preservedRowIds.add(sub.id)
+        }
+
+        for (sub in missingRows) {
+            try {
+                val billingKnownExpired = sub.billingExpiry > 0L &&
+                    sub.billingExpiry != Long.MAX_VALUE &&
+                    sub.billingExpiry <= now
+
+                if (sub.purchaseToken.isBlank()) {
+                    logd(mname, "INAPP row id=${sub.id} has blank token; fail-safe keep")
+                    if (!billingKnownExpired) preserve(sub)
+                    continue
+                }
+
+                val effectiveAccountId = sub.accountId.ifEmpty { billingBackendClient.peekStoredCid() }
+                val deviceId = billingBackendClient.getDeviceIdForCid(effectiveAccountId)
+                if (deviceId.isBlank()) {
+                    loge(mname, "INAPP row id=${sub.id}: did unavailable for cid=${effectiveAccountId.take(8)}; fail-safe keep")
+                    if (!billingKnownExpired) preserve(sub)
+                    continue
+                }
+
+                val purchaseDetailForQuery = PurchaseDetail(
+                    productId = sub.productId,
+                    planId = sub.planId,
+                    productTitle = sub.productTitle,
+                    state = sub.state,
+                    planTitle = "",
+                    purchaseToken = sub.purchaseToken,
+                    productType = ProductType.INAPP,
+                    purchaseTime = sub.purchaseTime.toString(),
+                    purchaseTimeMillis = sub.purchaseTime,
+                    isAutoRenewing = false,
+                    accountId = effectiveAccountId,
+                    deviceId = deviceId,
+                    payload = sub.developerPayload,
+                    expiryTime = sub.billingExpiry,
+                    status = sub.status,
+                    windowDays = sub.windowDays,
+                    orderId = sub.orderId
+                )
+
+                val result = try {
+                    billingBackendClient.queryEntitlement(
+                        effectiveAccountId,
+                        deviceId,
+                        purchaseDetailForQuery,
+                        sub.purchaseToken
+                    )
+                } catch (serverEx: Exception) {
+                    loge(mname, "server entitlement check failed for token=${sub.purchaseToken.take(8)}: ${serverEx.message}", serverEx)
+                    if (!billingKnownExpired) preserve(sub)
+                    continue
+                }
+
+                when (result) {
+                    is QueryEntitlementResult.Expired -> {
+                        logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: server authoritatively confirms expired")
+                    }
+                    is QueryEntitlementResult.Unauthorized -> {
+                        handleUnauthorized401(
+                            ServerApiError.Operation.ACKNOWLEDGE,
+                            result.accountId,
+                            result.deviceId
+                        )
+                        if (!billingKnownExpired) preserve(sub)
+                    }
+                    is QueryEntitlementResult.Conflict -> {
+                        handleConflict409(
+                            ServerApiError.Operation.ACKNOWLEDGE,
+                            effectiveAccountId,
+                            deviceId,
+                            sub.purchaseToken,
+                            skuForType(ProductType.INAPP),
+                            "Conflict: 409"
+                        )
+                        if (!billingKnownExpired) preserve(sub)
+                    }
+                    is QueryEntitlementResult.Transient -> {
+                        if (!billingKnownExpired) preserve(sub)
+                    }
+                    is QueryEntitlementResult.Failure -> {
+                        val linkedToken = result.linkedPurchaseId
+                        if (!linkedToken.isNullOrBlank()) {
+                            try {
+                                RpnProxyManager.tryReactivateLinkedPurchase(
+                                    effectiveAccountId,
+                                    deviceId,
+                                    linkedToken
+                                )
+                            } catch (linkedEx: Exception) {
+                                loge(mname, "linked purchase reactivation failed: ${linkedEx.message}", linkedEx)
+                            }
+                        }
+                        if (!billingKnownExpired) preserve(sub)
+                    }
+                    is QueryEntitlementResult.Success -> {
+                        val updatedDetail = result.purchase
+                        val serverAnswered = updatedDetail.payload.isNotEmpty() ||
+                            updatedDetail.expiryTime > 0L
+                        if (!serverAnswered) {
+                            if (!billingKnownExpired) preserve(sub)
+                            continue
+                        }
+
+                        if (updatedDetail.payload.isNotEmpty() &&
+                            updatedDetail.payload != sub.developerPayload
+                        ) {
+                            logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: payload updated from server, syncing...")
+                            subscriptionStateMachine.paymentSuccessful(updatedDetail)
+                        }
+
+                        val tunnelExpiry = getExpiryFromPayload(updatedDetail.payload) ?: 0L
+                        val serverBillingExpiryFuture =
+                            updatedDetail.expiryTime > now &&
+                                updatedDetail.expiryTime != Long.MAX_VALUE
+                        if (tunnelExpiry > now || serverBillingExpiryFuture || !billingKnownExpired) {
+                            preserve(sub)
+                        } else {
+                            logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: server session and local billing window expired")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                loge(mname, "unexpected error checking INAPP entitlement for id=${sub.id}: ${e.message}", e)
+                val billingKnownExpired = sub.billingExpiry > 0L &&
+                    sub.billingExpiry != Long.MAX_VALUE &&
+                    sub.billingExpiry <= now
+                if (!billingKnownExpired) preserve(sub)
+            }
+        }
+
+        logd(mname, "preserved ${preservedRowIds.size} absent INAPP row(s) after server validation")
+        return preservedRowIds
     }
 
     /**
