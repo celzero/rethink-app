@@ -31,8 +31,15 @@ import com.celzero.bravedns.util.Constants.Companion.EMPTY_PACKAGE_NAME
 import com.celzero.bravedns.util.Utilities
 
 @Database(
-    entities = [ConnectionTracker::class, DnsLog::class, RethinkLog::class, IpInfo::class, Event::class],
-    version = 16,
+    entities = [
+        ConnectionTracker::class,
+        DnsLog::class,
+        RethinkLog::class,
+        IpInfo::class,
+        Event::class,
+        TrafficStatsBucket::class
+    ],
+    version = 17,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -109,6 +116,7 @@ abstract class LogDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_13_14)
                 .addMigrations(MIGRATION_14_15)
                 .addMigrations(MIGRATION_15_16)
+                .addMigrations(MIGRATION_16_17)
 
         private val roomCallback: Callback =
             object : Callback() {
@@ -464,6 +472,31 @@ abstract class LogDatabase : RoomDatabase() {
                 }
             }
 
+        // traffic spline chart buckets (TrafficStatsAggregator): one row per
+        // epoch-aligned 10-minute bucket
+        internal val MIGRATION_16_17: Migration =
+            object : Migration(16, 17) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS TrafficStatsBucket (" +
+                            "bucketStartMs INTEGER NOT NULL, " +
+                            "txBytes INTEGER NOT NULL, " +
+                            "rxBytes INTEGER NOT NULL, " +
+                            "txP25 INTEGER NOT NULL, " +
+                            "txP50 INTEGER NOT NULL, " +
+                            "txP75 INTEGER NOT NULL, " +
+                            "txP99 INTEGER NOT NULL, " +
+                            "rxP25 INTEGER NOT NULL, " +
+                            "rxP50 INTEGER NOT NULL, " +
+                            "rxP75 INTEGER NOT NULL, " +
+                            "rxP99 INTEGER NOT NULL, " +
+                            "sampleCount INTEGER NOT NULL, " +
+                            "updatedAt INTEGER NOT NULL, " +
+                            "PRIMARY KEY(bucketStartMs))"
+                    )
+                }
+            }
+
     }
 
     // vacuum must run BEFORE the checkpoint
@@ -486,6 +519,8 @@ abstract class LogDatabase : RoomDatabase() {
 
     abstract fun eventDao(): EventDao
 
+    abstract fun trafficStatsDAO(): TrafficStatsDAO
+
     fun connectionTrackerRepository() = ConnectionTrackerRepository(connectionTrackerDAO())
 
     fun rethinkConnectionLogRepository() = RethinkLogRepository(rethinkConnectionLogDAO())
@@ -493,4 +528,6 @@ abstract class LogDatabase : RoomDatabase() {
     fun dnsLogRepository() = DnsLogRepository(dnsLogDAO())
 
     fun ipInfoRepository() = IpInfoRepository(ipInfoDao())
+
+    fun trafficStatsRepository() = TrafficStatsRepository(trafficStatsDAO())
 }
