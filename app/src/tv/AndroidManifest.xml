@@ -102,7 +102,7 @@
         <!-- Alias for AppLockActivity -->
         <activity-alias
             android:name=".ui.activity.LauncherAliasAppLock"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
@@ -131,8 +131,7 @@
             android:finishOnTaskLaunch="true" />
         <activity
             android:name=".ui.activity.WelcomeActivity"
-            android:finishOnTaskLaunch="true"
-            android:noHistory="true" />
+            android:finishOnTaskLaunch="true" />
         <activity
             android:name=".ui.activity.AppInfoActivity"
             android:finishOnTaskLaunch="true" />
@@ -214,6 +213,12 @@
             android:finishOnTaskLaunch="true" />
         <activity
             android:name=".ui.activity.SmartDnsListActivity"
+            android:finishOnTaskLaunch="true" />
+        <activity
+            android:name=".ui.activity.BlockFreeDnsActivity"
+            android:finishOnTaskLaunch="true" />
+        <activity
+            android:name=".ui.activity.ConnectionCheckActivity"
             android:finishOnTaskLaunch="true" />
         <activity
             android:name=".ui.activity.AppWiseIpLogsActivity"

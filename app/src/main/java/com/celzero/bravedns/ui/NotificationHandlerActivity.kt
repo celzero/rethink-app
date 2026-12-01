@@ -75,6 +75,10 @@ class NotificationHandlerActivity: BaseActivity() {
         // class name, not a class literal: tv source set is absent in phone variants
         private const val TV_HOME_ACTIVITY_CLASS = "com.celzero.bravedns.tv.ui.TvHomeActivity"
         private const val TV_RPN_PLUS_ROUTE = "rpn/dashboard"
+        private const val TV_HOME_ROUTE = "home"
+        private const val TV_WG_LIST_ROUTE = "wg/list"
+        private const val TV_APPS_ROUTE = "apps"
+        private const val TV_PAUSE_ROUTE = "settings/pause"
     }
 
     enum class TrampolineType {
@@ -278,24 +282,33 @@ class NotificationHandlerActivity: BaseActivity() {
         }
     }
 
-    // opens the RPN dashboard (tv routes via EXTRA_RPN_ROUTE) and finishes
-    private fun launchRpnDashboardAndFinish() {
-        val intent = if (Utilities.isTvFlavour()) {
-            Intent().apply {
-                setClassName(packageName, TV_HOME_ACTIVITY_CLASS)
-                putExtra(EXTRA_RPN_ROUTE, TV_RPN_PLUS_ROUTE)
+        // opens the RPN dashboard (tv routes via EXTRA_RPN_ROUTE) and finishes
+        private fun launchRpnDashboardAndFinish() {
+            if (Utilities.isTvFlavour()) {
+                launchTvHomeAndFinish(TV_RPN_PLUS_ROUTE)
+                return
             }
-        } else {
-            FragmentHostActivity.createIntent(
-                context = this,
-                fragmentClass = RethinkPlusDashboardFragment::class.java,
-                args = Bundle()
-            )
+            val intent =
+                FragmentHostActivity.createIntent(
+                    context = this,
+                    fragmentClass = RethinkPlusDashboardFragment::class.java,
+                    args = Bundle()
+                )
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            startActivity(intent)
+            finish()
         }
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        startActivity(intent)
-        finish()
-    }
+
+        private fun launchTvHomeAndFinish(route: String?) {
+            val intent = Intent()
+            intent.setClassName(packageName, TV_HOME_ACTIVITY_CLASS)
+            if (!route.isNullOrEmpty()) {
+                intent.putExtra(EXTRA_RPN_ROUTE, route)
+            }
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            startActivity(intent)
+            finish()
+        }
 
     private fun isAppLocked(): Boolean {
         val authType = persistentState.biometricAuthType
@@ -311,23 +324,37 @@ class NotificationHandlerActivity: BaseActivity() {
         return true
     }
 
-    private fun launchHomeScreenAndFinish() {
-        // handle the app lock state then launch home screen
-        val intent = Intent(this, AppLockActivity::class.java)
-        intent.setPackage(this.packageName)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        startActivity(intent)
-        finish()
-    }
+        // tv builds have no touch home, proxy or app-info screens
+        private fun launchHomeScreenAndFinish() {
+            if (Utilities.isTvFlavour()) {
+                launchTvHomeAndFinish(TV_HOME_ROUTE)
+                return
+            }
+            // handle the app lock state then launch home screen
+            val intent = Intent(this, AppLockActivity::class.java)
+            intent.setPackage(this.packageName)
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            startActivity(intent)
+            finish()
+        }
 
-    private fun launchWireGuardActivityAndFinish() {
-        val intent = Intent(this, WgMainActivity::class.java)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        startActivity(intent)
-        finish()
-    }
+        private fun launchWireGuardActivityAndFinish() {
+            if (Utilities.isTvFlavour()) {
+                launchTvHomeAndFinish(TV_WG_LIST_ROUTE)
+                return
+            }
+            val intent = Intent(this, WgMainActivity::class.java)
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            startActivity(intent)
+            finish()
+        }
 
-    private fun launchFirewallActivityAndFinish(recvIntent: Intent) {
+        private fun launchFirewallActivityAndFinish(recvIntent: Intent) {
+            if (Utilities.isTvFlavour()) {
+                val tvUid = recvIntent.getIntExtra(Constants.NOTIF_INTENT_EXTRA_APP_UID, Int.MIN_VALUE)
+                launchTvHomeAndFinish(if (tvUid > 0) "$TV_APPS_ROUTE/$tvUid" else TV_APPS_ROUTE)
+                return
+            }
         // TODO: handle the app lock state then launch firewall activity
         val uid = recvIntent.getIntExtra(Constants.NOTIF_INTENT_EXTRA_APP_UID, Int.MIN_VALUE)
         Logger.d(LOG_TAG_VPN, "notification intent - new app installed, uid: $uid")
@@ -365,6 +392,10 @@ class NotificationHandlerActivity: BaseActivity() {
     }
 
     private fun showAppPauseDialog(trampolineType: TrampolineType, intent: Intent) {
+        if (Utilities.isTvFlavour()) {
+            launchTvHomeAndFinish(TV_PAUSE_ROUTE)
+            return
+        }
         val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
 
         builder.setTitle(R.string.notif_dialog_pause_dialog_title)
