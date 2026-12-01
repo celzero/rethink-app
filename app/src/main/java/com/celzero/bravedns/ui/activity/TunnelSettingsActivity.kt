@@ -149,6 +149,8 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
         b.settingsActivityAllNetworkSwitch.isChecked = persistentState.useMultipleNetworks
         // route lan traffic
         b.settingsActivityLanTrafficSwitch.isChecked = persistentState.privateIps
+        // do not route the carrier's wi-fi calling ips
+        b.settingsActivityCarrierIpsSwitch.isChecked = persistentState.excludeCarrierIps
         // allow apps to bypass the tunnel
         b.settingsActivityAllowBypassSwitch.isChecked = persistentState.allowBypass
         b.settingsActivityAllowBypassProgress.visibility = View.GONE
@@ -381,6 +383,26 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
             logEvent(
                 "route lan traffic",
                 "Route LAN traffic: $checked"
+            )
+        }
+
+        b.settingsActivityCarrierIpsRl.setOnClickListener {
+            b.settingsActivityCarrierIpsSwitch.isChecked =
+                !b.settingsActivityCarrierIpsSwitch.isChecked
+        }
+
+        b.settingsActivityCarrierIpsSwitch.setOnCheckedChangeListener {
+                _: CompoundButton,
+                checked: Boolean ->
+            persistentState.excludeCarrierIps = checked
+            b.settingsActivityCarrierIpsSwitch.isEnabled = false
+
+            Utilities.delay(TimeUnit.SECONDS.toMillis(1L), lifecycleScope) {
+                b.settingsActivityCarrierIpsSwitch.isEnabled = true
+            }
+            logEvent(
+                "exclude carrier ips",
+                "Exclude carrier IPs: $checked"
             )
         }
 
@@ -1410,6 +1432,10 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                 b.settingsActivityLanTrafficRl.alpha = ALPHA_DISABLED
                 b.settingsActivityLanTrafficSwitch.isEnabled = false
                 b.settingsActivityLanTrafficRl.isEnabled = false
+
+                b.settingsActivityCarrierIpsRl.alpha = ALPHA_DISABLED
+                b.settingsActivityCarrierIpsSwitch.isEnabled = false
+                b.settingsActivityCarrierIpsRl.isEnabled = false
             }
             isProxyLockdown -> {
                 b.settingsActivityExcludeProxyAppsRl.alpha = ALPHA_DISABLED
@@ -1423,6 +1449,10 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                 b.settingsActivityLanTrafficRl.alpha = ALPHA_ENABLED
                 b.settingsActivityLanTrafficSwitch.isEnabled = true
                 b.settingsActivityLanTrafficRl.isEnabled = true
+
+                b.settingsActivityCarrierIpsRl.alpha = ALPHA_ENABLED
+                b.settingsActivityCarrierIpsSwitch.isEnabled = true
+                b.settingsActivityCarrierIpsRl.isEnabled = true
             }
             else -> {
                 b.settingsActivityExcludeProxyAppsRl.alpha = ALPHA_ENABLED
@@ -1436,6 +1466,10 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                 b.settingsActivityLanTrafficRl.alpha = ALPHA_ENABLED
                 b.settingsActivityLanTrafficSwitch.isEnabled = true
                 b.settingsActivityLanTrafficRl.isEnabled = true
+
+                b.settingsActivityCarrierIpsRl.alpha = ALPHA_ENABLED
+                b.settingsActivityCarrierIpsSwitch.isEnabled = true
+                b.settingsActivityCarrierIpsRl.isEnabled = true
             }
         }
     }
