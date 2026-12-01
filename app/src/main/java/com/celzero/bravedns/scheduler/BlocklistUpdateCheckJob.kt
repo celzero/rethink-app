@@ -35,7 +35,7 @@ class BlocklistUpdateCheckJob(val context: Context, workerParameters: WorkerPara
     override suspend fun doWork(): Result {
         Logger.i(LOG_TAG_SCHEDULER, "starting blocklist update check job")
 
-        if (!Utilities.isPlayStoreFlavour()) {
+        if (!Utilities.isPlayStoreFlavour() && !Utilities.isTvFlavour()) {
             isDownloadRequired(
                 persistentState.localBlocklistTimestamp,
                 RethinkBlocklistManager.DownloadType.LOCAL
