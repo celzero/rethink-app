@@ -103,8 +103,15 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.Manifest
+import android.annotation.SuppressLint
+import android.net.VpnService
+import com.celzero.bravedns.util.Utilities.isAtleast37
+import com.celzero.bravedns.util.Utilities.isOtherVpnHasAlwaysOn
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import java.util.Calendar
@@ -183,13 +190,20 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
-        updateNewVersion()
+        val autoStartFromOnboarding =
+            intent?.getBooleanExtra(EXTRA_AUTO_START_VPN, false) == true
+        intent?.removeExtra(EXTRA_AUTO_START_VPN)
+
+        val freshInstallSetupJob = updateNewVersion()
 
         setupNavigationItemSelectedListener()
 
-
         // handle intent receiver for backup/restore
         handleIntent()
+
+        if (autoStartFromOnboarding && !isBackupOrRestoreIntent()) {
+            maybeAutoStartVpnAfterOnboarding(freshInstallSetupJob)
+        }
 
         initUpdateCheck()
 
@@ -434,16 +448,6 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         moveRemoteBlocklistFileFromAsset()
 
         try {
-            // /data/data/com.celzero.bravedns/shared_prefs/com.celzero.bravedns_preferences.xml
-            val prefs = getSharedPreferences("com.celzero.bravedns_preferences", MODE_PRIVATE)
-            val allowBypass = prefs.getBoolean("allow_bypass", false)
-            persistentState.privateIps = allowBypass
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_UI, "err reading shared prefs: ${e.message}", e)
-            persistentState.privateIps = isPlayStoreFlavour()
-        }
-
-        try {
             io {
                 rdb.addNewApp(AndroidUidConfig.ANDROID.uid)
                 rdb.addNewApp(AndroidUidConfig.SYSTEM.uid)
@@ -538,13 +542,54 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
     }
 
     private fun launchOnboardActivity() {
-        val intent = Intent(this, WelcomeActivity::class.java)
-        startActivity(intent)
+        val onboardIntent = Intent(this, WelcomeActivity::class.java)
+        intent?.data?.let { uri ->
+            onboardIntent.setDataAndType(uri, intent?.type)
+            onboardIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        intent?.extras?.let { onboardIntent.putExtras(it) }
+        startActivity(onboardIntent)
         finish()
     }
 
-    private fun updateNewVersion() {
-        if (!isNewVersion()) return
+    private fun isBackupOrRestoreIntent(): Boolean {
+        val currentIntent = this.intent ?: return false
+        return currentIntent.scheme?.equals(INTENT_SCHEME) == true ||
+            currentIntent.getBooleanExtra(INTENT_RESTART_APP, false)
+    }
+
+    @SuppressLint("InlinedApi")
+    private fun maybeAutoStartVpnAfterOnboarding(setupJob: Job?) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            setupJob?.join()
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                if (VpnController.state().activationRequested) return@withContext
+                if (isOtherVpnHasAlwaysOn(this@HomeScreenActivity)) return@withContext
+                if (
+                    isAtleast37() &&
+                    ContextCompat.checkSelfPermission(
+                        this@HomeScreenActivity,
+                        Manifest.permission.ACCESS_LOCAL_NETWORK
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    return@withContext
+                }
+                val canStart = try {
+                    VpnService.prepare(this@HomeScreenActivity) == null
+                } catch (_: Exception) {
+                    false
+                }
+                if (canStart) {
+                    Logger.i(LOG_TAG_UI, "Auto-starting VPN after onboarding completion")
+                    VpnController.start(this@HomeScreenActivity)
+                }
+            }
+        }
+    }
+
+    private fun updateNewVersion(): Job? {
+        if (!isNewVersion()) return null
 
         val prevVersion = persistentState.appVersion
         // no need to show new settings on first time launch
@@ -559,21 +604,24 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         persistentState.showWhatsNewChip = true
         persistentState.appUpdateTimeTs = System.currentTimeMillis()
 
-        // 53-v055u, exempt rethink as the firewall rules is now stricter compared to prev versions.
-        // remove this if we have a proper ui to communicate those to users.
-        if (prevVersion <= 53) {
+        val setupJob = if (prevVersion <= 53) {
             val rethinkUid = android.os.Process.myUid()
-            io {
+            val needsSmartDnsDefault = prevVersion == 0 && isPlayStoreFlavour()
+            lifecycleScope.launch(Dispatchers.IO) {
+                // 53-v055u, exempt rethink as the firewall rules is now stricter compared to prev versions.
+                // remove this if we have a proper ui to communicate those to users.
                 FirewallManager.exemptRethinkApp(rethinkUid)
+                if (needsSmartDnsDefault) {
+                    setDefaultSmartDnsPrivacyForNewInstalls()
+                }
             }
-        }
-
-        if (prevVersion == 0 && isPlayStoreFlavour()) {
-            io { setDefaultSmartDnsPrivacyForNewInstalls() }
+        } else {
+            null
         }
 
         // FIXME: remove this post v054
         removeThisMethod()
+        return setupJob
     }
 
     private fun isNewVersion(): Boolean {
@@ -1018,5 +1066,9 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
     private fun io(f: suspend () -> Unit) {
         lifecycleScope.launch(Dispatchers.IO) { f() }
+    }
+
+    companion object {
+        const val EXTRA_AUTO_START_VPN = "extra_auto_start_vpn"
     }
 }
