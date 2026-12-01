@@ -12,7 +12,7 @@ A multi-hop [WireGuard](https://github.com/wireguard/wireguard-go) client, an [O
      height="70">](https://play.google.com/store/apps/details?id=com.celzero.bravedns)
 [<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/b1c8ac6f2ab08497189721a788a5763e28ff64cd/assets/graphics/badge_obtainium.png"
      alt="Get it with Obtainium"
-     height="70">](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/celzero/rethink-app)
+     height="70">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/celzero/rethink-app)
 </div>     
 
 <sub>Release certificate SHA-256 digests:</sub><br>
