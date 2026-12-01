@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +52,7 @@ import androidx.compose.material3.Text as M3Text
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun DohAddScreen(navController: NavController? = null) {
+fun DohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
     val appConfig = koinInject<AppConfig>()
     val dohDao = koinInject<DoHEndpointDAO>()
     val scope = rememberCoroutineScope()
@@ -62,9 +63,24 @@ fun DohAddScreen(navController: NavController? = null) {
     var skipTlsValidation by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<DoHEndpoint?>(null) }
+
+    LaunchedEffect(endpointId) {
+        if (endpointId <= 0) return@LaunchedEffect
+        val ep = withContext(Dispatchers.IO) {
+            runCatching { dohDao.getById(endpointId) }.getOrNull()
+        }
+        if (ep != null) {
+            editing = ep
+            name = ep.dohName
+            url = ep.dohURL
+            ip = ep.dohIp.orEmpty()
+            skipTlsValidation = !ep.isSecure
+        }
+    }
 
     TvScreenScaffold(
-        title = "Add custom DoH",
+        title = if (editing != null) "Edit custom DoH" else "Add custom DoH",
         subtitle = "Bring your own DNS-over-HTTPS resolver.",
     ) {
         Column(
@@ -107,7 +123,7 @@ fun DohAddScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else "Save and activate",
+                    label = if (saving) "Saving…" else if (editing != null) "Save" else "Save and activate",
                     enabled = !saving && url.isNotBlank(),
                     onClick = {
                         val trimmedUrl = url.trim()
@@ -123,6 +139,26 @@ fun DohAddScreen(navController: NavController? = null) {
                                 var saved = false
                                 try {
                                     saved = withContext(Dispatchers.IO) {
+                                        val existing = editing
+                                        if (existing != null) {
+                                            if (!isValidDohUrl(trimmedUrl)) {
+                                                withContext(Dispatchers.Main) {
+                                                    saveError = "Invalid DoH URL — expected https with a host and path."
+                                                }
+                                                false
+                                            } else {
+                                                existing.dohName = epName
+                                                existing.dohURL = trimmedUrl
+                                                existing.dohIp = epIp.takeIf { it.isNotBlank() }
+                                                existing.isSecure = secure
+                                                if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.DOH) {
+                                                    appConfig.handleDoHChanges(existing)
+                                                } else {
+                                                    dohDao.update(existing)
+                                                }
+                                                true
+                                            }
+                                        } else {
                                         val finalName = epName.ifBlank {
                                             "DoH ${appConfig.getDohCount() + 1}"
                                         }
@@ -165,6 +201,7 @@ fun DohAddScreen(navController: NavController? = null) {
                                                 appConfig.handleDoHChanges(inserted)
                                                 true
                                             }
+                                        }
                                         }
                                     }
                                 } catch (e: Exception) {

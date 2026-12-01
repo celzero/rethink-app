@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import com.celzero.bravedns.util.Utilities
 import inet.ipaddr.IPAddressString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import androidx.compose.material3.Text as M3Text
 
@@ -55,7 +57,7 @@ import androidx.compose.material3.Text as M3Text
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun ProxyAddScreen(navController: NavController? = null) {
+fun ProxyAddScreen(navController: NavController? = null, endpointId: Int = -1) {
     val context = LocalContext.current
     val appConfig = koinInject<AppConfig>()
     val dnsProxyDao = koinInject<DnsProxyEndpointDAO>()
@@ -66,9 +68,23 @@ fun ProxyAddScreen(navController: NavController? = null) {
     var port by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<DnsProxyEndpoint?>(null) }
+
+    LaunchedEffect(endpointId) {
+        if (endpointId <= 0) return@LaunchedEffect
+        val ep = withContext(Dispatchers.IO) {
+            try { dnsProxyDao.getById(endpointId) } catch (e: Exception) { null }
+        }
+        if (ep != null) {
+            editing = ep
+            name = ep.proxyName
+            ip = ep.proxyIP.orEmpty()
+            port = ep.proxyPort.toString()
+        }
+    }
 
     TvScreenScaffold(
-        title = "Add custom DNS proxy",
+        title = if (editing != null) "Edit custom DNS proxy" else "Add custom DNS proxy",
         subtitle = "Forward DNS to a local or remote UDP proxy.",
     ) {
         Column(
@@ -106,7 +122,7 @@ fun ProxyAddScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else "Save and activate",
+                    label = if (saving) "Saving…" else if (editing != null) "Save" else "Save and activate",
                     enabled = !saving,
                     onClick = {
                         when (val form = parseProxyForm(ip, port)) {
@@ -120,8 +136,22 @@ fun ProxyAddScreen(navController: NavController? = null) {
                                 )
                                 scope.launch(Dispatchers.IO) {
                                     try {
-                                        persistDnsProxy(appConfig, dnsProxyDao, epName, proxyType, form)
-                                        navController?.popBackStack()
+                                        val existing = editing
+                                        if (existing != null) {
+                                            existing.proxyName = epName
+                                            existing.proxyIP = form.ips.joinToString(",")
+                                            existing.proxyPort = form.port
+                                            if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.DNS_PROXY) {
+                                                appConfig.handleDnsProxyChanges(existing)
+                                            } else {
+                                                dnsProxyDao.update(existing)
+                                            }
+                                        } else {
+                                            persistDnsProxy(appConfig, dnsProxyDao, epName, proxyType, form)
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            navController?.popBackStack()
+                                        }
                                     } catch (e: Exception) {
                                         saveError = e.message ?: "Save failed"
                                     } finally {

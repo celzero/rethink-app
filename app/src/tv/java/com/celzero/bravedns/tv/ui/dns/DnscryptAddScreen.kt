@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +51,7 @@ import androidx.compose.material3.Text as M3Text
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun DnscryptAddScreen(navController: NavController? = null) {
+fun DnscryptAddScreen(navController: NavController? = null, endpointId: Int = -1) {
     val appConfig = koinInject<AppConfig>()
     val dnscryptDao = koinInject<DnsCryptEndpointDAO>()
     val scope = rememberCoroutineScope()
@@ -61,9 +62,24 @@ fun DnscryptAddScreen(navController: NavController? = null) {
     var relayMode by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<DnsCryptEndpoint?>(null) }
+
+    LaunchedEffect(endpointId) {
+        if (endpointId <= 0) return@LaunchedEffect
+        val ep = withContext(Dispatchers.IO) {
+            runCatching { dnscryptDao.getEndpointById(endpointId) }.getOrNull()
+        }
+        if (ep != null) {
+            editing = ep
+            name = ep.dnsCryptName
+            stamp = ep.dnsCryptURL
+            desc = ep.dnsCryptExplanation.orEmpty()
+            relayMode = false
+        }
+    }
 
     TvScreenScaffold(
-        title = "Add custom DNSCrypt",
+        title = if (editing != null) "Edit custom DNSCrypt" else "Add custom DNSCrypt",
         subtitle = "Paste a DNSCrypt server or relay stamp.",
     ) {
         Column(
@@ -94,7 +110,7 @@ fun DnscryptAddScreen(navController: NavController? = null) {
                 selectedIndex = if (relayMode) 1 else 0,
                 onSelect = { index ->
                     val nextRelay = index == 1
-                    if (nextRelay != relayMode) {
+                    if (editing == null && nextRelay != relayMode) {
                         relayMode = nextRelay
                         name = defaultDnsCryptName(name, nextRelay)
                     }
@@ -112,7 +128,7 @@ fun DnscryptAddScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else if (relayMode) "Save" else "Save and activate",
+                    label = if (saving) "Saving…" else if (editing != null || relayMode) "Save" else "Save and activate",
                     enabled = !saving && stamp.isNotBlank(),
                     onClick = {
                         saving = true
@@ -124,7 +140,19 @@ fun DnscryptAddScreen(navController: NavController? = null) {
                         scope.launch(Dispatchers.IO) {
                             var saved = false
                             try {
-                                persistDnsCrypt(appConfig, dnscryptDao, asRelay, epName, epStamp, epDesc)
+                                val existing = editing
+                                if (existing != null && !asRelay) {
+                                    existing.dnsCryptName = epName
+                                    existing.dnsCryptURL = epStamp
+                                    existing.dnsCryptExplanation = epDesc
+                                    if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.DNSCRYPT) {
+                                        appConfig.handleDnscryptChanges(existing)
+                                    } else {
+                                        dnscryptDao.update(existing)
+                                    }
+                                } else {
+                                    persistDnsCrypt(appConfig, dnscryptDao, asRelay, epName, epStamp, epDesc)
+                                }
                                 saved = true
                             } catch (e: Exception) {
                                 saveError = e.message ?: "Save failed"

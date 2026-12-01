@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,42 +35,51 @@ import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import androidx.compose.material3.Text as M3Text
 
 /**
- * Custom ODoH endpoint add screen.
+ * Custom ODoH endpoint add / edit screen (`dns/odoh/add`, edit via
+ * `dns/odoh/add?id={id}`).
  *
- * Reached from the DNS destination's ODoH tab via the "+ Add custom"
- * button. ODoH (Oblivious DoH) needs three URLs:
- *
- *  * **Proxy** — the ODoH proxy that forwards the query without
- *    seeing its plaintext content.
- *  * **Resolver** — the target resolver that decrypts and answers
- *    the query without seeing the client IP.
- *  * **Name** — short label for the picker list.
- *
- * Saving inserts a new [ODoHEndpoint] with `isCustom = true`, then
- * re-reads it from the database (the auto-generated id is not written
- * back onto the inserted entity) and activates it via
- * [AppConfig.handleODoHChanges] — matches the phone activity's flow.
+ * Phone parity (`ODoHListFragment`): the resolver URL is validated
+ * with `checkUrl` (https, host, path, no query/fragment), the proxy is
+ * optional, a blank name falls back to the resolver URL, and saving
+ * rejects duplicates. Edit mode reuses the same screen: fields are
+ * pre-filled and saving updates the row (the duplicate check excludes
+ * itself); an active endpoint is refreshed through [AppConfig.handleODoHChanges].
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun OdohAddScreen(navController: NavController? = null) {
+fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
     val appConfig = koinInject<AppConfig>()
     val repository = koinInject<ODoHEndpointRepository>()
     val odohDao = koinInject<ODoHEndpointDAO>()
     val scope = rememberCoroutineScope()
 
+    var editing by remember { mutableStateOf<ODoHEndpoint?>(null) }
     var name by remember { mutableStateOf("") }
     var proxy by remember { mutableStateOf("") }
     var resolver by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(endpointId) {
+        if (endpointId <= 0) return@LaunchedEffect
+        val ep = withContext(Dispatchers.IO) {
+            runCatching { odohDao.getAllAsList().firstOrNull { it.id == endpointId } }.getOrNull()
+        }
+        if (ep != null) {
+            editing = ep
+            name = ep.name
+            proxy = ep.proxy
+            resolver = ep.resolver
+        }
+    }
+
     TvScreenScaffold(
-        title = "Add custom ODoH",
+        title = if (editing != null) "Edit custom ODoH" else "Add custom ODoH",
         subtitle = "Bring your own Oblivious DoH proxy + resolver.",
     ) {
         Column(
@@ -86,7 +96,7 @@ fun OdohAddScreen(navController: NavController? = null) {
                 label = "Proxy URL",
                 value = proxy,
                 onValueChange = { proxy = it },
-                hint = "e.g. https://odoh.cloudflare-dns.com/proxy",
+                hint = "Optional. e.g. https://odoh.cloudflare-dns.com/proxy",
             )
             FormField(
                 label = "Resolver URL",
@@ -106,42 +116,96 @@ fun OdohAddScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else "Save and activate",
-                    enabled = !saving && name.isNotBlank() && proxy.isNotBlank() && resolver.isNotBlank(),
+                    label = if (saving) "Saving…" else if (editing != null) "Save" else "Save and activate",
+                    enabled = !saving && resolver.isNotBlank(),
                     onClick = {
-                        saving = true
-                        saveError = null
-                        val epName = name.trim()
                         val epProxy = proxy.trim()
                         val epResolver = resolver.trim()
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                val endpoint = ODoHEndpoint(
-                                    id = 0,
-                                    name = epName,
-                                    proxy = epProxy,
-                                    resolver = epResolver,
-                                    proxyIps = "",
-                                    desc = null,
-                                    isSelected = true,
-                                    isCustom = true,
-                                    modifiedDataTime = INIT_TIME_MS,
-                                    latency = 0,
-                                )
-                                repository.insertAsync(endpoint)
-                                val inserted = odohDao.getAllAsList().firstOrNull {
-                                    it.name == epName && it.proxy == epProxy &&
-                                        it.resolver == epResolver
+                        val epName = name.trim().ifBlank { epResolver }
+                        when {
+                            !isValidHttpsDnsUrl(epResolver) -> {
+                                saveError =
+                                    "Invalid resolver URL — expected https with a host and path."
+                            }
+                            epProxy.isNotBlank() && !isValidHttpsDnsUrl(epProxy) -> {
+                                saveError =
+                                    "Invalid proxy URL — expected https with a host and path, or leave it empty."
+                            }
+                            else -> {
+                                saving = true
+                                saveError = null
+                                scope.launch {
+                                    var saved = false
+                                    try {
+                                        saved = withContext(Dispatchers.IO) {
+                                            val existing = editing
+                                            if (existing != null) {
+                                                existing.name = epName
+                                                existing.proxy = epProxy
+                                                existing.resolver = epResolver
+                                                val duplicate = odohDao.getAllAsList().any {
+                                                    it.id != existing.id && it.name == epName &&
+                                                        it.proxy == epProxy && it.resolver == epResolver
+                                                }
+                                                if (duplicate) {
+                                                    withContext(Dispatchers.Main) {
+                                                        saveError = "Endpoint already exists"
+                                                    }
+                                                    false
+                                                } else {
+                                                    if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.ODOH) {
+                                                        appConfig.handleODoHChanges(existing)
+                                                    } else {
+                                                        odohDao.update(existing)
+                                                    }
+                                                    true
+                                                }
+                                            } else {
+                                                val endpoint = ODoHEndpoint(
+                                                    id = 0,
+                                                    name = epName,
+                                                    proxy = epProxy,
+                                                    resolver = epResolver,
+                                                    proxyIps = "",
+                                                    desc = null,
+                                                    isSelected = true,
+                                                    isCustom = true,
+                                                    modifiedDataTime = INIT_TIME_MS,
+                                                    latency = 0,
+                                                )
+                                                val duplicate = odohDao.getAllAsList().any {
+                                                    it.name == epName && it.proxy == epProxy &&
+                                                        it.resolver == epResolver
+                                                }
+                                                if (duplicate) {
+                                                    withContext(Dispatchers.Main) {
+                                                        saveError = "Endpoint already exists"
+                                                    }
+                                                    false
+                                                } else {
+                                                    repository.insertAsync(endpoint)
+                                                    val inserted = odohDao.getAllAsList().firstOrNull {
+                                                        it.name == epName && it.proxy == epProxy &&
+                                                            it.resolver == epResolver
+                                                    }
+                                                    if (inserted != null) {
+                                                        inserted.isSelected = true
+                                                        appConfig.handleODoHChanges(inserted)
+                                                    }
+                                                    inserted != null
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        saveError = e.message ?: "Save failed"
+                                    }
+                                    if (saved) {
+                                        withContext(Dispatchers.Main) {
+                                            navController?.popBackStack()
+                                        }
+                                    }
+                                    saving = false
                                 }
-                                if (inserted != null) {
-                                    inserted.isSelected = true
-                                    appConfig.handleODoHChanges(inserted)
-                                }
-                                navController?.popBackStack()
-                            } catch (e: Exception) {
-                                saveError = e.message ?: "Save failed"
-                            } finally {
-                                saving = false
                             }
                         }
                     },

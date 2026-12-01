@@ -89,9 +89,9 @@ private sealed interface RdnsPlusUiState {
 }
 
 /**
- * TV counterpart of the phone's RDNS Plus blocklist screen (simple
- * "packs" view only; the advanced per-blocklist view stays a phone
- * feature for now).
+ * TV counterpart of the phone's RDNS Plus blocklist screen's simple
+ * "packs" view. The per-blocklist view is available separately through
+ * [RdnsAdvancedBlocklistScreen].
  *
  * Reached from [DnsScreen]'s RDNS tab ("Configure blocklists" pill).
  * There is no Apply/Cancel step: each pack toggle persists the
@@ -123,6 +123,8 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     val scope = rememberCoroutineScope()
 
     var downloadError by remember { mutableStateOf<String?>(null) }
+    var updateNotice by remember { mutableStateOf<String?>(null) }
+    var checkStatus by remember { mutableStateOf<AppDownloadManager.DownloadManagerStatus?>(null) }
     var busy by remember { mutableStateOf(false) }
     // set by an explicit cancel: suppresses the auto-download until the
     // user asks for a retry
@@ -168,6 +170,36 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                     }
                 }
             }
+        }
+    }
+
+    // D5: check-for-update status, mirroring the phone's observer.
+    val requiredStatus by appDownloadManager.downloadRequired.observeAsState()
+    LaunchedEffect(requiredStatus) {
+        val st = requiredStatus ?: return@LaunchedEffect
+        checkStatus = st
+        when (st) {
+            AppDownloadManager.DownloadManagerStatus.NOT_AVAILABLE ->
+                updateNotice = context.getString(R.string.blocklist_not_available_toast)
+            AppDownloadManager.DownloadManagerStatus.NOT_REQUIRED -> {
+                updateNotice = context.getString(R.string.blocklist_update_check_not_required)
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
+            AppDownloadManager.DownloadManagerStatus.FAILURE -> {
+                updateNotice = context.getString(R.string.blocklist_update_check_failure)
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
+            AppDownloadManager.DownloadManagerStatus.SUCCESS -> {
+                updateNotice = null
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
+            else -> {}
         }
     }
 
@@ -362,6 +394,52 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                         modifier = Modifier.padding(top = 16.dp),
                     )
                 } else {
+                    BlocklistUpdateBar(
+                        version = RdnsPlusBlocklistStore.versionLabel(),
+                        updateAvailable = RdnsPlusBlocklistStore.updateAvailable(),
+                        busy = busy,
+                        notice = downloadError ?: updateNotice,
+                        onCheck = {
+                            busy = true
+                            scope.launch(Dispatchers.IO) {
+                                RdnsPlusBlocklistStore.checkUpdate()
+                                withContext(Dispatchers.Main) { busy = false }
+                            }
+                        },
+                        onUpdate = {
+                            busy = true
+                            scope.launch(Dispatchers.IO) {
+                                val started = RdnsPlusBlocklistStore.download(update = true)
+                                withContext(Dispatchers.Main) {
+                                    busy = false
+                                    if (!started) {
+                                        updateNotice =
+                                            context.getString(R.string.blocklist_update_check_not_required)
+                                    }
+                                }
+                            }
+                        },
+                        onRedownload = {
+                            busy = true
+                            scope.launch(Dispatchers.IO) {
+                                val started = RdnsPlusBlocklistStore.download(update = false)
+                                withContext(Dispatchers.Main) {
+                                    busy = false
+                                    if (!started) {
+                                        updateNotice =
+                                            context.getString(R.string.blocklist_update_check_failure)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TvSelectableChip(
+                        label = "Advanced",
+                        selected = false,
+                        onClick = { navController?.navigate("dns/rdns-plus/advanced") },
+                    )
+                    Spacer(Modifier.height(8.dp))
                     PackList(
                         rows = s.rows,
                         selectedTags = selectedTags.value,
@@ -374,6 +452,64 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
 }
 
 private const val APPLY_DEBOUNCE_MS = 750L
+
+/**
+ * D5: blocklist version line plus the check / update / re-download
+ * action chip, mirroring the phone's RethinkListFragment chip flow.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun BlocklistUpdateBar(
+    version: String?,
+    updateAvailable: Boolean,
+    busy: Boolean,
+    notice: String?,
+    onCheck: () -> Unit,
+    onUpdate: () -> Unit,
+    onRedownload: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+    ) {
+        if (version != null) {
+            Text(
+                text = stringResource(R.string.settings_local_blocklist_version, version),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+            when {
+                updateAvailable -> TvSelectableChip(
+                    label = "Update blocklists",
+                    selected = false,
+                    enabled = !busy,
+                    onClick = onUpdate,
+                )
+                version != null -> TvSelectableChip(
+                    label = "Re-download blocklists",
+                    selected = false,
+                    enabled = !busy,
+                    onClick = onRedownload,
+                )
+                else -> TvSelectableChip(
+                    label = "Check for updates",
+                    selected = false,
+                    enabled = !busy,
+                    onClick = onCheck,
+                )
+            }
+        }
+        notice?.let {
+            Text(
+                text = it,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
 
 private fun buildPackRows(packs: List<RemoteBlocklistPacksMap>): List<RdnsPackRow> {
     return packs.mapIndexed { i, p ->

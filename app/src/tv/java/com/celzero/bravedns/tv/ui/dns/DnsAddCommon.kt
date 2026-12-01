@@ -29,7 +29,11 @@ import androidx.tv.material3.Text
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.util.Constants
 import androidx.compose.material3.Text as M3Text
+import java.net.URI
+import java.util.Locale
+import java.util.regex.Pattern
 
 /**
  * Shared form building blocks for the TV DNS add screens
@@ -139,4 +143,58 @@ internal fun SecondaryButton(label: String, onClick: () -> Unit) {
             Text(label, style = MaterialTheme.typography.titleMedium)
         }
     }
+}
+
+/**
+ * The phone's `checkUrl` (DohListFragment / ODoHListFragment): https
+ * with a host and a path, no query or fragment. Shared so ODoH
+ * validates its resolver and optional proxy with the same rule.
+ */
+internal fun isValidHttpsDnsUrl(url: String): Boolean {
+    return try {
+        val parsed = java.net.URL(url)
+        parsed.protocol == "https" &&
+            parsed.host.isNotEmpty() &&
+            parsed.path.isNotEmpty() &&
+            parsed.query == null &&
+            parsed.ref == null
+    } catch (e: java.net.MalformedURLException) {
+        false
+    }
+}
+
+private val base64StampRegex = Pattern.compile("/1:([A-Za-z0-9+/=]+)(?:[.?#]|$)")
+private val base32StampRegex =
+    Pattern.compile("(?:^|//)1-([a-z2-7]+)(?:\\.[^/]+)?\\.rethinkdns\\.com")
+private val rawBase64StampRegex = Pattern.compile("^1:[A-Za-z0-9+/=]+$")
+private val rawBase32StampRegex = Pattern.compile("^1-[a-z2-7]+$")
+
+internal fun extractRdnsStamp(text: String): String? {
+    val input = text.trim()
+    if (rawBase64StampRegex.matcher(input).matches() ||
+        rawBase32StampRegex.matcher(input).matches()
+    ) {
+        return input
+    }
+
+    val uri = runCatching {
+        URI(if (input.contains("://")) input else "https://$input")
+    }.getOrNull() ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    if (host != Constants.RETHINKDNS_DOMAIN &&
+        !host.endsWith(".${Constants.RETHINKDNS_DOMAIN}")
+    ) {
+        return null
+    }
+
+    val base64Match = base64StampRegex.matcher(input)
+    if (base64Match.find()) {
+        return "${Constants.RETHINK_STAMP_VERSION}:${base64Match.group(1)}"
+    }
+
+    val base32Match = base32StampRegex.matcher(input)
+    if (base32Match.find()) {
+        return "${Constants.RETHINK_STAMP_VERSION}-${base32Match.group(1)}"
+    }
+    return null
 }
