@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import androidx.tv.material3.Text
 import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
@@ -75,6 +77,7 @@ import com.celzero.bravedns.util.Utilities.isAtleastR
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /**
@@ -178,6 +181,8 @@ fun SettingsScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.GroupGap))
             DnsSection(
                 navController = navController,
+                context = androidx.compose.ui.platform.LocalContext.current,
+                appConfig = appConfig,
                 persistentState = persistentState,
                 ioScope = ioScope,
                 eventLogger = eventLogger,
@@ -402,6 +407,8 @@ private fun ProtectionModeSection(
 @Composable
 private fun DnsSection(
     navController: NavController?,
+    context: android.content.Context,
+    appConfig: AppConfig,
     persistentState: PersistentState,
     ioScope: CoroutineScope,
     eventLogger: EventLogger,
@@ -410,6 +417,23 @@ private fun DnsSection(
     var splitDns by remember { mutableStateOf(persistentState.splitDns) }
     var dnsCache by remember { mutableStateOf(persistentState.enableDnsCache) }
     var preventDnsLeaks by remember { mutableStateOf(persistentState.preventDnsLeaks) }
+    var proxyDns by remember { mutableStateOf(!persistentState.proxyDns) }
+    var proxyDnsLocked by remember { mutableStateOf(false) }
+    var blockUnknownDns by remember { mutableStateOf(persistentState.blockDnsForUnknownApp) }
+    var sysDnsUndelegated by remember { mutableStateOf(persistentState.useSystemDnsForUndelegatedDomains) }
+    var sysDnsCaptive by remember { mutableStateOf(persistentState.useSystemDnsOnCaptivePortal) }
+    var periodicCheck by remember { mutableStateOf(persistentState.periodicallyCheckBlocklistUpdate) }
+
+    // Proxy DNS is unavailable while an app is set as the DNS proxy
+    // (phone parity: DnsSettingsFragment.handleProxyDnsUi).
+    LaunchedEffect(Unit) {
+        val locked = withContext(Dispatchers.IO) {
+            runCatching {
+                appConfig.isDnsProxyActive() && !appConfig.getSelectedDnsProxyDetails()?.proxyAppName.isNullOrBlank()
+            }.getOrDefault(false)
+        }
+        proxyDnsLocked = locked
+    }
 
     fun logEvent(msg: String, details: String) {
         eventLogger.log(EventType.UI_SETTING_CHANGED, Severity.LOW, msg, EventSource.UI, true, details)
@@ -494,11 +518,94 @@ private fun DnsSection(
         }
         "Split DNS is disabled. ${blockFreeDnsLabel(defaultMode)}"
     }
+    SettingToggleRow(
+        title = "Never proxy DNS",
+        description = if (proxyDnsLocked) {
+            "Unavailable while an app is set as the DNS proxy."
+        } else {
+            "Do not proxy DNS over Always-on WireGuard, SOCKS5, HTTP proxies."
+        },
+        leadingIconRes = R.drawable.ic_prevent_dns_proxy,
+        checked = proxyDns,
+        enabled = !proxyDnsLocked,
+        onCheckedChange = { next ->
+            proxyDns = next
+            ioScope.launch { persistentState.proxyDns = !next }
+            logEvent("proxy dns? $next", "User changed never proxy dns setting to $next")
+        },
+    )
+    SettingToggleRow(
+        title = "Block DNS from Unknown source",
+        description = "Block all DNS requests originating from unknown applications.",
+        leadingIconRes = R.drawable.ic_unknown_app,
+        checked = blockUnknownDns,
+        onCheckedChange = { next ->
+            blockUnknownDns = next
+            ioScope.launch { persistentState.blockDnsForUnknownApp = next }
+            logEvent("block unknown dns? $next", "User changed block unknown dns setting to $next")
+        },
+    )
+    SettingToggleRow(
+        title = "Use System DNS for undelegated domains",
+        description = "Use System DNS for undelegated domains like .lan, .internal, etc.",
+        leadingIconRes = R.drawable.ic_undelegated_domain,
+        checked = sysDnsUndelegated,
+        onCheckedChange = { next ->
+            sysDnsUndelegated = next
+            ioScope.launch { persistentState.useSystemDnsForUndelegatedDomains = next }
+        },
+    )
+    SettingToggleRow(
+        title = "Use System DNS on captive portals",
+        description = "Use System DNS to resolve domains until captive portal sign-in is complete.",
+        leadingIconRes = R.drawable.ic_captive_portal_setting,
+        checked = sysDnsCaptive,
+        onCheckedChange = { next ->
+            sysDnsCaptive = next
+            ioScope.launch { persistentState.useSystemDnsOnCaptivePortal = next }
+        },
+    )
+    SettingToggleRow(
+        title = "Prompt on blocklist updates",
+        description = "Check for blocklist updates once every three days.",
+        leadingIconRes = R.drawable.ic_blocklist_update_check,
+        checked = periodicCheck,
+        onCheckedChange = { next ->
+            periodicCheck = next
+            ioScope.launch {
+                persistentState.periodicallyCheckBlocklistUpdate = next
+                if (next) {
+                    WorkScheduler(context, persistentState).scheduleBlocklistUpdateCheckJob()
+                } else {
+                    androidx.work.WorkManager.getInstance(context)
+                        .cancelAllWorkByTag(WorkScheduler.BLOCKLIST_UPDATE_CHECK_JOB_TAG)
+                }
+            }
+            logEvent("periodic blocklist check? $next", "User changed periodic blocklist check to $next")
+        },
+    )
+    val recordSummary = if (persistentState.dnsRecordTypesAutoMode) {
+        "Auto (All types)"
+    } else {
+        "${persistentState.getAllowedDnsRecordTypes().size} selected"
+    }
+    SettingNavRow(
+        title = "Allowed DNS record types",
+        description = recordSummary,
+        leadingIconRes = R.drawable.ic_allow_dns_records,
+        onClick = { navController?.navigate("settings/dns-record-types") },
+    )
     SettingNavRow(
         title = "DNS for bypass",
         description = bypassDesc,
         leadingIconRes = R.drawable.ic_use_fallback_bypass,
         onClick = { navController?.navigate("settings/dns-bypass") },
+    )
+    SettingNavRow(
+        title = "Block-free DNS",
+        description = "Choose the DNS endpoint used for bypassed queries.",
+        leadingIconRes = R.drawable.ic_use_fallback_bypass,
+        onClick = { navController?.navigate("settings/block-free-dns") },
     )
 }
 
