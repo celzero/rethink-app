@@ -136,6 +136,12 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             productId.contains("onetime", ignoreCase = true) ||
             productId.contains("inapp",   ignoreCase = true)
 
+        /** Unknown/unlimited expiry is not proof that a one-time billing window ended. */
+        internal fun hasExpiredInAppBillingWindow(sub: SubscriptionStatus?, now: Long): Boolean =
+            sub != null && isInAppProduct(sub.productId) &&
+                sub.billingExpiry > 0L && sub.billingExpiry != Long.MAX_VALUE &&
+                sub.billingExpiry <= now
+
         /**
          * Guard window after a local server-driven cancel/revoke during which a Play
          * reconcile will NOT overwrite the locally-set CANCELLED/REVOKED status.
@@ -1127,7 +1133,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             val current = stateMachine.getCurrentData()?.subscriptionStatus
             val hasPendingFlow = stateMachine.getCurrentState() == SubscriptionState.ServerAckPending
             if (current?.purchaseToken != purchaseDetail.purchaseToken &&
-                (hasValidSubscription() || hasPendingFlow)
+                ((hasValidSubscription() &&
+                    !hasExpiredInAppBillingWindow(current, System.currentTimeMillis())) || hasPendingFlow)
             ) return@withStateLock false
 
             stateMachine.processEvent(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
@@ -1975,6 +1982,17 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         }
     }
 
+    /** Immutable persisted-row version, including writes that deliberately preserve timestamps. */
+    data class InAppRowVersion private constructor(private val fields: List<Any>) {
+        constructor(sub: SubscriptionStatus) : this(listOf(
+            sub.id, sub.accountId, sub.deviceId, sub.purchaseToken, sub.orderId,
+            sub.productId, sub.planId, sub.sessionToken, sub.productTitle, sub.state,
+            sub.purchaseTime, sub.accountExpiry, sub.billingExpiry, sub.developerPayload,
+            sub.status, sub.windowDays, sub.lastUpdatedTs, sub.previousProductId,
+            sub.previousPurchaseToken, sub.replacedAt
+        ))
+    }
+
     /**
      * Expire stale one-time (INAPP) purchase rows in the local DB.
      *
@@ -2000,13 +2018,14 @@ open class SubscriptionStateMachineV2 : KoinComponent {
      *
      * @param playTokens The set of purchaseTokens returned by the current Play INAPP query.
      *                   Pass an empty set when Play returned an empty INAPP list.
-     * @param candidateRowIds Rows covered by the caller's snapshot and entitlement validation.
-     *                        Null retains the legacy sweep for callers without a snapshot.
+     * @param candidateRowVersions Rows covered by the caller's snapshot and entitlement validation.
+     *                             Changed rows are deferred until the next validation pass.
+     *                             Null retains the legacy sweep for callers without a snapshot.
      */
     suspend fun expireStaleInAppFromDb(
         playTokens: Set<String>,
         preservedRowIds: Set<Int> = emptySet(),
-        candidateRowIds: Set<Int>? = null
+        candidateRowVersions: Map<Int, InAppRowVersion>? = null
     ) {
         withStateLock {
             try {
@@ -2035,8 +2054,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
             inAppRows.forEach { sub ->
                 try {
-                    // A live-table reread must not expire rows outside the validated snapshot.
-                    if (candidateRowIds != null && sub.id !in candidateRowIds) return@forEach
+                    // IDs alone are insufficient: another pass can refresh an existing row,
+                    // sometimes preserving lastUpdatedTs to avoid changing primary-purchase order.
+                    if (candidateRowVersions != null &&
+                        candidateRowVersions[sub.id] != InAppRowVersion(sub)
+                    ) return@forEach
                     if (sub.id in preservedRowIds) {
                         Logger.i(LOG_IAB, "$TAG: expireStaleInAppFromDb: preserving row id=${sub.id} (server validation)")
                         return@forEach

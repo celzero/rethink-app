@@ -572,7 +572,7 @@ class InAppBillingHandlerTest : KoinTest {
         listenerSlot.captured.onQueryPurchasesResponse(okResult, emptyList())
 
         coVerify(timeout = 10000, exactly = 1) {
-            mockStateMachine.expireStaleInAppFromDb(any())
+            mockStateMachine.expireStaleInAppFromDb(any(), any(), any())
         }
     }
 
@@ -603,7 +603,7 @@ class InAppBillingHandlerTest : KoinTest {
         awaitUntil { getPrivateField<Int>(InAppBillingHandler, "consecutiveEmptyInAppQueries") == 2 }
 
         coVerify(exactly = 0) {
-            mockStateMachine.expireStaleInAppFromDb(any())
+            mockStateMachine.expireStaleInAppFromDb(any(), any(), any())
         }
     }
 
@@ -1282,7 +1282,8 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify {
             mockStateMachine.expireStaleInAppFromDb(
                 playTokens = emptySet(),
-                preservedRowIds = setOf(41, 44)
+                preservedRowIds = setOf(41, 44),
+                candidateRowVersions = listOf(row, secondBlankTokenRow).associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
             )
         }
     }
@@ -1311,7 +1312,8 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify {
             mockStateMachine.expireStaleInAppFromDb(
                 playTokens = setOf("tok-no-did"),
-                preservedRowIds = setOf(42)
+                preservedRowIds = setOf(42),
+                candidateRowVersions = mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row))
             )
         }
     }
@@ -1349,7 +1351,8 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify {
             mockStateMachine.expireStaleInAppFromDb(
                 playTokens = setOf("tok-transient"),
-                preservedRowIds = setOf(43)
+                preservedRowIds = setOf(43),
+                candidateRowVersions = mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row))
             )
         }
     }
@@ -1366,7 +1369,95 @@ class InAppBillingHandlerTest : KoinTest {
             BillingClient.ProductType.INAPP
         )
 
-        coVerify(exactly = 0) { mockStateMachine.expireStaleInAppFromDb(any(), any()) }
+        coVerify(exactly = 0) { mockStateMachine.expireStaleInAppFromDb(any(), any(), any()) }
+    }
+
+    @Test
+    fun `website non-empty INAPP validates omitted restored rows and preserves uncertain entitlements`() = runTest {
+        val now = System.currentTimeMillis()
+        val rows = (0..3).map { index ->
+            SubscriptionStatus().apply {
+                id = 70 + index
+                productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+                purchaseToken = "tok-restored-$index"
+                accountId = "cid-1"
+                status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+                billingExpiry = now - 1000L
+                developerPayload = "unchanged-payload"
+            }
+        }
+        val originalExpiries = rows.map { it.billingExpiry }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns rows
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { RpnProxyManager.getExpiryFromPayload(any()) } returns null
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), any()) } answers {
+            val detail = thirdArg<PurchaseDetail>()
+            when (detail.purchaseToken) {
+                "tok-restored-0" -> QueryEntitlementResult.Success(detail.copy(expiryTime = now + 86_400_000L))
+                "tok-restored-1" -> QueryEntitlementResult.Transient(detail)
+                "tok-restored-2" -> QueryEntitlementResult.Failure(detail)
+                else -> throw IllegalStateException("server unavailable")
+            }
+        }
+
+        handleOneTimePlaySnapshot()
+
+        rows.forEach { row ->
+            coVerify { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), row.purchaseToken) }
+        }
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf("tok-play"), setOf(70, 71, 72, 73),
+                rows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
+            )
+        }
+        assertEquals(originalExpiries, rows.map { it.billingExpiry })
+    }
+
+    @Test
+    fun `website non-empty INAPP permits expiry only after explicit server confirmation`() = runTest {
+        val row = SubscriptionStatus().apply {
+            id = 74
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-expired"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+        }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), row.purchaseToken) } answers {
+            QueryEntitlementResult.Expired(thirdArg())
+        }
+
+        handleOneTimePlaySnapshot()
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf("tok-play"), emptySet(), mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row))
+            )
+        }
+    }
+
+    @Test
+    fun `website non-empty INAPP aborts expiry when the candidate database read fails`() = runTest {
+        coEvery { mockStateMachine.getActiveInAppPurchase() } throws IllegalStateException("db unavailable")
+
+        handleOneTimePlaySnapshot()
+
+        coVerify(exactly = 0) { mockStateMachine.expireStaleInAppFromDb(any(), any(), any()) }
+    }
+
+    private suspend fun handleOneTimePlaySnapshot() {
+        val playPurchase = mockMockPurchase(InAppBillingHandler.ONE_TIME_PRODUCT_2YRS, token = "tok-play")
+        every { playPurchase.purchaseTime } returns System.currentTimeMillis()
+        val processor = getPrivateField<OneTimePurchaseProcessor?>(InAppBillingHandler, "oneTimeProcessor")
+        try {
+            setPrivateField(InAppBillingHandler, "oneTimeProcessor", null)
+            callPrivateSuspendListStringArg("handlePurchase", listOf(playPurchase), BillingClient.ProductType.INAPP)
+        } finally {
+            setPrivateField(InAppBillingHandler, "oneTimeProcessor", processor)
+        }
     }
 
     @Test

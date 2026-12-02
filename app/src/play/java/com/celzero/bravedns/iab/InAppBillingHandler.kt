@@ -972,6 +972,7 @@ object InAppBillingHandler : KoinComponent {
                 consecutiveEmptyInAppQueries = 0
 
                 val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
+                val candidateRowVersions = activeInAppRows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
                 val preservedRowIds = validateInAppRowsMissingFromPlay(activeInAppRows)
                 val preservedTokens = activeInAppRows
                     .filter { it.id in preservedRowIds && it.purchaseToken.isNotBlank() }
@@ -980,7 +981,7 @@ object InAppBillingHandler : KoinComponent {
                 subscriptionStateMachine.expireStaleInAppFromDb(
                     playTokens = preservedTokens,
                     preservedRowIds = preservedRowIds,
-                    candidateRowIds = activeInAppRows.map { it.id }.toSet()
+                    candidateRowVersions = candidateRowVersions
                 )
             }
 
@@ -1220,15 +1221,15 @@ object InAppBillingHandler : KoinComponent {
                         SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
                     )
             }
-            val candidateRowIds = missingRows.map { it.id }.toSet() + activeInAppRows
-                .filter { it.purchaseToken in oneTimePlayTokens }
-                .map { it.id }
+            val candidateRowVersions = (missingRows + activeInAppRows
+                .filter { it.purchaseToken in oneTimePlayTokens })
+                .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
             val preservedRowIds = validateInAppRowsMissingFromPlay(missingRows)
             try {
                 subscriptionStateMachine.expireStaleInAppFromDb(
                     playTokens = oneTimePlayTokens,
                     preservedRowIds = preservedRowIds,
-                    candidateRowIds = candidateRowIds
+                    candidateRowVersions = candidateRowVersions
                 )
             } catch (e: Exception) {
                 loge(mname, "err expiring stale one-time DB rows: ${e.message}", e)

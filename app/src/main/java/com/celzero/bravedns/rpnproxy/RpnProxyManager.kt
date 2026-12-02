@@ -1995,7 +1995,8 @@ object RpnProxyManager : KoinComponent {
         }
         val current = subscriptionStateMachine.getSubscriptionData()?.subscriptionStatus
         if (current?.purchaseToken != linkedToken &&
-            (subscriptionStateMachine.hasValidSubscription() ||
+            ((subscriptionStateMachine.hasValidSubscription() &&
+                !SubscriptionStateMachineV2.hasExpiredInAppBillingWindow(current, System.currentTimeMillis())) ||
                 subscriptionStateMachine.currentMachineState() == SubscriptionStateMachineV2.SubscriptionState.ServerAckPending)
         ) {
             Logger.i(LOG_TAG_PROXY, "$TAG; $mname: another purchase is current; skipping linked reactivation")

@@ -563,6 +563,48 @@ class RpnProxyManagerTest : KoinTest {
     }
 
     @Test
+    fun `linked entitlement query is allowed when the current INAPP billing window ended`() = runTest {
+        val current = SubscriptionStatus().apply {
+            purchaseToken = "tok-expired-current"
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            billingExpiry = System.currentTimeMillis() - 1000L
+        }
+        val linkedSub = SubscriptionStatus().apply { id = 19; purchaseToken = "tok-linked" }
+        val linkedPD = makePurchaseDetail("proxy-yearly-2", purchaseToken = "tok-linked")
+        every { mockStateMachine.getSubscriptionData() } returns SubscriptionStateMachineV2.SubscriptionData(current)
+        every { mockStateMachine.hasValidSubscription() } returns true
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Active
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-linked") } returns linkedSub
+        every { mockStateMachine.createPurchaseDetailFromSubscription(linkedSub) } returns linkedPD
+        coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), "tok-linked") } returns
+            QueryEntitlementResult.Success(linkedPD)
+        coEvery { mockStateMachine.reactivateLinkedPurchase(linkedPD) } returns true
+
+        val result = RpnProxyManager.tryReactivateLinkedPurchase("acc-1", "did-1", "tok-linked")
+
+        assertTrue(result.reactivated)
+        assertEquals(19, result.rowId)
+        coVerify { mockBillingBackendClient.queryEntitlement("acc-1", "did-1", linkedPD, "tok-linked") }
+        coVerify { mockStateMachine.reactivateLinkedPurchase(linkedPD) }
+    }
+
+    @Test
+    fun `linked query still skips expired INAPP during server acknowledgement pending`() = runTest {
+        val current = SubscriptionStatus().apply {
+            purchaseToken = "tok-pending"
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            billingExpiry = System.currentTimeMillis() - 1000L
+        }
+        every { mockStateMachine.getSubscriptionData() } returns SubscriptionStateMachineV2.SubscriptionData(current)
+        every { mockStateMachine.hasValidSubscription() } returns false
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.ServerAckPending
+
+        assertFalse(RpnProxyManager.tryReactivateLinkedPurchase("acc-1", "did-1", "tok-linked").reactivated)
+
+        coVerify(exactly = 0) { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `linked reactivation returning false has no preserved row id`() = runTest {
         val linkedSub = SubscriptionStatus().apply { id = 18; purchaseToken = "tok-1" }
         val linkedPD = makePurchaseDetail("proxy-yearly-2", purchaseToken = "tok-1")
