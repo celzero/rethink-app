@@ -979,7 +979,8 @@ object InAppBillingHandler : KoinComponent {
                     .toSet()
                 subscriptionStateMachine.expireStaleInAppFromDb(
                     playTokens = preservedTokens,
-                    preservedRowIds = preservedRowIds
+                    preservedRowIds = preservedRowIds,
+                    candidateRowIds = activeInAppRows.map { it.id }.toSet()
                 )
             }
 
@@ -1211,18 +1212,23 @@ object InAppBillingHandler : KoinComponent {
             val oneTimePlayTokens = oneTimePurchases.map { it.purchaseToken }.toSet()
             val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
             val missingRows = activeInAppRows.filter { sub ->
-                sub.purchaseToken.isNotBlank() &&
-                    sub.purchaseToken !in oneTimePlayTokens &&
+                sub.purchaseToken !in oneTimePlayTokens &&
                     sub.status in listOf(
                         SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
-                        SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id
+                        SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,
+                        SubscriptionStatus.SubscriptionState.STATE_PURCHASED.id,
+                        SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
                     )
             }
+            val candidateRowIds = missingRows.map { it.id }.toSet() + activeInAppRows
+                .filter { it.purchaseToken in oneTimePlayTokens }
+                .map { it.id }
             val preservedRowIds = validateInAppRowsMissingFromPlay(missingRows)
             try {
                 subscriptionStateMachine.expireStaleInAppFromDb(
                     playTokens = oneTimePlayTokens,
-                    preservedRowIds = preservedRowIds
+                    preservedRowIds = preservedRowIds,
+                    candidateRowIds = candidateRowIds
                 )
             } catch (e: Exception) {
                 loge(mname, "err expiring stale one-time DB rows: ${e.message}", e)
@@ -1341,10 +1347,8 @@ object InAppBillingHandler : KoinComponent {
                                     deviceId,
                                     linkedToken
                                 )
-                                if (reactivated) {
-                                    subscriptionStateMachine.getPurchaseRowId(linkedToken)?.let {
-                                        preservedRowIds.add(it)
-                                    }
+                                if (reactivated.reactivated) {
+                                    reactivated.rowId?.let { preservedRowIds.add(it) }
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -1363,13 +1367,8 @@ object InAppBillingHandler : KoinComponent {
                             continue
                         }
 
-                        if (updatedDetail.payload.isNotEmpty() &&
-                            updatedDetail.payload != sub.developerPayload
-                        ) {
-                            logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: payload updated from server, syncing...")
-                            subscriptionStateMachine.refreshReconciledInAppPurchase(updatedDetail)
-                        }
-
+                        // Decide preservation before any write: a failed refresh cannot erase
+                        // the server's confirmation of a future entitlement.
                         val tunnelExpiry = getExpiryFromPayload(updatedDetail.payload) ?: 0L
                         val serverBillingExpiryFuture =
                             updatedDetail.expiryTime > now &&
@@ -1378,6 +1377,15 @@ object InAppBillingHandler : KoinComponent {
                             preserve(sub)
                         } else {
                             logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: server session and local billing window expired")
+                        }
+
+                        val payloadChanged = updatedDetail.payload.isNotEmpty() &&
+                            updatedDetail.payload != sub.developerPayload
+                        val billingExpiryAdvanced = updatedDetail.expiryTime > sub.billingExpiry &&
+                            updatedDetail.expiryTime != Long.MAX_VALUE
+                        if (payloadChanged || billingExpiryAdvanced) {
+                            logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: entitlement updated from server, syncing...")
+                            subscriptionStateMachine.refreshReconciledInAppPurchase(updatedDetail)
                         }
                     }
                 }

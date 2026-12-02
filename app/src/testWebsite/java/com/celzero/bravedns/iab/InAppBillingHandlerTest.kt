@@ -445,7 +445,7 @@ class InAppBillingHandlerTest : KoinTest {
         coEvery { mockBillingBackendClient.queryEntitlement("acc", "did", any<PurchaseDetail>(), "tok-revoked") } returns
             QueryEntitlementResult.Failure(originalPurchase, linkedToken)
 
-        coEvery { RpnProxyManager.tryReactivateLinkedPurchase(any(), any(), any()) } returns true
+        coEvery { RpnProxyManager.tryReactivateLinkedPurchase(any(), any(), any()) } returns RpnProxyManager.LinkedPurchaseReactivationResult(true, 1)
 
         val result = InAppBillingHandler.queryEntitlementFromServer("acc", "did", originalPurchase)
 

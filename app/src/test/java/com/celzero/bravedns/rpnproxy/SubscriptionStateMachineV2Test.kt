@@ -547,6 +547,74 @@ class SubscriptionStateMachineV2Test : KoinTest {
         coVerify(timeout = SIDE_EFFECT_WAIT_MS) { RpnProxyManager.processRpnPurchase(any(), any()) }
     }
 
+    @Test
+    fun `older INAPP refresh cannot complete another token's server acknowledgement`() = runBlocking {
+        val machine = createMachine()
+        val pending = makeActiveSub(purchaseToken = "tok-pending", productId = INAPP_ONETIME).apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
+        }
+        val older = makeActiveSub(purchaseToken = "tok-older", productId = INAPP_ONETIME).apply { id = 2 }
+        machine.stateMachine.updateData(SubscriptionStateMachineV2.SubscriptionData(pending))
+        machine.stateMachine.directTransitionTo(SubscriptionStateMachineV2.SubscriptionState.ServerAckPending)
+        coEvery { mockRepository.getByPurchaseToken(older.purchaseToken) } returns older
+        coEvery { mockRepository.updatePreservingTimestamp(any()) } returns 1
+
+        machine.refreshReconciledInAppPurchase(makePurchaseDetail(INAPP_ONETIME, purchaseToken = older.purchaseToken))
+
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.ServerAckPending, machine.currentMachineState())
+        assertEquals(pending.purchaseToken, machine.getSubscriptionData()?.subscriptionStatus?.purchaseToken)
+        coVerify { mockRepository.updatePreservingTimestamp(match { it.id == older.id }) }
+        coVerify(exactly = 0) { mockRepository.upsert(any()) }
+        coVerify(exactly = 0) { RpnProxyManager.processRpnPurchase(any(), any()) }
+    }
+
+    @Test
+    fun `INAPP refresh can complete the pending token's server acknowledgement`() = runBlocking {
+        val machine = createMachine()
+        val pending = makeActiveSub(purchaseToken = "tok-pending", productId = INAPP_ONETIME).apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
+        }
+        machine.stateMachine.updateData(SubscriptionStateMachineV2.SubscriptionData(pending))
+        machine.stateMachine.directTransitionTo(SubscriptionStateMachineV2.SubscriptionState.ServerAckPending)
+        coEvery { mockRepository.getByPurchaseToken(pending.purchaseToken) } returns pending
+
+        machine.refreshReconciledInAppPurchase(makePurchaseDetail(INAPP_ONETIME, purchaseToken = pending.purchaseToken))
+
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+        coVerify { mockRepository.upsert(match { it.id == pending.id }) }
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) { RpnProxyManager.processRpnPurchase(any(), any()) }
+    }
+
+    @Test
+    fun `linked reactivation cannot replace a valid purchase or a pending acknowledgement`() = runBlocking {
+        for (state in listOf(
+            SubscriptionStateMachineV2.SubscriptionState.Active,
+            SubscriptionStateMachineV2.SubscriptionState.ServerAckPending
+        )) {
+            val machine = createMachine()
+            val current = makeActiveSub(purchaseToken = "tok-current")
+            machine.stateMachine.updateData(SubscriptionStateMachineV2.SubscriptionData(current))
+            machine.stateMachine.directTransitionTo(state)
+
+            assertFalse(machine.reactivateLinkedPurchase(makePurchaseDetail(INAPP_ONETIME, purchaseToken = "tok-linked")))
+
+            assertEquals(state, machine.currentMachineState())
+            assertEquals(current.purchaseToken, machine.getSubscriptionData()?.subscriptionStatus?.purchaseToken)
+        }
+        coVerify(exactly = 0) { mockRepository.upsert(any()) }
+        coVerify(exactly = 0) { RpnProxyManager.activateRpn(any(), any()) }
+    }
+
+    @Test
+    fun `linked reactivation still activates when no valid purchase is current`() = runBlocking {
+        val machine = createMachine()
+
+        assertTrue(machine.reactivateLinkedPurchase(makePurchaseDetail(INAPP_ONETIME, purchaseToken = "tok-linked")))
+
+        assertEquals("tok-linked", machine.getSubscriptionData()?.subscriptionStatus?.purchaseToken)
+        coVerify { RpnProxyManager.activateRpn(match { it.purchaseToken == "tok-linked" }, any()) }
+    }
+
     // =========================================================================
     // 4. reconcileWithPlayBilling — SUBS
     // =========================================================================
@@ -948,6 +1016,40 @@ class SubscriptionStateMachineV2Test : KoinTest {
     // =========================================================================
     // 6. expireStaleInAppFromDb
     // =========================================================================
+
+    @Test
+    fun `INAPP expiry cannot expire or clamp a row committed after the validated snapshot`() = runBlocking {
+        val machine = createMachine()
+        val candidate = makeActiveSub(purchaseToken = "tok-candidate", productId = INAPP_ONETIME).apply {
+            id = 1
+            billingExpiry = System.currentTimeMillis() - 1000L
+        }
+        val newlyCommitted = makeActiveSub(purchaseToken = "tok-new", productId = INAPP_ONETIME).apply {
+            id = 2
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+        }
+        val originalExpiry = newlyCommitted.billingExpiry
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(candidate, newlyCommitted)
+
+        machine.expireStaleInAppFromDb(emptySet(), candidateRowIds = setOf(candidate.id))
+
+        coVerify { mockRepository.upsert(match { it.id == candidate.id }) }
+        coVerify(exactly = 0) { mockRepository.upsert(match { it.id == newlyCommitted.id }) }
+        assertEquals(originalExpiry, newlyCommitted.billingExpiry)
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, newlyCommitted.status)
+    }
+
+    @Test
+    fun `empty validated INAPP snapshot never expires newly committed rows`() = runBlocking {
+        val machine = createMachine()
+        val newlyCommitted = makeActiveSub(purchaseToken = "tok-new", productId = INAPP_ONETIME)
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(newlyCommitted)
+
+        machine.expireStaleInAppFromDb(emptySet(), candidateRowIds = emptySet())
+
+        coVerify(exactly = 0) { mockRepository.upsert(any()) }
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, newlyCommitted.status)
+    }
 
     @Test
     fun `expireStaleInAppFromDb locally-expired INAPP row is marked EXPIRED`() = runBlocking {

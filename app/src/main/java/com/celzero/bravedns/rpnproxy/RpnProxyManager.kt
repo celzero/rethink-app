@@ -1964,6 +1964,11 @@ object RpnProxyManager : KoinComponent {
         return revoked
     }
 
+    data class LinkedPurchaseReactivationResult(
+        val reactivated: Boolean = false,
+        val rowId: Int? = null
+    )
+
     /**
      * Called when a purchase revocation error from the server includes a [linkedToken]
      * (the Google Play purchase token of an older, superseded purchase).
@@ -1971,23 +1976,30 @@ object RpnProxyManager : KoinComponent {
      * This method:
      * 1. Looks up [linkedToken] in the local DB.
      * 2. Issues a `/g/ack` query for [linkedToken].
-     * 3. If the server confirms the linked purchase is valid, reactivates it by driving
-     *    [paymentSuccessful] in the state machine and re-enabling RPN access.
+     * 3. If the server confirms the linked purchase is valid, reactivates it through the
+     *    state machine and re-enables RPN access only when no other valid or pending purchase
+     *    is current. The state lock protects the final check and entitlement activation.
      *
-     * The caller's original purchase remains unchanged regardless of the outcome; this
-     * operation only acts on the linked purchase row.
-     *
-     * @return `true` if the linked purchase was found and successfully reactivated.
+     * @return The success result and the row ID obtained before reactivation; no second DB read
+     *         is needed to protect that row from an expiry sweep.
      */
     suspend fun tryReactivateLinkedPurchase(
         accountId: String,
         deviceId: String,
         linkedToken: String,
-    ): Boolean {
+    ): LinkedPurchaseReactivationResult {
         val mname = "tryReactivateLinkedPurchase"
-        if (linkedToken.isBlank() || accountId.isBlank()) {
-            Logger.w(LOG_TAG_PROXY, "$TAG; $mname: blank accountId or linkedToken, skipping")
-            return false
+        if (linkedToken.isBlank() || accountId.isBlank() || deviceId.isBlank()) {
+            Logger.w(LOG_TAG_PROXY, "$TAG; $mname: blank accountId, deviceId or linkedToken, skipping")
+            return LinkedPurchaseReactivationResult()
+        }
+        val current = subscriptionStateMachine.getSubscriptionData()?.subscriptionStatus
+        if (current?.purchaseToken != linkedToken &&
+            (subscriptionStateMachine.hasValidSubscription() ||
+                subscriptionStateMachine.currentMachineState() == SubscriptionStateMachineV2.SubscriptionState.ServerAckPending)
+        ) {
+            Logger.i(LOG_TAG_PROXY, "$TAG; $mname: another purchase is current; skipping linked reactivation")
+            return LinkedPurchaseReactivationResult()
         }
 
         // 1. Look up the linked purchase token in the local DB.
@@ -1995,12 +2007,12 @@ object RpnProxyManager : KoinComponent {
             subscriptionStatusRepository.getByPurchaseToken(linkedToken)
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "$TAG; $mname: DB lookup failed for linkedToken=${linkedToken.take(8)}: ${e.message}", e)
-            return false
+            return LinkedPurchaseReactivationResult()
         }
 
         if (linkedSub == null) {
             Logger.w(LOG_TAG_PROXY, "$TAG; $mname: linkedToken=${linkedToken.take(8)} not found in DB, cannot reactivate")
-            return false
+            return LinkedPurchaseReactivationResult()
         }
 
         // 2. Build a PurchaseDetail from the DB row and query /g/ack for the linked token.
@@ -2009,7 +2021,7 @@ object RpnProxyManager : KoinComponent {
             billingBackendClient.queryEntitlement(accountId, deviceId, linkedPurchaseDetail, linkedToken)
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "$TAG; $mname: entitlement query failed for linkedToken=${linkedToken.take(8)}: ${e.message}", e)
-            return false
+            return LinkedPurchaseReactivationResult()
         }
 
         // 3. If the server confirms the linked purchase, reactivate it.
@@ -2018,37 +2030,36 @@ object RpnProxyManager : KoinComponent {
                 val updatedPurchase = result.purchase
                 Logger.i(LOG_TAG_PROXY, "$TAG; $mname: linkedToken=${linkedToken.take(8)} confirmed valid by server; reactivating")
                 try {
-                    subscriptionStateMachine.paymentSuccessful(updatedPurchase)
-                    activateRpn(updatedPurchase)
-                    Logger.i(LOG_TAG_PROXY, "$TAG; $mname: reactivation complete for linkedToken=${linkedToken.take(8)}, product=${updatedPurchase.productId}")
-                    true
+                    val reactivated = subscriptionStateMachine.reactivateLinkedPurchase(updatedPurchase)
+                    Logger.i(LOG_TAG_PROXY, "$TAG; $mname: reactivation result=$reactivated for linkedToken=${linkedToken.take(8)}, product=${updatedPurchase.productId}")
+                    LinkedPurchaseReactivationResult(reactivated, linkedSub.id.takeIf { reactivated })
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_PROXY, "$TAG; $mname: reactivation state update failed for linkedToken=${linkedToken.take(8)}: ${e.message}", e)
-                    false
+                    LinkedPurchaseReactivationResult()
                 }
             }
             is QueryEntitlementResult.Failure -> {
                 Logger.w(LOG_TAG_PROXY, "$TAG; $mname: linkedToken=${linkedToken.take(8)} also invalid per server (no linkedPurchaseId in response)")
-                false
+                LinkedPurchaseReactivationResult()
             }
             is QueryEntitlementResult.Transient -> {
                 Logger.w(LOG_TAG_PROXY, "$TAG; $mname: transient failure querying linkedToken=${linkedToken.take(8)}, not reactivating (fail-safe)")
-                false
+                LinkedPurchaseReactivationResult()
             }
             is QueryEntitlementResult.Unauthorized -> {
                 Logger.e(LOG_TAG_PROXY, "$TAG; $mname: 401 unauthorized for linkedToken=${linkedToken.take(8)}")
                 InAppBillingHandler.handleUnauthorized401(
                     com.celzero.bravedns.iab.ServerApiError.Operation.ACKNOWLEDGE, accountId, deviceId
                 )
-                false
+                LinkedPurchaseReactivationResult()
             }
             is QueryEntitlementResult.Conflict -> {
                 Logger.w(LOG_TAG_PROXY, "$TAG; $mname: 409 conflict for linkedToken=${linkedToken.take(8)}")
-                false
+                LinkedPurchaseReactivationResult()
             }
             else -> {
                 Logger.w(LOG_TAG_PROXY, "$TAG; $mname: unhandled result type for linkedToken=${linkedToken.take(8)}")
-                false
+                LinkedPurchaseReactivationResult()
             }
         }
     }

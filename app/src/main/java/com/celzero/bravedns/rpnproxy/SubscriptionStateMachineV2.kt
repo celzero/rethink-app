@@ -1092,8 +1092,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
     internal suspend fun refreshReconciledInAppPurchase(purchaseDetail: PurchaseDetail) {
         withStateLock {
             val current = stateMachine.getCurrentData()?.subscriptionStatus
-            if (current == null || current.purchaseToken == purchaseDetail.purchaseToken ||
-                !hasValidSubscription()
+            val hasPendingFlow = stateMachine.getCurrentState() == SubscriptionState.ServerAckPending
+            if (current?.purchaseToken == purchaseDetail.purchaseToken ||
+                (!hasPendingFlow && (current == null || !hasValidSubscription()))
             ) {
                 stateMachine.processEvent(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
                 return@withStateLock
@@ -1120,8 +1121,23 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         }
     }
 
-    internal suspend fun getPurchaseRowId(purchaseToken: String): Int? =
-        subscriptionDb.getByPurchaseToken(purchaseToken)?.id
+    /** Checks again under the state lock after the linked entitlement's network query. */
+    internal suspend fun reactivateLinkedPurchase(purchaseDetail: PurchaseDetail): Boolean =
+        withStateLock {
+            val current = stateMachine.getCurrentData()?.subscriptionStatus
+            val hasPendingFlow = stateMachine.getCurrentState() == SubscriptionState.ServerAckPending
+            if (current?.purchaseToken != purchaseDetail.purchaseToken &&
+                (hasValidSubscription() || hasPendingFlow)
+            ) return@withStateLock false
+
+            stateMachine.processEvent(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
+            if (stateMachine.getCurrentData()?.subscriptionStatus?.purchaseToken != purchaseDetail.purchaseToken ||
+                !hasValidSubscription()
+            ) return@withStateLock false
+
+            RpnProxyManager.activateRpn(purchaseDetail)
+            true
+        }
 
     open suspend fun purchaseFailed(error: String, billingResultCode: Int? = null) {
         processEventSafely(SubscriptionEvent.PurchaseFailed(error, billingResultCode))
@@ -1984,10 +2000,13 @@ open class SubscriptionStateMachineV2 : KoinComponent {
      *
      * @param playTokens The set of purchaseTokens returned by the current Play INAPP query.
      *                   Pass an empty set when Play returned an empty INAPP list.
+     * @param candidateRowIds Rows covered by the caller's snapshot and entitlement validation.
+     *                        Null retains the legacy sweep for callers without a snapshot.
      */
     suspend fun expireStaleInAppFromDb(
         playTokens: Set<String>,
-        preservedRowIds: Set<Int> = emptySet()
+        preservedRowIds: Set<Int> = emptySet(),
+        candidateRowIds: Set<Int>? = null
     ) {
         withStateLock {
             try {
@@ -2016,6 +2035,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
             inAppRows.forEach { sub ->
                 try {
+                    // A live-table reread must not expire rows outside the validated snapshot.
+                    if (candidateRowIds != null && sub.id !in candidateRowIds) return@forEach
                     if (sub.id in preservedRowIds) {
                         Logger.i(LOG_IAB, "$TAG: expireStaleInAppFromDb: preserving row id=${sub.id} (server validation)")
                         return@forEach

@@ -1069,11 +1069,14 @@ object InAppBillingHandler : KoinComponent {
                                         val linkedToken = result.linkedPurchaseId
                                         if (!linkedToken.isNullOrBlank()) {
                                             try {
-                                                RpnProxyManager.tryReactivateLinkedPurchase(
+                                                val reactivated = RpnProxyManager.tryReactivateLinkedPurchase(
                                                     effectiveAccountId,
                                                     deviceId,
                                                     linkedToken
                                                 )
+                                                if (reactivated.reactivated) {
+                                                    reactivated.rowId?.let { serverConfirmedValidRowIds.add(it) }
+                                                }
                                             } catch (linkedEx: Exception) {
                                                 loge(mname, "linked purchase reactivation failed: ${linkedEx.message}", linkedEx)
                                             }
