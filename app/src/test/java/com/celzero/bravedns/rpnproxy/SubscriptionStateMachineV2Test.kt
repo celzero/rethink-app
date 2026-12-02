@@ -494,6 +494,59 @@ class SubscriptionStateMachineV2Test : KoinTest {
         assertEquals(SubscriptionStateMachineV2.SubscriptionState.Initial, machine.currentMachineState())
     }
 
+    @Test
+    fun `INAPP entitlement refresh updates only the older row when another purchase is current`() = runBlocking {
+        val machine = createMachine()
+        val current = makeActiveSub(purchaseToken = "tok-current")
+        val older = makeActiveSub(purchaseToken = "tok-older", productId = INAPP_ONETIME).apply {
+            id = 2
+            lastUpdatedTs = current.lastUpdatedTs - 1000L
+        }
+        machine.stateMachine.updateData(SubscriptionStateMachineV2.SubscriptionData(current))
+        machine.stateMachine.directTransitionTo(SubscriptionStateMachineV2.SubscriptionState.Active)
+        coEvery { mockRepository.getByPurchaseToken(older.purchaseToken) } returns older
+        val saved = slot<SubscriptionStatus>()
+        coEvery { mockRepository.updatePreservingTimestamp(capture(saved)) } returns 1
+        val refreshed = makePurchaseDetail(
+            older.productId,
+            purchaseToken = older.purchaseToken,
+            expiryTime = older.billingExpiry + 1000L,
+            isAutoRenewing = false,
+            payload = "new-payload"
+        )
+
+        machine.refreshReconciledInAppPurchase(refreshed)
+
+        assertEquals(current.purchaseToken, machine.getSubscriptionData()?.subscriptionStatus?.purchaseToken)
+        assertEquals(older.id, saved.captured.id)
+        assertEquals(older.lastUpdatedTs, saved.captured.lastUpdatedTs)
+        assertEquals(refreshed.payload, saved.captured.developerPayload)
+        assertEquals(refreshed.expiryTime, saved.captured.billingExpiry)
+        coVerify(exactly = 0) { mockRepository.upsert(any()) }
+        coVerify(exactly = 0) { RpnProxyManager.processRpnPurchase(any(), any()) }
+    }
+
+    @Test
+    fun `INAPP entitlement refresh for the current row still processes payment success`() = runBlocking {
+        val machine = createMachine()
+        val current = makeActiveSub(purchaseToken = "tok-current", productId = INAPP_ONETIME)
+        machine.stateMachine.updateData(SubscriptionStateMachineV2.SubscriptionData(current))
+        machine.stateMachine.directTransitionTo(SubscriptionStateMachineV2.SubscriptionState.Active)
+        coEvery { mockRepository.getByPurchaseToken(current.purchaseToken) } returns current
+        val refreshed = makePurchaseDetail(
+            current.productId,
+            purchaseToken = current.purchaseToken,
+            isAutoRenewing = false,
+            payload = "new-payload"
+        )
+
+        machine.refreshReconciledInAppPurchase(refreshed)
+
+        assertEquals(refreshed.payload, machine.getSubscriptionData()?.subscriptionStatus?.developerPayload)
+        coVerify { mockRepository.upsert(match { it.id == current.id }) }
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) { RpnProxyManager.processRpnPurchase(any(), any()) }
+    }
+
     // =========================================================================
     // 4. reconcileWithPlayBilling — SUBS
     // =========================================================================

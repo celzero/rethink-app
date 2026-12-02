@@ -1088,6 +1088,41 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         processEventSafely(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
     }
 
+    /** Refreshes a reconciled INAPP row without displacing another valid purchase. */
+    internal suspend fun refreshReconciledInAppPurchase(purchaseDetail: PurchaseDetail) {
+        withStateLock {
+            val current = stateMachine.getCurrentData()?.subscriptionStatus
+            if (current == null || current.purchaseToken == purchaseDetail.purchaseToken ||
+                !hasValidSubscription()
+            ) {
+                stateMachine.processEvent(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
+                return@withStateLock
+            }
+
+            val row = subscriptionDb.getByPurchaseToken(purchaseDetail.purchaseToken) ?: return@withStateLock
+            if (row.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id ||
+                row.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+            ) return@withStateLock
+
+            val refreshedRow = copySubscriptionStatus(row)
+            syncAllFields(
+                refreshedRow,
+                purchaseDetail,
+                purchaseDetail.expiryTime,
+                RpnProxyManager.getSessionTokenFromPayload(purchaseDetail.payload),
+                samePurchase = true
+            )
+            // A background entitlement refresh must not make this the primary purchase on reload.
+            refreshedRow.lastUpdatedTs = row.lastUpdatedTs
+            if (subscriptionDb.updatePreservingTimestamp(refreshedRow) <= 0) {
+                throw IllegalStateException("Unable to refresh INAPP entitlement for row=${row.id}")
+            }
+        }
+    }
+
+    internal suspend fun getPurchaseRowId(purchaseToken: String): Int? =
+        subscriptionDb.getByPurchaseToken(purchaseToken)?.id
+
     open suspend fun purchaseFailed(error: String, billingResultCode: Int? = null) {
         processEventSafely(SubscriptionEvent.PurchaseFailed(error, billingResultCode))
     }

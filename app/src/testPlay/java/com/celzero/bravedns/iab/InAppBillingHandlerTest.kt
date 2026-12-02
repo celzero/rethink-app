@@ -1337,8 +1337,10 @@ class InAppBillingHandlerTest : KoinTest {
         every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
         coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
         coEvery { mockBillingBackendClient.getDeviceIdForCid(any()) } returns "did-1"
-        coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
-            QueryEntitlementResult.Transient(purchase)
+        val queryDetail = slot<PurchaseDetail>()
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-1", "did-1", capture(queryDetail), "tok-transient")
+        } returns QueryEntitlementResult.Transient(purchase)
 
         callPrivateSuspendListStringArg(
             "handlePurchase",
@@ -1346,6 +1348,7 @@ class InAppBillingHandlerTest : KoinTest {
             BillingClient.ProductType.INAPP
         )
 
+        assertEquals(SubscriptionStatus.DEVICE_ID_INDICATOR, queryDetail.captured.deviceId)
         coVerify {
             mockStateMachine.expireStaleInAppFromDb(
                 playTokens = setOf("tok-transient"),
@@ -1367,6 +1370,132 @@ class InAppBillingHandlerTest : KoinTest {
         )
 
         coVerify(exactly = 0) { mockStateMachine.expireStaleInAppFromDb(any(), any()) }
+    }
+
+    @Test
+    fun `empty INAPP snapshot still sweeps after a successful empty database read`() = runTest {
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns emptyList()
+
+        callPrivateSuspendListStringArg(
+            "handlePurchase",
+            emptyList(),
+            BillingClient.ProductType.INAPP
+        )
+
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(emptySet(), emptySet()) }
+    }
+
+    @Test
+    fun `non-empty INAPP snapshot skips expiry after active-row database read failure`() = runTest {
+        coEvery { mockStateMachine.getActiveInAppPurchase() } throws IllegalStateException("db read failed")
+
+        handleOneTimePlaySnapshot()
+
+        coVerify(exactly = 1) { mockStateMachine.getActiveInAppPurchase() }
+        coVerify(exactly = 0) { mockStateMachine.expireStaleInAppFromDb(any(), any()) }
+    }
+
+    @Test
+    fun `non-empty INAPP snapshot still sweeps after a successful empty database read`() = runTest {
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns emptyList()
+
+        handleOneTimePlaySnapshot()
+
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), emptySet()) }
+    }
+
+    @Test
+    fun `non-empty INAPP snapshot preserves a linked row reactivated during validation`() = runTest {
+        val missingRow = SubscriptionStatus().apply {
+            id = 51
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-missing"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = System.currentTimeMillis() - 1000L
+        }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(missingRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), "tok-missing")
+        } answers { QueryEntitlementResult.Failure(thirdArg(), linkedPurchaseId = "tok-linked") }
+        coEvery { RpnProxyManager.tryReactivateLinkedPurchase("cid-1", "did-1", "tok-linked") } returns true
+        coEvery { mockStateMachine.getPurchaseRowId("tok-linked") } returns 52
+
+        handleOneTimePlaySnapshot()
+
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), setOf(52)) }
+    }
+
+    @Test
+    fun `empty INAPP snapshot preserves a linked row reactivated during validation`() = runTest {
+        val missingRow = SubscriptionStatus().apply {
+            id = 51
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-missing"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = System.currentTimeMillis() - 1000L
+        }
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(missingRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), "tok-missing")
+        } answers { QueryEntitlementResult.Failure(thirdArg(), linkedPurchaseId = "tok-linked") }
+        coEvery { RpnProxyManager.tryReactivateLinkedPurchase("cid-1", "did-1", "tok-linked") } returns true
+        coEvery { mockStateMachine.getPurchaseRowId("tok-linked") } returns 52
+
+        callPrivateSuspendListStringArg(
+            "handlePurchase",
+            emptyList(),
+            BillingClient.ProductType.INAPP
+        )
+
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(emptySet(), setOf(52)) }
+    }
+
+    @Test
+    fun `non-empty INAPP snapshot refreshes the missing purchase by token`() = runTest {
+        val missingRow = SubscriptionStatus().apply {
+            id = 53
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-missing"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+        }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(missingRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        val queryDetail = slot<PurchaseDetail>()
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-1", "did-1", capture(queryDetail), "tok-missing")
+        } answers { QueryEntitlementResult.Success(thirdArg<PurchaseDetail>().copy(payload = "new-payload")) }
+        coEvery { RpnProxyManager.getExpiryFromPayload("new-payload") } returns null
+
+        handleOneTimePlaySnapshot()
+
+        assertEquals(SubscriptionStatus.DEVICE_ID_INDICATOR, queryDetail.captured.deviceId)
+        coVerify {
+            mockStateMachine.refreshReconciledInAppPurchase(match { it.purchaseToken == "tok-missing" })
+            mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), setOf(53))
+        }
+        coVerify(exactly = 0) { mockStateMachine.paymentSuccessful(any()) }
+    }
+
+    private suspend fun handleOneTimePlaySnapshot() {
+        val playPurchase = mockMockPurchase(InAppBillingHandler.ONE_TIME_PRODUCT_2YRS, token = "tok-play")
+        every { playPurchase.purchaseTime } returns System.currentTimeMillis()
+        val processor = getPrivateField<OneTimePurchaseProcessor?>(InAppBillingHandler, "oneTimeProcessor")
+        try {
+            setPrivateField(InAppBillingHandler, "oneTimeProcessor", null)
+            callPrivateSuspendListStringArg("handlePurchase", listOf(playPurchase), BillingClient.ProductType.INAPP)
+        } finally {
+            setPrivateField(InAppBillingHandler, "oneTimeProcessor", processor)
+        }
     }
 
     @Test
