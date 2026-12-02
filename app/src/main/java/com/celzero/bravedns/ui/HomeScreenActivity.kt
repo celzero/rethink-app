@@ -250,7 +250,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
                 // process restart): the restore worker's close()/reopen() cycle
                 // permanently poisons the previous process' RoomDatabase instances
                 RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
-                RestoreAgent.clearSubscriptionEntries(get<AppDatabase>())
+                RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
                 rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE)
             }
         }
