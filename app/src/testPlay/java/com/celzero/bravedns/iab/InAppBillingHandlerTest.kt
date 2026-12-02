@@ -1429,7 +1429,7 @@ class InAppBillingHandlerTest : KoinTest {
 
         handleOneTimePlaySnapshot()
 
-        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), setOf(52), mapOf(missingRow.id to SubscriptionStateMachineV2.InAppRowVersion(missingRow)), setOf(52)) }
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), setOf(51, 52), mapOf(missingRow.id to SubscriptionStateMachineV2.InAppRowVersion(missingRow)), setOf(52)) }
     }
 
     @Test
@@ -1678,6 +1678,111 @@ class InAppBillingHandlerTest : KoinTest {
             mockStateMachine.expireStaleInAppFromDb(setOf(row.purchaseToken), setOf(row.id),
                 mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row)), emptySet())
         }
+    }
+
+    @Test
+    fun `Play omitted restored rows remain retry preserved on inconclusive server results despite local expiry`() = runTest {
+        val rows = (0..5).map { index ->
+            SubscriptionStatus().apply {
+                id = 90 + index
+                productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+                purchaseToken = "tok-uncertain-$index"
+                accountId = "cid-1"
+                status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+                billingExpiry = System.currentTimeMillis() - 1000L
+            }
+        }
+        val versions = rows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns rows
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), any()) } answers {
+            val detail = thirdArg<PurchaseDetail>()
+            when (detail.purchaseToken) {
+                "tok-uncertain-0" -> QueryEntitlementResult.Transient(detail)
+                "tok-uncertain-1" -> QueryEntitlementResult.Unauthorized("cid-1", "did-1")
+                "tok-uncertain-2" -> QueryEntitlementResult.Conflict
+                "tok-uncertain-3" -> QueryEntitlementResult.Failure(detail)
+                "tok-uncertain-4" -> QueryEntitlementResult.Success(detail.copy(payload = "", expiryTime = 0L))
+                else -> throw IllegalStateException("server unavailable")
+            }
+        }
+
+        handleOneTimePlaySnapshot()
+
+        rows.forEach { row ->
+            coVerify { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), row.purchaseToken) }
+            assertEquals(versions[row.id], SubscriptionStateMachineV2.InAppRowVersion(row))
+        }
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), rows.map { it.id }.toSet(), versions, emptySet())
+        }
+        coVerify(exactly = 0) { mockStateMachine.refreshReconciledInAppPurchase(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Play omitted row success needs finite past server expiry and preserves future entitlements`() = runTest {
+        val now = System.currentTimeMillis()
+        val serverExpiries = listOf(0L, -1L, Long.MAX_VALUE, now - 100L, now - 100L, now + 86_400_000L)
+        val rows = serverExpiries.indices.map { index ->
+            SubscriptionStatus().apply {
+                id = 100 + index
+                productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+                purchaseToken = "tok-success-$index"
+                accountId = "cid-1"
+                status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+                billingExpiry = now - 1000L
+                developerPayload = "unchanged-payload"
+            }
+        }
+        val versions = rows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns rows
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { RpnProxyManager.getExpiryFromPayload(any()) } returns now - 100L
+        coEvery { RpnProxyManager.getExpiryFromPayload("future-tunnel") } returns now + 86_400_000L
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), any()) } answers {
+            val detail = thirdArg<PurchaseDetail>()
+            val index = detail.purchaseToken.substringAfterLast('-').toInt()
+            QueryEntitlementResult.Success(detail.copy(
+                payload = if (index == 4) "future-tunnel" else detail.payload,
+                expiryTime = serverExpiries[index]
+            ))
+        }
+
+        handleOneTimePlaySnapshot()
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), setOf(100, 101, 102, 104, 105), versions, setOf(104, 105))
+            mockStateMachine.refreshReconciledInAppPurchase(match { it.purchaseToken == "tok-success-4" }, versions.getValue(104), "unchanged-payload")
+            mockStateMachine.refreshReconciledInAppPurchase(match { it.purchaseToken == "tok-success-5" }, versions.getValue(105), "unchanged-payload")
+        }
+        coVerify(exactly = 0) {
+            mockStateMachine.refreshReconciledInAppPurchase(match { it.purchaseToken == "tok-success-3" }, any(), any())
+        }
+    }
+
+    @Test
+    fun `Play omitted restored row can expire on explicit server expiry even with a future local estimate`() = runTest {
+        val row = SubscriptionStatus().apply {
+            id = 106
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-server-expired"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+        }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), row.purchaseToken) } answers {
+            QueryEntitlementResult.Expired(thirdArg())
+        }
+
+        handleOneTimePlaySnapshot()
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(setOf("tok-play"), emptySet(),
+                mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row)), emptySet())
+        }
+        coVerify(exactly = 0) { mockStateMachine.refreshReconciledInAppPurchase(any(), any(), any()) }
     }
 
     private suspend fun handleOneTimePlaySnapshot() {

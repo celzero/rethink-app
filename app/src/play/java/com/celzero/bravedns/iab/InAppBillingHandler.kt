@@ -1226,7 +1226,7 @@ object InAppBillingHandler : KoinComponent {
             val candidateRowVersions = (missingRows + activeInAppRows
                 .filter { it.purchaseToken in oneTimePlayTokens })
                 .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-            val validation = validateInAppRowsMissingFromPlay(missingRows, candidateRowVersions)
+            val validation = validateInAppRowsMissingFromPlay(missingRows, candidateRowVersions, requireConfirmedExpiry = true)
             val preservedRowIds = validation.preservedRowIds
             try {
                 subscriptionStateMachine.expireStaleInAppFromDb(
@@ -1265,7 +1265,8 @@ object InAppBillingHandler : KoinComponent {
 
     private suspend fun validateInAppRowsMissingFromPlay(
         missingRows: List<SubscriptionStatus>,
-        candidateRowVersions: Map<Int, SubscriptionStateMachineV2.InAppRowVersion>
+        candidateRowVersions: Map<Int, SubscriptionStateMachineV2.InAppRowVersion>,
+        requireConfirmedExpiry: Boolean = false
     ): InAppValidationResult {
         if (missingRows.isEmpty()) return InAppValidationResult(emptySet(), emptySet())
 
@@ -1287,7 +1288,7 @@ object InAppBillingHandler : KoinComponent {
             try {
                 if (sub.purchaseToken.isBlank()) {
                     logd(mname, "INAPP row id=${sub.id} has blank token; fail-safe keep")
-                    if (!billingKnownExpired) preserve(sub)
+                    if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
                     continue
                 }
 
@@ -1336,7 +1337,7 @@ object InAppBillingHandler : KoinComponent {
                             result.accountId,
                             result.deviceId
                         )
-                        if (!billingKnownExpired) preserve(sub)
+                        if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
                     }
                     is QueryEntitlementResult.Conflict -> {
                         handleConflict409(
@@ -1347,10 +1348,10 @@ object InAppBillingHandler : KoinComponent {
                             skuForType(ProductType.INAPP),
                             "Conflict: 409"
                         )
-                        if (!billingKnownExpired) preserve(sub)
+                        if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
                     }
                     is QueryEntitlementResult.Transient -> {
-                        if (!billingKnownExpired) preserve(sub)
+                        if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
                     }
                     is QueryEntitlementResult.Failure -> {
                         val linkedToken = result.linkedPurchaseId
@@ -1373,14 +1374,14 @@ object InAppBillingHandler : KoinComponent {
                                 loge(mname, "linked purchase reactivation failed: ${linkedEx.message}", linkedEx)
                             }
                         }
-                        if (!billingKnownExpired) preserve(sub)
+                        if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
                     }
                     is QueryEntitlementResult.Success -> {
                         val updatedDetail = result.purchase
                         val serverAnswered = updatedDetail.payload.isNotEmpty() ||
                             updatedDetail.expiryTime > 0L
                         if (!serverAnswered) {
-                            if (!billingKnownExpired) preserve(sub)
+                            if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
                             continue
                         }
 
@@ -1390,8 +1391,11 @@ object InAppBillingHandler : KoinComponent {
                         val serverBillingExpiryFuture =
                             updatedDetail.expiryTime > now &&
                                 updatedDetail.expiryTime != Long.MAX_VALUE
+                        val serverBillingExpiryPast = updatedDetail.expiryTime > 0L &&
+                            updatedDetail.expiryTime != Long.MAX_VALUE && updatedDetail.expiryTime <= now
                         val confirmedFuture = tunnelExpiry > now || serverBillingExpiryFuture
-                        val shouldPreserve = confirmedFuture || !billingKnownExpired
+                        val shouldPreserve = confirmedFuture ||
+                            (requireConfirmedExpiry && !serverBillingExpiryPast) || !billingKnownExpired
                         if (confirmedFuture) confirmedValidRowIds.add(sub.id)
                         if (shouldPreserve) {
                             preserve(sub)
@@ -1415,7 +1419,7 @@ object InAppBillingHandler : KoinComponent {
                 throw e
             } catch (e: Exception) {
                 loge(mname, "unexpected error checking INAPP entitlement for id=${sub.id}: ${e.message}", e)
-                if (!billingKnownExpired) preserve(sub)
+                if (requireConfirmedExpiry || !billingKnownExpired) preserve(sub)
             }
         }
 
