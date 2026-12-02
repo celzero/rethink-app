@@ -111,6 +111,7 @@ class WgIncludeAppsActivity : BaseActivity(R.layout.dialog_wg_apps),
         observeApps()
         initializeClickListeners()
         syncBulkToggleState()
+        refreshAppsInBackground()
     }
 
     private fun Context.isDarkThemeOn(): Boolean {
@@ -148,6 +149,10 @@ class WgIncludeAppsActivity : BaseActivity(R.layout.dialog_wg_apps),
             val safeCount = count ?: 0
             b.wgIncludeAppDialogHeading.text = getString(R.string.add_remove_apps, safeCount.toString())
         }
+    }
+
+    private fun refreshAppsInBackground() {
+        io { refreshDatabase.refresh(RefreshDatabase.ACTION_REFRESH_INTERACTIVE) }
     }
 
     private fun remakeFirewallChipsUi() {
