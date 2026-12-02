@@ -973,7 +973,8 @@ object InAppBillingHandler : KoinComponent {
 
                 val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
                 val candidateRowVersions = activeInAppRows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-                val preservedRowIds = validateInAppRowsMissingFromPlay(activeInAppRows)
+                val validation = validateInAppRowsMissingFromPlay(activeInAppRows, candidateRowVersions)
+                val preservedRowIds = validation.preservedRowIds
                 val preservedTokens = activeInAppRows
                     .filter { it.id in preservedRowIds && it.purchaseToken.isNotBlank() }
                     .map { it.purchaseToken }
@@ -981,7 +982,8 @@ object InAppBillingHandler : KoinComponent {
                 subscriptionStateMachine.expireStaleInAppFromDb(
                     playTokens = preservedTokens,
                     preservedRowIds = preservedRowIds,
-                    candidateRowVersions = candidateRowVersions
+                    candidateRowVersions = candidateRowVersions,
+                    confirmedValidRowIds = validation.confirmedValidRowIds
                 )
             }
 
@@ -1224,12 +1226,14 @@ object InAppBillingHandler : KoinComponent {
             val candidateRowVersions = (missingRows + activeInAppRows
                 .filter { it.purchaseToken in oneTimePlayTokens })
                 .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-            val preservedRowIds = validateInAppRowsMissingFromPlay(missingRows)
+            val validation = validateInAppRowsMissingFromPlay(missingRows, candidateRowVersions)
+            val preservedRowIds = validation.preservedRowIds
             try {
                 subscriptionStateMachine.expireStaleInAppFromDb(
                     playTokens = oneTimePlayTokens,
                     preservedRowIds = preservedRowIds,
-                    candidateRowVersions = candidateRowVersions
+                    candidateRowVersions = candidateRowVersions,
+                    confirmedValidRowIds = validation.confirmedValidRowIds
                 )
             } catch (e: Exception) {
                 loge(mname, "err expiring stale one-time DB rows: ${e.message}", e)
@@ -1252,15 +1256,22 @@ object InAppBillingHandler : KoinComponent {
     /**
      * Validates INAPP rows selected by the caller before the expiry sweep. Play does not return
      * consumed one-time purchases on a new device, so an absent token is not itself proof of expiry.
-     * Returns IDs to preserve from [SubscriptionStateMachineV2.expireStaleInAppFromDb].
+     * Separates rows retained for retry from server-confirmed valid fallback candidates.
      */
+    private data class InAppValidationResult(
+        val preservedRowIds: Set<Int>,
+        val confirmedValidRowIds: Set<Int>
+    )
+
     private suspend fun validateInAppRowsMissingFromPlay(
-        missingRows: List<SubscriptionStatus>
-    ): Set<Int> {
-        if (missingRows.isEmpty()) return emptySet()
+        missingRows: List<SubscriptionStatus>,
+        candidateRowVersions: Map<Int, SubscriptionStateMachineV2.InAppRowVersion>
+    ): InAppValidationResult {
+        if (missingRows.isEmpty()) return InAppValidationResult(emptySet(), emptySet())
 
         val mname = this::validateInAppRowsMissingFromPlay.name
         val preservedRowIds = mutableSetOf<Int>()
+        val confirmedValidRowIds = mutableSetOf<Int>()
         val now = System.currentTimeMillis()
 
         fun preserve(sub: SubscriptionStatus) {
@@ -1268,6 +1279,8 @@ object InAppBillingHandler : KoinComponent {
         }
 
         for (sub in missingRows) {
+            val expectedRowVersion = candidateRowVersions[sub.id] ?: continue
+            val expectedPayload = sub.developerPayload
             val billingKnownExpired = sub.billingExpiry > 0L &&
                 sub.billingExpiry != Long.MAX_VALUE &&
                 sub.billingExpiry <= now
@@ -1282,7 +1295,7 @@ object InAppBillingHandler : KoinComponent {
                 val deviceId = billingBackendClient.getDeviceIdForCid(effectiveAccountId)
                 if (deviceId.isBlank()) {
                     loge(mname, "INAPP row id=${sub.id}: did unavailable for cid=${effectiveAccountId.take(8)}; fail-safe keep")
-                    if (!billingKnownExpired) preserve(sub)
+                    preserve(sub)
                     continue
                 }
 
@@ -1349,7 +1362,10 @@ object InAppBillingHandler : KoinComponent {
                                     linkedToken
                                 )
                                 if (reactivated.reactivated) {
-                                    reactivated.rowId?.let { preservedRowIds.add(it) }
+                                    reactivated.rowId?.let {
+                                        preservedRowIds.add(it)
+                                        confirmedValidRowIds.add(it)
+                                    }
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -1374,7 +1390,10 @@ object InAppBillingHandler : KoinComponent {
                         val serverBillingExpiryFuture =
                             updatedDetail.expiryTime > now &&
                                 updatedDetail.expiryTime != Long.MAX_VALUE
-                        if (tunnelExpiry > now || serverBillingExpiryFuture || !billingKnownExpired) {
+                        val confirmedFuture = tunnelExpiry > now || serverBillingExpiryFuture
+                        val shouldPreserve = confirmedFuture || !billingKnownExpired
+                        if (confirmedFuture) confirmedValidRowIds.add(sub.id)
+                        if (shouldPreserve) {
                             preserve(sub)
                         } else {
                             logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: server session and local billing window expired")
@@ -1384,9 +1403,11 @@ object InAppBillingHandler : KoinComponent {
                             updatedDetail.payload != sub.developerPayload
                         val billingExpiryAdvanced = updatedDetail.expiryTime > sub.billingExpiry &&
                             updatedDetail.expiryTime != Long.MAX_VALUE
-                        if (payloadChanged || billingExpiryAdvanced) {
+                        if (shouldPreserve && (payloadChanged || billingExpiryAdvanced)) {
                             logd(mname, "INAPP token=${sub.purchaseToken.take(8)}: entitlement updated from server, syncing...")
-                            subscriptionStateMachine.refreshReconciledInAppPurchase(updatedDetail)
+                            subscriptionStateMachine.refreshReconciledInAppPurchase(
+                                updatedDetail, expectedRowVersion, expectedPayload
+                            )
                         }
                     }
                 }
@@ -1399,7 +1420,7 @@ object InAppBillingHandler : KoinComponent {
         }
 
         logd(mname, "preserved ${preservedRowIds.size} absent INAPP row(s) after server validation")
-        return preservedRowIds
+        return InAppValidationResult(preservedRowIds, confirmedValidRowIds)
     }
 
     /**
