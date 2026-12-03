@@ -415,6 +415,14 @@ object VpnController : KoinComponent {
         rvpn?.readdHttpProxy()
     }
 
+    fun onCustomHttpForwarderChanged() {
+        rvpn?.onCustomHttpForwarderChanged()
+    }
+
+    suspend fun readdOrbotProxy() {
+        rvpn?.readdOrbotProxy()
+    }
+
     fun closeConnectionsIfNeeded(uid: Int = INVALID_UID, reason: String) {
         rvpn?.closeConnectionsIfNeeded(uid, reason)
     }

@@ -180,9 +180,10 @@ class GoVpnAdapter : KoinComponent {
         setRDNS()
         setPlusStrategy()
         addTransport()
-        setWireguardTunnelModeIfNeeded(opts.tunProxyMode)
-        setSocks5TunnelModeIfNeeded(opts.tunProxyMode)
-        setHttpProxyIfNeeded(opts.tunProxyMode)
+        setWireguardTunnelModeIfNeeded()
+        setCustomSocks5IfNeeded()
+        setCustomHttpIfNeeded()
+        setOrbotIfNeeded()
         setPcapMode(appConfig.getPcapFilePath())
         setDnsAlg()
         notifyLoopback()
@@ -1018,8 +1019,8 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    private suspend fun setWireguardTunnelModeIfNeeded(tunProxyMode: AppConfig.TunProxyMode) {
-        if (!tunProxyMode.isTunProxyWireguard()) return
+    private suspend fun setWireguardTunnelModeIfNeeded() {
+        if (!appConfig.isWireGuardEnabled() && !WireguardManager.isAnyWgActive()) return
 
         val wgConfigs: List<Config> = WireguardManager.getActiveConfigs()
         if (wgConfigs.isEmpty()) {
@@ -1157,35 +1158,69 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    suspend fun setCustomProxy(tunProxyMode: AppConfig.TunProxyMode) {
-        setSocks5TunnelModeIfNeeded(tunProxyMode)
-        setHttpProxyIfNeeded(tunProxyMode)
+    // custom socks5 (ID_S5_BASE), custom http (ID_HTTP_BASE), and orbot (ID_ORBOT_BASE /
+    // ID_ORBOT_HTTP) each have their own independent flag and can run simultaneously alongside
+    // wireguard and rpn proxies in the tunnel
+    suspend fun setCustomProxy(@Suppress("UNUSED_PARAMETER") tunProxyMode: AppConfig.TunProxyMode) {
+        setCustomSocks5IfNeeded()
+        setCustomHttpIfNeeded()
+        setOrbotIfNeeded()
     }
 
     // Re-add the custom/Orbot proxies from the current app config. Used by the
     // global proxy handler when these proxies go missing from the tunnel.
     suspend fun readdCustomProxy() {
-        setCustomProxy(appConfig.getTunProxyMode())
+        setCustomSocks5IfNeeded()
+        setCustomHttpIfNeeded()
+        setOrbotIfNeeded()
     }
 
     suspend fun readdSocks5Proxy() {
-        setSocks5TunnelModeIfNeeded(appConfig.getTunProxyMode())
+        setCustomSocks5IfNeeded()
     }
 
     suspend fun readdHttpProxy() {
-        setHttpProxyIfNeeded(appConfig.getTunProxyMode())
+        setCustomHttpIfNeeded()
     }
 
-    // orbot socks5 lives in the provider slot while custom socks5 has its own flag, so the two
-    // are registered independently (as ID_ORBOT_BASE and ID_S5_BASE)
-    private suspend fun setSocks5TunnelModeIfNeeded(tunProxyMode: AppConfig.TunProxyMode) {
-        val orbotSocks5 = tunProxyMode.isTunProxyOrbot() &&
-            AppConfig.ProxyType.of(appConfig.getProxyType()).isSocks5Enabled()
-        if (orbotSocks5) {
-            addSocks5Endpoint(tunProxyMode, appConfig.getConnectedOrbotProxy())
-        }
+    suspend fun readdOrbotProxy() {
+        setOrbotIfNeeded()
+    }
+
+    // custom socks5 has its own flag independent of TunProxyMode, so it can run alongside
+    // wireguard, custom http, orbot, and rpn
+    private suspend fun setCustomSocks5IfNeeded() {
         if (appConfig.isCustomSocks5Enabled()) {
             addSocks5Endpoint(AppConfig.TunProxyMode.SOCKS5, appConfig.getSocks5ProxyDetails())
+        }
+    }
+
+    // orbot is registered as SOCKS5 (ID_ORBOT_BASE), HTTP (ID_ORBOT_BASE), or both
+    // SOCKS5 (ID_ORBOT_BASE) + HTTP (ID_ORBOT_HTTP) depending on the selected Orbot mode
+    private suspend fun setOrbotIfNeeded() {
+        if (!appConfig.isOrbotProxyEnabled()) return
+        val orbotType = AppConfig.ProxyType.of(appConfig.getOrbotProxyType())
+        when {
+            orbotType.isProxyTypeSocks5() -> {
+                removeProxyQuietly(ProxyManager.ID_ORBOT_HTTP)
+                addSocks5Endpoint(AppConfig.TunProxyMode.ORBOT, appConfig.getOrbotSocks5Endpoint())
+            }
+            orbotType.isProxyTypeHttp() -> {
+                removeProxyQuietly(ProxyManager.ID_ORBOT_HTTP)
+                addHttpEndpoint(
+                    id = ProxyManager.ID_ORBOT_BASE,
+                    endpoint = appConfig.getOrbotHttpEndpoint(),
+                    isOrbot = true
+                )
+            }
+            orbotType.isProxyTypeHttpSocks5() -> {
+                addSocks5Endpoint(AppConfig.TunProxyMode.ORBOT, appConfig.getOrbotSocks5Endpoint())
+                addHttpEndpoint(
+                    id = ProxyManager.ID_ORBOT_HTTP,
+                    endpoint = appConfig.getOrbotHttpEndpoint(),
+                    isOrbot = true
+                )
+            }
         }
     }
 
@@ -1207,8 +1242,19 @@ class GoVpnAdapter : KoinComponent {
         Logger.i(LOG_TAG_VPN, "$TAG Socks5 mode set: " + socks5.proxyIP + "," + socks5.proxyPort)
     }
 
+    private suspend fun removeProxyQuietly(id: String) {
+        GlobalProxyHandler.untrack(id)
+        if (!tunnel.isConnected) return
+        try {
+            getProxies()?.removeProxy(id)
+        } catch (_: Exception) {
+            // ignore when proxy was not present
+        }
+    }
+
     suspend fun removeCustomSocks5Proxy() {
         if (!tunnel.isConnected) {
+            GlobalProxyHandler.untrack(ProxyManager.ID_S5_BASE)
             Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove socks5")
             return
         }
@@ -1220,6 +1266,39 @@ class GoVpnAdapter : KoinComponent {
             Logger.i(LOG_TAG_VPN, "$TAG removed custom socks5 proxy")
         } catch (e: Exception) {
             Logger.e(LOG_TAG_VPN, "$TAG err removing socks5 proxy: ${e.message}", e)
+        }
+    }
+
+    suspend fun removeCustomHttpProxy() {
+        if (!tunnel.isConnected) {
+            GlobalProxyHandler.untrack(ProxyManager.ID_HTTP_BASE)
+            Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove http")
+            return
+        }
+        try {
+            getProxies()?.removeProxy(ProxyManager.ID_HTTP_BASE)
+            GlobalProxyHandler.untrack(ProxyManager.ID_HTTP_BASE)
+            logEvent(Severity.LOW, "remove http proxy", "removed custom http proxy")
+            Logger.i(LOG_TAG_VPN, "$TAG removed custom http proxy")
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_VPN, "$TAG err removing http proxy: ${e.message}", e)
+        }
+    }
+
+    suspend fun removeOrbotProxy() {
+        GlobalProxyHandler.untrack(ProxyManager.ID_ORBOT_BASE)
+        GlobalProxyHandler.untrack(ProxyManager.ID_ORBOT_HTTP)
+        if (!tunnel.isConnected) {
+            Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove orbot")
+            return
+        }
+        try {
+            runCatching { getProxies()?.removeProxy(ProxyManager.ID_ORBOT_BASE) }
+            runCatching { getProxies()?.removeProxy(ProxyManager.ID_ORBOT_HTTP) }
+            logEvent(Severity.LOW, "remove orbot proxy", "removed orbot proxy")
+            Logger.i(LOG_TAG_VPN, "$TAG removed orbot proxy")
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_VPN, "$TAG err removing orbot proxy: ${e.message}", e)
         }
     }
 
@@ -1265,44 +1344,42 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    private suspend fun setHttpProxyIfNeeded(tunProxyMode: AppConfig.TunProxyMode) {
-        if (!AppConfig.ProxyType.of(appConfig.getProxyType()).isProxyTypeHasHttp()) return
+    // custom http has its own flag independent of TunProxyMode, so it can run alongside
+    // wireguard, custom socks5, orbot, and rpn
+    private suspend fun setCustomHttpIfNeeded() {
+        if (!appConfig.isCustomHttpProxyEnabled()) return
+        addHttpEndpoint(
+            id = ProxyManager.ID_HTTP_BASE,
+            endpoint = appConfig.getHttpProxyDetails(),
+            isOrbot = false
+        )
+    }
+
+    private suspend fun addHttpEndpoint(id: String, endpoint: ProxyEndpoint?, isOrbot: Boolean) {
+        if (endpoint == null) {
+            Logger.e(LOG_TAG_VPN, "$TAG could not fetch http proxy details for id: $id")
+            return
+        }
+        val httpProxyUrl = endpoint.proxyIP
+        if (httpProxyUrl.isNullOrBlank()) {
+            Logger.e(LOG_TAG_VPN, "$TAG empty http proxy url for id: $id")
+            return
+        }
 
         try {
-            val endpoint: ProxyEndpoint
-            val id =
-                if (tunProxyMode.isTunProxyOrbot()) {
-                    val orbotEndpoint = appConfig.getOrbotHttpEndpoint()
-                    if (orbotEndpoint == null) {
-                        Logger.e(LOG_TAG_VPN, "$TAG could not fetch Orbot HTTP endpoint for proxyMode: $tunProxyMode")
-                        return
-                    }
-                    endpoint = orbotEndpoint
-                    ProxyManager.ID_ORBOT_BASE
-                } else {
-                    val httpEndpoint = appConfig.getHttpProxyDetails()
-                    if (httpEndpoint == null) {
-                        Logger.e(LOG_TAG_VPN, "$TAG could not fetch http proxy details for proxyMode: $tunProxyMode")
-                        return
-                    }
-                    endpoint = httpEndpoint
-                    ProxyManager.ID_HTTP_BASE
-                }
-            val httpProxyUrl = endpoint.proxyIP ?: return
-
             val p = getProxies()?.addProxy(id, httpProxyUrl)
             // track the add so that the global proxy handler can re-add if it goes missing
             GlobalProxyHandler.track(id)
             logEvent(Severity.LOW, "set http proxy", "set http proxy with id: $id, url: $httpProxyUrl")
-            Logger.i(LOG_TAG_VPN, "$TAG http proxy set, url: $httpProxyUrl, success? ${p != null}")
+            Logger.i(LOG_TAG_VPN, "$TAG http proxy set ($id), url: $httpProxyUrl, success? ${p != null}")
         } catch (e: Exception) {
-            if (tunProxyMode.isTunProxyOrbot()) {
-                appConfig.removeProxy(AppConfig.ProxyType.HTTP, AppConfig.ProxyProvider.ORBOT)
+            if (isOrbot) {
+                appConfig.removeProxy(AppConfig.ProxyType.NONE, AppConfig.ProxyProvider.ORBOT)
             } else {
                 appConfig.removeProxy(AppConfig.ProxyType.HTTP, AppConfig.ProxyProvider.CUSTOM)
             }
-            logEvent(Severity.HIGH, "set http proxy error", "error setting http proxy, reason: ${e.message}")
-            Logger.e(LOG_TAG_VPN, "$TAG error setting http proxy: ${e.message}", e)
+            logEvent(Severity.HIGH, "set http proxy error", "error setting http proxy ($id), reason: ${e.message}")
+            Logger.e(LOG_TAG_VPN, "$TAG error setting http proxy ($id): ${e.message}", e)
         }
     }
 
@@ -1516,6 +1593,27 @@ class GoVpnAdapter : KoinComponent {
                 } else {
                     addWgProxy(id, true)
                 }
+            }
+        }
+        // re-add custom socks5, custom http, or orbot proxies if enabled in appConfig
+        // but missing from the tunnel (e.g., on manual proxy refresh)
+        if (appConfig.isCustomSocks5Enabled() && getProxyStatusById(ProxyManager.ID_S5_BASE).first == null) {
+            Logger.w(LOG_TAG_VPN, "$TAG proxy stats for ${ProxyManager.ID_S5_BASE} is null, re-adding custom socks5")
+            setCustomSocks5IfNeeded()
+        }
+        if (appConfig.isCustomHttpProxyEnabled() && getProxyStatusById(ProxyManager.ID_HTTP_BASE).first == null) {
+            Logger.w(LOG_TAG_VPN, "$TAG proxy stats for ${ProxyManager.ID_HTTP_BASE} is null, re-adding custom http")
+            setCustomHttpIfNeeded()
+        }
+        if (appConfig.isOrbotProxyEnabled()) {
+            val orbotType = AppConfig.ProxyType.of(appConfig.getOrbotProxyType())
+            val missingBase = getProxyStatusById(ProxyManager.ID_ORBOT_BASE).first == null
+            val missingHttp =
+                orbotType.isProxyTypeHttpSocks5() &&
+                    getProxyStatusById(ProxyManager.ID_ORBOT_HTTP).first == null
+            if (missingBase || missingHttp) {
+                Logger.w(LOG_TAG_VPN, "$TAG orbot proxy missing (base=$missingBase, http=$missingHttp), re-adding orbot")
+                setOrbotIfNeeded()
             }
         }
         if (!RpnProxyManager.isRpnActive()) {
@@ -3238,9 +3336,15 @@ class GoVpnAdapter : KoinComponent {
     }
 
     /** Proxy types the debug remote service can expose to a laptop. */
-    enum class RemoteServiceType(val label: String) {
-        SOCKS5(Backend.SVCSOCKS5),
-        HTTP(Backend.SVCHTTP)
+    enum class RemoteServiceType(val label: String, val proxiedLabel: String) {
+        SOCKS5(Backend.SVCSOCKS5, Backend.PXSOCKS5),
+        HTTP(Backend.SVCHTTP, Backend.PXHTTP);
+
+        fun matches(serverType: String?): Boolean {
+            if (serverType.isNullOrEmpty()) return false
+            return serverType.equals(label, ignoreCase = true) ||
+                serverType.equals(proxiedLabel, ignoreCase = true)
+        }
     }
 
     data class RemoteServiceInfo(
@@ -3266,10 +3370,13 @@ class GoVpnAdapter : KoinComponent {
 
         val existing = getRemoteServer()
         if (existing != null) {
-            val sameType = existing.type().equals(type.label, ignoreCase = true)
+            val sameType = type.matches(existing.type())
             if (sameType && !isRemoteServiceStopped(statusOf(existing))) {
-                Logger.i(LOG_TAG_VPN, "$TAG remote service(${type.name}) already running, skip start")
-                return serviceInfo(type, existing, config.port)
+                val existingInfo = serviceInfo(type, existing, config.port)
+                if (existingInfo.port.isNotEmpty()) {
+                    Logger.i(LOG_TAG_VPN, "$TAG remote service(${type.name}) already running, skip start")
+                    return existingInfo
+                }
             }
             // discard a dead listener or a previous service of another type before starting over
             val existingSid = existing.id().orEmpty().ifEmpty { Backend.Exit }
@@ -3311,6 +3418,18 @@ class GoVpnAdapter : KoinComponent {
             }
             if (!tunnel.isConnected) return null
             val info = serviceInfo(type, server, config.port)
+            if (info.port.isEmpty()) {
+                Logger.e(
+                    LOG_TAG_VPN,
+                    "$TAG remote service(${type.name}) started without valid local port (addr=${info.addr})"
+                )
+                logEvent(
+                    Severity.HIGH,
+                    "remote service start error",
+                    "remote service(${type.name}) did not report a valid local port"
+                )
+                return null
+            }
             Logger.i(
                 LOG_TAG_VPN,
                 "$TAG remote service(${type.name}) started: $sid, addr: ${info.addr}, port: ${info.port}, win: $win"
@@ -3387,7 +3506,7 @@ class GoVpnAdapter : KoinComponent {
         val server = getRemoteServer(type) ?: return null
         return try {
             val info = serviceInfo(type, server, configuredPort(type))
-            if (info.id.isEmpty()) null else info
+            if (info.id.isEmpty() || info.port.isEmpty()) null else info
         } catch (e: Exception) {
             Logger.w(LOG_TAG_VPN, "$TAG err get remote service(${type.name}) info: ${e.message}")
             null
@@ -3398,7 +3517,7 @@ class GoVpnAdapter : KoinComponent {
         if (!tunnel.isConnected) return null
         return try {
             val server = tunnel.services?.getServer(Backend.Exit) ?: return null
-            if (type != null && !server.type().equals(type.label, ignoreCase = true)) {
+            if (type != null && !type.matches(server.type())) {
                 return null
             }
             server
@@ -3417,25 +3536,46 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    // SOCKS5 requires Stop before Start; a fresh HTTP server must start without Stop.
+    // Start directly; fall back to Stop-then-Start only if legacy SOCKS5 reports already-running on init.
     private suspend fun listen(
         server: Server,
         type: RemoteServiceType,
         config: RemoteServiceConfig
     ): Boolean {
         try {
-            if (type == RemoteServiceType.SOCKS5) server.stop()
             server.start()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.e(LOG_TAG_VPN, "$TAG err start remote service(${type.name}) listener: ${e.message}", e)
-            logEvent(
-                Severity.HIGH,
-                "remote service start error",
-                "error starting remote service(${type.name}) listener, reason: ${e.message}"
-            )
-            return false
+            val needsStopFirst =
+                type == RemoteServiceType.SOCKS5 &&
+                    e.message?.contains("service is running", ignoreCase = true) == true
+            if (needsStopFirst) {
+                try {
+                    server.stop()
+                    server.start()
+                } catch (retryEx: Exception) {
+                    Logger.e(
+                        LOG_TAG_VPN,
+                        "$TAG err start remote service(${type.name}) listener: ${retryEx.message}",
+                        retryEx
+                    )
+                    logEvent(
+                        Severity.HIGH,
+                        "remote service start error",
+                        "error starting remote service(${type.name}) listener, reason: ${retryEx.message}"
+                    )
+                    return false
+                }
+            } else {
+                Logger.e(LOG_TAG_VPN, "$TAG err start remote service(${type.name}) listener: ${e.message}", e)
+                logEvent(
+                    Severity.HIGH,
+                    "remote service start error",
+                    "error starting remote service(${type.name}) listener, reason: ${e.message}"
+                )
+                return false
+            }
         }
         repeat(LISTEN_CHECK_ATTEMPTS) {
             delay(LISTEN_CHECK_INTERVAL_MS.milliseconds)
@@ -3489,7 +3629,7 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    // the configured port is authoritative; an auto port is all go's addr can tell us
+    // the configured port is authoritative; an auto port must come from a valid local bind addr
     private fun serviceInfo(
         type: RemoteServiceType,
         server: Server,
@@ -3497,10 +3637,10 @@ class GoVpnAdapter : KoinComponent {
     ): RemoteServiceInfo {
         val sid = server.id().orEmpty()
         val addr = server.addr.orEmpty()
-        val port = if (configuredPort != RemoteServiceConfig.AUTO_PORT) {
+        val port = if (configuredPort in 1..RemoteServiceConfig.MAX_PORT) {
             configuredPort.toString()
         } else {
-            addr.substringAfterLast(':', missingDelimiterValue = "")
+            RemoteServiceConfig.extractLocalBoundPort(addr)
         }
         return RemoteServiceInfo(type, sid, addr, port)
     }

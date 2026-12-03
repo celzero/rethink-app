@@ -196,6 +196,20 @@ class GoVpnAdapterTest : KoinTest {
             registered = server
             server
         }
+        every { services.bridge(any(), any()) } answers {
+            val pid = secondArg<String>()
+            registeredType = when {
+                pid.isNotEmpty() &&
+                    (registeredType == Backend.SVCSOCKS5 || registeredType == Backend.PXSOCKS5) ->
+                    Backend.PXSOCKS5
+                pid.isNotEmpty() &&
+                    (registeredType == Backend.SVCHTTP || registeredType == Backend.PXHTTP) ->
+                    Backend.PXHTTP
+                pid.isEmpty() && registeredType == Backend.PXSOCKS5 -> Backend.SVCSOCKS5
+                pid.isEmpty() && registeredType == Backend.PXHTTP -> Backend.SVCHTTP
+                else -> registeredType
+            }
+        }
         every { services.getServer(Backend.Exit) } answers { registered }
         every { services.removeServer(any()) } answers {
             registered = null
@@ -226,7 +240,7 @@ class GoVpnAdapterTest : KoinTest {
             verify(exactly = 1) { server.start() }
             job.cancelAndJoin()
             assertTrue(job.isCancelled)
-            verify(exactly = 2) { server.stop() }
+            verify(exactly = 1) { server.stop() }
             verify { services.bridge(Backend.Exit, "") }
             verify { services.removeServer(Backend.Exit) }
             assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
@@ -398,11 +412,60 @@ class GoVpnAdapterTest : KoinTest {
             verify { server.stop() }
             verify { services.removeServer(Backend.Exit) }
 
-            every { services.bridge(Backend.Exit, "win") } just Runs
+            every { services.bridge(Backend.Exit, "win") } answers {
+                every { server.type() } returns Backend.PXSOCKS5
+            }
             every { server.addr } throws IllegalStateException("address failed")
             assertNull(adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig()))
             verify(exactly = 2) { services.removeServer(Backend.Exit) }
             assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
+        } finally {
+            RethinkDnsApplication.DEBUG = oldDebug
+        }
+    }
+
+    @Test
+    fun `legacy socks5 start falls back to stop then start when initial status is running`() = runTest {
+        val oldDebug = RethinkDnsApplication.DEBUG
+        RethinkDnsApplication.DEBUG = true
+        try {
+            val (adapter, _, server) = listenerAdapter()
+            var startCalls = 0
+            every { server.start() } answers {
+                startCalls++
+                if (startCalls == 1) throw IllegalStateException("svc: service is running")
+            }
+
+            val starting = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+            }
+            advanceUntilIdle()
+            val info = starting.await()
+            assertNotNull(info)
+            assertEquals("1080", info?.port)
+            verify(exactly = 1) { server.stop() }
+            verify(exactly = 2) { server.start() }
+        } finally {
+            RethinkDnsApplication.DEBUG = oldDebug
+        }
+    }
+
+    @Test
+    fun `auto port rejects zero or leaked remote proxy address and discards server`() = runTest {
+        val oldDebug = RethinkDnsApplication.DEBUG
+        RethinkDnsApplication.DEBUG = true
+        try {
+            for (badAddr in listOf(":0", "0.0.0.0:0", "[::]:0", "146.70.244.4:65142", "100.97.143.121:39806")) {
+                val (adapter, services, server) = listenerAdapter()
+                every { server.addr } returns badAddr
+                val starting = async {
+                    adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
+                }
+                advanceUntilIdle()
+                assertNull("expected null for addr=$badAddr", starting.await())
+                verify(exactly = 1) { services.removeServer(Backend.Exit) }
+                assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
+            }
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
         }
