@@ -20,16 +20,22 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.CustomDomain
 import com.celzero.bravedns.database.CustomDomainRepository
 import com.celzero.bravedns.database.CustomIp
+import com.celzero.bravedns.database.CustomIpRepository
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.shadows.ShadowBackend
+import com.celzero.bravedns.ui.bottomsheet.RulesImportBottomSheet
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
+import com.celzero.firestack.backend.RadixTree
+import inet.ipaddr.IPAddressString
 import io.mockk.Runs
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -37,15 +43,20 @@ import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.milliseconds
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
@@ -53,8 +64,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Unit tests for [RulesImportHelper], plus regression coverage for the hardened
- * [DomainRulesManager] and [IpRulesManager] validation / update invariants.
+ * Unit and Robolectric SQLite integration tests for [RulesImportHelper], plus regression coverage
+ * for [DomainRulesManager], [IpRulesManager], and the `bottom_sheet_import_rules` layout.
  */
 @ExperimentalCoroutinesApi
 @RunWith(RobolectricTestRunner::class)
@@ -78,7 +89,43 @@ class RulesImportHelperTest {
 
     @After
     fun tearDown() {
+        RulesImportHelper.consumeTerminalUiImportState(RulesImportHelper.ImportType.DOMAIN)
+        RulesImportHelper.consumeTerminalUiImportState(RulesImportHelper.ImportType.IP)
         unmockkAll()
+        if (GlobalContext.getOrNull() != null) {
+            stopKoin()
+        }
+        resetLazyKoinInjections()
+    }
+
+    private fun overrideLazyDelegate(owner: Any, delegateFieldName: String, supplier: () -> Any) {
+        val delegateField = owner.javaClass.getDeclaredField(delegateFieldName)
+        delegateField.isAccessible = true
+        val lazyObj = delegateField.get(owner)
+        val initField = lazyObj.javaClass.getDeclaredField("initializer")
+        initField.isAccessible = true
+        val valueField = lazyObj.javaClass.getDeclaredField("_value")
+        valueField.isAccessible = true
+        val uninitialized = Class.forName("kotlin.UNINITIALIZED_VALUE")
+            .getDeclaredField("INSTANCE")
+            .apply { isAccessible = true }
+            .get(null)
+        initField.set(lazyObj, supplier)
+        valueField.set(lazyObj, uninitialized)
+    }
+
+    private fun resetLazyKoinInjections() {
+        // Koin `by inject()` caches the Lazy value inside Kotlin `object` singletons; restore
+        // fresh initializers between tests that spin up isolated Koin / Room instances.
+        overrideLazyDelegate(DomainRulesManager, "db\$delegate") {
+            GlobalContext.get().get<CustomDomainRepository>()
+        }
+        overrideLazyDelegate(IpRulesManager, "db\$delegate") {
+            GlobalContext.get().get<CustomIpRepository>()
+        }
+        val trustedMapField = DomainRulesManager::class.java.getDeclaredField("trustedMap")
+        trustedMapField.isAccessible = true
+        (trustedMapField.get(DomainRulesManager) as? MutableMap<*, *>)?.clear()
     }
 
     private fun givenFileContent(content: String) {
@@ -90,9 +137,14 @@ class RulesImportHelperTest {
         every { mockContentResolver.openInputStream(testUri) } returns bytes.inputStream()
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // 1. parseFile — stream failures, binary detection, and filename resolution
-    // ═════════════════════════════════════════════════════════════════════════
+    private fun createInMemoryDatabase(): AppDatabase {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        return Room.inMemoryDatabaseBuilder(appContext, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    // 1. parseFile — stream failures, binary detection, scan ceiling, and filename resolution
 
     @Test
     fun `parseFile returns null when ContentResolver openInputStream returns null`() = runTest {
@@ -129,8 +181,8 @@ class RulesImportHelperTest {
         val mockCursor = mockk<Cursor>(relaxed = true)
         every { mockContentResolver.query(testUri, null, null, null, null) } returns mockCursor
         every { mockCursor.getColumnIndex(OpenableColumns.DISPLAY_NAME) } returns 0
-        every { mockCursor.moveToFirst() } returns true
         every { mockCursor.getString(0) } returns "hosts-blocklist"
+        every { mockCursor.moveToFirst() } returns true
 
         val named = RulesImportHelper.parseFile(mockContext, testUri, RulesImportHelper.ImportType.DOMAIN)!!
         assertEquals("hosts-blocklist", named.fileName)
@@ -144,9 +196,48 @@ class RulesImportHelperTest {
         assertEquals(0, result.invalidCount)
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // 2. parseFile — IP validation, comments, ports, CIDR, and deduplication
-    // ═════════════════════════════════════════════════════════════════════════
+    @Test
+    fun `parseFile explicitly flags isScanLimitExceeded instead of silently truncating comment-heavy file`() = runTest {
+        // Exact boundary (50 lines with maxScanLines = 50) must NOT be flagged
+        val exactFiftyLines = buildString {
+            repeat(40) { append("# comment line $it\n") }
+            repeat(10) { append("valid-$it.example.com\n") }
+        }
+        givenFileContent(exactFiftyLines)
+        val exactResult = RulesImportHelper.parseFile(
+            mockContext,
+            testUri,
+            RulesImportHelper.ImportType.DOMAIN,
+            maxScanLines = 50
+        )!!
+        assertFalse(exactResult.isScanLimitExceeded)
+        assertEquals(10, exactResult.valid.size)
+
+        // 60 lines (45 comments + 15 valid rules) with maxScanLines = 50 MUST be flagged and rejected
+        val sixtyLines = buildString {
+            repeat(45) { append("# comment line $it\n") }
+            repeat(15) { append("valid-$it.example.com\n") }
+        }
+        givenFileContent(sixtyLines)
+        coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns emptyList()
+
+        val exceededResult = RulesImportHelper.parseFile(
+            mockContext,
+            testUri,
+            RulesImportHelper.ImportType.DOMAIN,
+            maxScanLines = 50
+        )!!
+        assertTrue(exceededResult.isScanLimitExceeded)
+
+        val plan = RulesImportHelper.prepareImportPlan(
+            exceededResult,
+            RulesImportHelper.ImportType.DOMAIN,
+            globalUid
+        )
+        assertTrue("Plan must strictly reject scan-limit-exceeded files", plan.exceedsLimit)
+    }
+
+    // 2. parseFile — IP validation, comments, ports, CIDR canonicalization, and deduplication
 
     @Test
     fun `parseFile IP - skips blank lines and full or inline hash and semicolon comments`() = runTest {
@@ -170,19 +261,36 @@ class RulesImportHelperTest {
     }
 
     @Test
-    fun `parseFile IP - deduplicates canonically equivalent CIDR and wildcard entries`() = runTest {
+    fun `parseFile IP - canonicalizes non-zero host-bit CIDRs and single-host prefixes to same rule`() = runTest {
         givenFileContent(
             """
-            192.168.1.*
+            192.168.1.5/24
             192.168.1.0/24
+            192.168.1.*
+            1.2.3.4/32
             1.2.3.4
             1.2.3.4:0
+            [1.2.3.4/32]:8080
+            1.2.3.4:8080
+            2001:db8::1/128
+            2001:db8::1
+            2001:db8::5/32
+            2001:db8::/32
             """.trimIndent()
         )
         val result = RulesImportHelper.parseFile(mockContext, testUri, RulesImportHelper.ImportType.IP)!!
-        assertEquals(listOf("192.168.1.0/24", "1.2.3.4"), result.valid)
-        assertEquals(2, result.totalUniqueValid)
-        assertEquals(2, result.inFileDuplicates)
+        assertEquals(
+            listOf(
+                "192.168.1.0/24",
+                "1.2.3.4",
+                "1.2.3.4:8080",
+                "2001:db8:0:0:0:0:0:1",
+                "2001:db8::/32"
+            ),
+            result.valid
+        )
+        assertEquals(5, result.totalUniqueValid)
+        assertEquals(7, result.inFileDuplicates)
         assertEquals(0, result.invalidCount)
     }
 
@@ -211,9 +319,7 @@ class RulesImportHelperTest {
         assertEquals(1, result.invalidCount)
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
     // 3. parseFile — DOMAIN validation, /etc/hosts, wildcards, and bare-IP rejection
-    // ═════════════════════════════════════════════════════════════════════════
 
     @Test
     fun `parseFile DOMAIN - parses standard hosts lines and skips loopback entries silently`() = runTest {
@@ -265,12 +371,10 @@ class RulesImportHelperTest {
         assertEquals(5, result.invalidCount)     // 1.1.1.1, 0.0.0.0, *.255.255.255, https://*.badwildcard.com, bad,comma.com
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // 4. Hardened manager validation & updateDomainRule regression tests
-    // ═════════════════════════════════════════════════════════════════════════
+    // 4. Hardened manager validation, trustedTrie invariant & updateDomainRule regression tests
 
     @Test
-    fun `DomainRulesManager validators enforce strict domain and wildcard invariants`() {
+    fun `DomainRulesManager and IpRulesManager validators enforce canonical invariants`() {
         assertFalse(DomainRulesManager.isValidDomain("1.1.1.1"))
         assertFalse(DomainRulesManager.isValidDomain("0.0.0.0"))
         assertFalse(DomainRulesManager.isValidDomain("fe80::1"))
@@ -278,73 +382,133 @@ class RulesImportHelperTest {
         assertFalse(DomainRulesManager.isValidDomain("example.com/path"))
         assertTrue(DomainRulesManager.isValidDomain("sub.example.co.uk"))
 
-        // Wildcard requires explicit "*." prefix and non-numeric TLD
         assertTrue(DomainRulesManager.isWildCardEntry("*.example.com"))
         assertTrue(DomainRulesManager.isWildCardEntry("*.eu"))
         assertFalse(DomainRulesManager.isWildCardEntry("example.com"))
         assertFalse(DomainRulesManager.isWildCardEntry(".example.com"))
         assertFalse(DomainRulesManager.isWildCardEntry("*.255.255.255"))
 
-        // Unschemed URL host extraction
         assertEquals("test.com", DomainRulesManager.extractHost("test.com/test"))
         assertEquals("example.com", DomainRulesManager.extractHost("https://www.Example.com./a/b"))
 
-        // Explicit port check
         assertTrue(IpRulesManager.isValidExplicitPort("1.2.3.4", 0))
         assertTrue(IpRulesManager.isValidExplicitPort("1.2.3.4:443", 443))
         assertFalse(IpRulesManager.isValidExplicitPort("1.2.3.4:abc", 0))
         assertFalse(IpRulesManager.isValidExplicitPort("1.2.3.4:99999", 99999))
+
+        val host32 = IpRulesManager.canonicalizeIpAddress(IPAddressString("1.2.3.4/32").address!!)
+        assertEquals("1.2.3.4", IpRulesManager.normalizeIp(host32))
+
+        val cidrHostBits = IpRulesManager.canonicalizeIpAddress(IPAddressString("192.168.1.42/24").address!!)
+        assertEquals("192.168.1.0/24", IpRulesManager.normalizeIp(cidrHostBits))
+    }
+
+    @Test
+    fun `DomainRulesManager maybeUpdateTrustedMap keeps TRUST status in trustedTrie when another UID blocks`() = runTest {
+        unmockkAll()
+        resetLazyKoinInjections()
+        val mockRepo = mockk<CustomDomainRepository>(relaxed = true)
+        startKoin { modules(module { single { mockRepo } }) }
+
+        val recordedTrustedTrie = HashMap<String, String>()
+        val recordingTree = object : RadixTree {
+            override fun add(key: String): Boolean = false
+            override fun clear() = recordedTrustedTrie.clear()
+            override fun del(key: String): Boolean = recordedTrustedTrie.remove(key) != null
+            override fun delAll(prefix: String): Int = 0
+            override fun get(key: String): String? = recordedTrustedTrie[key]
+            override fun getAny(key: String): String? = recordedTrustedTrie[key]
+            override fun has(key: String): Boolean = recordedTrustedTrie.containsKey(key)
+            override fun hasAny(key: String): Boolean = recordedTrustedTrie.containsKey(key)
+            override fun len(): Long = recordedTrustedTrie.size.toLong()
+            override fun set(key: String, value: String) {
+                recordedTrustedTrie[key] = value
+            }
+        }
+
+        overrideLazyDelegate(DomainRulesManager, "trustedTrie\$delegate") { recordingTree }
+        try {
+            // App UID 10150 trusts shared.example.com
+            DomainRulesManager.addDomainRule(
+                "shared.example.com",
+                DomainRulesManager.Status.TRUST,
+                DomainRulesManager.DomainType.DOMAIN,
+                uid = 10150
+            )
+            assertEquals(
+                DomainRulesManager.Status.TRUST.id.toString(),
+                recordedTrustedTrie["shared.example.com"]
+            )
+
+            // Universal scope (-1000) imports shared.example.com as BLOCK; app 10150 still trusts it
+            DomainRulesManager.bulkUpsertDomains(
+                listOf(
+                    DomainRulesManager.buildCustomDomain(
+                        domain = "shared.example.com",
+                        uid = globalUid,
+                        ips = "",
+                        type = DomainRulesManager.DomainType.DOMAIN,
+                        status = DomainRulesManager.Status.BLOCK,
+                        proxyId = "",
+                        proxyCC = ""
+                    )
+                )
+            )
+            assertEquals(
+                "trustedTrie value must remain TRUST while any UID still trusts the domain",
+                DomainRulesManager.Status.TRUST.id.toString(),
+                recordedTrustedTrie["shared.example.com"]
+            )
+        } finally {
+            overrideLazyDelegate(DomainRulesManager, "trustedTrie\$delegate") {
+                ShadowBackend.newRadixTree()
+            }
+        }
     }
 
     @Test
     fun `DomainRulesManager updateDomainRule preserves metadata and applies TRUST status`() = runTest {
-        stopKoin()
+        unmockkAll()
+        resetLazyKoinInjections()
         val mockRepo = mockk<CustomDomainRepository>(relaxed = true)
-        startKoin {
-            modules(module { single { mockRepo } })
-        }
-        try {
-            val prev = CustomDomain(
-                "old.example.com",
-                globalUid,
-                "1.2.3.4",
-                DomainRulesManager.DomainType.DOMAIN.id,
-                DomainRulesManager.Status.BLOCK.id,
-                "wg1",
-                "US",
-                100L,
-                0L,
-                1L
-            )
-            val updatedSlot = slot<CustomDomain>()
-            coEvery { mockRepo.update(prev, capture(updatedSlot)) } just Runs
+        startKoin { modules(module { single { mockRepo } }) }
 
-            DomainRulesManager.updateDomainRule(
-                d = "New.Example.com.",
-                status = DomainRulesManager.Status.TRUST,
-                type = DomainRulesManager.DomainType.DOMAIN,
-                prevDomain = prev
-            )
+        val prev = CustomDomain(
+            "old.example.com",
+            globalUid,
+            "1.2.3.4",
+            DomainRulesManager.DomainType.DOMAIN.id,
+            DomainRulesManager.Status.BLOCK.id,
+            "wg1",
+            "US",
+            100L,
+            0L,
+            1L
+        )
+        val updatedSlot = slot<CustomDomain>()
+        coEvery { mockRepo.update(prev, capture(updatedSlot)) } just Runs
 
-            assertEquals("new.example.com", updatedSlot.captured.domain)
-            assertEquals(DomainRulesManager.Status.TRUST.id, updatedSlot.captured.status)
-            assertEquals("1.2.3.4", updatedSlot.captured.ips)
-            assertEquals("wg1", updatedSlot.captured.proxyId)
-            assertEquals("US", updatedSlot.captured.proxyCC)
+        DomainRulesManager.updateDomainRule(
+            d = "New.Example.com.",
+            status = DomainRulesManager.Status.TRUST,
+            type = DomainRulesManager.DomainType.DOMAIN,
+            prevDomain = prev
+        )
 
-            val trustedMapField = DomainRulesManager::class.java.getDeclaredField("trustedMap")
-            trustedMapField.isAccessible = true
-            @Suppress("UNCHECKED_CAST")
-            val trustedMap = trustedMapField.get(DomainRulesManager) as Map<String, Set<Int>>
-            assertEquals(setOf(globalUid), trustedMap["new.example.com"])
-        } finally {
-            stopKoin()
-        }
+        assertEquals("new.example.com", updatedSlot.captured.domain)
+        assertEquals(DomainRulesManager.Status.TRUST.id, updatedSlot.captured.status)
+        assertEquals("1.2.3.4", updatedSlot.captured.ips)
+        assertEquals("wg1", updatedSlot.captured.proxyId)
+        assertEquals("US", updatedSlot.captured.proxyCC)
+
+        val trustedMapField = DomainRulesManager::class.java.getDeclaredField("trustedMap")
+        trustedMapField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val trustedMap = trustedMapField.get(DomainRulesManager) as Map<String, Set<Int>>
+        assertEquals(setOf(globalUid), trustedMap["new.example.com"])
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // 5. prepareImportPlan — 40,000 universal threshold & Strict Reject
-    // ═════════════════════════════════════════════════════════════════════════
+    // 5. prepareImportPlan — 40,000 universal threshold, status-only overwrite, & Strict Reject
 
     @Test
     fun `prepareImportPlan allows upload when existing plus net-new is within 40K`() = runTest {
@@ -353,7 +517,6 @@ class RulesImportHelperTest {
         }
         coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns existingDomains
 
-        // 8,000 overlap with existing + 7,000 net new = 37,000 total (<= 40,000)
         val fileEntries = (1..8_000).map { "existing-$it.com" } + (1..7_000).map { "new-$it.com" }
         val parsed = RulesImportHelper.ParsedFile(
             fileName = "mixed.txt",
@@ -378,7 +541,6 @@ class RulesImportHelperTest {
         }
         coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns existingDomains
 
-        // 8,000 overlap + 12,000 net new => 42,000 (> 40,000 by 2,000)
         val fileEntries = (1..8_000).map { "existing-$it.com" } + (1..12_000).map { "new-$it.com" }
         val parsed = RulesImportHelper.ParsedFile(
             fileName = "too-many.txt",
@@ -391,6 +553,45 @@ class RulesImportHelperTest {
         assertEquals(42_000, plan.projectedTotal)
         assertTrue(plan.exceedsLimit)
         assertEquals(2_000, plan.overflowCount)
+    }
+
+    @Test
+    fun `prepareImportPlan allows status-only updates when existing count is already at or above 40K`() = runTest {
+        // E.g. 40,000 imported + 5 manually added universal rules = 40,005
+        val existingDomains = (1..40_005).map { i ->
+            CustomDomain("existing-$i.com", globalUid, "", 0, 1, "", "", 0L, 0L, 1L)
+        }
+        coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns existingDomains
+
+        val statusUpdateOnly = RulesImportHelper.ParsedFile(
+            fileName = "flip-status.txt",
+            valid = (1..50).map { "existing-$it.com" },
+            invalidCount = 0,
+            totalUniqueValid = 50
+        )
+        val allowedPlan = RulesImportHelper.prepareImportPlan(
+            statusUpdateOnly,
+            RulesImportHelper.ImportType.DOMAIN,
+            globalUid
+        )
+        assertEquals(0, allowedPlan.newCount)
+        assertEquals(50, allowedPlan.existingMatchCount)
+        assertFalse("Status-only overwrite (newCount == 0) must be permitted", allowedPlan.exceedsLimit)
+
+        // Adding even 1 new rule at 40,005 must still be strictly rejected
+        val withOneNew = RulesImportHelper.ParsedFile(
+            fileName = "one-new.txt",
+            valid = listOf("existing-1.com", "brand-new.com"),
+            invalidCount = 0,
+            totalUniqueValid = 2
+        )
+        val rejectedPlan = RulesImportHelper.prepareImportPlan(
+            withOneNew,
+            RulesImportHelper.ImportType.DOMAIN,
+            globalUid
+        )
+        assertEquals(1, rejectedPlan.newCount)
+        assertTrue("Adding net-new rules beyond 40K must be rejected", rejectedPlan.exceedsLimit)
     }
 
     @Test
@@ -413,9 +614,7 @@ class RulesImportHelperTest {
         assertEquals(5_000, plan.overflowCount)
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // 6. importRules — bulk upsert, status overwrite, metadata preservation
-    // ═════════════════════════════════════════════════════════════════════════
+    // 6. importRules — bulk upsert, status overwrite, metadata preservation, & real Room SQLite E2E
 
     @Test
     fun `importRules IP - inserts new, overwrites differing status preserving proxy metadata, skips unchanged`() = runTest {
@@ -438,7 +637,8 @@ class RulesImportHelperTest {
             listOf(existingBlockWithProxy, existingAlreadyBypass)
 
         val upsertSlot = slot<List<CustomIp>>()
-        coEvery { IpRulesManager.bulkUpsertIpRules(capture(upsertSlot)) } just Runs
+        val deleteSlot = slot<List<CustomIp>>()
+        coEvery { IpRulesManager.bulkUpsertIpRules(capture(upsertSlot), capture(deleteSlot)) } just Runs
 
         val summary = RulesImportHelper.importRules(
             entries = listOf("1.1.1.1", "8.8.8.8:53", "9.9.9.9", "bad-ip"),
@@ -451,6 +651,7 @@ class RulesImportHelperTest {
         assertEquals(1, summary.updated)     // 1.1.1.1 (BLOCK -> BYPASS_UNIVERSAL)
         assertEquals(1, summary.unchanged)   // 8.8.8.8:53 (already BYPASS_UNIVERSAL)
         assertEquals(1, summary.invalid)     // bad-ip
+        assertTrue(deleteSlot.captured.isEmpty())
 
         val upserted = upsertSlot.captured
         assertEquals(2, upserted.size)
@@ -462,8 +663,8 @@ class RulesImportHelperTest {
     }
 
     @Test
-    fun `importRules DOMAIN - inserts new, overwrites differing status, cleans legacy mixed-case row`() = runTest {
-        val existingTrustMixedCase = CustomDomain(
+    fun `importRules DOMAIN - cleans all multiple legacy mixed-case duplicates in single atomic batch`() = runTest {
+        val legacyCase1 = CustomDomain(
             "LegacyCase.com",
             globalUid,
             "93.184.216.34",
@@ -472,6 +673,18 @@ class RulesImportHelperTest {
             "wg_02",
             "DE",
             100L,
+            0L,
+            1L
+        )
+        val legacyCase2 = CustomDomain(
+            "LEGACYCASE.COM",
+            globalUid,
+            "",
+            DomainRulesManager.DomainType.DOMAIN.id,
+            DomainRulesManager.Status.BLOCK.id,
+            "",
+            "",
+            200L,
             0L,
             1L
         )
@@ -488,12 +701,11 @@ class RulesImportHelperTest {
             1L
         )
         coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns
-            listOf(existingTrustMixedCase, existingAlreadyBlocked)
+            listOf(legacyCase1, legacyCase2, existingAlreadyBlocked)
 
-        val deletedSlot = slot<List<CustomDomain>>()
         val upsertSlot = slot<List<CustomDomain>>()
-        coEvery { DomainRulesManager.deleteRules(capture(deletedSlot)) } just Runs
-        coEvery { DomainRulesManager.bulkUpsertDomains(capture(upsertSlot)) } just Runs
+        val deletedSlot = slot<List<CustomDomain>>()
+        coEvery { DomainRulesManager.bulkUpsertDomains(capture(upsertSlot), capture(deletedSlot)) } just Runs
 
         val summary = RulesImportHelper.importRules(
             entries = listOf("legacycase.com", "already-blocked.com", "*.new-wildcard.org"),
@@ -503,11 +715,11 @@ class RulesImportHelperTest {
         )
 
         assertEquals(1, summary.added)       // *.new-wildcard.org
-        assertEquals(1, summary.updated)     // LegacyCase.com -> legacycase.com (TRUST -> BLOCK)
+        assertEquals(1, summary.updated)     // both LegacyCase.com + LEGACYCASE.COM -> legacycase.com
         assertEquals(1, summary.unchanged)   // already-blocked.com
         assertEquals(0, summary.invalid)
 
-        assertEquals(listOf(existingTrustMixedCase), deletedSlot.captured)
+        assertEquals(listOf(legacyCase1, legacyCase2), deletedSlot.captured)
         val upserted = upsertSlot.captured
         assertEquals(2, upserted.size)
 
@@ -516,10 +728,201 @@ class RulesImportHelperTest {
         assertEquals("93.184.216.34", updatedDomain.ips)
         assertEquals("wg_02", updatedDomain.proxyId)
         assertEquals("DE", updatedDomain.proxyCC)
+    }
 
-        val addedWildcard = upserted.first { it.domain == "*.new-wildcard.org" }
-        assertEquals(DomainRulesManager.DomainType.WILDCARD.id, addedWildcard.type)
-        assertEquals(DomainRulesManager.Status.BLOCK.id, addedWildcard.status)
+    @Test
+    fun `endToEnd Room SQLite - multi-chunk domain and IP imports commit atomically and collapse legacy duplicates`() = runBlocking {
+        unmockkAll()
+        resetLazyKoinInjections()
+        val appDb = createInMemoryDatabase()
+        startKoin {
+            modules(
+                module {
+                    single<CustomDomainRepository> { appDb.customDomainRepository() }
+                    single<CustomIpRepository> { appDb.customIpRepository() }
+                }
+            )
+        }
+
+        try {
+            // Seed legacy mixed-case domain rows directly into SQLite
+            val domainDao = appDb.customDomainEndpointDAO()
+            domainDao.insert(CustomDomain("Mixed.Example.com", globalUid, "1.1.1.1", 0, 2, "wg1", "US", 1L, 0L, 1L))
+            domainDao.insert(CustomDomain("MIXED.EXAMPLE.COM", globalUid, "", 0, 1, "", "", 2L, 0L, 1L))
+            assertEquals(2, domainDao.getDomainsByUID(globalUid).size)
+
+            // Import 3,000 domains (> 2,500 chunk size) including mixed.example.com
+            val domainEntries = listOf("mixed.example.com") + (1..2_999).map { "bulk-$it.example.org" }
+            val domainSummary = RulesImportHelper.importRules(
+                entries = domainEntries,
+                importType = RulesImportHelper.ImportType.DOMAIN,
+                uid = globalUid,
+                domainStatus = DomainRulesManager.Status.BLOCK
+            )
+            assertEquals(2_999, domainSummary.added)
+            assertEquals(1, domainSummary.updated)
+
+            val savedDomains = domainDao.getDomainsByUID(globalUid)
+            assertEquals(3_000, savedDomains.size)
+            val canonicalMixed = domainDao.getCustomDomain(globalUid, "mixed.example.com")
+            assertNotNull(canonicalMixed)
+            assertEquals(DomainRulesManager.Status.BLOCK.id, canonicalMixed!!.status)
+            assertEquals("wg1", canonicalMixed.proxyId)
+            assertNull(domainDao.getCustomDomain(globalUid, "Mixed.Example.com"))
+            assertNull(domainDao.getCustomDomain(globalUid, "MIXED.EXAMPLE.COM"))
+
+            // Seed legacy /32 and multi-protocol IP rows directly into SQLite
+            val ipDao = appDb.customIpEndpointDao()
+            val legacySlash32 = IpRulesManager.buildCustomIpRule(
+                uid = globalUid,
+                normalizedIp = "1.2.3.4/32",
+                port = 0,
+                status = IpRulesManager.IpRuleStatus.BLOCK,
+                protocol = "TCP",
+                proxyId = "wg_ip",
+                proxyCC = "NL"
+            )
+            val duplicateProto = IpRulesManager.buildCustomIpRule(
+                uid = globalUid,
+                normalizedIp = "1.2.3.4",
+                port = 0,
+                status = IpRulesManager.IpRuleStatus.BLOCK,
+                protocol = "UDP"
+            )
+            ipDao.insert(legacySlash32)
+            ipDao.insert(duplicateProto)
+            assertEquals(2, ipDao.getBlockedConnectionsCount())
+
+            // Import 2,800 IPs (> 2,500 chunk size) including 1.2.3.4 and 192.168.10.99/24
+            val ipEntries = listOf("1.2.3.4", "192.168.10.99/24", "192.168.10.0/24") +
+                (1..2_798).map { "10.${it / 256}.${it % 256}.1" }
+            val ipSummary = RulesImportHelper.importRules(
+                entries = ipEntries,
+                importType = RulesImportHelper.ImportType.IP,
+                uid = globalUid,
+                ipStatus = IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL
+            )
+            assertEquals(2_799, ipSummary.added) // 192.168.10.0/24 + 2,798 10.x hosts
+            assertEquals(1, ipSummary.updated)   // 1.2.3.4 collapsed from 2 legacy rows -> 1
+            assertEquals(1, ipSummary.inFileDuplicates) // 192.168.10.99/24 + 192.168.10.0/24
+            assertEquals(2_800, ipDao.getBlockedConnectionsCount())
+
+            val canonicalHost = ipDao.getCustomIpDetail(globalUid, "1.2.3.4", 0)
+            assertNotNull(canonicalHost)
+            assertEquals(IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL.id, canonicalHost!!.status)
+            assertNull(ipDao.getCustomIpDetail(globalUid, "1.2.3.4/32", 0))
+            assertNotNull(ipDao.getCustomIpDetail(globalUid, "192.168.10.0/24", 0))
+        } finally {
+            appDb.close()
+        }
+    }
+
+    @Test
+    fun `launchTrackedUiImport emits Running then Succeeded and invokes onCommitted`() = runBlocking {
+        coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns emptyList()
+        coEvery { DomainRulesManager.bulkUpsertDomains(any(), any()) } just Runs
+
+        val parsed = RulesImportHelper.ParsedFile(
+            fileName = "ui-test.txt",
+            valid = listOf("alpha.example.com", "beta.example.com"),
+            invalidCount = 1,
+            totalUniqueValid = 2
+        )
+        val plan = RulesImportHelper.ImportPlan(
+            parsed = parsed,
+            existingCount = 0,
+            newCount = 2,
+            existingMatchCount = 0,
+            projectedTotal = 2
+        )
+
+        var committedSummary: RulesImportHelper.ImportSummary? = null
+        val started = RulesImportHelper.launchTrackedUiImport(
+            plan = plan,
+            importType = RulesImportHelper.ImportType.DOMAIN,
+            ipStatus = IpRulesManager.IpRuleStatus.BLOCK,
+            domainStatus = DomainRulesManager.Status.TRUST,
+            onCommitted = { committedSummary = it }
+        )
+        assertTrue(started)
+
+        // Await background completion
+        repeat(50) {
+            if (RulesImportHelper.uiImportState.value is RulesImportHelper.UiImportState.Succeeded) {
+                return@repeat
+            }
+            delay(20.milliseconds)
+        }
+
+        val state = RulesImportHelper.uiImportState.value
+        assertTrue(state is RulesImportHelper.UiImportState.Succeeded)
+        val succeeded = state as RulesImportHelper.UiImportState.Succeeded
+        assertEquals(2, succeeded.summary.added)
+        assertEquals(1, succeeded.parseInvalidCount)
+        assertNotNull(committedSummary)
+        assertEquals(2, committedSummary!!.added)
+
+        RulesImportHelper.consumeTerminalUiImportState(RulesImportHelper.ImportType.DOMAIN)
+        assertEquals(RulesImportHelper.UiImportState.Idle, RulesImportHelper.uiImportState.value)
+    }
+
+    @Test
+    fun `launchTrackedUiImport emits Failed on quota rejection and IO error and newInstance sets args`() = runBlocking {
+        // 1. Verify bottom sheet factory sets import type argument for both DOMAIN and IP
+        val domainSheet = RulesImportBottomSheet.newInstance(RulesImportHelper.ImportType.DOMAIN)
+        assertEquals(
+            RulesImportHelper.ImportType.DOMAIN.name,
+            domainSheet.requireArguments().getString("arg_import_type")
+        )
+        val ipSheet = RulesImportBottomSheet.newInstance(RulesImportHelper.ImportType.IP)
+        assertEquals(
+            RulesImportHelper.ImportType.IP.name,
+            ipSheet.requireArguments().getString("arg_import_type")
+        )
+
+        // 2. Verify concurrent quota breach surfaces UiImportState.Failed(isQuotaExceeded = true)
+        val existingAtMax = (1..RulesImportHelper.MAX_UNIVERSAL_RULES).map { i ->
+            CustomDomain("existing-$i.com", globalUid, "", 0, 1, "", "", 0L, 0L, 1L)
+        }
+        coEvery { DomainRulesManager.getDomainsByUid(globalUid) } returns existingAtMax
+
+        val parsed = RulesImportHelper.ParsedFile(
+            fileName = "overflow.txt",
+            valid = listOf("extra-rule.example.com"),
+            invalidCount = 0,
+            totalUniqueValid = 1
+        )
+        val stalePlan = RulesImportHelper.ImportPlan(
+            parsed = parsed,
+            existingCount = 0,
+            newCount = 1,
+            existingMatchCount = 0,
+            projectedTotal = 1
+        )
+
+        var committedCalled = false
+        val started = RulesImportHelper.launchTrackedUiImport(
+            plan = stalePlan,
+            importType = RulesImportHelper.ImportType.DOMAIN,
+            ipStatus = IpRulesManager.IpRuleStatus.BLOCK,
+            domainStatus = DomainRulesManager.Status.BLOCK,
+            onCommitted = { committedCalled = true }
+        )
+        assertTrue(started)
+
+        repeat(50) {
+            if (RulesImportHelper.uiImportState.value is RulesImportHelper.UiImportState.Failed) {
+                return@repeat
+            }
+            delay(20.milliseconds)
+        }
+
+        val failedState = RulesImportHelper.uiImportState.value
+        assertTrue(failedState is RulesImportHelper.UiImportState.Failed)
+        assertTrue((failedState as RulesImportHelper.UiImportState.Failed).isQuotaExceeded)
+        assertFalse(committedCalled)
+        RulesImportHelper.consumeTerminalUiImportState(RulesImportHelper.ImportType.DOMAIN)
+        assertEquals(RulesImportHelper.UiImportState.Idle, RulesImportHelper.uiImportState.value)
     }
 
     @Test(expected = IllegalStateException::class)

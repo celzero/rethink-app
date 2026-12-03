@@ -620,16 +620,6 @@ object IpRulesManager : KoinComponent {
         return db.getCustomIpDetail(uid, ipAddress, port)
     }
 
-    /**
-     * Returns true if a rule already exists for the given [uid] / [ipstr] / [port].
-     * Applies the same normalization as [addIpRule] so the DB lookup uses the stored form.
-     * Used by the DEBUG-only import feature to skip duplicates before bulk insertion.
-     */
-    suspend fun isIpRuleExists(uid: Int, ipstr: IPAddress, port: Int = 0): Boolean {
-        val normalizedIp = padAndNormalize(ipstr)
-        return db.getCustomIpDetail(uid, normalizedIp, port) != null
-    }
-
     suspend fun mkCustomIp(uid: Int, ipAddress: String, port: Int = UNSPECIFIED_PORT): CustomIp {
         return makeCustomIp(
             uid = uid,
@@ -752,6 +742,25 @@ object IpRulesManager : KoinComponent {
         return db.getRulesByUid(uid)
     }
 
+    /**
+     * Canonicalizes prefixed [IPAddress] instances so equivalent representations map to a single
+     * canonical rule:
+     *  - Single-host prefixes (`1.2.3.4/32`, `2001:db8::1/128`) strip the redundant host prefix
+     *    length so they match bare host rules (`1.2.3.4`, `2001:db8:0:0:0:0:0:1`).
+     *  - Subnet prefixes with non-zero host bits (`192.168.1.5/24`, `2001:db8::5/32`) mask host
+     *    bits via [IPAddress.toPrefixBlock] (`192.168.1.0/24`, `2001:db8::/32`) so they match
+     *    canonical CIDR subnets and are enforceable by Firestack's CIDR-only ip trie.
+     */
+    fun canonicalizeIpAddress(ipaddr: IPAddress): IPAddress {
+        if (!ipaddr.isPrefixed) return ipaddr
+        val prefixLen = ipaddr.networkPrefixLength ?: return ipaddr
+        return if (prefixLen >= ipaddr.bitCount) {
+            ipaddr.withoutPrefixLength()
+        } else {
+            ipaddr.toPrefixBlock()
+        }
+    }
+
     fun normalizeIp(ipaddr: IPAddress): String {
         return padAndNormalize(ipaddr)
     }
@@ -770,10 +779,22 @@ object IpRulesManager : KoinComponent {
         return c
     }
 
-    suspend fun bulkUpsertIpRules(rules: List<CustomIp>) {
-        if (rules.isEmpty()) return
-        rules.chunked(BULK_CHUNK_SIZE).forEach { chunk ->
-            db.insertAll(chunk)
+    suspend fun bulkUpsertIpRules(
+        rules: List<CustomIp>,
+        legacyRowsToDelete: List<CustomIp> = emptyList()
+    ) {
+        if (rules.isEmpty() && legacyRowsToDelete.isEmpty()) return
+        db.replaceRulesInChunks(legacyRowsToDelete, rules, BULK_CHUNK_SIZE)
+        legacyRowsToDelete.forEach { old ->
+            val pair = old.getCustomIpAddress() ?: return@forEach
+            val k = normalize(pair.first) ?: treeKey(old.ipAddress)
+            if (!k.isNullOrEmpty()) {
+                try {
+                    iptree.esc(k, treeVal(old.uid, pair.second, old.status, old.proxyId, old.proxyCC))
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_FIREWALL, "err iptree.esc($k) for uid: ${old.uid}", e)
+                }
+            }
         }
         rules.forEach { c ->
             val k = treeKey(c.ipAddress)

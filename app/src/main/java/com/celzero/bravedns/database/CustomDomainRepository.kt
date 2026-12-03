@@ -29,8 +29,12 @@ class CustomDomainRepository(private val customDomainDAO: CustomDomainDAO) {
         customDomainDAO.insert(customDomain)
     }
 
-    suspend fun insertAll(customDomains: List<CustomDomain>) {
-        customDomainDAO.insertAll(customDomains)
+    suspend fun replaceRulesInChunks(
+        toDelete: List<CustomDomain>,
+        toInsert: List<CustomDomain>,
+        chunkSize: Int = 2_500
+    ) {
+        customDomainDAO.replaceRulesInChunks(toDelete, toInsert, chunkSize)
     }
 
     suspend fun delete(customDomain: CustomDomain) {

@@ -51,13 +51,14 @@
     <string name="lbl_create" translatable="true">Create</string>
     <string name="lbl_qr_code" translatable="true">QR Code</string>
     <string name="lbl_import" translatable="true">Import</string>
-    <string name="import_rules_guide_domain" translatable="false">• Plain-text file (one domain/wildcard/URL per line, or /etc/hosts lines like 0.0.0.0 example.com)\n• Comments (# or !) and loopback hosts are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal domain rules allowed</string>
-    <string name="import_rules_guide_ip" translatable="false">• Plain-text file (one IP, CIDR subnet, wildcard, or IP:port per line)\n• Examples: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, ffff::/104, [::1]:8080\n• Comments (# or ;) and blank lines are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal IP rules allowed</string>
-    <string name="import_rules_preview_summary" translatable="false">Valid: %1$s (New: %2$s, Existing: %3$s)\nDuplicates: %4$s · Invalid skipped: %5$s</string>
-    <string name="import_rules_summary" translatable="false">Added: %1$s\nUpdated: %2$s\nUnchanged: %3$s\nInvalid skipped: %4$s</string>
-    <string name="import_rules_limit_exceeded" translatable="false">Maximum %1$s universal rules allowed (current: %2$s, new: %3$s).</string>
-    <string name="import_rules_err_file" translatable="false">Could not read plain-text rules from the selected file.</string>
-    <string name="import_rules_err_no_valid_rules" translatable="false">No valid rules found in file (skipped: %1$s).</string>
+    <string name="import_rules_guide_domain" translatable="true">• Plain-text file (one domain/wildcard/URL per line, or /etc/hosts lines like 0.0.0.0 example.com)\n• Comments (# or !) and loopback hosts are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal domain rules allowed</string>
+    <string name="import_rules_guide_ip" translatable="true">• Plain-text file (one IP, CIDR subnet, wildcard, or IP:port per line)\n• Examples: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, ffff::/104, [::1]:8080\n• Comments (# or ;) and blank lines are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal IP rules allowed</string>
+    <string name="import_rules_preview_summary" translatable="true">Valid: %1$s (New: %2$s, Existing: %3$s)\nDuplicates: %4$s · Invalid skipped: %5$s</string>
+    <string name="import_rules_summary" translatable="true">Added: %1$s\nUpdated: %2$s\nUnchanged: %3$s\nInvalid skipped: %4$s</string>
+    <string name="import_rules_limit_exceeded" translatable="true">Maximum %1$s universal rules allowed (current: %2$s, new: %3$s).</string>
+    <string name="import_rules_err_file" translatable="true">Could not read plain-text rules from the selected file.</string>
+    <string name="import_rules_err_file_too_large" translatable="true">Selected file exceeds the maximum supported size (up to %1$s universal rules allowed).</string>
+    <string name="import_rules_err_no_valid_rules" translatable="true">No valid rules found in file (skipped: %1$s).</string>
     <string name="lbl_wireguard" translatable="true">WireGuard</string>
     <string name="lbl_public_key" translatable="true">Public Key</string>
     <string name="lbl_addresses" translatable="true">Addresses</string>

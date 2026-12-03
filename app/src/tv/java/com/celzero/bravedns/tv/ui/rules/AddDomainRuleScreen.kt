@@ -61,10 +61,10 @@ fun AddDomainRuleScreen(navController: NavController, uid: Int = Constants.UID_E
 
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
 
-    // Mirror the phone dialog: input starting with * or . is a wildcard.
+    // Mirror the phone dialog: input starting with * is a wildcard (*.example.com).
     fun onInputChanged(value: String) {
         input = value
-        type = if (value.startsWith("*") || value.startsWith(".")) {
+        type = if (value.trim().startsWith("*")) {
             DomainRulesManager.DomainType.WILDCARD
         } else {
             DomainRulesManager.DomainType.DOMAIN

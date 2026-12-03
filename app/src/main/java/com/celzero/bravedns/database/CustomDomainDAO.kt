@@ -43,6 +43,20 @@ interface CustomDomainDAO {
     @Delete fun deleteAll(customDomains: List<CustomDomain>)
 
     @Transaction
+    fun replaceRulesInChunks(
+        toDelete: List<CustomDomain>,
+        toInsert: List<CustomDomain>,
+        chunkSize: Int = 2_500
+    ) {
+        if (toDelete.isNotEmpty()) {
+            toDelete.chunked(chunkSize).forEach { deleteAll(it) }
+        }
+        if (toInsert.isNotEmpty()) {
+            toInsert.chunked(chunkSize).forEach { insertAll(it) }
+        }
+    }
+
+    @Transaction
     @Query("select * from CustomDomain order by modifiedTs desc")
     fun getAllDomains(): List<CustomDomain>
 

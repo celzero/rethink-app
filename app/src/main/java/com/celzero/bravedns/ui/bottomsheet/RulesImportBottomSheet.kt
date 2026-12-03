@@ -23,11 +23,17 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
 import android.widget.RadioButton
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.AppCompatTextView
+import androidx.core.net.toUri
+import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
@@ -39,6 +45,7 @@ import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.ui.fragment.RulesImportHelper
 import com.celzero.bravedns.ui.fragment.RulesImportHelper.ImportType
+import com.celzero.bravedns.ui.fragment.RulesImportHelper.UiImportState
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -54,8 +61,8 @@ import org.koin.android.ext.android.inject
 import java.text.NumberFormat
 
 /**
- * DEBUG-only bottom sheet that guides, validates, previews, and imports plain-text rule lists
- * into **Universal** Domain or IP rules ([UID_EVERYBODY]) up to [RulesImportHelper.MAX_UNIVERSAL_RULES].
+ * Bottom sheet that guides, validates, previews, and imports plain-text rule lists into
+ * **Universal** Domain or IP rules ([UID_EVERYBODY]) up to [RulesImportHelper.MAX_UNIVERSAL_RULES].
  */
 class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
 
@@ -69,6 +76,8 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
     private lateinit var importType: ImportType
     private var isAllowActionSelected: Boolean = false
     private var currentExistingCount: Int = 0
+    private var selectedUri: Uri? = null
+    private var completedSummaryText: String? = null
     private var currentPlan: RulesImportHelper.ImportPlan? = null
     private var uiState: SheetState = SheetState.IDLE
 
@@ -84,9 +93,11 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private val filePickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
+        ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null && _binding != null) {
+        if (uri != null && (_binding != null)) {
+            selectedUri = uri
+            completedSummaryText = null
             handleSelectedUri(uri)
         }
     }
@@ -95,6 +106,9 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
         const val TAG = "RulesImportBtmSht"
         private const val ARG_IMPORT_TYPE = "arg_import_type"
         private const val STATE_ALLOW_SELECTED = "state_allow_selected"
+        private const val STATE_SELECTED_URI = "state_selected_uri"
+        private const val STATE_IS_COMPLETED = "state_is_completed"
+        private const val STATE_SUMMARY_TEXT = "state_summary_text"
 
         fun newInstance(importType: ImportType): RulesImportBottomSheet {
             return RulesImportBottomSheet().apply {
@@ -121,11 +135,18 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
         } ?: ImportType.DOMAIN
 
         isAllowActionSelected = savedInstanceState?.getBoolean(STATE_ALLOW_SELECTED, false) ?: false
+        selectedUri = savedInstanceState?.getString(STATE_SELECTED_URI)?.toUri()
+        if (savedInstanceState?.getBoolean(STATE_IS_COMPLETED, false) == true) {
+            completedSummaryText = savedInstanceState.getString(STATE_SUMMARY_TEXT)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_ALLOW_SELECTED, isAllowActionSelected)
+        selectedUri?.let { outState.putString(STATE_SELECTED_URI, it.toString()) }
+        outState.putBoolean(STATE_IS_COMPLETED, uiState == SheetState.COMPLETED)
+        completedSummaryText?.let { outState.putString(STATE_SUMMARY_TEXT, it) }
     }
 
     override fun onCreateView(
@@ -151,7 +172,89 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
         setupStaticLabels()
         updateActionSelectionUi()
         setupClickListeners()
+        observeActiveImportState()
         refreshQuotaCount()
+        restoreSavedUiStateIfNeeded()
+    }
+
+    private fun restoreSavedUiStateIfNeeded() {
+        val activeState = RulesImportHelper.uiImportState.value
+        val hasTrackedStateForType = when (activeState) {
+            is UiImportState.Running -> activeState.importType == importType
+            is UiImportState.Succeeded -> activeState.importType == importType
+            is UiImportState.Failed -> activeState.importType == importType
+            UiImportState.Idle -> false
+        }
+        if (hasTrackedStateForType) return
+
+        val summaryText = completedSummaryText
+        if (summaryText != null) {
+            b.bsirSummaryText.text = summaryText
+            setSheetState(SheetState.COMPLETED)
+            return
+        }
+
+        val savedUri = selectedUri
+        if (savedUri != null && uiState == SheetState.IDLE) {
+            handleSelectedUri(savedUri)
+        }
+    }
+
+    private fun observeActiveImportState() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RulesImportHelper.uiImportState.collect { state ->
+                    if (_binding == null) return@collect
+                    when (state) {
+                        UiImportState.Idle -> Unit
+                        is UiImportState.Running -> {
+                            if (state.importType == importType && uiState != SheetState.IMPORTING) {
+                                setSheetState(SheetState.IMPORTING)
+                            }
+                        }
+                        is UiImportState.Succeeded -> {
+                            if (state.importType != importType) return@collect
+                            val updatedTotal = withContext(Dispatchers.IO) {
+                                fetchExistingUniversalCount()
+                            }
+                            if (_binding == null) return@collect
+                            currentExistingCount = updatedTotal
+                            updateQuotaSubtitle(updatedTotal)
+                            val summaryStr = getString(
+                                R.string.import_rules_summary,
+                                fmt(state.summary.added),
+                                fmt(state.summary.updated),
+                                fmt(state.summary.unchanged),
+                                fmt(state.parseInvalidCount + state.summary.invalid)
+                            )
+                            completedSummaryText = summaryStr
+                            b.bsirSummaryText.text = summaryStr
+                            setSheetState(SheetState.COMPLETED)
+                            RulesImportHelper.consumeTerminalUiImportState(importType)
+                        }
+                        is UiImportState.Failed -> {
+                            if (state.importType != importType) return@collect
+                            if (state.isQuotaExceeded) {
+                                val refreshedPlan = RulesImportHelper.prepareImportPlan(
+                                    parsed = state.parsed,
+                                    importType = importType,
+                                    uid = UID_EVERYBODY
+                                )
+                                if (_binding == null) return@collect
+                                currentPlan = refreshedPlan
+                                updateQuotaSubtitle(refreshedPlan.existingCount)
+                                bindPlanPreview(refreshedPlan)
+                                setSheetState(SheetState.PREVIEW)
+                            } else {
+                                setSheetState(SheetState.PREVIEW)
+                                showErrorBanner(getString(R.string.import_rules_err_file))
+                            }
+                            RulesImportHelper.consumeTerminalUiImportState(importType)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun setupAccessibilityHeadings() {
@@ -203,12 +306,14 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             if (uiState == SheetState.PARSING || uiState == SheetState.IMPORTING) return@setOnClickListener
             isAllowActionSelected = false
             updateActionSelectionUi()
+            b.bsirActionRowBlock.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
         }
 
         b.bsirActionRowAllow.setOnClickListener {
             if (uiState == SheetState.PARSING || uiState == SheetState.IMPORTING) return@setOnClickListener
             isAllowActionSelected = true
             updateActionSelectionUi()
+            b.bsirActionRowAllow.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
         }
 
         b.bsirChangeFileBtn.setOnClickListener {
@@ -262,16 +367,6 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             if (_binding == null) return@launch
             currentExistingCount = count
             updateQuotaSubtitle(count)
-            if (uiState == SheetState.IDLE && count >= RulesImportHelper.MAX_UNIVERSAL_RULES) {
-                showErrorBanner(
-                    getString(
-                        R.string.import_rules_limit_exceeded,
-                        fmt(RulesImportHelper.MAX_UNIVERSAL_RULES),
-                        fmt(count),
-                        fmt(0)
-                    )
-                )
-            }
         }
     }
 
@@ -291,13 +386,28 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             if (_binding == null) return@launch
 
             if (parsed == null || parsed.isBinary) {
+                selectedUri = null
                 currentPlan = null
                 setSheetState(SheetState.IDLE)
                 showErrorBanner(getString(R.string.import_rules_err_file))
                 return@launch
             }
 
+            if (parsed.isScanLimitExceeded) {
+                selectedUri = null
+                currentPlan = null
+                setSheetState(SheetState.IDLE)
+                showErrorBanner(
+                    getString(
+                        R.string.import_rules_err_file_too_large,
+                        fmt(RulesImportHelper.MAX_UNIVERSAL_RULES)
+                    )
+                )
+                return@launch
+            }
+
             if (parsed.totalUniqueValid == 0) {
+                selectedUri = null
                 currentPlan = null
                 setSheetState(SheetState.IDLE)
                 showErrorBanner(
@@ -322,15 +432,15 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun bindPlanPreview(plan: RulesImportHelper.ImportPlan) {
-        val parsed = plan.parsed
-        b.bsirFileName.text = parsed.fileName
+        val (fileName, _, invalidCount, totalUniqueValid, inFileDuplicates) = plan.parsed
+        b.bsirFileName.text = fileName
         b.bsirPreviewStats.text = getString(
             R.string.import_rules_preview_summary,
-            fmt(parsed.totalUniqueValid),
+            fmt(totalUniqueValid),
             fmt(plan.newCount),
             fmt(plan.existingMatchCount),
-            fmt(parsed.inFileDuplicates),
-            fmt(parsed.invalidCount)
+            fmt(inFileDuplicates),
+            fmt(invalidCount)
         )
         b.bsirProjectedCount.text = getString(
             R.string.two_argument,
@@ -355,11 +465,6 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun executeImport(plan: RulesImportHelper.ImportPlan) {
-        if (RulesImportHelper.isImportInProgress) {
-            showErrorBanner(getString(R.string.processing_dialog_desc))
-            return
-        }
-
         val ipStatus = if (isAllowActionSelected) {
             IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL
         } else {
@@ -370,60 +475,26 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
         } else {
             DomainRulesManager.Status.BLOCK
         }
+        val actionDesc = when (importType) {
+            ImportType.DOMAIN -> domainStatus.name
+            ImportType.IP -> ipStatus.name
+        }
+        val fileName = plan.parsed.fileName
+        val typeSnapshot = importType
 
         setSheetState(SheetState.IMPORTING)
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val summary = RulesImportHelper.importRules(
-                    entries = plan.parsed.valid,
-                    importType = importType,
-                    uid = UID_EVERYBODY,
-                    ipStatus = ipStatus,
-                    domainStatus = domainStatus,
-                    inFileDuplicates = plan.parsed.inFileDuplicates,
-                    maxAllowed = plan.maxAllowed
-                )
-                val updatedTotal = withContext(Dispatchers.IO) {
-                    fetchExistingUniversalCount()
-                }
-
-                val actionDesc = when (importType) {
-                    ImportType.DOMAIN -> domainStatus.name
-                    ImportType.IP -> ipStatus.name
-                }
-                logImportEvent(plan.parsed.fileName, actionDesc, summary)
-
-                if (_binding == null) return@launch
-                currentExistingCount = updatedTotal
-                updateQuotaSubtitle(updatedTotal)
-                b.bsirSummaryText.text = getString(
-                    R.string.import_rules_summary,
-                    fmt(summary.added),
-                    fmt(summary.updated),
-                    fmt(summary.unchanged),
-                    fmt(plan.parsed.invalidCount + summary.invalid)
-                )
-                setSheetState(SheetState.COMPLETED)
-            } catch (e: IllegalStateException) {
-                Logger.w(LOG_TAG_UI, "$TAG: import rejected due to quota change: ${e.message}")
-                if (_binding == null) return@launch
-                // Recompute plan if DB changed concurrently and crossed 40K
-                val refreshedPlan = RulesImportHelper.prepareImportPlan(
-                    parsed = plan.parsed,
-                    importType = importType,
-                    uid = UID_EVERYBODY
-                )
-                currentPlan = refreshedPlan
-                updateQuotaSubtitle(refreshedPlan.existingCount)
-                bindPlanPreview(refreshedPlan)
-                setSheetState(SheetState.PREVIEW)
-            } catch (e: Exception) {
-                Logger.e(LOG_TAG_UI, "$TAG: err importing universal rules", e)
-                if (_binding == null) return@launch
-                setSheetState(SheetState.PREVIEW)
-                showErrorBanner(getString(R.string.import_rules_err_file))
+        val started = RulesImportHelper.launchTrackedUiImport(
+            plan = plan,
+            importType = typeSnapshot,
+            ipStatus = ipStatus,
+            domainStatus = domainStatus,
+            onCommitted = { summary ->
+                logImportEvent(typeSnapshot, fileName, actionDesc, summary)
             }
+        )
+        if (!started) {
+            setSheetState(SheetState.PREVIEW)
+            showErrorBanner(getString(R.string.processing_dialog_desc))
         }
     }
 
@@ -541,6 +612,31 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
                 bgColor = fetchColor(ctx, R.attr.chipBgColorPositive)
             )
         }
+        applyRadioAccessibility(b.bsirActionRowBlock, isChecked = !isAllowActionSelected)
+        applyRadioAccessibility(b.bsirActionRowAllow, isChecked = isAllowActionSelected)
+    }
+
+    private fun applyRadioAccessibility(row: View, isChecked: Boolean) {
+        ViewCompat.setAccessibilityDelegate(
+            row,
+            object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(
+                    host: View,
+                    info: AccessibilityNodeInfoCompat,
+                ) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = RadioButton::class.java.name
+                    info.isCheckable = true
+                    info.setChecked(
+                        if (isChecked) {
+                            AccessibilityNodeInfoCompat.CHECKED_STATE_TRUE
+                        } else {
+                            AccessibilityNodeInfoCompat.CHECKED_STATE_FALSE
+                        }
+                    )
+                }
+            }
+        )
     }
 
     private fun selectRowUi(badge: AppCompatTextView, rb: RadioButton, txtColor: Int, bgColor: Int) {
@@ -559,21 +655,22 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun logImportEvent(
+        type: ImportType,
         fileName: String,
         action: String,
         summary: RulesImportHelper.ImportSummary
     ) {
-        val label = when (importType) {
+        val label = when (type) {
             ImportType.IP -> "Universal IP Import"
             ImportType.DOMAIN -> "Universal Domain Import"
         }
         eventLogger.log(
-            EventType.FW_RULE_MODIFIED,
-            Severity.LOW,
-            label,
-            EventSource.UI,
-            false,
-            "File: $fileName, Action: $action, Added: ${summary.added}, Updated: ${summary.updated}, Unchanged: ${summary.unchanged}"
+            type = EventType.FW_RULE_MODIFIED,
+            severity = Severity.LOW,
+            message = label,
+            source = EventSource.UI,
+            userAction = false,
+            details = "File: $fileName, Action: $action, Added: ${summary.added}, Updated: ${summary.updated}, Unchanged: ${summary.unchanged}",
         )
     }
 

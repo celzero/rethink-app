@@ -43,6 +43,20 @@ interface CustomIpDao {
     @Delete fun deleteAll(customIp: List<CustomIp>)
 
     @Transaction
+    fun replaceRulesInChunks(
+        toDelete: List<CustomIp>,
+        toInsert: List<CustomIp>,
+        chunkSize: Int = 2_500
+    ) {
+        if (toDelete.isNotEmpty()) {
+            toDelete.chunked(chunkSize).forEach { deleteAll(it) }
+        }
+        if (toInsert.isNotEmpty()) {
+            toInsert.chunked(chunkSize).forEach { insertAll(it) }
+        }
+    }
+
+    @Transaction
     @Query("select * from CustomIp order by uid")
     fun getCustomIpRules(): List<CustomIp>
 

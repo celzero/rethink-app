@@ -400,7 +400,7 @@ object DomainRulesManager : KoinComponent {
         if (result == null) {
             trustedTrie.del(key)
         } else {
-            trustedTrie.set(key, status.id.toString())
+            trustedTrie.set(key, Status.TRUST.id.toString())
         }
     }
 
@@ -515,10 +515,15 @@ object DomainRulesManager : KoinComponent {
         return db.getDomainsByUID(uid)
     }
 
-    suspend fun bulkUpsertDomains(domains: List<CustomDomain>) {
-        if (domains.isEmpty()) return
-        domains.chunked(BULK_CHUNK_SIZE).forEach { chunk ->
-            db.insertAll(chunk)
+    suspend fun bulkUpsertDomains(
+        domains: List<CustomDomain>,
+        legacyRowsToDelete: List<CustomDomain> = emptyList()
+    ) {
+        if (domains.isEmpty() && legacyRowsToDelete.isEmpty()) return
+        db.replaceRulesInChunks(legacyRowsToDelete, domains, BULK_CHUNK_SIZE)
+        legacyRowsToDelete.forEach { cd ->
+            removeFromTrie(cd)
+            removeIfInTrustedMap(cd.uid, cd.domain)
         }
         // Process longer domains first to preserve radix-tree prefix ordering (see rehydrateFromDB)
         domains.sortedByDescending { it.domain.length }.forEach { cd ->

@@ -29,7 +29,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.celzero.bravedns.R
-import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.adapter.CustomIpAdapter
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
@@ -216,11 +215,11 @@ class CustomIpFragment : Fragment(R.layout.fragment_custom_ip), SearchView.OnQue
 
         b.cipSearchDeleteIcon.setOnClickListener { showIpRulesDeleteDialog() }
 
-        // Import FAB is only shown in DEBUG builds on the Universal rules screen
+        // Import FAB is only shown on the Universal rules screen
         // (APP_SPECIFIC_RULES + UID_EVERYBODY); hidden on per-app and ALL_RULES screens.
         val isUniversalScope =
-            rules == CustomRulesActivity.RULES.APP_SPECIFIC_RULES && uid == UID_EVERYBODY
-        if (DEBUG && isUniversalScope) {
+            (rules == CustomRulesActivity.RULES.APP_SPECIFIC_RULES) && (uid == UID_EVERYBODY)
+        if (isUniversalScope) {
             b.cipImportFab.visibility = View.VISIBLE
             b.cipImportFab.bringToFront()
             b.cipImportFab.setOnClickListener { showImportRulesBottomSheet() }

@@ -29,7 +29,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.celzero.bravedns.R
-import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.adapter.CustomDomainAdapter
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
@@ -170,11 +169,11 @@ class CustomDomainFragment :
 
         b.cdaSearchDeleteIcon.setOnClickListener { showDomainRulesDeleteDialog() }
 
-        // Import FAB is only shown in DEBUG builds on the Universal rules screen
+        // Import FAB is only shown on the Universal rules screen
         // (APP_SPECIFIC_RULES + UID_EVERYBODY); hidden on per-app and ALL_RULES screens.
         val isUniversalScope =
-            rule == CustomRulesActivity.RULES.APP_SPECIFIC_RULES && uid == UID_EVERYBODY
-        if (DEBUG && isUniversalScope) {
+            (rule == CustomRulesActivity.RULES.APP_SPECIFIC_RULES) && (uid == UID_EVERYBODY)
+        if (isUniversalScope) {
             b.cdaImportFab.visibility = View.VISIBLE
             b.cdaImportFab.bringToFront()
             b.cdaImportFab.setOnClickListener { showImportRulesBottomSheet() }

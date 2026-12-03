@@ -27,12 +27,12 @@ class CustomIpRepository(private val customIpDao: CustomIpDao) {
         customIpDao.insert(customIp)
     }
 
-    suspend fun insertAll(customIps: List<CustomIp>) {
-        customIpDao.insertAll(customIps)
-    }
-
-    suspend fun getUniversalRulesCount(): Int {
-        return customIpDao.getBlockedConnectionsCount()
+    suspend fun replaceRulesInChunks(
+        toDelete: List<CustomIp>,
+        toInsert: List<CustomIp>,
+        chunkSize: Int = 2_500
+    ) {
+        customIpDao.replaceRulesInChunks(toDelete, toInsert, chunkSize)
     }
 
     suspend fun updateUid(uid: Int, newUid: Int) {

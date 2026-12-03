@@ -23,8 +23,16 @@ import com.celzero.bravedns.database.CustomIp
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
+import com.celzero.bravedns.util.Logger
+import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,15 +40,15 @@ import java.io.Reader
 import java.util.Locale
 
 /**
- * Shared helper for the DEBUG-only Universal Rules Import feature used by
- * [CustomIpFragment], [CustomDomainFragment], and [com.celzero.bravedns.ui.bottomsheet.RulesImportBottomSheet].
+ * Shared helper for the Universal Rules Import feature used by [CustomIpFragment],
+ * [CustomDomainFragment], and [com.celzero.bravedns.ui.bottomsheet.RulesImportBottomSheet].
  *
  * Responsibilities:
  *  1. Stream and validate a plain-text rule list or `/etc/hosts` file with bounded memory.
  *  2. Deduplicate entries within the file and compute exact universal quota projections against
  *     [MAX_UNIVERSAL_RULES] (40,000 rules separately for Universal Domains and Universal IPs).
- *  3. Perform atomic-style chunked bulk upserts that overwrite existing rule statuses while
- *     preserving existing proxy/IP metadata and keeping Firestack's in-memory tries synchronized.
+ *  3. Perform atomic chunked bulk upserts that overwrite existing rule statuses while preserving
+ *     existing proxy/IP metadata and keeping Firestack's in-memory tries synchronized.
  */
 object RulesImportHelper {
 
@@ -54,8 +62,12 @@ object RulesImportHelper {
      */
     private const val MAX_LINE_LENGTH = 4_096
 
-    /** Upper bound on total lines scanned from a single file to prevent unbounded CPU spin. */
-    private const val MAX_SCAN_LINES = 250_000
+    /**
+     * Upper bound on total physical lines scanned from a single file to prevent unbounded CPU spin
+     * while comfortably accommodating comment-heavy `/etc/hosts` lists. Files exceeding this
+     * ceiling are explicitly rejected rather than silently truncated.
+     */
+    const val MAX_SCAN_LINES = 1_000_000
 
     /** Upper bound on unique keys tracked in memory for exact count reporting on oversized files. */
     private const val MAX_SEEN_ENTRIES = 100_000
@@ -84,20 +96,42 @@ object RulesImportHelper {
     )
 
     private val importMutex = Mutex()
+    private val backgroundImportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _uiImportState = MutableStateFlow<UiImportState>(UiImportState.Idle)
+    val uiImportState: StateFlow<UiImportState> = _uiImportState.asStateFlow()
 
     /** Determines which universal rule table is being imported. */
     enum class ImportType { IP, DOMAIN }
 
+    /** Observable state of a bottom-sheet-initiated import across configuration changes. */
+    sealed interface UiImportState {
+        data object Idle : UiImportState
+        data class Running(val importType: ImportType) : UiImportState
+        data class Succeeded(
+            val importType: ImportType,
+            val summary: ImportSummary,
+            val parseInvalidCount: Int
+        ) : UiImportState
+
+        data class Failed(
+            val importType: ImportType,
+            val parsed: ParsedFile,
+            val isQuotaExceeded: Boolean
+        ) : UiImportState
+    }
+
     /**
      * Result of streaming and validating a candidate file prior to user confirmation.
      *
-     * @param fileName         Display name of the selected file.
-     * @param valid            Deduplicated canonical rule strings retained (capped at [MAX_UNIVERSAL_RULES]).
-     * @param invalidCount     Number of malformed/unsupported entries skipped during parsing.
-     * @param totalUniqueValid Total unique valid rules encountered in the file (may exceed [MAX_UNIVERSAL_RULES],
-     *                         triggering strict rejection in [prepareImportPlan]).
-     * @param inFileDuplicates Number of duplicate valid rules collapsed within the file itself.
-     * @param isBinary         True when a NUL byte (`\u0000`) was detected in the file stream.
+     * @param fileName            Display name of the selected file.
+     * @param valid               Deduplicated canonical rule strings retained (capped at [MAX_UNIVERSAL_RULES]).
+     * @param invalidCount        Number of malformed/unsupported entries skipped during parsing.
+     * @param totalUniqueValid    Total unique valid rules encountered in the file (may exceed
+     *                            [MAX_UNIVERSAL_RULES], triggering strict rejection in [prepareImportPlan]).
+     * @param inFileDuplicates    Number of duplicate valid rules collapsed within the file itself.
+     * @param isBinary            True when a NUL byte (`\u0000`) was detected in the file stream.
+     * @param isScanLimitExceeded True when the file exceeded the maximum supported line scan ceiling
+     *                            before reaching EOF (explicitly rejected, never truncated).
      */
     data class ParsedFile(
         val fileName: String,
@@ -105,7 +139,8 @@ object RulesImportHelper {
         val invalidCount: Int,
         val totalUniqueValid: Int = valid.size,
         val inFileDuplicates: Int = 0,
-        val isBinary: Boolean = false
+        val isBinary: Boolean = false,
+        val isScanLimitExceeded: Boolean = false
     )
 
     /**
@@ -120,7 +155,8 @@ object RulesImportHelper {
         val maxAllowed: Int = MAX_UNIVERSAL_RULES
     ) {
         val exceedsLimit: Boolean
-            get() = projectedTotal > maxAllowed
+            get() = parsed.isScanLimitExceeded ||
+                (projectedTotal > maxAllowed && (newCount > 0 || parsed.totalUniqueValid > maxAllowed))
 
         val overflowCount: Int
             get() = (projectedTotal - maxAllowed).coerceAtLeast(0)
@@ -141,25 +177,83 @@ object RulesImportHelper {
         val unchanged: Int,
         val invalid: Int,
         val inFileDuplicates: Int = 0
-    ) {
-        val totalApplied: Int
-            get() = added + updated
-    }
+    )
 
     /** Returns true if an import operation is currently executing. */
     val isImportInProgress: Boolean
         get() = importMutex.isLocked
 
+    /** Launches an import tied to [uiImportState] so UI recreation during import stays synchronized. */
+    fun launchTrackedUiImport(
+        plan: ImportPlan,
+        importType: ImportType,
+        ipStatus: IpRulesManager.IpRuleStatus,
+        domainStatus: DomainRulesManager.Status,
+        onCommitted: (ImportSummary) -> Unit
+    ): Boolean {
+        if (isImportInProgress) return false
+        _uiImportState.value = UiImportState.Running(importType)
+        backgroundImportScope.launch {
+            try {
+                val summary = importRules(
+                    entries = plan.parsed.valid,
+                    importType = importType,
+                    uid = UID_EVERYBODY,
+                    ipStatus = ipStatus,
+                    domainStatus = domainStatus,
+                    inFileDuplicates = plan.parsed.inFileDuplicates,
+                    maxAllowed = plan.maxAllowed
+                )
+                runCatching { onCommitted(summary) }
+                _uiImportState.value = UiImportState.Succeeded(
+                    importType = importType,
+                    summary = summary,
+                    parseInvalidCount = plan.parsed.invalidCount
+                )
+            } catch (e: IllegalStateException) {
+                Logger.w(LOG_TAG_UI, "RulesImportHelper: import rejected due to quota: ${e.message}")
+                _uiImportState.value = UiImportState.Failed(
+                    importType = importType,
+                    parsed = plan.parsed,
+                    isQuotaExceeded = true
+                )
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_UI, "RulesImportHelper: err importing universal rules", e)
+                _uiImportState.value = UiImportState.Failed(
+                    importType = importType,
+                    parsed = plan.parsed,
+                    isQuotaExceeded = false
+                )
+            }
+        }
+        return true
+    }
+
+    /** Clears terminal [UiImportState.Succeeded] / [UiImportState.Failed] state once handled by UI. */
+    fun consumeTerminalUiImportState(importType: ImportType) {
+        val state = _uiImportState.value
+        val matches = when (state) {
+            is UiImportState.Succeeded -> state.importType == importType
+            is UiImportState.Failed -> state.importType == importType
+            else -> false
+        }
+        if (matches) {
+            _uiImportState.value = UiImportState.Idle
+        }
+    }
+
     /**
      * Streams the file at [uri] and parses it into a [ParsedFile].
      *
-     * @return [ParsedFile] on readable stream (check [ParsedFile.isBinary] for binary files),
-     *         or `null` if the stream could not be opened or threw an I/O exception.
+     * @return [ParsedFile] on readable stream (check [ParsedFile.isBinary] and
+     *         [ParsedFile.isScanLimitExceeded]), or `null` if the stream could not be opened or
+     *         threw an I/O exception.
      */
     suspend fun parseFile(
         context: Context,
         uri: Uri,
-        importType: ImportType
+        importType: ImportType,
+        maxScanLines: Int = MAX_SCAN_LINES
     ): ParsedFile? = withContext(Dispatchers.IO) {
         val fileName = resolveFileName(context, uri)
 
@@ -175,6 +269,7 @@ object RulesImportHelper {
         var inFileDuplicates = 0
         var invalidCount = 0
         var isFirstLine = true
+        var isScanLimitExceeded = false
 
         fun recordValid(canonical: String) {
             if (seen.contains(canonical)) {
@@ -193,7 +288,27 @@ object RulesImportHelper {
         try {
             stream.bufferedReader(Charsets.UTF_8).use { reader ->
                 var linesScanned = 0
-                while (linesScanned < MAX_SCAN_LINES) {
+                while (true) {
+                    if (linesScanned >= maxScanLines) {
+                        when (readBoundedLine(reader)) {
+                            is BoundedLine.Eof -> break
+                            is BoundedLine.Binary -> {
+                                return@withContext ParsedFile(
+                                    fileName = fileName,
+                                    valid = emptyList(),
+                                    invalidCount = 0,
+                                    totalUniqueValid = 0,
+                                    inFileDuplicates = 0,
+                                    isBinary = true
+                                )
+                            }
+                            is BoundedLine.Overlong, is BoundedLine.Text -> {
+                                isScanLimitExceeded = true
+                                break
+                            }
+                        }
+                    }
+
                     when (val lineResult = readBoundedLine(reader)) {
                         is BoundedLine.Eof -> break
                         is BoundedLine.Binary -> {
@@ -280,16 +395,17 @@ object RulesImportHelper {
             invalidCount = invalidCount,
             totalUniqueValid = totalUniqueValid,
             inFileDuplicates = inFileDuplicates,
-            isBinary = false
+            isBinary = false,
+            isScanLimitExceeded = isScanLimitExceeded
         )
     }
 
     /**
      * Computes the exact quota projection of [parsed] against existing rules for [uid].
      *
-     * Because existing rules matching entries in the file are updated in place rather than
-     * duplicated, `projectedTotal` equals `existingCount + newCount` (and is guaranteed to exceed
-     * [maxAllowed] whenever `parsed.totalUniqueValid > maxAllowed` since `|DB ∪ File| >= |File|`).
+     * Because existing rules matching entries in the file are updated in place (and any legacy
+     * duplicate case/prefix rows for that canonical key are collapsed), `projectedTotal` reflects
+     * the exact post-import universal rule count.
      */
     suspend fun prepareImportPlan(
         parsed: ParsedFile,
@@ -297,32 +413,50 @@ object RulesImportHelper {
         uid: Int = UID_EVERYBODY,
         maxAllowed: Int = MAX_UNIVERSAL_RULES
     ): ImportPlan = withContext(Dispatchers.IO) {
-        val existingKeys: Set<String> = when (importType) {
-            ImportType.IP -> {
-                IpRulesManager.getRulesByUid(uid)
-                    .asSequence()
-                    .filter { it.isActive }
-                    .mapTo(HashSet()) { formatCanonicalIpKey(it.ipAddress, it.port) }
-            }
-            ImportType.DOMAIN -> {
-                DomainRulesManager.getDomainsByUid(uid)
-                    .mapTo(HashSet()) { it.domain.trim().trimEnd('.').lowercase(Locale.ROOT) }
-            }
-        }
-
-        val existingCount = existingKeys.size
+        val existingCount: Int
         var matchedInRetained = 0
         var newInRetained = 0
+        var collapsedDuplicates = 0
 
-        for (entry in parsed.valid) {
-            val canonical = when (importType) {
-                ImportType.IP -> validateAndNormalizeIp(entry) ?: entry
-                ImportType.DOMAIN -> entry.trim().trimEnd('.').lowercase(Locale.ROOT)
+        when (importType) {
+            ImportType.IP -> {
+                val activeRows = IpRulesManager.getRulesByUid(uid).filter { it.isActive }
+                existingCount = activeRows.size
+                val existingGroups = HashMap<String, MutableList<CustomIp>>(activeRows.size)
+                for (row in activeRows) {
+                    val key = formatCanonicalIpKey(canonicalizeStoredIp(row.ipAddress), row.port)
+                    existingGroups.getOrPut(key) { ArrayList(1) }.add(row)
+                }
+                for (entry in parsed.valid) {
+                    val canonical = validateAndNormalizeIp(entry) ?: entry
+                    val group = existingGroups[canonical]
+                    if (group != null) {
+                        matchedInRetained++
+                        collapsedDuplicates += (group.size - 1)
+                    } else {
+                        newInRetained++
+                    }
+                }
             }
-            if (canonical in existingKeys) {
-                matchedInRetained++
-            } else {
-                newInRetained++
+
+            ImportType.DOMAIN -> {
+                val domainRows = DomainRulesManager.getDomainsByUid(uid)
+                existingCount = domainRows.size
+                val existingGroups = HashMap<String, MutableList<CustomDomain>>(domainRows.size)
+                for (row in domainRows) {
+                    val key = row.domain.trim().trimEnd('.').lowercase(Locale.ROOT)
+                    existingGroups.getOrPut(key) { ArrayList(1) }.add(row)
+                }
+                for (entry in parsed.valid) {
+                    val canonical = entry.trim().trimEnd('.').lowercase(Locale.ROOT)
+                    val group = existingGroups[canonical]
+                    if (group != null) {
+                        matchedInRetained++
+                        collapsedDuplicates += (group.size - 1)
+                    } else {
+                        newInRetained++
+                    }
+                }
             }
         }
 
@@ -331,7 +465,10 @@ object RulesImportHelper {
         // is mathematically >= totalUniqueValid > maxAllowed.
         val overflowUnretained = (parsed.totalUniqueValid - parsed.valid.size).coerceAtLeast(0)
         val newCount = newInRetained + overflowUnretained
-        val projectedTotal = maxOf(existingCount + newCount, parsed.totalUniqueValid)
+        val projectedTotal = maxOf(
+            existingCount - collapsedDuplicates + newCount,
+            parsed.totalUniqueValid
+        )
 
         ImportPlan(
             parsed = parsed,
@@ -345,8 +482,8 @@ object RulesImportHelper {
 
     /**
      * Bulk-inserts new rules and overwrites existing rules' statuses to match [ipStatus] /
-     * [domainStatus], strictly rejecting the batch if the projected universal count exceeds
-     * [maxAllowed].
+     * [domainStatus], strictly rejecting the batch if adding rules would cause the universal count
+     * to exceed [maxAllowed].
      *
      * Runs inside `NonCancellable` under [importMutex] so dismissing the UI mid-import cannot
      * leave SQLite and Firestack's in-memory tries out of sync.
@@ -392,19 +529,23 @@ object RulesImportHelper {
         maxAllowed: Int
     ): ImportSummary {
         val existingRows = IpRulesManager.getRulesByUid(uid)
-        val activeByKey = HashMap<String, CustomIp>(existingRows.size)
-        val inactiveByKey = HashMap<String, CustomIp>()
+        var totalExistingActiveRows = 0
+        val activeGroupsByKey = HashMap<String, MutableList<CustomIp>>(existingRows.size)
+        val inactiveGroupsByKey = HashMap<String, MutableList<CustomIp>>()
         for (row in existingRows) {
-            val key = formatCanonicalIpKey(row.ipAddress, row.port)
+            val key = formatCanonicalIpKey(canonicalizeStoredIp(row.ipAddress), row.port)
             if (row.isActive) {
-                activeByKey[key] = row
+                totalExistingActiveRows++
+                activeGroupsByKey.getOrPut(key) { ArrayList(1) }.add(row)
             } else {
-                inactiveByKey[key] = row
+                inactiveGroupsByKey.getOrPut(key) { ArrayList(1) }.add(row)
             }
         }
 
         val seenInCall = HashSet<String>(entries.size)
+        val legacyRowsToDelete = ArrayList<CustomIp>()
         val toUpsert = ArrayList<CustomIp>()
+        var collapsedActiveDuplicates = 0
         var added = 0
         var updated = 0
         var unchanged = 0
@@ -421,7 +562,8 @@ object RulesImportHelper {
                 continue
             }
 
-            val normalizedIp = IpRulesManager.normalizeIp(ip).ifEmpty {
+            val canonicalAddr = IpRulesManager.canonicalizeIpAddress(ip)
+            val normalizedIp = IpRulesManager.normalizeIp(canonicalAddr).ifEmpty {
                 IpRulesManager.splitHostPort(rawEntry).first.ifEmpty { rawEntry }
             }
             val key = formatCanonicalIpKey(normalizedIp, port)
@@ -430,49 +572,91 @@ object RulesImportHelper {
                 continue
             }
 
-            val existingActive = activeByKey[key]
-            if (existingActive != null) {
-                if (existingActive.status == targetStatus.id) {
+            val activeGroup = activeGroupsByKey[key]
+            if (activeGroup != null) {
+                val primary = activeGroup.find { it.ipAddress == normalizedIp } ?: activeGroup.first()
+                val mergedProtocol = primary.protocol.ifEmpty {
+                    activeGroup.firstOrNull { it.protocol.isNotEmpty() }?.protocol.orEmpty()
+                }
+                val mergedProxyId = primary.proxyId.ifEmpty {
+                    activeGroup.firstOrNull { it.proxyId.isNotEmpty() }?.proxyId.orEmpty()
+                }
+                val mergedProxyCC = primary.proxyCC.ifEmpty {
+                    activeGroup.firstOrNull { it.proxyCC.isNotEmpty() }?.proxyCC.orEmpty()
+                }
+                collapsedActiveDuplicates += (activeGroup.size - 1)
+                val supersededActive = activeGroup.filter {
+                    it.ipAddress != normalizedIp || it.protocol != mergedProtocol
+                }
+                if (primary.status == targetStatus.id &&
+                    supersededActive.isEmpty() &&
+                    primary.protocol == mergedProtocol &&
+                    primary.proxyId == mergedProxyId &&
+                    primary.proxyCC == mergedProxyCC
+                ) {
                     unchanged++
                 } else {
+                    legacyRowsToDelete.addAll(supersededActive)
                     toUpsert.add(
                         IpRulesManager.buildCustomIpRule(
                             uid = uid,
                             normalizedIp = normalizedIp,
                             port = port,
                             status = targetStatus,
-                            protocol = existingActive.protocol,
-                            proxyId = existingActive.proxyId,
-                            proxyCC = existingActive.proxyCC
+                            protocol = mergedProtocol,
+                            proxyId = mergedProxyId,
+                            proxyCC = mergedProxyCC
                         )
                     )
                     updated++
                 }
             } else {
-                val existingInactive = inactiveByKey[key]
+                val inactiveGroup = inactiveGroupsByKey[key]
+                val primaryInactive =
+                    inactiveGroup?.find { it.ipAddress == normalizedIp } ?: inactiveGroup?.firstOrNull()
+                val mergedProtocol = primaryInactive?.protocol.orEmpty().ifEmpty {
+                    inactiveGroup?.firstOrNull { it.protocol.isNotEmpty() }?.protocol.orEmpty()
+                }
+                val mergedProxyId = primaryInactive?.proxyId.orEmpty().ifEmpty {
+                    inactiveGroup?.firstOrNull { it.proxyId.isNotEmpty() }?.proxyId.orEmpty()
+                }
+                val mergedProxyCC = primaryInactive?.proxyCC.orEmpty().ifEmpty {
+                    inactiveGroup?.firstOrNull { it.proxyCC.isNotEmpty() }?.proxyCC.orEmpty()
+                }
+                if (inactiveGroup != null) {
+                    legacyRowsToDelete.addAll(
+                        inactiveGroup.filter {
+                            it.ipAddress != normalizedIp || it.protocol != mergedProtocol
+                        }
+                    )
+                }
                 toUpsert.add(
                     IpRulesManager.buildCustomIpRule(
                         uid = uid,
                         normalizedIp = normalizedIp,
                         port = port,
                         status = targetStatus,
-                        protocol = existingInactive?.protocol.orEmpty(),
-                        proxyId = existingInactive?.proxyId.orEmpty(),
-                        proxyCC = existingInactive?.proxyCC.orEmpty()
+                        protocol = mergedProtocol,
+                        proxyId = mergedProxyId,
+                        proxyCC = mergedProxyCC
                     )
                 )
                 added++
             }
         }
 
-        if (uid == UID_EVERYBODY && activeByKey.size + added > maxAllowed) {
+        val finalActiveCount = totalExistingActiveRows - collapsedActiveDuplicates + added
+        if (uid == UID_EVERYBODY &&
+            (added > 0 || seenInCall.size > maxAllowed) &&
+            finalActiveCount > maxAllowed
+        ) {
             throw IllegalStateException(
-                "Universal IP rule limit exceeded (${activeByKey.size + added} > $maxAllowed)"
+                "Universal IP rule limit exceeded ($finalActiveCount > $maxAllowed)"
             )
         }
 
-        if (toUpsert.isNotEmpty()) {
-            IpRulesManager.bulkUpsertIpRules(toUpsert)
+        if (toUpsert.isNotEmpty() || legacyRowsToDelete.isNotEmpty()) {
+            IpRulesManager.bulkUpsertIpRules(toUpsert, legacyRowsToDelete)
         }
 
         return ImportSummary(
@@ -492,15 +676,17 @@ object RulesImportHelper {
         maxAllowed: Int
     ): ImportSummary {
         val existingRows = DomainRulesManager.getDomainsByUid(uid)
-        val existingByLower = HashMap<String, CustomDomain>(existingRows.size)
+        val totalExistingRows = existingRows.size
+        val existingGroupsByLower = HashMap<String, MutableList<CustomDomain>>(existingRows.size)
         for (row in existingRows) {
             val key = row.domain.trim().trimEnd('.').lowercase(Locale.ROOT)
-            existingByLower[key] = row
+            existingGroupsByLower.getOrPut(key) { ArrayList(1) }.add(row)
         }
 
         val seenInCall = HashSet<String>(entries.size)
         val legacyCaseRowsToDelete = ArrayList<CustomDomain>()
         val toUpsert = ArrayList<CustomDomain>()
+        var collapsedDuplicates = 0
         var added = 0
         var updated = 0
         var unchanged = 0
@@ -525,24 +711,36 @@ object RulesImportHelper {
                 DomainRulesManager.DomainType.DOMAIN
             }
 
-            val existing = existingByLower[normalized]
-            if (existing != null) {
-                val hasLegacyCase = existing.domain != normalized
-                if (existing.status == targetStatus.id && existing.type == type.id && !hasLegacyCase) {
+            val group = existingGroupsByLower[normalized]
+            if (group != null) {
+                val primary = group.find { it.domain == normalized } ?: group.first()
+                val mergedIps = primary.ips.ifEmpty {
+                    group.firstOrNull { it.ips.isNotEmpty() }?.ips.orEmpty()
+                }
+                val mergedProxyId = primary.proxyId.ifEmpty {
+                    group.firstOrNull { it.proxyId.isNotEmpty() }?.proxyId.orEmpty()
+                }
+                val mergedProxyCC = primary.proxyCC.ifEmpty {
+                    group.firstOrNull { it.proxyCC.isNotEmpty() }?.proxyCC.orEmpty()
+                }
+                collapsedDuplicates += (group.size - 1)
+                val legacyRows = group.filter { it.domain != normalized }
+                if (primary.status == targetStatus.id &&
+                    primary.type == type.id &&
+                    legacyRows.isEmpty()
+                ) {
                     unchanged++
                 } else {
-                    if (hasLegacyCase) {
-                        legacyCaseRowsToDelete.add(existing)
-                    }
+                    legacyCaseRowsToDelete.addAll(legacyRows)
                     toUpsert.add(
                         DomainRulesManager.buildCustomDomain(
                             domain = normalized,
                             uid = uid,
-                            ips = existing.ips,
+                            ips = mergedIps,
                             type = type,
                             status = targetStatus,
-                            proxyId = existing.proxyId,
-                            proxyCC = existing.proxyCC
+                            proxyId = mergedProxyId,
+                            proxyCC = mergedProxyCC
                         )
                     )
                     updated++
@@ -563,17 +761,18 @@ object RulesImportHelper {
             }
         }
 
-        if (uid == UID_EVERYBODY && existingByLower.size + added > maxAllowed) {
+        val finalCount = totalExistingRows - collapsedDuplicates + added
+        if (uid == UID_EVERYBODY &&
+            (added > 0 || seenInCall.size > maxAllowed) &&
+            finalCount > maxAllowed
+        ) {
             throw IllegalStateException(
-                "Universal domain rule limit exceeded (${existingByLower.size + added} > $maxAllowed)"
+                "Universal domain rule limit exceeded ($finalCount > $maxAllowed)"
             )
         }
 
-        if (legacyCaseRowsToDelete.isNotEmpty()) {
-            DomainRulesManager.deleteRules(legacyCaseRowsToDelete)
-        }
-        if (toUpsert.isNotEmpty()) {
-            DomainRulesManager.bulkUpsertDomains(toUpsert)
+        if (toUpsert.isNotEmpty() || legacyCaseRowsToDelete.isNotEmpty()) {
+            DomainRulesManager.bulkUpsertDomains(toUpsert, legacyCaseRowsToDelete)
         }
 
         return ImportSummary(
@@ -666,11 +865,20 @@ object RulesImportHelper {
         if (!IpRulesManager.isValidExplicitPort(cleanedLine, port)) return null
         if (!IpRulesManager.isCidrEnforceable(ip)) return null
 
-        val normalizedIp = IpRulesManager.normalizeIp(ip).ifEmpty {
+        val canonicalIp = IpRulesManager.canonicalizeIpAddress(ip)
+        val normalizedIp = IpRulesManager.normalizeIp(canonicalIp).ifEmpty {
             IpRulesManager.splitHostPort(cleanedLine).first.ifEmpty { cleanedLine }
         }
         if (normalizedIp.isEmpty()) return null
         return formatCanonicalIpKey(normalizedIp, port)
+    }
+
+    private fun canonicalizeStoredIp(rawIp: String): String {
+        if (rawIp.isEmpty()) return ""
+        val (ip, _) = IpRulesManager.getIpNetPort(rawIp)
+        if (ip == null || !IpRulesManager.isCidrEnforceable(ip)) return rawIp
+        val canonicalIp = IpRulesManager.canonicalizeIpAddress(ip)
+        return IpRulesManager.normalizeIp(canonicalIp).ifEmpty { rawIp }
     }
 
     private fun formatCanonicalIpKey(normalizedIp: String, port: Int): String {

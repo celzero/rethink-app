@@ -250,16 +250,21 @@ class CustomDomainAdapter(
             }
         }
 
+        val initialTypeLabel = if (selectedType == DomainRulesManager.DomainType.WILDCARD) {
+            context.getString(R.string.lbl_wildcard)
+        } else {
+            context.getString(R.string.lbl_domain)
+        }
         dBind.dacdUrlTitle.text = context.getString(R.string.cd_dialog_title)
         dBind.dacdDomainEditText.hint =
             context.getString(
                 R.string.cd_dialog_edittext_hint,
-                context.getString(R.string.lbl_domain)
+                initialTypeLabel
             )
         dBind.dacdTextInputLayout.hint =
             context.getString(
                 R.string.cd_dialog_edittext_hint,
-                context.getString(R.string.lbl_domain)
+                initialTypeLabel
             )
 
         dBind.dacdBlockBtn.setOnClickListener {

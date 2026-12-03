@@ -30,6 +30,7 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="44dp"
             android:layout_height="44dp"
+            app:cardBackgroundColor="?attr/chipBgColorPositive"
             app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:strokeWidth="0dp">
@@ -93,6 +94,7 @@
                 android:layout_marginEnd="16dp"
                 android:layout_marginBottom="6dp"
                 app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -163,7 +165,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:clickable="false"
-                            android:focusable="false" />
+                            android:focusable="false"
+                            android:importantForAccessibility="no" />
 
                     </LinearLayout>
 
@@ -208,7 +211,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:clickable="false"
-                            android:focusable="false" />
+                            android:focusable="false"
+                            android:importantForAccessibility="no" />
 
                     </LinearLayout>
 
@@ -226,6 +230,7 @@
                 android:layout_marginBottom="6dp"
                 android:visibility="gone"
                 app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
                 app:strokeWidth="0dp"
                 tools:visibility="visible">
 
@@ -267,6 +272,7 @@
                 android:layout_marginBottom="6dp"
                 android:visibility="gone"
                 app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
                 app:strokeWidth="0dp"
                 tools:visibility="visible">
 
@@ -439,6 +445,7 @@
                 android:layout_marginBottom="6dp"
                 android:visibility="gone"
                 app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
                 app:strokeWidth="0dp"
                 tools:visibility="visible">
 
@@ -498,6 +505,7 @@
                 android:layout_marginEnd="16dp"
                 android:layout_marginBottom="8dp"
                 app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
