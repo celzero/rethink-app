@@ -96,8 +96,9 @@ class ConnectionTrackerRepository(private val connectionTrackerDAO: ConnectionTr
         return connectionTrackerDAO.getDataUsage(before, current)
     }
 
-    suspend fun getBlockedUniversalRulesCount(): List<String> {
+    suspend fun getBlockedUniversalRulesCount(): Map<String, Int> {
         return connectionTrackerDAO.getBlockedUniversalRulesCount()
+            .associate { it.blockedByRule to it.count }
     }
 
     suspend fun getRecentRoutedAppsForProxy(proxyId: String, limit: Int = 3): List<ConnectionTracker> {
