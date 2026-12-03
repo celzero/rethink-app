@@ -168,7 +168,7 @@ fun RpnSupportScreen() {
                                 append("cid: ").append(details.cid()?.take(12)).append('\n')
                                 append("did: ").append(SupportDiagnostics.redactDid(details.did())).append('\n')
                                 append("expiry: ").append(
-                                    Utilities.convertLongToTime(details.expiry(), com.celzero.bravedns.util.Constants.TIME_FORMAT_4)
+                                    SupportDiagnostics.formatTs(details.expiry())
                                 ).append('\n')
                                 append("providerId: ").append(details.providerID()).append('\n')
                                 append("test: ").append(details.test()).append('\n')
@@ -335,16 +335,8 @@ fun RpnSupportScreen() {
                     onClick = { send() },
                     enabled = !sending,
                     shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                        disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.38f),
-                    ),
+                    colors = TvSurfaceStyles.primaryButtonColors(),
+                    border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
                     modifier = Modifier
                         .width(360.dp)
                         .height(64.dp),
@@ -384,16 +376,9 @@ private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) 
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
+        colors = if (selected) TvSurfaceStyles.railItemColors(selected = true)
+        else TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.railItemBorder(selected = selected),
     ) {
         androidx.compose.foundation.layout.Box(
             modifier = Modifier.padding(

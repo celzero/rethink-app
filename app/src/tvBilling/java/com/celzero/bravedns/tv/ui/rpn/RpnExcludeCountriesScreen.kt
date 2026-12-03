@@ -212,16 +212,8 @@ private fun CountryRowItem(item: CountryItem, onToggle: () -> Unit) {
     Surface(
         onClick = onToggle,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (item.isExcluded) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (item.isExcluded) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
+        colors = TvSurfaceStyles.selectableRowColors(selected = item.isExcluded),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp),

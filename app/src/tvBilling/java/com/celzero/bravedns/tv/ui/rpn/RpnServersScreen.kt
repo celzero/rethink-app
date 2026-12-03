@@ -12,24 +12,44 @@ package com.celzero.bravedns.tv.ui.rpn
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,38 +59,54 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.SurfaceDefaults
+import androidx.tv.material3.Text
 import com.celzero.bravedns.R
+import com.celzero.bravedns.RethinkDnsApplication
+import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.CountryConfig
 import com.celzero.bravedns.database.CountryConfigRepository
+import com.celzero.bravedns.iab.DeviceNotRegisteredNotifier
+import com.celzero.bravedns.iab.InAppBillingHandler
+import com.celzero.bravedns.iab.PurchaseConflictNotifier
+import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.tv.ui.common.PillSeverity
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
-import com.celzero.bravedns.tv.ui.common.SettingToggleRow
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.common.TvSheetDialog
+import com.celzero.bravedns.tv.ui.common.TvStatusDot
+import com.celzero.bravedns.tv.ui.common.TvStatusPill
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
-import androidx.tv.material3.Text
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.viewmodel.ServerSelectionViewModel
 import com.celzero.firestack.backend.Backend
@@ -79,11 +115,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-
-private const val TAG = "RpnTvServers"
 
 /** Same cap and identity rules as the phone ServerSelectionFragment. */
 private const val MAX_SELECTIONS = RpnProxyManager.MAX_WIN_SERVERS
@@ -93,6 +125,12 @@ private const val PENDING_TUNNEL_TIMEOUT_MS = 10_000L
 private const val PENDING_TUNNEL_POLL_MS = 1_500L
 private const val START_TUNNEL_TIMEOUT_MS = 20_000L
 private const val START_TUNNEL_POLL_MS = 500L
+
+private enum class RpnConsoleTab {
+    MESH,
+    LOCATIONS,
+    TOOLS,
+}
 
 /** One selectable city (endpoint key) — the TV unit of server selection. */
 private data class CityRow(
@@ -105,6 +143,7 @@ private data class CityRow(
     val link: Int,
     val isEnabled: Boolean,
     val isPendingTunnel: Boolean,
+    val hopEnabled: Boolean = false,
 )
 
 private data class CountryRow(
@@ -131,6 +170,8 @@ private data class ServersUi(
     val selectedCount: Int get() = selected.size
     val relayAll: Boolean get() = relayTotal > 0 && relayOn == relayTotal
 }
+
+private data class ServersApiErrorUi(val title: String, val message: String)
 
 /** Full-list states, mirroring the phone screen's error / empty cards. */
 private sealed interface ServersState {
@@ -160,13 +201,34 @@ private data class ServersFilter(
         query.isBlank() && tier == LoadTier.ANY && minSpeed == 0 && !favouritesOnly
 }
 
+private sealed interface MeshSlot {
+    data class Auto(val row: CityRow?) : MeshSlot
+    data class Active(val row: CityRow) : MeshSlot
+    data class Empty(val slotNumber: Int) : MeshSlot
+}
+
+private data class ToolTileSpec(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val badge: String? = null,
+    val onClick: () -> Unit,
+)
+
 /**
- * TV counterpart of `ServerSelectionFragment`: RPN start/stop, the
- * recovery cards (VPN stopped / fetch error / empty), country-to-city
- * server selection with search, filters, favourites and frequent chips,
- * the relay-all toggle, the server-removed notice and the RPN reset
- * flow. Selection, relay and reset all go through the same
- * [RpnProxyManager] calls as the phone screen.
+ * Primary RPN surface for TV — **Floating Glass Console Card (`760.dp` Centered Pod)**:
+ *
+ *  * Anchored header with live status pill, overlapping active country flag
+ *    medallions, route summary, and plan expiry.
+ *  * Segmented in-pod console switcher:
+ *      1. **Active mesh** (`Automatic` + up to 5 simultaneous country slots +
+ *         inline `Multi-hop relay` toggle — zero page scrolling).
+ *      2. **Locations** (2-column compact country catalog + inline expandable
+ *         city shelf; unselected locations add in 1 click without trailing
+ *         settings buttons).
+ *      3. **Tools** (2-column compact utility tiles for `Bypass apps`,
+ *         `RPN settings`, `Stats`, `Connection test`, `Plan`, `Refresh`, and
+ *         debug `Remote service`).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -175,36 +237,90 @@ fun RpnServersScreen(navController: NavController) {
     val scope = rememberCoroutineScope()
     val vm: ServerSelectionViewModel = viewModel()
     val countryRepo = koinInject<CountryConfigRepository>()
+    val connDao = koinInject<ConnectionTrackerDAO>()
+    val listState = rememberLazyListState()
 
+    var consoleTab by rememberSaveable { mutableStateOf(RpnConsoleTab.MESH) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var busyKeys by remember { mutableStateOf(setOf<String>()) }
     var toggleInFlight by remember { mutableStateOf(false) }
     var relayInFlight by remember { mutableStateOf(false) }
     var pendingRelayTarget by remember { mutableStateOf<Boolean?>(null) }
-    var expandedCcs by remember { mutableStateOf(setOf<String>()) }
+    var expandedCc by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf(ServersFilter()) }
     var showFilter by remember { mutableStateOf(false) }
     var pendingRemove by remember { mutableStateOf<CityRow?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var resetInProgress by remember { mutableStateOf(false) }
     var removedNotice by remember { mutableStateOf<List<CountryConfig>?>(null) }
+    var serverError by remember { mutableStateOf<ServersApiErrorUi?>(null) }
     var waitingTunnel by remember { mutableStateOf(false) }
     val startFocus = remember { FocusRequester() }
 
+    BackHandler(enabled = consoleTab != RpnConsoleTab.MESH) {
+        consoleTab = RpnConsoleTab.MESH
+    }
+
     val vpnState by VpnController.connectionStatus.observeAsState()
+    val ackInfo by InAppBillingHandler.ackFailureFlow.collectAsStateWithLifecycle()
+
+    val serverApiError by InAppBillingHandler.serverApiErrorLiveData.observeAsState()
+    LaunchedEffect(serverApiError) {
+        val error = serverApiError ?: return@LaunchedEffect
+        InAppBillingHandler.serverApiErrorLiveData.value = null
+        when (error) {
+            is ServerApiError.Conflict409 -> {
+                PurchaseConflictNotifier.cancel(context)
+                serverError = ServersApiErrorUi(
+                    title = "Purchase conflict",
+                    message = "The server reported a conflict while ${error.operation.name.lowercase()} " +
+                        "was processed (${error.sku}). Contact support to resolve or refund this purchase.",
+                )
+            }
+            is ServerApiError.Unauthorized401 -> {
+                serverError = ServersApiErrorUi(
+                    title = "Device authorization failed",
+                    message = "Account ${error.accountId}\nDevice ${error.deviceIdPrefix}…\n" +
+                        "Contact support with these identifiers.",
+                )
+            }
+            is ServerApiError.DeviceNotRegistered -> {
+                DeviceNotRegisteredNotifier.cancel(context)
+                serverError = ServersApiErrorUi(
+                    title = "Device not registered",
+                    message = "This device is not registered under the account that owns the " +
+                        "subscription (account ${error.entitlementCid}, device ${error.deviceIdPrefix}…). " +
+                        "Contact support to re-link your account.",
+                )
+            }
+            is ServerApiError.GenericError -> tvToast(context, error.message)
+            is ServerApiError.NetworkError -> tvToast(
+                context,
+                error.message ?: context.getString(R.string.subscription_action_failed),
+            )
+            is ServerApiError.None -> {}
+        }
+    }
 
     val state by produceState<ServersState>(ServersState.Loading, reloadKey, vpnState) {
         value = ServersState.Loading
         value = loadServersUi(retryFetch = false, countryRepo) { value = it }
     }
 
-    // Re-derive on re-entry, like the phone's onResume redrive.
+    val liveCount by produceState("", reloadKey) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val count = connDao.countConnectionsByProxyPrefix(
+                    Backend.RpnWin,
+                    System.currentTimeMillis() - 3_600_000L,
+                )
+                if (count > 0) formatCompactRpnCount(count) else ""
+            }.getOrDefault("")
+        }
+    }
+
     LaunchedEffect(Unit) { reloadKey++ }
 
-    // Server-removed notice: the manager emits when a refresh drops a
-    // selected location; also poll once per entry (the shared flow has
-    // no replay, so a removal while this screen is closed is only
-    // observable through refreshWinServers).
     LaunchedEffect(Unit) {
         RpnProxyManager.serverRemovedEvent.collect { removed ->
             if (removed.isNotEmpty() && removedNotice == null) {
@@ -272,8 +388,6 @@ fun RpnServersScreen(navController: NavController) {
         }
     }
 
-    // The FetchError card offers Reset only when the proxy itself is
-    // reachable (same gate as the phone's error card).
     val resetAvailable by produceState(false, state) {
         value = if (state is ServersState.FetchError) {
             withContext(Dispatchers.IO) {
@@ -284,7 +398,6 @@ fun RpnServersScreen(navController: NavController) {
         }
     }
 
-    // Tunnel-wait after "Start Rethink" on the recovery card.
     LaunchedEffect(waitingTunnel) {
         if (!waitingTunnel) return@LaunchedEffect
         val deadline = System.currentTimeMillis() + START_TUNNEL_TIMEOUT_MS
@@ -299,7 +412,6 @@ fun RpnServersScreen(navController: NavController) {
         waitingTunnel = false
     }
 
-    // Pending-tunnel watch for freshly added locations.
     val pendingKeys = (state as? ServersState.Ready)?.ui?.selected
         ?.filter { it.isPendingTunnel }?.map { it.key }.orEmpty()
     LaunchedEffect(pendingKeys) {
@@ -339,9 +451,14 @@ fun RpnServersScreen(navController: NavController) {
         }
     }
 
+    fun startRethinkTunnel() {
+        if (!waitingTunnel) {
+            waitingTunnel = true
+            VpnController.start(context)
+        }
+    }
+
     fun retryLoading() {
-        // Phone parity: retry re-fetches the catalog through updateWinProxy,
-        // then the normal reload path re-derives the states.
         scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { RpnProxyManager.updateWinProxy() }
@@ -352,6 +469,10 @@ fun RpnServersScreen(navController: NavController) {
 
     fun selectCity(row: CityRow) {
         val current = ui ?: return
+        if (!current.hasTunnel) {
+            tvToast(context, context.getString(R.string.ssv_toast_start_rethink))
+            return
+        }
         if (current.proxyStopped) {
             tvToast(context, context.getString(R.string.server_settings_proxy_stopped))
             return
@@ -455,7 +576,6 @@ fun RpnServersScreen(navController: NavController) {
                     runCatching { RpnProxyManager.setHopForWinServer(c.key, target) }
                         .onFailure { thrown++ }
                 }
-                // setHopForWinServer swallows tunnel-side failures; re-read for truth
                 val stillWrong = runCatching { RpnProxyManager.getEnabledConfigs() }
                     .getOrDefault(emptySet())
                     .count { !it.id.equals(AUTO_SERVER_ID, true) && it.hopEnabled != target }
@@ -479,13 +599,13 @@ fun RpnServersScreen(navController: NavController) {
 
     when (val s = state) {
         is ServersState.Loading -> {
-            TvScreenScaffold(title = "RPN servers", subtitle = null) {
+            TvScreenScaffold(title = stringResource(R.string.rpn_title), subtitle = null, compactHeader = true) {
                 CenteredMessage(stringResource(R.string.rpn_restore_dialog_status_registering))
             }
         }
 
         is ServersState.NoTunnel, is ServersState.FetchError, is ServersState.Empty, is ServersState.StoppedEmpty -> {
-            TvScreenScaffold(title = "RPN servers", subtitle = null) {
+            TvScreenScaffold(title = stringResource(R.string.rpn_title), subtitle = null, compactHeader = true) {
                 val fetch = s is ServersState.FetchError
                 val stoppedEmpty = s is ServersState.StoppedEmpty
                 RecoveryCard(
@@ -510,17 +630,13 @@ fun RpnServersScreen(navController: NavController) {
                     onPrimary = {
                         when {
                             stoppedEmpty -> performRpnToggle()
-                            s is ServersState.NoTunnel -> {
-                                if (!waitingTunnel) {
-                                    waitingTunnel = true
-                                    VpnController.start(context)
-                                }
-                            }
+                            s is ServersState.NoTunnel -> startRethinkTunnel()
                             else -> retryLoading()
                         }
                     },
                     showReset = fetch && resetAvailable,
                     onReset = { confirmReset = true },
+                    onPlan = { navController.navigate(RPN_DASHBOARD_ROUTE) },
                     onReport = { navController.navigate("rpn/support") },
                     primaryFocus = startFocus,
                 )
@@ -528,243 +644,491 @@ fun RpnServersScreen(navController: NavController) {
         }
 
         is ServersState.Registering -> {
-            TvScreenScaffold(title = "RPN servers", subtitle = null) {
+            TvScreenScaffold(title = stringResource(R.string.rpn_title), subtitle = null, compactHeader = true) {
                 CenteredMessage(stringResource(R.string.rpn_restore_dialog_status_registering))
             }
         }
 
         is ServersState.Ready -> {
             val u = s.ui
-            val status = when {
+            val statusText = when {
+                !u.hasTunnel -> "Tunnel off"
                 u.proxyStopped -> stringResource(R.string.server_settings_proxy_stopped)
                 vpnState == BraveVPNService.State.NEW -> stringResource(R.string.lbl_connecting)
-                u.hasTunnel -> stringResource(R.string.lbl_active)
-                else -> stringResource(R.string.lbl_inactive)
+                else -> stringResource(R.string.lbl_active)
             }
-            val expiryText = if (u.expiryMs > 0) {
-                SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(u.expiryMs))
-            } else {
-                ""
+            val pillSeverity = when {
+                !u.hasTunnel -> PillSeverity.WARNING
+                u.proxyStopped -> PillSeverity.NEUTRAL
+                vpnState == BraveVPNService.State.NEW -> PillSeverity.WARNING
+                else -> PillSeverity.SUCCESS
             }
-            val subtitle = buildString {
-                append(
-                    context.resources.getQuantityString(
-                        R.plurals.server_selection_locations_connected,
-                        u.selectedCount,
-                        u.selectedCount,
-                    ),
-                )
-                if (expiryText.isNotEmpty()) {
-                    append(" · ")
-                    append(
-                        stringResource(
-                            R.string.two_argument_space,
-                            stringResource(R.string.lbl_expires_on),
-                            expiryText,
-                        ),
-                    )
-                }
+            val expiryText = remember(u.expiryMs) {
+                formatHeroDate(heroDateFormat(), u.expiryMs).orEmpty()
             }
 
             val visibleCountries = remember(u.countries, filter) { filterCountries(u.countries, filter) }
-            val visibleSelected = remember(u.selected, filter) { u.selected.filter { it.matches(filter) } }
+            val frequent = remember(u.frequentCcs, u.selected) {
+                u.frequentCcs.filter { fcc -> u.selected.none { it.cc == fcc } }
+            }
 
-            TvScreenScaffold(title = "RPN servers", subtitle = subtitle) {
-                Column(modifier = Modifier.fillMaxSize()) {
+            val meshSlots = remember(u.auto, u.selected) {
+                buildList {
+                    add(MeshSlot.Auto(u.auto))
+                    u.selected.take(MAX_SELECTIONS).forEach { add(MeshSlot.Active(it)) }
+                    for (slotIdx in (u.selected.size + 1)..MAX_SELECTIONS) {
+                        add(MeshSlot.Empty(slotIdx))
+                    }
+                }
+            }
+
+            val toolSpecs = remember(liveCount) {
+                buildList {
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.Apps,
+                            title = "Bypass apps",
+                            subtitle = "Exclude apps from RPN",
+                            onClick = { navController.navigate("proxy/rpn-bypass") },
+                        ),
+                    )
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.Tune,
+                            title = "RPN settings",
+                            subtitle = "DNS filters, port & excluded countries",
+                            onClick = { navController.navigate("rpn/settings") },
+                        ),
+                    )
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.QueryStats,
+                            title = "Traffic stats",
+                            subtitle = "Throughput & 24h activity",
+                            badge = liveCount.takeIf { it.isNotEmpty() },
+                            onClick = { navController.navigate("rpn/stats") },
+                        ),
+                    )
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.Speed,
+                            title = "Connection test",
+                            subtitle = "Probe RPN reachability",
+                            onClick = { navController.navigate("rpn/ping") },
+                        ),
+                    )
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.ManageAccounts,
+                            title = "Plan & billing",
+                            subtitle = "Subscription, orders & support",
+                            onClick = { navController.navigate(RPN_DASHBOARD_ROUTE) },
+                        ),
+                    )
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.Autorenew,
+                            title = "Refresh catalog",
+                            subtitle = "Sync latest exit servers",
+                            onClick = { vm.refresh() },
+                        ),
+                    )
+                    if (RethinkDnsApplication.DEBUG) {
+                        add(
+                            ToolTileSpec(
+                                icon = Icons.Filled.Hub,
+                                title = "Remote service",
+                                subtitle = "Debug SOCKS5 / HTTP listener",
+                                onClick = { navController.navigate("proxy/rpn-remote-service") },
+                            ),
+                        )
+                    }
+                }
+            }
+
+            TvScreenScaffold(
+                title = stringResource(R.string.rpn_title),
+                subtitle = null,
+                compactHeader = true,
+                headerTrailing = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
                     ) {
-                        TvButton(
-                            text = if (u.proxyStopped) {
-                                stringResource(R.string.server_settings_start_rpn)
-                            } else {
-                                stringResource(R.string.server_settings_stop_proxies)
-                            },
-                            onClick = { performRpnToggle() },
-                            enabled = !toggleInFlight,
-                            destructive = !u.proxyStopped,
-                            modifier = Modifier.focusRequester(startFocus),
+                        RpnToolPill(
+                            icon = Icons.Filled.ManageAccounts,
+                            label = "Plan",
+                            onClick = { navController.navigate(RPN_DASHBOARD_ROUTE) },
                         )
-                        com.celzero.bravedns.tv.ui.common.TvStatusPill(text = status, active = !u.proxyStopped)
-                    }
-                    Spacer(Modifier.height(TvSpacing.CardGap))
-
-                    SettingSectionHeader("Manage")
-                    RpnActionRow(
-                        label = "Refresh servers",
-                        icon = Icons.Filled.Autorenew,
-                        onClick = { vm.refresh() },
-                    )
-                    RpnActionRow(
-                        label = stringResource(R.string.server_settings_title),
-                        support = stringResource(R.string.server_settings_sheet_subtitle),
-                        onClick = { navController.navigate("rpn/settings") },
-                    )
-                    RpnActionRow(
-                        label = "Bypass apps",
-                        support = "Apps excluded from RPN proxying",
-                        onClick = { navController.navigate("proxy/rpn-bypass") },
-                    )
-
-                    SettingToggleRow(
-                        title = stringResource(R.string.cd_dns_crypt_relay_heading) +
-                            " · ${u.relayOn}/${u.relayTotal}",
-                        description = stringResource(R.string.relay_rpn_desc),
-                        checked = u.relayAll,
-                        enabled = u.relayTotal > 0 && !u.proxyStopped && !relayInFlight,
-                        onCheckedChange = { next ->
-                            pendingRelayTarget = next
-                            if (next && u.autoAutomation) {
-                                // confirmation dialog rendered below
-                            } else {
-                                runBulkRelay(next)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (pendingRelayTarget != null && u.autoAutomation) {
-                        TvMessageDialog(
-                            title = stringResource(R.string.qs_relay_automation_dialog_title),
-                            message = stringResource(R.string.qs_relay_automation_dialog_message),
-                            onDismiss = { pendingRelayTarget = null },
-                            confirmLabel = stringResource(R.string.lbl_proceed),
-                            onConfirm = {
-                                val target = pendingRelayTarget
-                                pendingRelayTarget = null
-                                if (target != null) runBulkRelay(target)
-                            },
-                            dismissLabel = stringResource(R.string.lbl_cancel),
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-                        modifier = Modifier.padding(top = TvSpacing.CardGap),
-                    ) {
-                        TvSelectableChip(
-                            label = stringResource(R.string.server_selection_filter_locations),
-                            selected = false,
-                            onClick = { showFilter = true },
-                        )
-                        if (!filter.isEmpty()) {
-                            TvSelectableChip(
-                                label = stringResource(
-                                    R.string.server_selection_filter_active_desc, describeFilter(filter),
-                                ),
-                                selected = true,
-                                onClick = { filter = ServersFilter() },
+                        if (!u.hasTunnel) {
+                            TvButton(
+                                text = stringResource(R.string.ssv_toast_start_rethink) +
+                                    if (waitingTunnel) "…" else "",
+                                onClick = ::startRethinkTunnel,
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                modifier = Modifier.focusRequester(startFocus),
+                            )
+                        } else {
+                            TvButton(
+                                text = if (u.proxyStopped) {
+                                    stringResource(R.string.server_settings_start_rpn)
+                                } else {
+                                    stringResource(R.string.server_settings_stop_proxies)
+                                },
+                                onClick = ::performRpnToggle,
+                                enabled = !toggleInFlight,
+                                destructive = !u.proxyStopped,
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                modifier = Modifier.focusRequester(startFocus),
                             )
                         }
                     }
-
-                    if (u.countries.isEmpty()) {
-                        EmptyListBody(
-                            onOpenFilter = { showFilter = true },
-                            onRefresh = { vm.refresh() },
-                        )
+                },
+            ) {
+                if (u.countries.isEmpty()) {
+                    EmptyListBody(
+                        onOpenFilter = { showFilter = true },
+                        onRefresh = { vm.refresh() },
+                    )
+                } else {
+                    val podVerticalAlignment = if (consoleTab == RpnConsoleTab.LOCATIONS) {
+                        Alignment.TopCenter
                     } else {
-                        val selectedFiltered = visibleSelected
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-                            contentPadding = PaddingValues(bottom = 32.dp, end = 24.dp),
+                        Alignment.Center
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 12.dp),
+                        contentAlignment = podVerticalAlignment,
+                    ) {
+                        // Floating Glass Console Pod (760.dp Centered Pod)
+                        Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = TvSpacing.CardGap),
+                                .widthIn(max = 760.dp)
+                                .fillMaxWidth()
+                                .then(
+                                    if (consoleTab == RpnConsoleTab.LOCATIONS) {
+                                        Modifier.fillMaxHeight()
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clip(TvShapes.ExtraLarge)
+                                .background(TvColors.SurfaceContainer, TvShapes.ExtraLarge)
+                                .border(1.dp, TvColors.Border, TvShapes.ExtraLarge),
                         ) {
-                            val auto = u.auto
-                            if (auto != null) {
-                                item(key = "auto") {
-                                    SettingSectionHeader("Automatic")
-                                    SelectedCityCard(
-                                        row = auto,
-                                        busy = false,
-                                        isAuto = true,
-                                        onClick = { navController.navigate("rpn/server/" + Uri.encode(auto.key)) },
-                                        onRemove = { tvToast(context, context.getString(R.string.server_selection_auto_always_on)) },
+                            // Top glass gradient header inside pod
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(brush = TvGradients.heroAccent()),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 22.dp, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (ackInfo != null) {
+                                        AckFailureBanner(
+                                            info = ackInfo!!,
+                                            onSupport = { navController.navigate("rpn/support") },
+                                        )
+                                    }
+                                    RpnPodHeaderRow(
+                                        selected = u.selected,
+                                        statusText = statusText,
+                                        statusActive = u.hasTunnel && !u.proxyStopped,
+                                        severity = pillSeverity,
+                                        expiryText = expiryText,
+                                        liveCount = liveCount,
+                                    )
+                                    RpnPodTabStrip(
+                                        activeTab = consoleTab,
+                                        selectedCount = u.selectedCount,
+                                        countriesCount = u.countries.size,
+                                        onSelectTab = { consoleTab = it },
                                     )
                                 }
                             }
-                            if (selectedFiltered.isNotEmpty()) {
-                                item(key = "sel-header") {
-                                    SettingSectionHeader(
-                                        stringResource(
-                                            R.string.two_argument_parenthesis,
-                                            stringResource(R.string.rt_filter_parent_selected),
-                                            selectedFiltered.size.toString(),
-                                        ),
-                                    )
+
+                            // Thin hairline divider separating pod header from pod body
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(TvColors.BorderVariant.copy(alpha = 0.6f)),
+                            )
+
+                            // Pod Body
+                            when (consoleTab) {
+                                RpnConsoleTab.MESH -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "Active exit slots (${u.selectedCount}/$MAX_SELECTIONS)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            RpnToolPill(
+                                                icon = Icons.Filled.SwapHoriz,
+                                                label = "${stringResource(R.string.cd_dns_crypt_relay_heading)} · ${u.relayOn}/${u.relayTotal}",
+                                                highlighted = u.relayAll,
+                                                enabled = u.relayTotal > 0 && !u.proxyStopped && u.hasTunnel && !relayInFlight,
+                                                onClick = {
+                                                    val next = !u.relayAll
+                                                    pendingRelayTarget = next
+                                                    if (!next || !u.autoAutomation) {
+                                                        runBulkRelay(next)
+                                                    }
+                                                },
+                                            )
+                                        }
+
+                                        meshSlots.chunked(3).forEach { rowSlots ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                rowSlots.forEach { slot ->
+                                                    Box(modifier = Modifier.weight(1f)) {
+                                                        when (slot) {
+                                                            is MeshSlot.Auto -> MeshAutoTile(
+                                                                row = slot.row,
+                                                                active = u.hasTunnel && !u.proxyStopped,
+                                                                onClick = {
+                                                                    navController.navigate(
+                                                                        "rpn/server/" + Uri.encode(AUTO_SERVER_ID),
+                                                                    )
+                                                                },
+                                                            )
+                                                            is MeshSlot.Active -> MeshActiveExitTile(
+                                                                row = slot.row,
+                                                                busy = slot.row.key in busyKeys,
+                                                                offline = !u.hasTunnel || u.proxyStopped,
+                                                                onClick = {
+                                                                    navController.navigate(
+                                                                        "rpn/server/" + Uri.encode(slot.row.key),
+                                                                    )
+                                                                },
+                                                                onRemove = { pendingRemove = slot.row },
+                                                            )
+                                                            is MeshSlot.Empty -> MeshGhostSlotTile(
+                                                                slotNumber = slot.slotNumber,
+                                                                onClick = { consoleTab = RpnConsoleTab.LOCATIONS },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                items(selectedFiltered, key = { "sel-" + it.key }) { row ->
-                                    SelectedCityCard(
-                                        row = row,
-                                        busy = row.key in busyKeys,
-                                        isAuto = false,
-                                        pending = row.isPendingTunnel,
-                                        onClick = { navController.navigate("rpn/server/" + Uri.encode(row.key)) },
-                                        onRemove = { pendingRemove = row },
-                                    )
-                                }
-                            }
-                            if (u.selectedCount < MAX_SELECTIONS) {
-                                item(key = "add-location") {
-                                    RpnActionRow(
-                                        label = stringResource(R.string.server_selection_add_tile),
-                                        onClick = { showFilter = true },
-                                    )
-                                }
-                            }
-                            val frequent = u.frequentCcs.filter { fcc ->
-                                u.selected.none { it.cc == fcc }
-                            }
-                            if (frequent.isNotEmpty()) {
-                                item(key = "freq-header") { SettingSectionHeader("Frequent") }
-                                item(key = "freq-chips") {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
-                                        frequent.forEach { fcc ->
-                                            val cr = u.countries.firstOrNull { it.cc == fcc }
-                                            if (cr != null) {
+
+                                RpnConsoleTab.LOCATIONS -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        // Anchored filter + quick-pick strip inside pod
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            TvSelectableChip(
+                                                label = "★ Favourites",
+                                                selected = filter.favouritesOnly,
+                                                onClick = {
+                                                    filter = filter.copy(favouritesOnly = !filter.favouritesOnly)
+                                                },
+                                            )
+                                            TvSelectableChip(
+                                                label = stringResource(R.string.server_selection_filter_locations),
+                                                selected = !filter.isEmpty() && !filter.favouritesOnly,
+                                                onClick = { showFilter = true },
+                                            )
+                                            if (!filter.isEmpty()) {
                                                 TvSelectableChip(
-                                                    label = "${cr.flagEmoji} ${cr.countryName}",
-                                                    selected = false,
-                                                    onClick = {
-                                                        cr.cities.minByOrNull { it.load }?.let { selectCity(it) }
-                                                    },
+                                                    label = "Clear: ${describeFilter(filter)}",
+                                                    selected = true,
+                                                    onClick = { filter = ServersFilter() },
                                                 )
+                                            }
+                                            frequent.take(3).forEach { fcc ->
+                                                val cr = u.countries.firstOrNull { it.cc == fcc }
+                                                if (cr != null) {
+                                                    TvSelectableChip(
+                                                        label = "${cr.flagEmoji} ${cr.countryName}",
+                                                        selected = false,
+                                                        onClick = {
+                                                            cr.cities.minByOrNull { it.load }?.let { selectCity(it) }
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (visibleCountries.isEmpty()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
+                                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+                                            ) {
+                                                Text(
+                                                    text = "No countries match the current filter.",
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                )
+                                                TvSelectableChip(
+                                                    label = stringResource(R.string.lbl_reset),
+                                                    selected = false,
+                                                    onClick = { filter = ServersFilter() },
+                                                )
+                                            }
+                                        } else {
+                                            LazyColumn(
+                                                state = listState,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                contentPadding = PaddingValues(bottom = 14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f),
+                                            ) {
+                                                val countryChunks = visibleCountries.chunked(2)
+                                                countryChunks.forEachIndexed { chunkIdx, chunk ->
+                                                    item(
+                                                        key = "country-row-$chunkIdx-${chunk.first().cc}",
+                                                        contentType = "country_row",
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            chunk.forEach { country ->
+                                                                val isMultiCity = country.cities.size > 1
+                                                                val isExpanded = expandedCc == country.cc
+                                                                Box(modifier = Modifier.weight(1f)) {
+                                                                    CompactCountryCard(
+                                                                        country = country,
+                                                                        expanded = isExpanded,
+                                                                        busy = country.cities.any { it.key in busyKeys },
+                                                                        onClick = {
+                                                                            if (isMultiCity) {
+                                                                                expandedCc = if (isExpanded) null else country.cc
+                                                                            } else {
+                                                                                val single = country.cities.first()
+                                                                                if (single.isEnabled) {
+                                                                                    pendingRemove = single
+                                                                                } else {
+                                                                                    selectCity(single)
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        onFavourite = { toggleFavourite(country) },
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (chunk.size == 1) {
+                                                                Spacer(modifier = Modifier.weight(1f))
+                                                            }
+                                                        }
+                                                    }
+
+                                                    val expandedCountry = chunk.firstOrNull {
+                                                        it.cc == expandedCc && it.cities.size > 1
+                                                    }
+                                                    if (expandedCountry != null) {
+                                                        item(
+                                                            key = "city-shelf-${expandedCountry.cc}",
+                                                            contentType = "city_shelf",
+                                                        ) {
+                                                            InlineCityShelf(
+                                                                country = expandedCountry,
+                                                                busyKeys = busyKeys,
+                                                                onClose = { expandedCc = null },
+                                                                onToggleCity = { city ->
+                                                                    if (city.isEnabled) {
+                                                                        pendingRemove = city
+                                                                    } else {
+                                                                        selectCity(city)
+                                                                    }
+                                                                },
+                                                                onOpenSelectedSlotSettings = { city ->
+                                                                    navController.navigate(
+                                                                        "rpn/server/" + Uri.encode(city.key),
+                                                                    )
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RpnConsoleTab.TOOLS -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        toolSpecs.chunked(2).forEach { rowTools ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                rowTools.forEach { spec ->
+                                                    PodToolTile(
+                                                        spec = spec,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                                if (rowTools.size == 1) {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                            item(key = "all-header") {
-                                SettingSectionHeader(
-                                    stringResource(
-                                        R.string.two_argument_parenthesis,
-                                        stringResource(R.string.lbl_all),
-                                        visibleCountries.size.toString(),
-                                    ),
-                                )
-                            }
-                            items(visibleCountries, key = { it.cc }) { country ->
-                                CountryCard(
-                                    country = country,
-                                    expanded = country.cc in expandedCcs,
-                                    busyKeys = busyKeys,
-                                    onToggleExpand = {
-                                        expandedCcs = if (country.cc in expandedCcs) {
-                                            expandedCcs - country.cc
-                                        } else {
-                                            expandedCcs + country.cc
-                                        }
-                                    },
-                                    onFavourite = { toggleFavourite(country) },
-                                    onSelectCity = { selectCity(it) },
-                                    onOpenCity = { navController.navigate("rpn/server/" + Uri.encode(it.key)) },
-                                )
-                            }
                         }
                     }
+                }
+
+                if (pendingRelayTarget != null && u.autoAutomation) {
+                    TvMessageDialog(
+                        title = stringResource(R.string.qs_relay_automation_dialog_title),
+                        message = stringResource(R.string.qs_relay_automation_dialog_message),
+                        onDismiss = { pendingRelayTarget = null },
+                        confirmLabel = stringResource(R.string.lbl_proceed),
+                        onConfirm = {
+                            val target = pendingRelayTarget
+                            pendingRelayTarget = null
+                            if (target != null) runBulkRelay(target)
+                        },
+                        dismissLabel = stringResource(R.string.lbl_cancel),
+                    )
                 }
             }
         }
@@ -790,7 +1154,13 @@ fun RpnServersScreen(navController: NavController) {
             )
             Spacer(Modifier.height(TvSpacing.CardGap))
             SettingSectionHeader(stringResource(R.string.server_selection_filter_by_load))
-            Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+            ) {
                 LoadTier.entries.forEach { tier ->
                     TvSelectableChip(
                         label = tier.label,
@@ -801,7 +1171,13 @@ fun RpnServersScreen(navController: NavController) {
             }
             Spacer(Modifier.height(TvSpacing.CardGap))
             SettingSectionHeader(stringResource(R.string.server_selection_filter_by_speed))
-            Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+            ) {
                 TvSelectableChip(
                     label = stringResource(R.string.server_selection_filter_load_any),
                     selected = draft.minSpeed == 0,
@@ -809,25 +1185,25 @@ fun RpnServersScreen(navController: NavController) {
                 )
                 speedOptions.forEach { speed ->
                     TvSelectableChip(
-                        label = "$speed Mbps+",
+                        label = "${formatRpnLinkSpeed(speed)}+",
                         selected = draft.minSpeed == speed,
                         onClick = { draft = draft.copy(minSpeed = speed) },
                     )
                 }
             }
             Spacer(Modifier.height(TvSpacing.CardGap))
-            TvSelectableChip(
-                label = stringResource(R.string.server_selection_filter_favourites_only),
-                selected = draft.favouritesOnly,
-                onClick = { draft = draft.copy(favouritesOnly = !draft.favouritesOnly) },
-            )
-            Spacer(Modifier.height(TvSpacing.CardGap))
-            TvSelectableChip(
-                label = stringResource(R.string.lbl_reset),
-                selected = false,
-                onClick = { draft = ServersFilter() },
-            )
-            // publish the draft live so the list behind previews the result
+            Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+                TvSelectableChip(
+                    label = stringResource(R.string.server_selection_filter_favourites_only),
+                    selected = draft.favouritesOnly,
+                    onClick = { draft = draft.copy(favouritesOnly = !draft.favouritesOnly) },
+                )
+                TvSelectableChip(
+                    label = stringResource(R.string.lbl_reset),
+                    selected = false,
+                    onClick = { draft = ServersFilter() },
+                )
+            }
             LaunchedEffect(draft) { filter = draft }
         }
     }
@@ -901,10 +1277,833 @@ fun RpnServersScreen(navController: NavController) {
         )
     }
 
+    serverError?.let { err ->
+        TvMessageDialog(
+            title = err.title,
+            message = err.message,
+            onDismiss = { serverError = null },
+            confirmLabel = "Contact support",
+            onConfirm = {
+                serverError = null
+                navController.navigate("rpn/support")
+            },
+        )
+    }
+
     // endregion
 }
 
-/** The recovery card shown instead of the list when RPN cannot be listed. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RpnPodHeaderRow(
+    selected: List<CityRow>,
+    statusText: String,
+    statusActive: Boolean,
+    severity: PillSeverity,
+    expiryText: String,
+    liveCount: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TvStatusPill(
+            text = statusText,
+            active = statusActive,
+            severity = severity,
+        )
+
+        // Overlapping active country flag medallions
+        val flags = listOf("🌐") + selected.map { it.flagEmoji.ifBlank { "🏳️" } }
+        Box(
+            modifier = Modifier.width((26 + (flags.size - 1) * 18).dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            flags.forEachIndexed { idx, flag ->
+                Box(
+                    modifier = Modifier
+                        .offset(x = (idx * 18).dp)
+                        .size(28.dp)
+                        .background(TvColors.SurfaceContainerHighest, CircleShape)
+                        .border(1.dp, TvColors.Border, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = flag, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
+        Text(
+            text = if (selected.isEmpty()) {
+                "Automatic routing"
+            } else {
+                selected.joinToString(" · ") { it.city.ifBlank { it.countryName } }
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+
+        if (liveCount.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .background(TvColors.SurfaceContainerHighest, TvShapes.Pill)
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "$liveCount conns",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TvColors.PrimaryBright,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        if (expiryText.isNotEmpty()) {
+            Text(
+                text = "Until $expiryText",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RpnPodTabStrip(
+    activeTab: RpnConsoleTab,
+    selectedCount: Int,
+    countriesCount: Int,
+    onSelectTab: (RpnConsoleTab) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TvColors.SurfaceContainerLowest, TvShapes.Pill)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PodSegmentButton(
+            label = "Active mesh ($selectedCount/$MAX_SELECTIONS)",
+            selected = activeTab == RpnConsoleTab.MESH,
+            onClick = { onSelectTab(RpnConsoleTab.MESH) },
+            modifier = Modifier.weight(1f),
+        )
+        PodSegmentButton(
+            label = "Browse ($countriesCount)",
+            selected = activeTab == RpnConsoleTab.LOCATIONS,
+            onClick = { onSelectTab(RpnConsoleTab.LOCATIONS) },
+            modifier = Modifier.weight(1f),
+        )
+        PodSegmentButton(
+            label = "Tools",
+            selected = activeTab == RpnConsoleTab.TOOLS,
+            onClick = { onSelectTab(RpnConsoleTab.TOOLS) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PodSegmentButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        colors = TvSurfaceStyles.railItemColors(selected = selected),
+        border = TvSurfaceStyles.railItemBorder(selected = selected),
+        modifier = modifier.height(38.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PodToolTile(
+    spec: ToolTileSpec,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = spec.onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+        colors = TvSurfaceStyles.rowColors(
+            container = TvColors.SurfaceContainerHigh,
+            content = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(TvColors.SurfaceContainerHighest, TvShapes.Small),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = null,
+                    tint = TvColors.PrimaryBright,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = spec.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = spec.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!spec.badge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .background(TvColors.PrimaryContainer, TvShapes.Pill)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = spec.badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvColors.PrimaryBright,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun MeshAutoTile(
+    row: CityRow?,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val speed = row?.link?.let(::formatRpnLinkSpeed).orEmpty()
+    Surface(
+        onClick = onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+        colors = TvSurfaceStyles.rowColors(
+            container = TvColors.SurfaceContainerHigh,
+            content = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.interactiveBorder(
+            shape = TvShapes.Medium,
+            restingColor = TvColors.Border,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(86.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TvStatusDot(color = if (active) TvColors.PrimaryBright else TvColors.DisabledContent)
+                    Text(
+                        text = "🌐 Automatic",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Text(
+                text = buildString {
+                    append("Always-on fallback")
+                    if (speed.isNotEmpty()) append(" · $speed")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun MeshActiveExitTile(
+    row: CityRow,
+    busy: Boolean,
+    offline: Boolean,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val dotColor = when {
+        offline -> TvColors.DisabledContent
+        row.isPendingTunnel -> TvColors.Warning
+        else -> TvColors.Success
+    }
+    val speed = formatRpnLinkSpeed(row.link)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(86.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+            colors = TvSurfaceStyles.selectableRowColors(selected = true),
+            border = TvSurfaceStyles.interactiveBorder(
+                shape = TvShapes.Medium,
+                restingColor = TvColors.Primary,
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TvStatusDot(color = dotColor)
+                    Text(text = row.flagEmoji, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = row.city.ifBlank { row.countryName },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (row.load > 0) "${row.load}%" else row.cc.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvColors.OnPrimaryContainer.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (row.hopEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .background(TvColors.SuccessContainer, TvShapes.Pill)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "Hop",
+                                    color = TvColors.Success,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        if (speed.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        TvColors.OnPrimaryContainer.copy(alpha = 0.16f),
+                                        TvShapes.Pill,
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = speed,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Surface(
+            onClick = onRemove,
+            enabled = !busy,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+            colors = TvSurfaceStyles.destructiveButtonColors(),
+            border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Medium),
+            modifier = Modifier
+                .width(32.dp)
+                .fillMaxHeight(),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.lbl_remove),
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun MeshGhostSlotTile(
+    slotNumber: Int,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+        colors = TvSurfaceStyles.rowColors(
+            container = TvColors.SurfaceContainerLowest,
+            content = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        border = TvSurfaceStyles.interactiveBorder(
+            shape = TvShapes.Medium,
+            restingColor = TvColors.BorderVariant.copy(alpha = 0.6f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(86.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = TvColors.Primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Slot #$slotNumber",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = "Add location",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RpnToolPill(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        colors = if (highlighted) {
+            TvSurfaceStyles.railItemColors(selected = true)
+        } else {
+            TvSurfaceStyles.rowColors(
+                container = TvColors.SurfaceContainerHigh,
+                content = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun CompactCountryCard(
+    country: CountryRow,
+    expanded: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onFavourite: () -> Unit,
+) {
+    val activeCitiesCount = country.cities.count { it.isEnabled }
+    val isMultiCity = country.cities.size > 1
+    val peakSpeed = formatRpnLinkSpeed(country.cities.maxOfOrNull { it.link } ?: 0)
+    val loadPct = bestLoad(country)
+    val subtitle = buildString {
+        if (isMultiCity) {
+            append("${country.cities.size} cities")
+        } else {
+            append(country.cities.first().city)
+        }
+        if (peakSpeed.isNotEmpty()) append(" · $peakSpeed")
+        if (loadPct > 0) append(" · $loadPct%")
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            onClick = onClick,
+            enabled = !busy,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+            colors = TvSurfaceStyles.selectableRowColors(selected = country.isEnabled),
+            border = TvSurfaceStyles.interactiveBorder(
+                shape = TvShapes.Medium,
+                restingColor = when {
+                    expanded -> TvColors.Primary
+                    country.isEnabled -> TvColors.Border
+                    else -> TvColors.BorderVariant
+                },
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text = country.flagEmoji, style = MaterialTheme.typography.titleLarge)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = country.countryName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (country.isEnabled) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (country.isEnabled) {
+                            TvColors.OnPrimaryContainer.copy(alpha = 0.82f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (activeCitiesCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .background(TvColors.SuccessContainer, TvShapes.Pill)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = if (activeCitiesCount == 1) "✓" else "$activeCitiesCount✓",
+                            color = TvColors.Success,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                if (isMultiCity) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        Surface(
+            onClick = onFavourite,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+            colors = TvSurfaceStyles.rowColors(
+                container = if (country.isFavourite) TvColors.PrimaryContainer else TvColors.SurfaceContainerHigh,
+                content = if (country.isFavourite) TvColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
+            modifier = Modifier
+                .width(34.dp)
+                .fillMaxHeight(),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    imageVector = if (country.isFavourite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                    contentDescription = null,
+                    tint = if (country.isFavourite) TvColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Recessed inline city shelf spanning beneath a 2-country row when a
+ * multi-city country is expanded. Only cities that are already in the
+ * selected slots (`city.isEnabled`) expose a trailing settings button;
+ * unselected cities show no trailing settings button.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun InlineCityShelf(
+    country: CountryRow,
+    busyKeys: Set<String>,
+    onClose: () -> Unit,
+    onToggleCity: (CityRow) -> Unit,
+    onOpenSelectedSlotSettings: (CityRow) -> Unit,
+) {
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Medium,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainerLowest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "${country.flagEmoji} ${country.countryName} · Select city (${country.cities.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TvSelectableChip(
+                    label = "Close",
+                    selected = false,
+                    onClick = onClose,
+                )
+            }
+
+            country.cities.chunked(2).forEach { rowCities ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    rowCities.forEach { city ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            CompactCityShelfCard(
+                                city = city,
+                                busy = city.key in busyKeys,
+                                onToggle = { onToggleCity(city) },
+                                onOpenDetail = if (city.isEnabled) {
+                                    { onOpenSelectedSlotSettings(city) }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
+                    if (rowCities.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun CompactCityShelfCard(
+    city: CityRow,
+    busy: Boolean,
+    onToggle: () -> Unit,
+    onOpenDetail: (() -> Unit)?,
+) {
+    val speed = formatRpnLinkSpeed(city.link)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            onClick = onToggle,
+            enabled = !busy,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+            colors = TvSurfaceStyles.selectableRowColors(selected = city.isEnabled),
+            border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = city.city,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (city.isEnabled) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = buildString {
+                            if (speed.isNotEmpty()) append(speed)
+                            if (city.load > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("${city.load}% load")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (city.isEnabled) {
+                            TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .background(
+                            if (city.isEnabled) TvColors.SuccessContainer else TvColors.PrimaryContainer,
+                            TvShapes.Pill,
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = when {
+                            busy -> "…"
+                            city.isEnabled -> "✓"
+                            else -> "+"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (city.isEnabled) TvColors.Success else TvColors.PrimaryBright,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        // Only show trailing settings button when this city is part of the selected slots
+        if (onOpenDetail != null) {
+            Surface(
+                onClick = onOpenDetail,
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+                colors = TvSurfaceStyles.rowColors(
+                    container = TvColors.SurfaceContainerHigh,
+                    content = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
+                modifier = Modifier
+                    .width(34.dp)
+                    .fillMaxHeight(),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "Configure",
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The recovery card shown only when no cached server catalog exists yet. */
 @Composable
 private fun RecoveryCard(
     title: String,
@@ -913,15 +2112,16 @@ private fun RecoveryCard(
     onPrimary: () -> Unit,
     showReset: Boolean,
     onReset: () -> Unit,
+    onPlan: () -> Unit,
     onReport: () -> Unit,
     primaryFocus: FocusRequester,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 48.dp),
+            .padding(top = 36.dp),
     ) {
         Text(text = title, style = MaterialTheme.typography.headlineSmall)
         Text(
@@ -929,30 +2129,37 @@ private fun RecoveryCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         TvButton(
             text = primaryLabel,
             onClick = onPrimary,
             modifier = Modifier
-                .width(320.dp)
+                .width(280.dp)
                 .focusRequester(primaryFocus),
         )
         if (showReset) {
             TvButton(
                 text = stringResource(R.string.lbl_reset),
                 onClick = onReset,
-                modifier = Modifier.width(320.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(280.dp),
+                containerColor = TvColors.SurfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             )
         }
-        TvButton(
-            text = stringResource(R.string.contact_support_title),
-            onClick = onReport,
-            modifier = Modifier.width(320.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+            TvButton(
+                text = "Plan & Account",
+                onClick = onPlan,
+                containerColor = TvColors.SurfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+            TvButton(
+                text = stringResource(R.string.contact_support_title),
+                onClick = onReport,
+                containerColor = TvColors.SurfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }
 
@@ -984,236 +2191,17 @@ private fun EmptyListBody(onOpenFilter: () -> Unit, onRefresh: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
         )
-        TvButton(text = stringResource(R.string.server_selection_error_retry), onClick = onRefresh, modifier = Modifier.width(320.dp))
+        TvButton(
+            text = stringResource(R.string.server_selection_error_retry),
+            onClick = onRefresh,
+            modifier = Modifier.width(280.dp),
+        )
         TvButton(
             text = stringResource(R.string.server_selection_filter_locations),
             onClick = onOpenFilter,
-            modifier = Modifier.width(320.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** A row in the selected section: opens the detail screen, swipe-free remove. */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun SelectedCityCard(
-    row: CityRow,
-    busy: Boolean,
-    isAuto: Boolean,
-    pending: Boolean = false,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(88.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = TvSpacing.ContentHorizontal),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text = row.flagEmoji, style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.width(TvSpacing.IconTextGap))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isAuto) stringResource(R.string.bfdm_option_auto_label) else row.city,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!isAuto) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = row.countryName,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(TvSpacing.IconTextGap))
-            Text(
-                text = when {
-                    busy -> "…"
-                    pending -> stringResource(R.string.lbl_connecting)
-                    isAuto -> stringResource(R.string.catch_all_wg_dialog_title)
-                    else -> stringResource(R.string.rt_filter_parent_selected)
-                },
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Spacer(Modifier.width(TvSpacing.CardGap))
-            TvSelectableChip(
-                label = stringResource(R.string.lbl_remove),
-                selected = false,
-                onClick = onRemove,
-            )
-        }
-    }
-}
-
-/** Country header with a separate favourite focus stop; expands to cities. */
-@Composable
-private fun CountryCard(
-    country: CountryRow,
-    expanded: Boolean,
-    busyKeys: Set<String>,
-    onToggleExpand: () -> Unit,
-    onFavourite: () -> Unit,
-    onSelectCity: (CityRow) -> Unit,
-    onOpenCity: (CityRow) -> Unit,
-) {
-    Column {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Surface(
-                onClick = onToggleExpand,
-                shape = TvSurfaceStyles.interactiveShape(),
-                colors = TvSurfaceStyles.rowColors(),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(72.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = TvSpacing.ContentHorizontal),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(text = country.flagEmoji, style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.width(TvSpacing.IconTextGap))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = country.countryName,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = country.cities.joinToString(" · ") { it.city },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = if (country.isEnabled) {
-                            stringResource(R.string.rt_filter_parent_selected)
-                        } else {
-                            stringResource(
-                                R.string.two_argument_space,
-                                stringResource(R.string.server_selection_filter_by_load),
-                                "${bestLoad(country)}%",
-                            )
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            Spacer(Modifier.width(TvSpacing.RowGap))
-            Surface(
-                onClick = onFavourite,
-                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                colors = TvSurfaceStyles.rowColors(),
-                modifier = Modifier.size(56.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    androidx.tv.material3.Icon(
-                        imageVector = if (country.isFavourite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        contentDescription = null,
-                        tint = if (country.isFavourite) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        if (expanded) {
-            country.cities.forEach { city ->
-                CityLine(
-                    city = city,
-                    busy = city.key in busyKeys,
-                    onClick = { onSelectCity(city) },
-                    onOpen = { onOpenCity(city) },
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun CityLine(city: CityRow, busy: Boolean, onClick: () -> Unit, onOpen: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 32.dp),
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = TvSurfaceStyles.interactiveShape(),
-            colors = TvSurfaceStyles.rowColors(),
-            modifier = Modifier
-                .weight(1f)
-                .height(64.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = TvSpacing.ContentHorizontal),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = city.city,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.two_argument_space,
-                            stringResource(R.string.server_selection_filter_by_load),
-                            "${city.load}%",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = when {
-                        busy -> "…"
-                        city.isEnabled -> stringResource(R.string.rt_filter_parent_selected)
-                        else -> stringResource(R.string.lbl_inactive)
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-        Spacer(Modifier.width(TvSpacing.RowGap))
-        TvSelectableChip(
-            label = stringResource(R.string.rt_edit_dialog_positive),
-            selected = false,
-            onClick = onOpen,
+            modifier = Modifier.width(280.dp),
+            containerColor = TvColors.SurfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -1231,15 +2219,6 @@ private fun CityRow.matches(f: ServersFilter): Boolean {
     return true
 }
 
-private fun CountryRow.matches(f: ServersFilter): Boolean {
-    val q = f.query.trim().lowercase()
-    if (q.isNotEmpty() && !(countryName.lowercase().contains(q) || cc.lowercase().contains(q))) {
-        return false
-    }
-    if (f.favouritesOnly && !isFavourite) return false
-    return cities.any { it.matches(f.copy(favouritesOnly = false)) }
-}
-
 private fun filterCountries(countries: List<CountryRow>, f: ServersFilter): List<CountryRow> =
     countries
         .filter { !f.favouritesOnly || it.isFavourite }
@@ -1250,20 +2229,23 @@ private fun describeFilter(f: ServersFilter): String {
     val parts = buildList {
         if (f.query.isNotBlank()) add("\"${f.query.trim()}\"")
         if (f.tier != LoadTier.ANY) add(f.tier.label)
-        if (f.minSpeed > 0) add("${f.minSpeed} Mbps+")
+        if (f.minSpeed > 0) add("${formatRpnLinkSpeed(f.minSpeed)}+")
         if (f.favouritesOnly) add("favourites")
     }
     return parts.joinToString(", ").ifEmpty { "none" }
 }
 
+private fun formatCompactRpnCount(count: Int): String = when {
+    count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
+    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1_000.0)
+    else -> count.toString()
+}
+
 /**
- * Builds the full list model following the phone screen's
- * `initServers` order: registration (with poll), AUTO force-enable,
- * selected keys (capped), pending-tunnel detection, relay aggregates,
- * country and city grouping, favourites and frequent countries.
- *
- * [onPhase] receives intermediate states so the UI can render the
- * registration spinner while the poll runs.
+ * Builds the full list model. Whenever Room/cache holds real server rows
+ * (`realServers.isNotEmpty()`), returns [ServersState.Ready] even if the
+ * VPN tunnel or RPN proxy is currently stopped so the user can always
+ * inspect active & available locations.
  */
 private suspend fun loadServersUi(
     retryFetch: Boolean,
@@ -1283,31 +2265,30 @@ private suspend fun loadServersUi(
     }
     var realServers = servers.filter { !it.id.equals(AUTO_SERVER_ID, true) }
 
+    if (realServers.isNotEmpty()) {
+        return@withContext ServersState.Ready(buildReady(servers, registered, countryRepo))
+    }
+
     if (!rpnActive) {
-        return@withContext if (realServers.isNotEmpty()) {
-            ServersState.Ready(buildReady(servers, registered, countryRepo))
-        } else {
-            ServersState.StoppedEmpty
-        }
+        return@withContext ServersState.StoppedEmpty
     }
 
-    if (!registered || realServers.isEmpty()) {
+    if (!hasTunnel) {
+        return@withContext ServersState.NoTunnel
+    }
+
+    onPhase(ServersState.Registering)
+    val deadline = System.currentTimeMillis() + REGISTRATION_TIMEOUT_MS
+    while (System.currentTimeMillis() < deadline) {
+        delay(REGISTRATION_POLL_MS)
+        hasTunnel = VpnController.hasTunnel()
         if (!hasTunnel) return@withContext ServersState.NoTunnel
-        onPhase(ServersState.Registering)
-        val deadline = System.currentTimeMillis() + REGISTRATION_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            delay(REGISTRATION_POLL_MS)
-            hasTunnel = VpnController.hasTunnel()
-            if (!hasTunnel) return@withContext ServersState.NoTunnel
-            registered = runCatching { VpnController.isWinRegistered() }.getOrDefault(false)
-            servers = runCatching { RpnProxyManager.getWinServers() }.getOrDefault(emptyList())
-            realServers = servers.filter { !it.id.equals(AUTO_SERVER_ID, true) }
-            if (registered && realServers.isNotEmpty()) break
-        }
-        if (!registered || realServers.isEmpty()) return@withContext ServersState.FetchError
+        registered = runCatching { VpnController.isWinRegistered() }.getOrDefault(false)
+        servers = runCatching { RpnProxyManager.getWinServers() }.getOrDefault(emptyList())
+        realServers = servers.filter { !it.id.equals(AUTO_SERVER_ID, true) }
+        if (registered && realServers.isNotEmpty()) break
     }
-
-    if (realServers.isEmpty()) return@withContext ServersState.Empty
+    if (!registered || realServers.isEmpty()) return@withContext ServersState.FetchError
 
     ServersState.Ready(buildReady(servers, registered, countryRepo))
 }
@@ -1318,7 +2299,6 @@ private suspend fun buildReady(
     registered: Boolean,
     countryRepo: CountryConfigRepository,
 ): ServersUi {
-    // AUTO is always selected; the phone force-enables it after every load.
     if (registered) {
         var autoCfg = runCatching { RpnProxyManager.getAutoServer() }.getOrNull()
         if (autoCfg == null) {
@@ -1340,7 +2320,8 @@ private suspend fun buildReady(
             enabledNonAuto.filter { it.key == key }
         }
         val best = configs.minByOrNull { it.load } ?: configs.first()
-        val pending = runCatching { VpnController.getWinByKey(Backend.RpnWin + key) }.getOrNull() == null
+        val pending = VpnController.hasTunnel() &&
+            runCatching { VpnController.getWinByKey(Backend.RpnWin + key) }.getOrNull() == null
         CityRow(
             cc = best.cc,
             countryName = best.countryName.ifBlank { best.cc },
@@ -1352,6 +2333,7 @@ private suspend fun buildReady(
             link = configs.maxOfOrNull { it.link } ?: 0,
             isEnabled = true,
             isPendingTunnel = pending,
+            hopEnabled = configs.any { it.hopEnabled } || enabledNonAuto.any { it.key == key && it.hopEnabled },
         )
     }
 
@@ -1378,7 +2360,7 @@ private suspend fun buildReady(
                 .groupBy { it.key }
                 .map { (_, cityGroup) ->
                     val rep = cityGroup.firstOrNull { it.isEnabled } ?: cityGroup.minByOrNull { it.load }
-                    ?: cityGroup.first()
+                        ?: cityGroup.first()
                     CityRow(
                         cc = cc,
                         countryName = rep.countryName.ifBlank { cc },
@@ -1389,6 +2371,7 @@ private suspend fun buildReady(
                         link = cityGroup.maxOfOrNull { it.link } ?: 0,
                         isEnabled = cityGroup.any { it.isEnabled },
                         isPendingTunnel = false,
+                        hopEnabled = cityGroup.any { it.hopEnabled },
                     )
                 }
                 .sortedBy { it.city.lowercase() }
@@ -1408,7 +2391,7 @@ private suspend fun buildReady(
         countryRepo.getTopFrequentCcs(RpnProxyManager.MAX_WIN_SERVERS)
     }.getOrDefault(emptyList())
 
-    val result = ServersUi(
+    return ServersUi(
         proxyStopped = !RpnProxyManager.isRpnActive(),
         hasTunnel = VpnController.hasTunnel(),
         auto = autoRow,
@@ -1420,7 +2403,6 @@ private suspend fun buildReady(
         autoAutomation = runCatching { RpnProxyManager.isAutoAutomationEnabled() }.getOrDefault(false),
         expiryMs = runCatching { VpnController.getWinExpiryTs() ?: 0L }.getOrDefault(0L),
     )
-    return result
 }
 
 private fun tvToast(ctx: Context, msg: String) {

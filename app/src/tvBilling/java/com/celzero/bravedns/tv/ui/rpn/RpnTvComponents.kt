@@ -122,23 +122,19 @@ internal fun RpnActionRow(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = if (destructive) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = if (destructive) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = if (destructive) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = if (destructive) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-        ),
+        colors = if (destructive) {
+            TvSurfaceStyles.destructiveButtonColors()
+        } else {
+            TvSurfaceStyles.rowColors()
+        },
+        border = if (destructive) {
+            TvSurfaceStyles.primaryButtonBorder()
+        } else {
+            TvSurfaceStyles.interactiveBorder()
+        },
         modifier = modifier
             .fillMaxWidth()
-            .height(84.dp),
+            .height(72.dp),
     ) {
         Row(
             modifier = Modifier
@@ -228,6 +224,7 @@ internal fun TvMessageDialog(
     confirmLabel: String,
     onConfirm: (() -> Unit)?,
     dismissLabel: String? = null,
+    onDismissButton: (() -> Unit)? = null,
     icon: ImageVector? = null,
     spinner: Boolean = false,
     destructive: Boolean = false,
@@ -239,6 +236,7 @@ internal fun TvMessageDialog(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
+            border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 48.dp),
@@ -286,7 +284,7 @@ internal fun TvMessageDialog(
                         if (dismissLabel != null) {
                             TvDialogButton(
                                 label = dismissLabel,
-                                onClick = onDismiss,
+                                onClick = onDismissButton ?: onDismiss,
                                 subtle = true,
                             )
                         }
@@ -308,27 +306,16 @@ private fun TvDialogButton(
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = when {
-                destructive -> MaterialTheme.colorScheme.error
-                subtle -> MaterialTheme.colorScheme.surfaceVariant
-                else -> MaterialTheme.colorScheme.primary
-            },
-            contentColor = when {
-                destructive -> MaterialTheme.colorScheme.onError
-                subtle -> MaterialTheme.colorScheme.onSurfaceVariant
-                else -> MaterialTheme.colorScheme.onPrimary
-            },
-            focusedContainerColor = when {
-                destructive -> MaterialTheme.colorScheme.error
-                subtle -> MaterialTheme.colorScheme.primaryContainer
-                else -> MaterialTheme.colorScheme.primaryContainer
-            },
-            focusedContentColor = when {
-                destructive -> MaterialTheme.colorScheme.onError
-                else -> MaterialTheme.colorScheme.onPrimaryContainer
-            },
-        ),
+        colors = when {
+            destructive -> TvSurfaceStyles.destructiveButtonColors()
+            subtle -> TvSurfaceStyles.secondaryButtonColors()
+            else -> TvSurfaceStyles.primaryButtonColors()
+        },
+        border = if (subtle) {
+            TvSurfaceStyles.interactiveBorder(shape = TvShapes.ExtraSmall)
+        } else {
+            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.ExtraSmall)
+        },
     ) {
         Box(modifier = Modifier.padding(horizontal = TvSpacing.ContentHorizontal, vertical = 10.dp)) {
             Text(
@@ -540,3 +527,11 @@ internal fun heroDateFormat(): SimpleDateFormat = SimpleDateFormat("MMM d, yyyy"
 
 internal fun formatHeroDate(fmt: SimpleDateFormat, epochMs: Long): String? =
     if (epochMs > 0) fmt.format(Date(epochMs)) else null
+
+/**
+ * Formats an RPN server's link speed in Mbps into human-readable Mbps / Gbps
+ * (e.g. `10000` → `"10 Gbps"`, `2500` → `"2.5 Gbps"`, `500` → `"500 Mbps"`).
+ */
+internal fun formatRpnLinkSpeed(linkMbps: Int): String =
+    com.celzero.bravedns.tv.ui.common.formatLinkSpeedMbps(linkMbps)
+

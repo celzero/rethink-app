@@ -196,7 +196,7 @@ fun RpnPingScreen() {
 
     TvScreenScaffold(
         title = "Connection test",
-        subtitle = "Probe Rethink Private Network reachability through the active tunnel.",
+        subtitle = "Probe RPN reachability through the active tunnel.",
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -235,16 +235,8 @@ fun RpnPingScreen() {
                 onClick = { runTest() },
                 enabled = !testing,
                 shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                    disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.38f),
-                ),
+                colors = TvSurfaceStyles.primaryButtonColors(),
+                border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
                 modifier = Modifier
                     .width(360.dp)
                     .height(60.dp),

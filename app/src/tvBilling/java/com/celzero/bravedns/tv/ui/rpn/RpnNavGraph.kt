@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 const val RPN_HUB_ROUTE = "rpn"
 
 internal const val RPN_CHECKOUT_PATTERN = "rpn/checkout?extend={extend}"
+internal const val RPN_SERVERS_ROUTE = "rpn/servers"
 internal const val RPN_DASHBOARD_ROUTE = "rpn/dashboard"
 internal const val RPN_APPS_MODIFIED_KEY = "rpnAppsModified"
 
@@ -42,10 +43,9 @@ internal const val RPN_APPS_MODIFIED_KEY = "rpnAppsModified"
  * [RpnTvInitProvider].
  *
  * Route map mirrors the phone flow: hub (entitlement check) → checkout
- * (RethinkPlusFragment) → dashboard (RethinkPlusDashboardFragment) →
- * manage (RethinkPlusManagePurchaseFragment), with servers
- * (ServerSelectionFragment, reduced TV scope) reachable from the
- * dashboard.
+ * (RethinkPlusFragment) when unsubscribed, or straight to locations
+ * (ServerSelectionFragment) when subscribed, with plan/account dashboard
+ * (`rpn/dashboard`) and manage purchase (`rpn/manage`) one shortcut away.
  */
 fun NavGraphBuilder.rpnNavGraph(navController: NavController) {
     composable(RPN_HUB_ROUTE) { RpnHubScreen(navController) }
@@ -63,7 +63,7 @@ fun NavGraphBuilder.rpnNavGraph(navController: NavController) {
             extendMode = entry.arguments?.getBoolean("extend") ?: false,
         )
     }
-    composable("rpn/servers") { RpnServersScreen(navController) }
+    composable(RPN_SERVERS_ROUTE) { RpnServersScreen(navController) }
     composable("rpn/settings") { RpnSettingsScreen(navController) }
     composable("rpn/exclude-countries") { RpnExcludeCountriesScreen(navController) }
     composable(
@@ -138,12 +138,12 @@ private fun RpnHubScreen(navController: NavController) {
 
 /**
  * Pure entitlement check kept separate from the composable so it stays
- * trivially testable: dashboard for a valid subscription, checkout
- * otherwise.
+ * trivially testable: location picker for a valid subscription (matching
+ * the full variant's location-first RPN experience), checkout otherwise.
  */
 internal fun rpnHubDestination(): String {
     return if (RpnProxyManager.getSubscriptionState().hasValidSubscription) {
-        RPN_DASHBOARD_ROUTE
+        RPN_SERVERS_ROUTE
     } else {
         "rpn/checkout"
     }

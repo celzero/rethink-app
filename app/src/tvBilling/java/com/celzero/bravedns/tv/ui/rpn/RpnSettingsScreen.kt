@@ -12,6 +12,7 @@ package com.celzero.bravedns.tv.ui.rpn
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -95,6 +98,11 @@ fun RpnSettingsScreen(navController: NavController) {
     var showPortPicker by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var resetInProgress by remember { mutableStateOf(false) }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    LaunchedEffect(backStackEntry) {
+        excludedCount = persistentState.rpnAutoExcludedCcs.split(',').count { it.isNotBlank() }
+    }
 
     val isStopped by produceState(false, reloadKey) {
         value = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive().not() }
@@ -173,13 +181,19 @@ fun RpnSettingsScreen(navController: NavController) {
     TvScreenScaffold(
         title = stringResource(R.string.server_settings_title),
         subtitle = stringResource(R.string.server_settings_sheet_subtitle),
+        compactHeader = true,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 940.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
             SettingSectionHeader("DNS filters")
             if (!splitDns) {
                 Row(
@@ -310,6 +324,20 @@ fun RpnSettingsScreen(navController: NavController) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            SettingSectionHeader("App & service routing")
+            RpnActionRow(
+                label = "Bypass apps",
+                support = "Choose apps that bypass RPN and connect directly.",
+                onClick = { navController.navigate("proxy/rpn-bypass") },
+            )
+            if (com.celzero.bravedns.RethinkDnsApplication.DEBUG) {
+                RpnActionRow(
+                    label = "Remote service",
+                    support = "Debug remote control service over RPN.",
+                    onClick = { navController.navigate("proxy/rpn-remote-service") },
+                )
+            }
+
             SettingSectionHeader(stringResource(R.string.auto_exclude_cc_row_title))
             RpnActionRow(
                 label = stringResource(R.string.auto_exclude_cc_title),
@@ -347,6 +375,7 @@ fun RpnSettingsScreen(navController: NavController) {
                 },
             )
             Spacer(Modifier.height(24.dp))
+            }
         }
     }
 

@@ -11,7 +11,9 @@ package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,12 +22,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AddCard
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Speed
@@ -68,9 +73,12 @@ import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.TvButton
+import com.celzero.bravedns.tv.ui.common.TvCompactShortcutCard
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import androidx.tv.material3.Text
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.viewmodel.ServerSelectionViewModel
@@ -243,112 +251,151 @@ fun RpnDashboardScreen(navController: NavController) {
         }
     }
     TvScreenScaffold(
-        title = "RPN dashboard",
+        title = "RPN plan & account",
         subtitle = when {
             ui == null -> stringResource(R.string.rpn_status_syncing)
             else -> ui.statusText
         },
+        compactHeader = true,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            ackInfo?.let { info ->
-                AckFailureBanner(info = info, onSupport = { navController.navigate("rpn/support") })
-            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 940.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+            ) {
+                ackInfo?.let { info ->
+                    AckFailureBanner(info = info, onSupport = { navController.navigate("rpn/support") })
+                }
 
-            HeroCard(
-                ui = ui,
-                proxyStopped = proxyStopped,
-                toggleInFlight = toggleInFlight,
-                onToggle = ::toggleProxy,
-            )
-
-            SettingSectionHeader("Your plan")
-
-            if (ui?.model is PurchaseUiModel.NoPurchase) {
-                RpnActionRow(
-                    label = "Get RPN",
-                    support = "Unlock faster, private proxy servers.",
-                    icon = Icons.Filled.AddCard,
-                    onClick = { navController.navigate("rpn/checkout") },
+                HeroCard(
+                    ui = ui,
+                    proxyStopped = proxyStopped,
+                    toggleInFlight = toggleInFlight,
+                    onToggle = ::toggleProxy,
                 )
-            } else if (ui?.isActiveEntitlement == true) {
-                RpnActionRow(
-                    label = "Extend current plan",
-                    support = "Buy additional access time before expiry.",
-                    icon = Icons.Filled.AddCard,
-                    onClick = { navController.navigate("rpn/checkout?extend=true") },
-                )
-            } else if (ui?.resubscribeReady == true) {
-                RpnActionRow(
-                    label = "Resubscribe",
-                    support = "Renew your RPN subscription.",
-                    icon = Icons.Filled.AddCard,
-                    onClick = { navController.navigate("rpn/checkout") },
-                )
-            }
 
-            RpnActionRow(
-                label = "Select server",
-                support = "Choose the RPN locations your traffic exits from.",
-                icon = Icons.Filled.TravelExplore,
-                onClick = { navController.navigate("rpn/servers") },
-            )
-            RpnActionRow(
-                label = "Manage purchase",
-                support = "Cancel, refund, order history, manage on Play.",
-                icon = Icons.Filled.ManageAccounts,
-                onClick = { navController.navigate("rpn/manage") },
-            )
-            RpnActionRow(
-                label = "Entitlement details",
-                support = "Compare stored and server entitlement; restore when they differ.",
-                icon = Icons.Filled.ManageAccounts,
-                onClick = { navController.navigate("rpn/entitlement") },
-            )
-            RpnActionRow(
-                label = "Device history",
-                icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                onClick = { navController.navigate("rpn/history") },
-            )
-            RpnActionRow(
-                label = "Order history",
-                icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                onClick = { navController.navigate("rpn/orders") },
-            )
-            RpnActionRow(
-                label = "Run connection test",
-                icon = Icons.Filled.Speed,
-                onClick = { navController.navigate("rpn/ping") },
-            )
-            RpnActionRow(
-                label = "View RPN stats",
-                support = "Windowed traffic totals for RPN-routed connections.",
-                icon = Icons.Filled.QueryStats,
-                trailing = liveCount,
-                onClick = { navController.navigate("rpn/stats") },
-            )
-            RpnActionRow(
-                label = "Report an issue",
-                icon = Icons.Filled.SupportAgent,
-                onClick = { navController.navigate("rpn/support") },
-            )
-            RpnActionRow(
-                label = "Restore defaults",
-                support = "Reset server selection and re-register this device.",
-                icon = Icons.Filled.Autorenew,
-                onClick = {
-                    if (!VpnController.hasTunnel()) {
-                        tvToast(context, context.getString(R.string.ssv_toast_start_rethink))
-                    } else {
-                        confirmReset = true
+                // Straight-line Home-style quick shortcuts for frequent tools.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                ) {
+                    TvCompactShortcutCard(
+                        icon = Icons.Filled.TravelExplore,
+                        title = "Locations",
+                        accent = TvColors.Primary,
+                        accentContainer = TvColors.PrimaryContainer,
+                        onClick = { navController.navigate(RPN_SERVERS_ROUTE) },
+                    )
+                    TvCompactShortcutCard(
+                        icon = Icons.Filled.Apps,
+                        title = "Bypass apps",
+                        accent = TvColors.Secondary,
+                        accentContainer = TvColors.SecondaryContainer,
+                        onClick = { navController.navigate("proxy/rpn-bypass") },
+                    )
+                    if (com.celzero.bravedns.RethinkDnsApplication.DEBUG) {
+                        TvCompactShortcutCard(
+                            icon = Icons.Filled.Hub,
+                            title = "Remote service",
+                            accent = TvColors.Tertiary,
+                            accentContainer = TvColors.TertiaryContainer,
+                            onClick = { navController.navigate("proxy/rpn-remote-service") },
+                        )
                     }
-                },
-            )
-            Spacer(Modifier.height(TvSpacing.SectionGap))
+                    TvCompactShortcutCard(
+                        icon = Icons.Filled.QueryStats,
+                        title = "Stats",
+                        badge = liveCount.takeIf { it.isNotEmpty() && it != "0" },
+                        accent = TvColors.Success,
+                        accentContainer = TvColors.SuccessContainer,
+                        onClick = { navController.navigate("rpn/stats") },
+                    )
+                    TvCompactShortcutCard(
+                        icon = Icons.Filled.Speed,
+                        title = "Ping",
+                        accent = TvColors.PrimaryBright,
+                        accentContainer = TvColors.PrimaryContainer,
+                        onClick = { navController.navigate("rpn/ping") },
+                    )
+                    TvCompactShortcutCard(
+                        icon = Icons.Filled.SupportAgent,
+                        title = "Support",
+                        accent = TvColors.Secondary,
+                        accentContainer = TvColors.SecondaryContainer,
+                        onClick = { navController.navigate("rpn/support") },
+                    )
+                }
+
+                SettingSectionHeader("Subscription & billing")
+
+                if (ui?.model is PurchaseUiModel.NoPurchase) {
+                    RpnActionRow(
+                        label = "Get RPN",
+                        support = "Unlock faster, private proxy servers.",
+                        icon = Icons.Filled.AddCard,
+                        onClick = { navController.navigate("rpn/checkout") },
+                    )
+                } else if (ui?.isActiveEntitlement == true) {
+                    RpnActionRow(
+                        label = "Extend current plan",
+                        support = "Buy additional access time before expiry.",
+                        icon = Icons.Filled.AddCard,
+                        onClick = { navController.navigate("rpn/checkout?extend=true") },
+                    )
+                } else if (ui?.resubscribeReady == true) {
+                    RpnActionRow(
+                        label = "Resubscribe",
+                        support = "Renew your RPN subscription.",
+                        icon = Icons.Filled.AddCard,
+                        onClick = { navController.navigate("rpn/checkout") },
+                    )
+                }
+
+                RpnActionRow(
+                    label = "Manage purchase",
+                    support = "Cancel, refund, order history, manage on Play.",
+                    icon = Icons.Filled.ManageAccounts,
+                    onClick = { navController.navigate("rpn/manage") },
+                )
+                RpnActionRow(
+                    label = "Entitlement details",
+                    support = "Compare stored and server entitlement; restore when they differ.",
+                    icon = Icons.Filled.ManageAccounts,
+                    onClick = { navController.navigate("rpn/entitlement") },
+                )
+                RpnActionRow(
+                    label = "Device history",
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                    onClick = { navController.navigate("rpn/history") },
+                )
+                RpnActionRow(
+                    label = "Order history",
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                    onClick = { navController.navigate("rpn/orders") },
+                )
+                RpnActionRow(
+                    label = "Restore defaults",
+                    support = "Reset server selection and re-register this device.",
+                    icon = Icons.Filled.Autorenew,
+                    onClick = {
+                        if (!VpnController.hasTunnel()) {
+                            tvToast(context, context.getString(R.string.ssv_toast_start_rethink))
+                        } else {
+                            confirmReset = true
+                        }
+                    },
+                )
+                Spacer(Modifier.height(TvSpacing.SectionGap))
+            }
         }
     }
 
@@ -421,11 +468,12 @@ private fun HeroCard(
     onToggle: () -> Unit,
 ) {
     androidx.tv.material3.Surface(
-        shape = TvShapes.Medium,
+        shape = TvShapes.Panel,
         colors = SurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Panel),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
