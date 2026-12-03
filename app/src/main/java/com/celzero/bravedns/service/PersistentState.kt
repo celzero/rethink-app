@@ -58,6 +58,9 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val LOCAL_BLOCK_LIST_UPDATE = "local_block_list_downloaded_time"
         const val PROXY_TYPE = "proxy_proxytype"
         const val CUSTOM_SOCKS5_ENABLED = "proxy_custom_socks5_enabled"
+        const val CUSTOM_HTTP_ENABLED = "proxy_custom_http_enabled"
+        const val ORBOT_ENABLED = "proxy_orbot_enabled"
+        const val ORBOT_PROXY_TYPE = "proxy_orbot_type"
         const val NETWORK = "add_all_networks_to_vpn"
         const val NOTIFICATION_ACTION = "notification_action"
         const val DNS_CHANGE = "connected_dns_name"
@@ -276,12 +279,30 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // alongside wireguard (or any other provider); see AppConfig#isCustomSocks5Enabled
     var customSocks5Enabled by booleanPref(CUSTOM_SOCKS5_ENABLED).withDefault<Boolean>(false)
 
-    // simple mode: custom socks5 takes every app no wireguard config routes, instead of only
-    // the apps picked for it (advanced mode)
+    // when true, custom socks5 routes all apps alongside any other active proxies
     var customSocks5AllApps by booleanPref("proxy_custom_socks5_all_apps").withDefault<Boolean>(false)
 
     // set once the legacy CUSTOM/SOCKS5 provider state has been moved to customSocks5Enabled
     var customSocks5Migrated by booleanPref("proxy_custom_socks5_migrated").withDefault<Boolean>(false)
+
+    // custom http is tracked apart from proxyProvider/proxyType so it can run alongside all other proxies
+    var customHttpEnabled by booleanPref(CUSTOM_HTTP_ENABLED).withDefault<Boolean>(false)
+
+    // when true, custom http routes all apps alongside any other active proxies
+    var customHttpAllApps by booleanPref("proxy_custom_http_all_apps").withDefault<Boolean>(false)
+
+    // orbot is tracked apart from proxyProvider/proxyType so it can run alongside all other proxies
+    var orbotEnabled by booleanPref(ORBOT_ENABLED).withDefault<Boolean>(false)
+
+    // selected orbot mode (SOCKS5, HTTP, HTTP_SOCKS5, NONE)
+    var orbotProxyType by
+        stringPref(ORBOT_PROXY_TYPE).withDefault<String>(AppConfig.ProxyType.NONE.name)
+
+    // wireguard active state persisted independently of proxyProvider/proxyType
+    var wireguardEnabled by booleanPref("proxy_wireguard_enabled").withDefault<Boolean>(false)
+
+    // set once legacy WIREGUARD, CUSTOM/HTTP, and ORBOT provider states have been migrated
+    var multiProxyMigrated by booleanPref("proxy_multi_migrated").withDefault<Boolean>(false)
 
     // the last collected app exit info's timestamp
     var lastAppExitInfoTimestamp by longPref("prev_trace_timestamp").withDefault<Long>(INIT_TIME_MS)
@@ -700,51 +721,40 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     }
 
     fun updateProxyStatus(): MutableLiveData<Int> {
-        var status =
-            when (AppConfig.ProxyProvider.getProxyProvider(proxyProvider)) {
-                AppConfig.ProxyProvider.WIREGUARD -> {
-                    R.string.lbl_wireguard
-                }
-                AppConfig.ProxyProvider.ORBOT -> {
-                    R.string.orbot
-                }
-                AppConfig.ProxyProvider.TCP -> {
-                    R.string.orbot_socks5
-                }
-                AppConfig.ProxyProvider.CUSTOM -> {
-                    val type = AppConfig.ProxyType.of(proxyType)
-                    when (type) {
-                        AppConfig.ProxyType.SOCKS5 -> {
-                            R.string.lbl_socks5
-                        }
-                        AppConfig.ProxyType.HTTP -> {
-                            R.string.lbl_http
-                        }
-                        else -> {
-                            R.string.lbl_http_socks5
-                        }
-                    }
-                }
-                else -> {
-                    -1
-                }
+        val wgOn =
+            wireguardEnabled ||
+                WireguardManager.isAnyWgActive() ||
+                AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.WIREGUARD
+        val s5On = customSocks5Enabled
+        val httpOn =
+            customHttpEnabled ||
+                (AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.CUSTOM &&
+                    AppConfig.ProxyType.of(proxyType).isProxyTypeHasHttp())
+        val orbotOn =
+            orbotEnabled ||
+                AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.ORBOT
+        val tcpOn =
+            AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                AppConfig.ProxyProvider.TCP
+        val rpnOn = RpnProxyManager.isRpnActive()
+
+        val activeCount = listOf(wgOn, s5On, httpOn, orbotOn, tcpOn, rpnOn).count { it }
+        val status =
+            when {
+                activeCount == 0 -> -1
+                activeCount == 1 && wgOn -> R.string.lbl_wireguard
+                activeCount == 1 && s5On -> R.string.lbl_socks5
+                activeCount == 1 && httpOn -> R.string.lbl_http
+                activeCount == 1 && orbotOn -> R.string.orbot
+                activeCount == 1 && tcpOn -> R.string.orbot_socks5
+                activeCount == 1 && rpnOn -> R.string.rpn_title
+                activeCount == 2 && wgOn && s5On -> R.string.lbl_wireguard_socks5
+                activeCount == 2 && httpOn && s5On -> R.string.lbl_http_socks5
+                else -> R.string.settings_proxy_header
             }
-        // custom socks5 runs independent of the provider slot, so fold it into the label
-        if (customSocks5Enabled) {
-            status =
-                when (status) {
-                    -1 -> R.string.lbl_socks5
-                    R.string.lbl_wireguard -> R.string.lbl_wireguard_socks5
-                    R.string.lbl_http -> R.string.lbl_http_socks5
-                    else -> status
-                }
-        }
-        // work around for now to check RPN proxy as well
-        if (status == -1) {
-            if (RpnProxyManager.isRpnActive()) {
-                status = R.string.rpn_title
-            }
-        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             proxyStatus.value = status
         } else {
