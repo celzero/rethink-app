@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Confirmation dialog shown before importing rules from a file.
-    DEBUG builds only — never shown in release builds.
--->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -10,18 +6,16 @@
     android:background="?attr/background"
     android:padding="10dp">
 
-    <!-- Dialog title -->
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/dic_title"
         style="@style/TextAppearance.AppCompat.Subhead"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:padding="10dp"
-        android:text="@string/import_rules_dialog_title"
+        android:text="@string/lbl_import"
         android:textSize="@dimen/large_font_text_view"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- File row -->
     <LinearLayout
         android:id="@+id/dic_file_row"
         android:layout_width="match_parent"
@@ -35,7 +29,7 @@
         <androidx.appcompat.widget.AppCompatTextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/import_rules_file_label"
+            android:text="@string/rt_filter_parent_selected"
             android:textSize="@dimen/default_font_text_view"
             android:textColor="?attr/primaryLightColorText" />
 
@@ -52,7 +46,6 @@
 
     </LinearLayout>
 
-    <!-- Valid entries row -->
     <LinearLayout
         android:id="@+id/dic_valid_row"
         android:layout_width="match_parent"
@@ -66,7 +59,7 @@
         <androidx.appcompat.widget.AppCompatTextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/import_rules_valid_label"
+            android:text="@string/lbl_rules"
             android:textSize="@dimen/default_font_text_view"
             android:textColor="?attr/primaryLightColorText" />
 
@@ -80,7 +73,6 @@
 
     </LinearLayout>
 
-    <!-- Ignored / invalid count row -->
     <LinearLayout
         android:id="@+id/dic_ignored_row"
         android:layout_width="match_parent"
@@ -94,7 +86,7 @@
         <androidx.appcompat.widget.AppCompatTextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/import_rules_ignored_label"
+            android:text="@string/skip"
             android:textSize="@dimen/default_font_text_view"
             android:textColor="?attr/primaryLightColorText" />
 
@@ -108,7 +100,6 @@
 
     </LinearLayout>
 
-    <!-- Action section label -->
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/dic_action_label"
         android:layout_width="match_parent"
@@ -116,12 +107,11 @@
         android:paddingStart="10dp"
         android:paddingEnd="10dp"
         android:paddingTop="12dp"
-        android:text="@string/import_rules_action_label"
+        android:text="@string/lbl_action"
         android:textSize="@dimen/default_font_text_view"
         android:textColor="?attr/primaryLightColorText"
         app:layout_constraintTop_toBottomOf="@id/dic_ignored_row" />
 
-    <!-- Block / Allow radio group -->
     <RadioGroup
         android:id="@+id/dic_action_group"
         android:layout_width="match_parent"
@@ -140,7 +130,6 @@
             android:textSize="@dimen/large_font_text_view"
             android:textColor="?attr/primaryTextColor" />
 
-        <!-- Label is set programmatically: "Trust" for app-specific, "Bypass Universal" for global -->
         <RadioButton
             android:id="@+id/dic_allow_radio"
             android:layout_width="wrap_content"
@@ -152,7 +141,6 @@
 
     </RadioGroup>
 
-    <!-- Cancel / Import buttons -->
     <LinearLayout
         android:id="@+id/dic_buttons"
         android:layout_width="match_parent"
@@ -176,7 +164,7 @@
             style="@style/Widget.Material3.Button.TextButton.Dialog"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/import_rules_btn"
+            android:text="@string/lbl_import"
             android:textColor="?attr/accentGood"
             android:textSize="@dimen/large_font_text_view" />
 

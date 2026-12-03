@@ -28,6 +28,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.Toast
+import androidx.core.view.isVisible
 import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -181,6 +182,7 @@ class CustomDomainAdapter(
         val builder = MaterialAlertDialogBuilder(context, R.style.App_Dialog_NoDim).setView(dBind.root)
         val lp = WindowManager.LayoutParams()
         val dialog = builder.create()
+        dialog.show()
         lp.copyFrom(dialog.window?.attributes)
         lp.width = WindowManager.LayoutParams.MATCH_PARENT
         lp.height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -193,7 +195,9 @@ class CustomDomainAdapter(
         var selectedType: DomainRulesManager.DomainType =
             DomainRulesManager.DomainType.getType(customDomain.type)
 
-        if (customDomain.domain.startsWith("*") || customDomain.domain.startsWith(".")) {
+        if (selectedType == DomainRulesManager.DomainType.WILDCARD ||
+            customDomain.domain.startsWith("*")
+        ) {
             dBind.dacdWildcardChip.isChecked = true
         } else {
             dBind.dacdDomainChip.isChecked = true
@@ -202,7 +206,10 @@ class CustomDomainAdapter(
         dBind.dacdDomainEditText.setText(customDomain.domain)
 
         dBind.dacdDomainEditText.addTextChangedListener {
-            if (it?.startsWith("*") == true || it?.startsWith(".") == true) {
+            if (dBind.dacdFailureText.isVisible) {
+                dBind.dacdFailureText.visibility = View.GONE
+            }
+            if (it?.trim()?.startsWith("*") == true) {
                 dBind.dacdWildcardChip.isChecked = true
             } else {
                 dBind.dacdDomainChip.isChecked = true
@@ -264,7 +271,6 @@ class CustomDomainAdapter(
         }
 
         dBind.dacdCancelBtn.setOnClickListener { dialog.dismiss() }
-        dialog.show()
     }
 
     private fun handleDomain(

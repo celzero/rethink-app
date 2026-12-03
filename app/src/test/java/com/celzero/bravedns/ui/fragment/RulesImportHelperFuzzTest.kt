@@ -6,17 +6,21 @@ import android.net.Uri
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.shadows.ShadowBackend
-import io.mockk.*
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.util.*
+import java.util.Random
 
 @ExperimentalCoroutinesApi
 @RunWith(RobolectricTestRunner::class)
@@ -26,7 +30,7 @@ class RulesImportHelperFuzzTest {
     private val mockContext: Context = mockk(relaxed = true)
     private val mockContentResolver: ContentResolver = mockk(relaxed = true)
     private val testUri: Uri = Uri.parse("content://com.test.provider/rules.txt")
-    private val random = Random()
+    private val random = Random(42L)
 
     @Before
     fun setup() {
@@ -41,13 +45,12 @@ class RulesImportHelperFuzzTest {
     }
 
     @Test
-    fun `parseFile should never crash on random junk input`() = runTest {
+    fun `parseFile should never crash on random binary or text junk input`() = runTest {
         val iterations = 50
         repeat(iterations) {
             val fuzzContent = generateRandomJunk()
             every { mockContentResolver.openInputStream(testUri) } returns fuzzContent.byteInputStream()
-            
-            // Should not throw regardless of junk
+
             val resultIp = RulesImportHelper.parseFile(mockContext, testUri, RulesImportHelper.ImportType.IP)
             assertNotNull(resultIp)
 
@@ -59,11 +62,12 @@ class RulesImportHelperFuzzTest {
 
     @Test
     fun `parseFile should handle extremely long lines without OOM`() = runTest {
-        val longLine = "a".repeat(1024 * 1024) // 1MB line
+        val longLine = "a".repeat(1024 * 1024) // 1MB single line
         every { mockContentResolver.openInputStream(testUri) } returns longLine.byteInputStream()
-        
+
         val result = RulesImportHelper.parseFile(mockContext, testUri, RulesImportHelper.ImportType.IP)
         assertNotNull(result)
+        assertTrue(result!!.valid.isEmpty())
     }
 
     private fun generateRandomJunk(): String {
