@@ -29,6 +29,10 @@ class CustomDomainRepository(private val customDomainDAO: CustomDomainDAO) {
         customDomainDAO.insert(customDomain)
     }
 
+    suspend fun insertAll(customDomains: List<CustomDomain>) {
+        customDomainDAO.insertAll(customDomains)
+    }
+
     suspend fun delete(customDomain: CustomDomain) {
         customDomainDAO.delete(customDomain)
     }

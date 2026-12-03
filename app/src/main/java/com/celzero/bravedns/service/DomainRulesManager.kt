@@ -30,9 +30,9 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Utilities.isAtleastR
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RadixTree
+import inet.ipaddr.IPAddressString
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.net.MalformedURLException
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -53,11 +53,15 @@ object DomainRulesManager : KoinComponent {
     // valid wildcard domain: *.eu, *.com, *.example.com, *.example.co.in, *.do-main.com
     // RFC 1035: https://tools.ietf.org/html/rfc1035#section-2.3.4
     // Updated to support top-level domain wildcards (*.eu, *.ru, etc.)
-    private val wcRegex = Pattern.compile("^(\\*\\.)?([a-zA-Z0-9-]+\\.)*[a-zA-Z0-9-]+$")
+    // Requires explicit "*." prefix and at least one ASCII letter in the final TLD label
+    // so numeric IP wildcards (e.g. *.255.255.255) and plain domains without "*." are rejected.
+    private val wcRegex =
+        Pattern.compile("^\\*\\.([a-zA-Z0-9-]+\\.)*[a-zA-Z0-9-]*[a-zA-Z][a-zA-Z0-9-]*$")
 
     private val selectedCCs: MutableSet<String> = mutableSetOf()
 
     private const val KV_SEP = ":"
+    private const val BULK_CHUNK_SIZE = 2_500
 
     enum class Status(val id: Int) {
         NONE(0),
@@ -375,7 +379,7 @@ object DomainRulesManager : KoinComponent {
         val cd = mkCustomDomain(d, uid, "", type, status.id)
         dbInsertOrUpdate(cd)
         updateTrie(cd)
-        maybeUpdateTrustedMap(uid, d, status)
+        maybeUpdateTrustedMap(uid, cd.domain, status)
     }
 
     private fun maybeUpdateTrustedMap(uid: Int, domain: String, status: Status) {
@@ -406,12 +410,20 @@ object DomainRulesManager : KoinComponent {
         type: DomainType,
         prevDomain: CustomDomain
     ) {
-        val cd = mkCustomDomain(d, prevDomain.uid, "", type, status.id)
+        val cd = mkCustomDomain(
+            d,
+            prevDomain.uid,
+            prevDomain.ips,
+            type,
+            status.id,
+            prevDomain.proxyId,
+            prevDomain.proxyCC
+        )
         dbUpdate(prevDomain, cd)
         removeFromTrie(prevDomain)
         removeIfInTrustedMap(prevDomain.uid, prevDomain.domain)
         updateTrie(cd)
-        maybeUpdateTrustedMap(cd.uid, cd.domain, Status.BLOCK)
+        maybeUpdateTrustedMap(cd.uid, cd.domain, status)
     }
 
     private suspend fun dbInsertOrUpdate(cd: CustomDomain) {
@@ -499,10 +511,54 @@ object DomainRulesManager : KoinComponent {
         return db.getRulesCountByCC(cc)
     }
 
-    fun isValidDomain(url: String): Boolean {
+    suspend fun getDomainsByUid(uid: Int): List<CustomDomain> {
+        return db.getDomainsByUID(uid)
+    }
+
+    suspend fun bulkUpsertDomains(domains: List<CustomDomain>) {
+        if (domains.isEmpty()) return
+        domains.chunked(BULK_CHUNK_SIZE).forEach { chunk ->
+            db.insertAll(chunk)
+        }
+        // Process longer domains first to preserve radix-tree prefix ordering (see rehydrateFromDB)
+        domains.sortedByDescending { it.domain.length }.forEach { cd ->
+            updateTrie(cd)
+            maybeUpdateTrustedMap(cd.uid, cd.domain, Status.getStatus(cd.status))
+            if (cd.proxyCC.isNotEmpty()) selectedCCs.add(cd.proxyCC)
+        }
+    }
+
+    /**
+     * Returns true when [input] is a single IPv4 or IPv6 literal (including IPv6 zone suffixes
+     * such as `fe80::1%lo0`). Android's [Patterns.DOMAIN_NAME] and [Patterns.WEB_URL] match bare
+     * IPv4 addresses, which must never be stored in the domain [RadixTree].
+     */
+    fun isIpLiteral(input: String): Boolean {
+        val cleaned = input.trim().removeSurrounding("[", "]").substringBefore('%')
+        if (cleaned.isEmpty() || cleaned.contains('/')) return false
         return try {
-            Patterns.WEB_URL.matcher(url).matches() || Patterns.DOMAIN_NAME.matcher(url).matches()
-        } catch (_: MalformedURLException) {
+            val parsed = IPAddressString(cleaned)
+            val addr = parsed.address
+            parsed.isIPAddress && addr != null && !addr.isMultiple
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isValidDomain(url: String): Boolean {
+        val cleaned = url.trim().trimEnd('.')
+        if (cleaned.isEmpty() ||
+            cleaned.contains('/') ||
+            cleaned.contains(':') ||
+            cleaned.contains(',') ||
+            cleaned.contains(' ')
+        ) {
+            return false
+        }
+        if (isIpLiteral(cleaned)) return false
+        return try {
+            Patterns.DOMAIN_NAME.matcher(cleaned).matches()
+        } catch (_: Exception) {
             false
         }
     }
@@ -582,62 +638,83 @@ object DomainRulesManager : KoinComponent {
 
 
     fun isWildCardEntry(url: String): Boolean {
-        return wcRegex.matcher(url).matches()
+        val cleaned = url.trim().trimEnd('.')
+        return wcRegex.matcher(cleaned).matches()
     }
 
     /**
-     * Extracts and validates the host from various input formats
-     * Handles wildcards, URLs with schemas, and plain domains
-     *
-     * @param input The domain input string (e.g., "*.example.com", "https://example.com", "example.com")
-     * @return The extracted host string, or null if invalid
+     * Extracts and normalizes the host from various input formats.
+     * Handles wildcards, URLs with or without schemas, and plain domains.
      *
      * Supported formats:
-     * - Wildcard domains: *.example.com, *.eu
-     * - URLs with schema: https://www.example.com → example.com
-     * - Plain domains: example.com
+     * - Wildcard domains: `*.example.com`, `*.eu`
+     * - URLs with schema: `https://www.example.com/path` → `example.com`
+     * - Unschemed URLs with path: `example.com/test` → `example.com`
+     * - Plain domains: `Example.com.` → `example.com`
      *
      * Invalid formats:
-     * - Wildcards with schema: https:// *.example.com
+     * - Wildcards with schema or path (e.g. scheme prefix or trailing `/path` with `*.example.com`)
      */
     fun extractHost(input: String): String? {
         val trimmedInput = input.trim()
+        if (trimmedInput.isEmpty()) return null
 
-        return when {
-            // case: valid wildcard input without schema, eg., *.example.com, *.eu
-            trimmedInput.startsWith("*.") && !trimmedInput.contains("://") -> {
+        val rawHost = when {
+            // Invalid: wildcards cannot carry URL schemes or paths
+            trimmedInput.contains("*") && (trimmedInput.contains("://") || trimmedInput.contains("/")) -> {
+                null
+            }
+
+            // Valid wildcard candidate without scheme/path, e.g., *.example.com, *.eu
+            trimmedInput.startsWith("*.") -> {
                 trimmedInput
             }
 
-            // case: invalid wildcard with schema, eg., https://*.example.com
-            trimmedInput.contains("://") && trimmedInput.contains("*") -> {
-                null // Invalid: Wildcards shouldn't appear in URLs
-            }
-
-            // case: standard URL input, eg., https://www.example.com
+            // Standard URL input with scheme, e.g., https://www.example.com/path
             trimmedInput.contains("://") -> {
                 try {
-                    // return the host part of the URL
-                    // only www. is the common prefix you'd want to strip for cosmetic or
-                    // standardization reasons (like www.google.com → google.com). Other subdomains
-                    // (e.g., mail., api., m.) are actually part of the valid hostname and
-                    // should not be removed
                     val uri = java.net.URI(trimmedInput)
-                    uri.host?.removePrefix("www.") // remove 'www.' prefix if present
-                } catch (e: Exception) {
+                    uri.host?.removePrefix("www.")
+                } catch (_: Exception) {
                     null
                 }
             }
 
-            // case: plain domain (no schema, no wildcard), eg., example.com
+            // Unschemed URL with path, e.g., test.com/test (advertised in cd_dialog_desc)
+            trimmedInput.contains("/") -> {
+                try {
+                    val uri = java.net.URI("https://$trimmedInput")
+                    uri.host?.removePrefix("www.")
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            // Plain domain candidate
             else -> trimmedInput
-        }
+        } ?: return null
+
+        val normalized = rawHost.trimEnd('.').lowercase(Locale.ROOT)
+        if (normalized.isEmpty() || normalized == "*") return null
+        return normalized
     }
 
     // this is to create a custom domain entry where user want to add proxy without any
     // rules set, this is created for the new ui, should be made generic
     fun makeCustomDomain(uid: Int, domain: String): CustomDomain {
         return mkCustomDomain(domain, uid, "", DomainType.DOMAIN, Status.NONE.id)
+    }
+
+    fun buildCustomDomain(
+        domain: String,
+        uid: Int,
+        ips: String = "",
+        type: DomainType,
+        status: Status,
+        proxyId: String = "",
+        proxyCC: String = ""
+    ): CustomDomain {
+        return mkCustomDomain(domain, uid, ips, type, status.id, proxyId, proxyCC)
     }
 
     private fun mkCustomDomain(
@@ -649,8 +726,9 @@ object DomainRulesManager : KoinComponent {
         proxyId: String = "",
         proxyCC: String = ""
     ): CustomDomain {
+        val normalizedDomain = domain.trim().trimEnd('.').lowercase(Locale.ROOT)
         return CustomDomain(
-            domain,
+            normalizedDomain,
             uid,
             ips,
             type.id,

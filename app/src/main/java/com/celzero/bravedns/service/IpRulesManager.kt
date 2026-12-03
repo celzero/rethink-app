@@ -60,6 +60,7 @@ object IpRulesManager : KoinComponent {
     }
 
     private const val KV_SEP = ":"
+    private const val BULK_CHUNK_SIZE = 2_500
 
     enum class IpRuleStatus(val id: Int) {
         NONE(0),
@@ -747,6 +748,48 @@ object IpRulesManager : KoinComponent {
         }
     }
 
+    suspend fun getRulesByUid(uid: Int): List<CustomIp> {
+        return db.getRulesByUid(uid)
+    }
+
+    fun normalizeIp(ipaddr: IPAddress): String {
+        return padAndNormalize(ipaddr)
+    }
+
+    fun buildCustomIpRule(
+        uid: Int,
+        normalizedIp: String,
+        port: Int,
+        status: IpRuleStatus,
+        protocol: String = "",
+        proxyId: String = "",
+        proxyCC: String = ""
+    ): CustomIp {
+        val c = makeCustomIp(uid, normalizedIp, port, status, wildcard = false, proxyId, proxyCC)
+        c.protocol = protocol
+        return c
+    }
+
+    suspend fun bulkUpsertIpRules(rules: List<CustomIp>) {
+        if (rules.isEmpty()) return
+        rules.chunked(BULK_CHUNK_SIZE).forEach { chunk ->
+            db.insertAll(chunk)
+        }
+        rules.forEach { c ->
+            val k = treeKey(c.ipAddress)
+            if (!k.isNullOrEmpty()) {
+                try {
+                    iptree.escLike(k, treeValLike(c.uid, c.port))
+                    iptree.add(k, treeVal(c.uid, c.port, c.status, c.proxyId, c.proxyCC))
+                    if (c.proxyCC.isNotEmpty()) selectedCCs.add(c.proxyCC)
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_FIREWALL, "err iptree.add($k) for uid: ${c.uid}", e)
+                }
+            }
+        }
+        resultsCache.invalidateAll()
+    }
+
     suspend fun addIpRule(uid: Int, ipstr: IPAddress, port: Int?, status: IpRuleStatus, proxyId: String, proxyCC: String): CustomIp {
         Logger.i(
             LOG_TAG_FIREWALL,
@@ -927,6 +970,16 @@ object IpRulesManager : KoinComponent {
             Logger.w(LOG_TAG_FIREWALL, "err isCidrEnforceable, ${e.message}", e)
             false
         }
+    }
+
+    /**
+     * Validates an explicit port segment when a `host:port` or `[ipv6]:port` separator was
+     * supplied. Returns true when no explicit port is present, or when the explicit port is
+     * numeric and within `0..65535`.
+     */
+    fun isValidExplicitPort(input: String, parsedPort: Int): Boolean {
+        val hp = splitHostPort(input)
+        return hp.first.isEmpty() || (hp.second.toIntOrNull() != null && parsedPort in 0..65535)
     }
 
     fun getIpNetPort(inp: String): Pair<IPAddress?, Int> {
