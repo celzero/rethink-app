@@ -51,18 +51,13 @@
     <string name="lbl_create" translatable="true">Create</string>
     <string name="lbl_qr_code" translatable="true">QR Code</string>
     <string name="lbl_import" translatable="true">Import</string>
-    <!-- Import Rules (DEBUG builds only — not translatable) -->
-    <string name="import_rules_fab_desc" translatable="false">Import rules from file</string>
-    <string name="import_rules_dialog_title" translatable="false">Import Rules</string>
-    <string name="import_rules_file_label" translatable="false">File</string>
-    <string name="import_rules_valid_label" translatable="false">Valid entries</string>
-    <string name="import_rules_ignored_label" translatable="false">Ignored</string>
-    <string name="import_rules_action_label" translatable="false">Action</string>
-    <string name="import_rules_btn" translatable="false">Import</string>
-    <string name="import_rules_complete_title" translatable="false">Import Complete</string>
-    <string name="import_rules_summary" translatable="false">Imported: %1$d\nSkipped duplicates: %2$d\nInvalid: %3$d</string>
-    <string name="import_rules_error_unreadable" translatable="false">Could not read the selected file.</string>
-    <string name="import_rules_error_empty" translatable="false">No valid entries found in the selected file.</string>
+    <string name="import_rules_guide_domain" translatable="false">• Plain-text file (one domain/wildcard/URL per line, or /etc/hosts lines like 0.0.0.0 example.com)\n• Comments (# or !) and loopback hosts are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal domain rules allowed</string>
+    <string name="import_rules_guide_ip" translatable="false">• Plain-text file (one IP, CIDR subnet, wildcard, or IP:port per line)\n• Examples: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, ffff::/104, [::1]:8080\n• Comments (# or ;) and blank lines are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal IP rules allowed</string>
+    <string name="import_rules_preview_summary" translatable="false">Valid: %1$s (New: %2$s, Existing: %3$s)\nDuplicates: %4$s · Invalid skipped: %5$s</string>
+    <string name="import_rules_summary" translatable="false">Added: %1$s\nUpdated: %2$s\nUnchanged: %3$s\nInvalid skipped: %4$s</string>
+    <string name="import_rules_limit_exceeded" translatable="false">Maximum %1$s universal rules allowed (current: %2$s, new: %3$s).</string>
+    <string name="import_rules_err_file" translatable="false">Could not read plain-text rules from the selected file.</string>
+    <string name="import_rules_err_no_valid_rules" translatable="false">No valid rules found in file (skipped: %1$s).</string>
     <string name="lbl_wireguard" translatable="true">WireGuard</string>
     <string name="lbl_public_key" translatable="true">Public Key</string>
     <string name="lbl_addresses" translatable="true">Addresses</string>
@@ -111,7 +106,7 @@
     <string name="socks5_auth_none" translatable="true">No authentication</string>
     <string name="socks5_auth_user" translatable="true">Username: %1$s</string>
     <string name="socks5_options_title" translatable="true">Options</string>
-    <string name="socks5_apps_desc" translatable="true">Only the apps you pick use SOCKS5. Apps already routed via a WireGuard config are greyed out.</string>
+    <string name="socks5_apps_desc" translatable="true">Only the apps you pick use SOCKS5.</string>
     <string name="socks5_forwarder_title" translatable="true">Forwarder app</string>
     <string name="socks5_forwarder_desc" translatable="true">The app that runs the SOCKS5 server on this device. Its own traffic is never sent back into SOCKS5.</string>
     <string name="socks5_forwarder_value" translatable="true">Forwarder app: %1$s</string>
@@ -120,12 +115,25 @@
     <string name="socks5_saved_toast" translatable="true">SOCKS5 settings saved</string>
     <string name="socks5_discard_title" translatable="true">Discard unsaved changes?</string>
     <string name="socks5_discard" translatable="true">Discard</string>
-    <string name="socks5_simple_desc" translatable="true">All apps use SOCKS5, except apps routed via a WireGuard config.</string>
+    <string name="socks5_simple_desc" translatable="true">All apps use SOCKS5.</string>
     <string name="socks5_all_apps_label" translatable="true">All apps</string>
     <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard is routing all apps (Simple mode or a config set to all apps). Turn that off first to send all apps via SOCKS5.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 is routing all apps. Switch SOCKS5 to Advanced first.</string>
     <string name="socks5_uptime" translatable="true">%1$s · up %2$s</string>
     <string name="socks5_lockdown_loopback" translatable="true">Always on while Android\'s \"Block connections without VPN\" is on: Android blocks apps outside the VPN, so the forwarder app\'s traffic goes through Rethink. <u>See VPN settings</u>.</string>
+    <string name="proxy_route_all_apps_title" translatable="true">Route all apps</string>
+    <string name="socks5_route_all_apps_desc" translatable="true">Forward connections from all apps through this SOCKS5 proxy.</string>
+    <string name="http_route_all_apps_desc" translatable="true">Forward connections from all apps through this HTTP(S) proxy.</string>
+    <string name="http_proxy_enable_cd" translatable="true">Use HTTP(S) proxy</string>
+    <string name="settings_http_proxy_heading_on" translatable="true">HTTP(S) proxy is on</string>
+    <string name="settings_http_proxy_status" translatable="true">%1$s · %2$s</string>
+    <string name="settings_http_no_apps_hint" translatable="true">No apps selected. HTTP(S) proxy routes only the apps you pick.</string>
+    <string name="http_proxy_apps_desc" translatable="true">Only the apps you pick use this HTTP(S) proxy.</string>
+    <string name="http_proxy_all_apps_desc" translatable="true">All apps use this HTTP(S) proxy.</string>
+    <string name="http_proxy_protocol_label" translatable="true">Protocol</string>
+    <string name="lbl_https" translatable="false">HTTPS</string>
+    <string name="http_proxy_forwarder_desc" translatable="true">The app that runs the HTTP(S) proxy server on this device. Its own traffic is never sent back into this HTTP(S) proxy.</string>
+    <string name="http_proxy_saved_toast" translatable="true">HTTP(S) proxy settings saved</string>
     <string name="lbl_fast" translatable="true">fast</string>
     <string name="lbl_slow" translatable="true">slow</string>
     <string name="lbl_very" translatable="true">very</string>
@@ -903,13 +911,8 @@
     <string name="logs_card_disabled_logs_hint" translatable="true">Enable logs to see your recent activity</string>
 
     <!-- traffic spline page of the home-screen logs card -->
-    <string name="logs_card_traffic_legend_rx" translatable="true">Down (RX)</string>
-    <string name="logs_card_traffic_legend_tx" translatable="true">Up (TX)</string>
-    <string name="logs_card_traffic_rx_scale" translatable="true">RX log max %1$s</string>
-    <string name="logs_card_traffic_tx_scale" translatable="true">TX log max %1$s</string>
-    <string name="logs_card_traffic_legend_range" translatable="true">P25-P99 range</string>
-    <string name="logs_card_traffic_legend_p50" translatable="true">Median</string>
-    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide download (RX) and upload (TX) over the last 24 hours in one chart. Blue and amber waves use separate logarithmic scales. The shaded P25-P99 range is smoothed for display only, and dimmed solid lines show the unsmoothed P50 median.</string>
+    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide upload (TX) on top and download (RX) on bottom over the last 24 hours. Each wave uses an independent logarithmic scale showing P25–P75 band, P50 median, and P99 bursts. Tap a point to inspect a 10-minute window.</string>
+    <string name="logs_card_traffic_chart_summary_desc" translatable="true">Upload %1$s: P25 %2$s, P50 %3$s, P75 %4$s, P99 %5$s. Download %6$s: P25 %7$s, P50 %8$s, P75 %9$s, P99 %10$s.</string>
 
     <string name="hsf_vpn_dialog_header" translatable="true">Local VPN Permission</string>
     <string name="hsf_vpn_dialog_message" translatable="true">Rethink uses a local on-device VPN tunnel to encrypt DNS, monitor connections, and enforce firewall rules. No traffic leaves your device unless you configure a proxy.</string>
@@ -2965,7 +2968,7 @@
     <string name="tour_premium_badge_label" translatable="false">Premium Feature</string>
 
     <!-- RPN (Server Selection) premium onboarding tour steps -->
-    <string name="rpn_tour_welcome_title" translatable="false">Welcome to Rethink Private Network</string>
+    <string name="rpn_tour_welcome_title" translatable="false">Welcome to RPN</string>
     <string name="rpn_tour_welcome_desc" translatable="false">Your traffic now exits through private, encrypted servers, keeping your real IP hidden. Here\'s a quick tour of what your subscription unlocks.</string>
     <string name="rpn_tour_add_location_title" translatable="false">Connect through up to 5 locations</string>
     <string name="rpn_tour_add_location_desc" translatable="false">Tap + to add up to 5 countries. Choose where each app connects from, or let RPN choose for you.</string>
