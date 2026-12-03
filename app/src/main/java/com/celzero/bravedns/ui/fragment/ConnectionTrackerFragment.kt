@@ -171,9 +171,12 @@ class ConnectionTrackerFragment :
     private fun setupRecyclerView() {
         b.recyclerConnection.setHasFixedSize(true)
         b.recyclerConnection.setItemViewCacheSize(6)
-        layoutManager = LinearLayoutManager(requireContext())
-        layoutManager?.isItemPrefetchEnabled = true
+        layoutManager = LinearLayoutManager(requireContext()).apply {
+            isItemPrefetchEnabled = true
+        }
         b.recyclerConnection.layoutManager = layoutManager
+        b.recyclerConnection.itemAnimator = null
+        b.recyclerConnection.layoutAnimation = null
 
         if (MERGE_RETHINK_LOGS) {
             setupMergedRecyclerView()
@@ -181,7 +184,6 @@ class ConnectionTrackerFragment :
             setupConnectionTrackerRecyclerView()
         }
 
-        b.recyclerConnection.layoutAnimation = null
         setupRecyclerScrollListener()
     }
 

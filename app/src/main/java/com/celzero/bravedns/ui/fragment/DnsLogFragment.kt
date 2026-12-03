@@ -170,9 +170,12 @@ class DnsLogFragment : Fragment(R.layout.fragment_dns_logs), SearchView.OnQueryT
         b.queryListCardViewTop.visibility = View.VISIBLE
 
         b.recyclerQuery.setHasFixedSize(true)
-        layoutManager = LinearLayoutManager(requireContext())
-        layoutManager?.isItemPrefetchEnabled = true
+        layoutManager = LinearLayoutManager(requireContext()).apply {
+            isItemPrefetchEnabled = true
+        }
         b.recyclerQuery.layoutManager = layoutManager
+        b.recyclerQuery.itemAnimator = null
+        b.recyclerQuery.layoutAnimation = null
 
         val favIcon = persistentState.fetchFavIcon
         val isRethinkDns = appConfig.isRethinkDnsConnected()
@@ -237,7 +240,6 @@ class DnsLogFragment : Fragment(R.layout.fragment_dns_logs), SearchView.OnQueryT
                 }
             }
         b.recyclerQuery.addOnScrollListener(scrollListener)
-        b.recyclerQuery.layoutAnimation = null
     }
 
     private fun remakeFilterChipsUi() {

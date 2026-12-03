@@ -17,6 +17,7 @@ package com.celzero.bravedns.ui.bottomsheet
 
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -40,7 +41,9 @@ import com.celzero.bravedns.util.TraceLogExporter
 import com.celzero.bravedns.util.Utilities.isAtleastO
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
@@ -141,19 +144,24 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun loadBugReportFiles() {
-        lifecycleScope.launch {
+        val appCtx = context?.applicationContext ?: return
+        val includeProcInfo = _binding?.brbsProcInfoCheckbox?.isChecked == true
+
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val files = withContext(Dispatchers.IO) {
-                    val list = collectAllBugReportFiles().toMutableList()
+                    val list = collectAllBugReportFiles(appCtx).toMutableList()
                     // generate a fresh process/memory/thread snapshot on every open so
                     // the attached file reflects the current state of the process
-                    if (b.brbsProcInfoCheckbox.isChecked) {
-                        generateProcInfoFile()?.let { f ->
+                    if (includeProcInfo) {
+                        generateProcInfoFile(appCtx)?.let { f ->
                             list.add(BugReportFile(f, f.name, FileType.TEXT, isSelected = true))
                         }
                     }
                     list.sortedByDescending { it.file.lastModified() }
                 }
+
+                if (!isAdded || _binding == null) return@launch
 
                 bugReportFiles.clear()
                 bugReportFiles.addAll(files)
@@ -161,11 +169,14 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
 
                 updateTotalSize()
                 updateSendButtonState()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "err loading bug report: ${e.message}", e)
+                val ctx = context ?: return@launch
                 showToastUiCentered(
-                    requireContext(),
-                    getString(R.string.bug_report_file_not_found),
+                    ctx,
+                    ctx.getString(R.string.bug_report_file_not_found),
                     Toast.LENGTH_SHORT
                 )
             }
@@ -177,11 +188,13 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
      * The file is (re)generated in cacheDir when included, deleted when excluded.
      */
     private fun toggleProcInfoEntry(include: Boolean) {
-        lifecycleScope.launch {
+        val appCtx = context?.applicationContext ?: return
+
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val entry = withContext(Dispatchers.IO) {
                     if (include) {
-                        generateProcInfoFile()?.let { f ->
+                        generateProcInfoFile(appCtx)?.let { f ->
                             BugReportFile(f, f.name, FileType.TEXT, isSelected = true)
                         }
                     } else {
@@ -190,23 +203,25 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
                         null
                     }
                 }
+                if (!isAdded || _binding == null) return@launch
                 bugReportFiles.removeAll { it.file.name == PROC_INFO_FILE_NAME }
                 entry?.let { bugReportFiles.add(it) }
                 bugReportFiles.sortByDescending { it.file.lastModified() }
                 adapter.notifyDataSetChanged()
                 updateTotalSize()
                 updateSendButtonState()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "err toggling proc info: ${e.message}", e)
             }
         }
     }
 
-    private suspend fun generateProcInfoFile(): File? {
+    private suspend fun generateProcInfoFile(appCtx: Context): File? {
         return try {
-            val ctx = requireContext()
-            val f = File(ctx.cacheDir, PROC_INFO_FILE_NAME)
-            f.writeText(ProcessInfoCollector.collect(ctx), Charsets.UTF_8)
+            val f = File(appCtx.cacheDir, PROC_INFO_FILE_NAME)
+            f.writeText(ProcessInfoCollector.collect(appCtx), Charsets.UTF_8)
             procInfoFile = f
             f
         } catch (e: Exception) {
@@ -215,12 +230,12 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
         }
     }
 
-    private suspend fun collectAllBugReportFiles(): List<BugReportFile> {
+    private suspend fun collectAllBugReportFiles(appCtx: Context): List<BugReportFile> {
         val files = mutableListOf<BugReportFile>()
-        val dir = requireContext().filesDir
+        val dir = appCtx.filesDir
 
         // firestack trace logs, freshly written to cacheDir (absent when VPN is off)
-        TraceLogExporter.dumpTraceLogsFile(requireContext())?.let { traceFile ->
+        TraceLogExporter.dumpTraceLogsFile(appCtx)?.let { traceFile ->
             files.add(
                 BugReportFile(
                     file = traceFile,
@@ -246,7 +261,7 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
 
         // tombstone zip
         if (isAtleastO()) {
-            val tombstoneZip = EnhancedBugReport.getTombstoneZipFile(requireContext())
+            val tombstoneZip = EnhancedBugReport.getTombstoneZipFile(appCtx)
             if (tombstoneZip != null && tombstoneZip.exists() && tombstoneZip.length() != 0L) {
                 files.add(
                     BugReportFile(
@@ -307,113 +322,140 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun updateSelectAllState(isChecked: Boolean) {
+        val binding = _binding ?: return
+        val ctx = context ?: return
         bugReportFiles.forEach { it.isSelected = isChecked }
         adapter.notifyDataSetChanged()
         updateTotalSize()
         updateSendButtonState()
 
-        b.brbsSelectAllText.text = if (isChecked) {
-            getString(R.string.bug_report_deselect_all)
+        binding.brbsSelectAllText.text = if (isChecked) {
+            ctx.getString(R.string.bug_report_deselect_all)
         } else {
-            getString(R.string.lbl_select_all).replaceFirstChar(Char::titlecase)
+            ctx.getString(R.string.lbl_select_all).replaceFirstChar(Char::titlecase)
         }
     }
 
     private fun updateTotalSize() {
+        val binding = _binding ?: return
         val totalSize = bugReportFiles.filter { it.isSelected }.sumOf { it.file.length() }
-        b.brbsTotalSize.text = formatFileSize(totalSize)
+        binding.brbsTotalSize.text = formatFileSize(totalSize)
     }
 
     private fun updateSendButtonState() {
+        val binding = _binding ?: return
         val hasSelection = bugReportFiles.any { it.isSelected }
-        b.brbsSendButton.isEnabled = hasSelection
-        b.brbsSendButton.alpha = if (hasSelection) ALPHA_ENABLED else ALPHA_DISABLED
+        binding.brbsSendButton.isEnabled = hasSelection
+        binding.brbsSendButton.alpha = if (hasSelection) ALPHA_ENABLED else ALPHA_DISABLED
     }
 
     private fun sendBugReport() {
+        val ctx = context ?: return
+        val appCtx = ctx.applicationContext
+        val binding = _binding ?: return
         val selectedFiles = bugReportFiles.filter { it.isSelected }.map { it.file }
 
         if (selectedFiles.isEmpty()) {
             showToastUiCentered(
-                requireContext(),
-                getString(R.string.bug_report_no_files_selected),
+                ctx,
+                ctx.getString(R.string.bug_report_no_files_selected),
                 Toast.LENGTH_SHORT
             )
             return
         }
 
-        b.brbsProgressLayout.visibility = View.VISIBLE
-        b.brbsSendButton.isEnabled = false
+        binding.brbsProgressLayout.visibility = View.VISIBLE
+        binding.brbsSendButton.isEnabled = false
+        if (selectedFiles.size > 1) {
+            binding.brbsProgressText.text = ctx.getString(R.string.bug_report_creating_zip)
+        }
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val attachmentUri = withContext(Dispatchers.IO) {
                     if (selectedFiles.size == 1) {
                         // single file - attach directly
-                        getFileUri(selectedFiles[0])
+                        getFileUri(appCtx, selectedFiles[0])
                     } else {
                         // multiple files - create a zip
-                        b.brbsProgressText.text = getString(R.string.bug_report_creating_zip)
-                        createCombinedZip(selectedFiles)
+                        createCombinedZip(appCtx, selectedFiles) { ensureActive() }
                     }
                 }
+
+                if (!isAdded || _binding == null) return@launch
+                val currentCtx = context ?: return@launch
 
                 if (attachmentUri != null) {
                     val emailIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_EMAIL, arrayOf(getString(R.string.about_mail_to)))
-                        putExtra(Intent.EXTRA_SUBJECT, getString(R.string.about_mail_bugreport_subject))
+                        putExtra(Intent.EXTRA_EMAIL, arrayOf(currentCtx.getString(R.string.about_mail_to)))
+                        putExtra(Intent.EXTRA_SUBJECT, currentCtx.getString(R.string.about_mail_bugreport_subject))
                         putExtra(Intent.EXTRA_STREAM, attachmentUri)
                         flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
                     }
                     startActivity(
                         Intent.createChooser(
                             emailIntent,
-                            getString(R.string.about_mail_bugreport_share_title)
+                            currentCtx.getString(R.string.about_mail_bugreport_share_title)
                         )
                     )
-                    dismiss()
+                    dismissAllowingStateLoss()
                 } else {
                     showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.error_loading_log_file),
+                        currentCtx,
+                        currentCtx.getString(R.string.error_loading_log_file),
                         Toast.LENGTH_SHORT
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "err sending bug report: ${e.message}", e)
+                val currentCtx = context ?: return@launch
                 showToastUiCentered(
-                    requireContext(),
-                    getString(R.string.error_loading_log_file),
+                    currentCtx,
+                    currentCtx.getString(R.string.error_loading_log_file),
                     Toast.LENGTH_SHORT
                 )
             } finally {
-                b.brbsProgressLayout.visibility = View.GONE
-                b.brbsSendButton.isEnabled = true
+                _binding?.let { currentBinding ->
+                    currentBinding.brbsProgressLayout.visibility = View.GONE
+                    currentBinding.brbsSendButton.isEnabled = true
+                }
             }
         }
     }
 
-    private fun createCombinedZip(files: List<File>): android.net.Uri? {
-        val tempDir = requireContext().cacheDir
+    @Suppress("unused", "UnusedPrivateMember")
+    private fun createCombinedZip(appCtx: Context, files: List<File>): android.net.Uri? =
+        createCombinedZip(appCtx, files) {}
+
+    private fun createCombinedZip(
+        appCtx: Context,
+        files: List<File>,
+        checkActive: () -> Unit,
+    ): android.net.Uri? {
+        val tempDir = appCtx.cacheDir
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val zipFile = File(tempDir, "rethinkdns_bugreport_$timestamp.zip")
 
         try {
             val addedEntries = mutableSetOf<String>() // Track added entry names to skip duplicates
-            
+
             ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
                 files.forEach { file ->
+                    checkActive()
                     if (file.extension == "zip") {
                         // If the file is already a zip, extract and add its contents
                         ZipFile(file).use { zf ->
                             val entries = zf.entries()
                             while (entries.hasMoreElements()) {
+                                checkActive()
                                 val entry = entries.nextElement()
                                 if (!entry.isDirectory && !addedEntries.contains(entry.name)) {
                                     // Only add if not already present
                                     addedEntries.add(entry.name)
-                                    
+
                                     val newEntry = ZipEntry(entry.name)
                                     zos.putNextEntry(newEntry)
                                     zf.getInputStream(entry).use { input ->
@@ -427,7 +469,7 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
                         // regular file - skip if already added
                         if (!addedEntries.contains(file.name)) {
                             addedEntries.add(file.name)
-                            
+
                             val entry = ZipEntry(file.name)
                             zos.putNextEntry(entry)
                             FileInputStream(file).use { input ->
@@ -439,7 +481,14 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
                 }
             }
 
-            return getFileUri(zipFile)
+            val uri = getFileUri(appCtx, zipFile)
+            if (uri == null) {
+                zipFile.delete()
+            }
+            return uri
+        } catch (e: CancellationException) {
+            zipFile.delete()
+            throw e
         } catch (e: Exception) {
             Logger.e(LOG_TAG_UI, "err creating combined zip: ${e.message}", e)
             zipFile.delete()
@@ -448,13 +497,15 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
 
-    private fun getFileUri(file: File): android.net.Uri? {
+    private fun getFileUri(appCtx: Context, file: File): android.net.Uri? {
         return try {
             FileProvider.getUriForFile(
-                requireContext(),
+                appCtx,
                 BugReportZipper.FILE_PROVIDER_NAME,
                 file
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e(LOG_TAG_UI, "err getting file uri: ${e.message}", e)
             null
@@ -529,30 +580,33 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
         override fun getItemCount(): Int = files.size
 
         private fun updateSelectAllCheckboxState() {
+            val binding = _binding ?: return
+            val ctx = context ?: return
             val allSelected = files.all { it.isSelected }
 
-            b.brbsSelectAllCheckbox.setOnCheckedChangeListener(null)
-            b.brbsSelectAllCheckbox.isChecked = allSelected
-            b.brbsSelectAllCheckbox.setOnCheckedChangeListener { _, isChecked ->
+            binding.brbsSelectAllCheckbox.setOnCheckedChangeListener(null)
+            binding.brbsSelectAllCheckbox.isChecked = allSelected
+            binding.brbsSelectAllCheckbox.setOnCheckedChangeListener { _, isChecked ->
                 updateSelectAllState(isChecked)
             }
 
-            b.brbsSelectAllText.text = if (allSelected) {
-                getString(R.string.bug_report_deselect_all)
+            binding.brbsSelectAllText.text = if (allSelected) {
+                ctx.getString(R.string.bug_report_deselect_all)
             } else {
-                getString(R.string.lbl_select_all).replaceFirstChar(Char::titlecase)
+                ctx.getString(R.string.lbl_select_all).replaceFirstChar(Char::titlecase)
             }
         }
     }
 
     private fun showDeleteConfirmationDialog(fileItem: BugReportFile) {
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.lbl_delete))
-            .setMessage(getString(R.string.bug_report_delete_confirmation, fileItem.name))
-            .setPositiveButton(getString(R.string.lbl_delete)) { _, _ ->
+        val ctx = context ?: return
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle(ctx.getString(R.string.lbl_delete))
+            .setMessage(ctx.getString(R.string.bug_report_delete_confirmation, fileItem.name))
+            .setPositiveButton(ctx.getString(R.string.lbl_delete)) { _, _ ->
                 deleteFile(fileItem)
             }
-            .setNegativeButton(getString(R.string.lbl_cancel)) { dialog, _ ->
+            .setNegativeButton(ctx.getString(R.string.lbl_cancel)) { dialog, _ ->
                 dialog.dismiss()
             }
             .create()
@@ -561,11 +615,16 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun deleteFile(fileItem: BugReportFile) {
-        lifecycleScope.launch {
+        if (!isAdded || _binding == null) return
+
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val deleted = withContext(Dispatchers.IO) {
                     fileItem.file.delete()
                 }
+
+                if (!isAdded || _binding == null) return@launch
+                val ctx = context ?: return@launch
 
                 if (deleted) {
                     bugReportFiles.remove(fileItem)
@@ -574,32 +633,35 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
                     updateSendButtonState()
 
                     showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.bug_report_file_deleted, fileItem.name),
+                        ctx,
+                        ctx.getString(R.string.bug_report_file_deleted, fileItem.name),
                         Toast.LENGTH_SHORT
                     )
 
                     // If no files left, dismiss the bottom sheet
                     if (bugReportFiles.isEmpty()) {
                         showToastUiCentered(
-                            requireContext(),
-                            getString(R.string.bug_report_no_files_available),
+                            ctx,
+                            ctx.getString(R.string.bug_report_no_files_available),
                             Toast.LENGTH_SHORT
                         )
-                        dismiss()
+                        dismissAllowingStateLoss()
                     }
                 } else {
                     showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.bug_report_delete_failed, fileItem.name),
+                        ctx,
+                        ctx.getString(R.string.bug_report_delete_failed, fileItem.name),
                         Toast.LENGTH_SHORT
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "err deleting file: ${e.message}", e)
+                val ctx = context ?: return@launch
                 showToastUiCentered(
-                    requireContext(),
-                    getString(R.string.bug_report_delete_failed, fileItem.name),
+                    ctx,
+                    ctx.getString(R.string.bug_report_delete_failed, fileItem.name),
                     Toast.LENGTH_SHORT
                 )
             }
@@ -607,8 +669,9 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun openFile(file: File) {
+        val ctx = context ?: return
         try {
-            val uri = getFileUri(file) ?: return
+            val uri = getFileUri(ctx.applicationContext, file) ?: return
 
             val mimeType = when (file.extension.lowercase()) {
                 "zip" -> "application/zip"
@@ -622,12 +685,13 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
 
-            startActivity(Intent.createChooser(intent, getString(R.string.about_bug_report)))
+            startActivity(Intent.createChooser(intent, ctx.getString(R.string.about_bug_report)))
         } catch (e: Exception) {
             Logger.e(LOG_TAG_UI, "err opening file: ${e.message}", e)
+            val currentCtx = context ?: return
             showToastUiCentered(
-                requireContext(),
-                getString(R.string.bug_report_error_opening_file),
+                currentCtx,
+                currentCtx.getString(R.string.bug_report_error_opening_file),
                 Toast.LENGTH_SHORT
             )
         }

@@ -46,6 +46,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import androidx.paging.PagingData
 import androidx.paging.PagingDataAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -114,7 +115,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
@@ -360,6 +360,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
             val packages = FirewallManager.getPackageNamesByUid(appInfo.uid)
             appStatus = FirewallManager.appStatus(appInfo.uid)
             connStatus = FirewallManager.connectionStatus(appInfo.uid)
+            val tempAllowExpiry = FirewallManager.getTempAllowExpiry(appInfo.uid)
             uiCtx {
                 this.appInfo = appInfo
 
@@ -368,7 +369,6 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
                 b.excludeProxySwitch.isChecked = appInfo.isProxyExcluded
                 
                 // Set temporary allow toggle state
-                val tempAllowExpiry = FirewallManager.getTempAllowExpiry(appInfo.uid)
                 val isTempAllowed = tempAllowExpiry > 0L
                 if (b.tempAllowSwitch.isChecked != isTempAllowed) {
                     suppressTempAllowListener = true
@@ -660,11 +660,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
         data: LiveData<PagingData<AppConnection>>,
         adapter: PagingDataAdapter<AppConnection, *>
     ) {
-        recyclerView.layoutManager = LinearLayoutManager(this)
-        // wrap_content height: data changes resize the view, so fixed-size must
-        // stay off and animations disabled to avoid flicker on updates
-        recyclerView.setHasFixedSize(false)
-        recyclerView.itemAnimator = null
+        recyclerView.configureForNestedPagingList(this)
         hookInsightsSnapshot(section, adapter)
         data.observe(this) {
             adapter.submitData(this.lifecycle, it)
@@ -1397,8 +1393,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun setActiveConnsAdapter(isRethink: Boolean) {
-        val layoutManager = LinearLayoutManager(this)
-        b.aadActiveConnsRv.layoutManager = layoutManager
+        b.aadActiveConnsRv.configureForNestedPagingList(this)
         val adapter = AppWiseDomainsAdapter(this, this, uid, isActiveConn = true)
         hookInsightsSnapshot(AppInsightsSection.ACTIVE_CONNS, adapter)
         val uptime = VpnController.uptimeMs()
@@ -1427,8 +1422,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun setASNAdapter() {
-        val layoutManager = LinearLayoutManager(this)
-        b.aadAsnRv.layoutManager = layoutManager
+        b.aadAsnRv.configureForNestedPagingList(this)
         val adapter = AppWiseIpsAdapter(this, this, uid,  isAsn = true)
         isAsnInsightsAvailable = true
         hookInsightsSnapshot(AppInsightsSection.ASN, adapter)
@@ -1497,19 +1491,12 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
             b.aadBlocklistRl.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
             refreshLogToggleVisibility()
         }
-        b.aadBlocklistRv.layoutManager = LinearLayoutManager(this)
-        b.aadBlocklistRv.setHasFixedSize(false)
-        b.aadBlocklistRv.itemAnimator = null
+        b.aadBlocklistRv.configureForNestedPagingList(this)
         b.aadBlocklistRv.adapter = adapter
     }
 
     private fun setupCountriesAdapter(data: LiveData<PagingData<AppConnection>>) {
-        val layoutManager = LinearLayoutManager(this)
-        b.aadMostContactedCountriesRv.layoutManager = layoutManager
-        // wrap_content height: data changes resize the view, so fixed-size must
-        // stay off and animations disabled to avoid flicker on updates
-        b.aadMostContactedCountriesRv.setHasFixedSize(false)
-        b.aadMostContactedCountriesRv.itemAnimator = null
+        b.aadMostContactedCountriesRv.configureForNestedPagingList(this)
         val adapter = AppWiseCountriesAdapter(this, this)
         hookInsightsSnapshot(AppInsightsSection.COUNTRIES, adapter)
         data.observe(this) {
@@ -1528,8 +1515,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun setDomainsAdapter() {
-        val layoutManager = LinearLayoutManager(this)
-        b.aadMostContactedDomainRv.layoutManager = layoutManager
+        b.aadMostContactedDomainRv.configureForNestedPagingList(this)
         val adapter = AppWiseDomainsAdapter(this, this, uid)
         hookInsightsSnapshot(AppInsightsSection.DOMAINS, adapter)
         setupBlockedSection(
@@ -1557,8 +1543,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun setRethinkDomainLogsAdapter() {
-        val layoutManager = LinearLayoutManager(this)
-        b.aadMostContactedDomainRv.layoutManager = layoutManager
+        b.aadMostContactedDomainRv.configureForNestedPagingList(this)
         val adapter = AppWiseDomainsAdapter(this, this, uid)
         hookInsightsSnapshot(AppInsightsSection.DOMAINS, adapter)
         setupBlockedSection(
@@ -1586,8 +1571,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun setRethinkIpLogsAdapter() {
-        val layoutManager = LinearLayoutManager(this)
-        b.aadMostContactedIpsRv.layoutManager = layoutManager
+        b.aadMostContactedIpsRv.configureForNestedPagingList(this)
         val adapter = AppWiseIpsAdapter(this, this, uid)
         hookInsightsSnapshot(AppInsightsSection.IPS, adapter)
         setupBlockedSection(
@@ -1615,9 +1599,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun setIpAdapter() {
-        b.aadMostContactedIpsRv.setHasFixedSize(true)
-        val layoutManager = LinearLayoutManager(this)
-        b.aadMostContactedIpsRv.layoutManager = layoutManager
+        b.aadMostContactedIpsRv.configureForNestedPagingList(this)
         val adapter = AppWiseIpsAdapter(this, this, uid)
         hookInsightsSnapshot(AppInsightsSection.IPS, adapter)
         setupBlockedSection(
@@ -1744,12 +1726,17 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
         cStat: FirewallManager.ConnectionStatus,
         prevConnStat: FirewallManager.ConnectionStatus = FirewallManager.ConnectionStatus.ALLOW
     ) {
+        if (!::appInfo.isInitialized) {
+            Logger.w(LOG_TAG_UI, "AppInfo not initialized in updateFirewallStatus, uid: $uid")
+            return
+        }
+        val info = appInfo
         io {
-            val appNames = FirewallManager.getAppNamesByUid(appInfo.uid)
+            val appNames = FirewallManager.getAppNamesByUid(info.uid)
             if (appNames.count() > 1) {
                 // guard only the dialog: showing it is pointless once the
                 // activity is finishing
-                uiCtx { showDialog(appNames, appInfo, aStat, cStat, prevConnStat) }
+                uiCtx { showDialog(appNames, info, aStat, cStat, prevConnStat) }
                 return@io
             }
             completeFirewallChanges(aStat, cStat)
@@ -1760,12 +1747,17 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
         aStat: FirewallManager.FirewallStatus,
         cStat: FirewallManager.ConnectionStatus
     ) {
+        if (!::appInfo.isInitialized) {
+            Logger.w(LOG_TAG_UI, "AppInfo not initialized in completeFirewallChanges, uid: $uid")
+            return
+        }
+        val info = appInfo
         appStatus = aStat
         connStatus = cStat
-        io { updateFirewallStatus(appInfo.uid, aStat, cStat) }
+        io { updateFirewallStatus(info.uid, aStat, cStat) }
         logEvent(
             "firewall rule change",
-            "Firewall status changed for ${appInfo.appName} (${appInfo.uid}), new status: $aStat, conn status: $cStat"
+            "Firewall status changed for ${info.appName} (${info.uid}), new status: $aStat, conn status: $cStat"
         )
         lifecycleScope.launch(Dispatchers.Main) {
             if (!isFinishing && !isDestroyed) updateFirewallStatusUi(aStat, cStat)
@@ -1879,6 +1871,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
     }
 
     private fun appName(packageCount: Int): String {
+        if (!::appInfo.isInitialized) return ""
         return if (packageCount >= 2) {
             getString(
                 R.string.ctbs_app_other_apps,
@@ -2080,9 +2073,19 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
         return lifecycleScope.launch(Dispatchers.IO) { f() }
     }
 
-    private suspend fun uiCtx(f: suspend () -> Unit) {
-        withContext(Dispatchers.Main) {
+    private suspend fun uiCtx(f: () -> Unit) {
+        lifecycle.withStarted {
             if (!isFinishing && !isDestroyed) f()
         }
     }
+}
+
+internal fun RecyclerView.configureForNestedPagingList(context: Context) {
+    layoutManager = LinearLayoutManager(context)
+    // wrap_content height: data changes resize the view, so fixed-size must
+    // stay off and itemAnimator disabled (which also disables predictive
+    // animations in RecyclerView.predictiveItemAnimationsEnabled()) to prevent
+    // DefaultItemAnimator "Tmp detached view" and inconsistency crashes.
+    setHasFixedSize(false)
+    itemAnimator = null
 }

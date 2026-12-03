@@ -20,9 +20,14 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -517,5 +522,61 @@ class AppInfoActivityUnitTest {
         assertNotNull("Intent component should be resolvable", component)
 
         println("$testTag: testContextPackageNameAccess completed successfully")
+    }
+
+    // Issue #5 (Crashlytics e470ff8d, 9fe61b0e): wrap_content nested Paging RecyclerView setup
+    @Test
+    fun testConfigureForNestedPagingListDisablesAnimationsAndFixedSize() {
+        val recyclerView = RecyclerView(context)
+        recyclerView.setHasFixedSize(true)
+
+        recyclerView.configureForNestedPagingList(context)
+
+        val lm = recyclerView.layoutManager
+        assertTrue(
+            "LayoutManager should be LinearLayoutManager",
+            lm is LinearLayoutManager
+        )
+        assertFalse("Fixed size must be disabled for wrap_content lists", recyclerView.hasFixedSize())
+        assertNull("ItemAnimator must be null to disable predictive animations and prevent Tmp detached view crashes", recyclerView.itemAnimator)
+    }
+
+    // Issue #5 (Crashlytics e13ea7e4): defense-in-depth guard when appInfo lateinit is uninitialized
+    @Test
+    fun testFirewallUpdateMethodsReturnSafelyWhenAppInfoUninitialized() {
+        val activity = AppInfoActivity()
+
+        val updateMethod = AppInfoActivity::class.java.getDeclaredMethod(
+            "updateFirewallStatus",
+            FirewallManager.FirewallStatus::class.java,
+            FirewallManager.ConnectionStatus::class.java,
+            FirewallManager.ConnectionStatus::class.java
+        )
+        updateMethod.isAccessible = true
+        updateMethod.invoke(
+            activity,
+            FirewallManager.FirewallStatus.NONE,
+            FirewallManager.ConnectionStatus.ALLOW,
+            FirewallManager.ConnectionStatus.ALLOW
+        )
+
+        val completeMethod = AppInfoActivity::class.java.getDeclaredMethod(
+            "completeFirewallChanges",
+            FirewallManager.FirewallStatus::class.java,
+            FirewallManager.ConnectionStatus::class.java
+        )
+        completeMethod.isAccessible = true
+        completeMethod.invoke(
+            activity,
+            FirewallManager.FirewallStatus.NONE,
+            FirewallManager.ConnectionStatus.ALLOW
+        )
+
+        val appNameMethod = AppInfoActivity::class.java.getDeclaredMethod(
+            "appName",
+            Int::class.javaPrimitiveType
+        )
+        appNameMethod.isAccessible = true
+        assertEquals("", appNameMethod.invoke(activity, 1))
     }
 }
