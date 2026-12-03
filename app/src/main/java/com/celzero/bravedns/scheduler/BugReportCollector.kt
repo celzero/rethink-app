@@ -33,7 +33,7 @@ import com.celzero.bravedns.util.Utilities.isAtleastO
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
-import java.io.InputStream
+import java.util.concurrent.TimeUnit
 
 class BugReportCollector(val context: Context, workerParameters: WorkerParameters) :
     CoroutineWorker(context, workerParameters), KoinComponent {
@@ -49,6 +49,8 @@ class BugReportCollector(val context: Context, workerParameters: WorkerParameter
         private const val LOGCAT_OPTIONS_V = "-v"
         private const val LOGCAT_OPTIONS_TIME = "threadtime"
         private const val EVENT_TYPES = "main,crash,events,system"
+        private const val LOGCAT_DUMP_TIMEOUT_SECS = 30L
+        private const val LOGCAT_DESTROY_WAIT_SECS = 5L
     }
 
     override suspend fun doWork(): Result {
@@ -137,6 +139,7 @@ class BugReportCollector(val context: Context, workerParameters: WorkerParameter
         BugReportZipper.deleteAll(dir)
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun dumpLogcat(file: File) {
         try {
             val s1 =
@@ -145,15 +148,27 @@ class BugReportCollector(val context: Context, workerParameters: WorkerParameter
                     LOGCAT_OPTIONS_D,
                     LOGCAT_OPTIONS_V,
                     LOGCAT_OPTIONS_TIME,
-                    " ",
                     LOGCAT_OPTIONS,
                     LOGCAT_OPTIONS_B,
                     EVENT_TYPES
                 )
-            val pd = s1.redirectErrorStream(true).start()
-            val ips: InputStream = pd.inputStream
-            BugReportZipper.fileWrite(ips, file)
-            val exitcode = pd.waitFor()
+            s1.redirectErrorStream(true)
+            // write logcat output directly to the file; piping it through this
+            // process can deadlock when logcat never exits (seen on some ROMs
+            // where logcat -d spins at 100% cpu instead of dumping and exiting)
+            s1.redirectOutput(ProcessBuilder.Redirect.appendTo(file))
+            val pd = s1.start()
+            val finished = pd.waitFor(LOGCAT_DUMP_TIMEOUT_SECS, TimeUnit.SECONDS)
+            if (!finished) {
+                pd.destroy()
+                if (!pd.waitFor(LOGCAT_DESTROY_WAIT_SECS, TimeUnit.SECONDS)) pd.destroyForcibly()
+                Logger.e(
+                    LOG_TAG_SCHEDULER,
+                    "logcat dump timed out after ${LOGCAT_DUMP_TIMEOUT_SECS}s; process destroyed"
+                )
+                return
+            }
+            val exitcode = pd.exitValue()
             if (exitcode != 0) {
                 Logger.e(LOG_TAG_SCHEDULER, "logcat process exited with $exitcode")
             }
