@@ -25,14 +25,12 @@ import org.koin.dsl.module
 
 object SponsorModule {
     private val sponsorModule: Module = module {
-        // createdAtStart: Koin instantiates this single during startKoin (after the
-        // module list is loaded), so the billing client connects at app startup
-        // rather than lazily when the Sponsor screen is first opened. This keeps
-        // isBillingReady/products warm and lets existing sponsor purchases be
-        // queried promptly, so the home/about UI reflects subscription state on
-        // the initial launch.
-        single<SponsorBillingManager>(createdAtStart = true) {
-            SponsorBillingManagerImpl(androidContext()).also { it.initialize() }
+        // Lazily instantiated when SponsorViewModel is created (which calls
+        // billingManager.initialize() after attaching its collectors). Avoids
+        // running Play Billing IPC synchronously on the main thread during
+        // Application.onCreate() / startKoin().
+        single<SponsorBillingManager> {
+            SponsorBillingManagerImpl(androidContext())
         }
         single<SponsorProvider> { GooglePlaySponsorProvider() }
     }
