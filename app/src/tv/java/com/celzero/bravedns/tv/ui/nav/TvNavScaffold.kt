@@ -75,6 +75,7 @@ import com.celzero.bravedns.tv.ui.proxy.ProxyEditorScreen
 import com.celzero.bravedns.tv.ui.proxy.ProxyScreen
 import com.celzero.bravedns.tv.ui.proxy.RpnRemoteServiceScreen
 import com.celzero.bravedns.tv.ui.proxy.WgDetailScreen
+import com.celzero.bravedns.tv.ui.proxy.WgEditorScreen
 import com.celzero.bravedns.tv.ui.proxy.WgImportScreen
 import com.celzero.bravedns.tv.ui.proxy.WgIncludeAppsScreen
 import com.celzero.bravedns.tv.ui.proxy.WgListScreen
@@ -158,6 +159,9 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
             val railFocusRequesters = remember {
                 TvDestination.entries.associateWith { FocusRequester() }
             }
+            val topLevelRoutes = remember {
+                TvDestination.entries.mapTo(HashSet()) { it.route }
+            }
 
             var previousRoute by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(currentRoute) {
@@ -166,14 +170,21 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                 if (currentRoute == null || prev == null || currentRoute == prev) {
                     return@LaunchedEffect
                 }
+                // Never steal D-pad focus back to the left rail when drilling
+                // into a sub-screen (wg/*, dns/*, rpn/*, settings/*, apps/*);
+                // only re-anchor rail focus when returning to a top-level tab
+                // from a sub-screen or deep-link (excluding Home, which focuses
+                // its own Start/Stop CTA).
+                if (currentRoute !in topLevelRoutes) {
+                    return@LaunchedEffect
+                }
                 val parent = parentDestinationForRoute(currentRoute)
                     ?: return@LaunchedEffect
                 if (parent == TvDestination.Home) return@LaunchedEffect
-                // Wait for the rail's recomposition (selected-state
-                // change) to settle so the FocusRequester has actually
-                // attached to the new measure pass before we request.
-                delay(80)
-                runCatching { railFocusRequesters[parent]?.requestFocus() }
+                if (prev !in topLevelRoutes) {
+                    delay(40)
+                    runCatching { railFocusRequesters[parent]?.requestFocus() }
+                }
             }
 
             NavRailContent(
@@ -351,6 +362,20 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                         composable("proxy/http") { ProxyEditorScreen(kind = ProxyEditorKind.HTTP) }
                         composable("proxy/rpn-bypass") { RpnBypassAppsScreen() }
                         composable("proxy/rpn-remote-service") { RpnRemoteServiceScreen(navController) }
+                        composable(
+                            route = "wg/edit?id={id}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("id") {
+                                    type = androidx.navigation.NavType.IntType
+                                    defaultValue = -1
+                                },
+                            ),
+                        ) { entry ->
+                            WgEditorScreen(
+                                configId = entry.arguments?.getInt("id") ?: -1,
+                                navController = navController,
+                            )
+                        }
                         composable("wg/import") { WgImportScreen(navController) }
                         composable("wg/list") { WgListScreen(navController) }
                         composable(TvDestination.Logs.route) { LogsScreen() }
@@ -421,11 +446,16 @@ private fun NavRailContent(
     onSelect: (TvDestination) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Row(modifier = Modifier.fillMaxSize()) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvColors.Background),
+    ) {
         Column(
             modifier = Modifier
                 .width(TvSizes.RailWidth)
                 .fillMaxHeight()
+                .background(TvColors.Surface)
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = TvSpacing.ScreenVertical / 2, horizontal = TvSpacing.RowGap),
         ) {
@@ -445,21 +475,17 @@ private fun NavRailContent(
                 Spacer(Modifier.height(TvSpacing.RowGap / 2))
             }
         }
-        // Layered-surface cue: a quiet border separates the rail from
-        // the content pane so the elevation step is visible at 10 ft.
+        // Subtle 1.dp #2B2B38 border separating the #13131A rail plane from
+        // the #0B0B0F content canvas.
         Box(
             modifier = Modifier
                 .width(1.dp)
                 .fillMaxHeight()
-                .padding(vertical = TvSpacing.ScreenVertical / 2)
                 .background(TvColors.BorderVariant),
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // Subtle tonal wash behind the content pane so the
-                // screen reads as depth (Background → Surface), not
-                // one flat color.
                 .background(brush = TvGradients.header()),
         ) {
             content()
@@ -480,9 +506,10 @@ private fun NavRailItem(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
         colors = TvSurfaceStyles.railItemColors(selected),
+        border = TvSurfaceStyles.railItemBorder(selected),
         scale = TvSurfaceStyles.expressiveScale(),
         modifier = modifier
-            .width(TvSizes.RailWidth)
+            .fillMaxWidth()
             .height(TvSizes.RailItem),
     ) {
         Row(

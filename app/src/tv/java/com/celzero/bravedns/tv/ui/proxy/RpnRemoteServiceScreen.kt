@@ -724,22 +724,15 @@ private fun settingsSummaryText(
     return context.getString(R.string.two_argument_dot, portPart, authPart)
 }
 
-/** Phone parity: prefer the LAN IP; fall back to the bind host. */
+/** Phone parity: prefer the LAN IP; fall back to concrete local bind or loopback. */
 private fun displayUrl(
     type: GoVpnAdapter.RemoteServiceType,
     info: GoVpnAdapter.RemoteServiceInfo?,
     lanIp: String,
 ): String {
-    if (info == null || info.addr.isEmpty() || info.port.isEmpty()) return ""
+    if (info == null || info.port.isEmpty()) return ""
     val scheme = if (type == GoVpnAdapter.RemoteServiceType.SOCKS5) "socks5" else "http"
-    val bindHost = info.addr.substringBeforeLast(':', missingDelimiterValue = "")
-    val host = when {
-        lanIp.isNotEmpty() -> lanIp
-        bindHost.isNotEmpty() && bindHost != "0.0.0.0" -> bindHost
-        else -> ""
-    }
-    if (host.isBlank()) return ""
-    return "$scheme://$host:${info.port}"
+    return RemoteServiceConfig.displayUrl(scheme, info.addr, info.port, lanIp)
 }
 
 private fun tvToast(ctx: Context, msg: String) {

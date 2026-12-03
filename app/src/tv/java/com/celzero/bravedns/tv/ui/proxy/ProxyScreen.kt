@@ -10,6 +10,7 @@
 package com.celzero.bravedns.tv.ui.proxy
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -29,16 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.data.AppConfig
-import com.celzero.bravedns.database.AppInfoRepository
-import com.celzero.bravedns.net.go.GoVpnAdapter
-import com.celzero.bravedns.rpnproxy.RpnProxyManager
-import com.celzero.bravedns.service.VpnController
-import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.Text
+import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
+import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.nav.TvPaidRoutes
 import com.celzero.bravedns.tv.ui.theme.TvShapes
@@ -54,143 +54,107 @@ import org.koin.compose.koinInject
  * Proxy destination — RPN status, WireGuard tunnel summary, and
  * SOCKS5/HTTP/Orbot status.
  *
- * Layout:
- *
- *  1. **RPN** — status card mirroring the phone's
- *     `ProxySettingsActivity.displayRpnUi()`: "Active · cities" when
- *     enabled + active, "RPN" when enabled or subscribed, "Subscribe"
- *     otherwise. Navigates to the RPN hub (`rpn`), which
- *     dispatches to dashboard or checkout. Hidden on channels without
- *     billing (fdroid).
- *  2. **WireGuard** — live summary of active tunnel names; drills
- *     into the tunnel list (`wg/list`) which owns per-tunnel cards,
- *     enable/disable, and "+ Add tunnel".
- *  3. **Other proxies** — read-only summary card for the legacy
- *     SOCKS5 / HTTP / Orbot proxy state (the phone surfaces a full
- *     form for these; on TV the editor will land alongside the
- *     custom-DNS editor in the polish phase).
- *
- * Out of scope for v1 (noted in code):
- *
- *  * WG add/import (file picker + clipboard paste — needs TV-friendly
- *    text-entry dialog); lives behind `wg/list`.
- *  * WG detail (peers, allowed IPs, DNS, per-app mapping).
- *  * TCP / anti-censorship sub-screens.
- *  * SOCKS5 / HTTP credentials editor (form needs paste-friendly
- *    TextField; TBD).
- *  * Orbot enable/disable (we surface its state, not the toggle).
+ * RPN-specific tools (Bypass apps and debug Remote service) live inside
+ * the RPN command deck rather than cluttering the top-level Proxy list.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ProxyScreen(navController: NavController) {
     val appConfig = koinInject<AppConfig>()
-    val appInfoRepository = koinInject<AppInfoRepository>()
     val rpnVisible = remember { TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour() }
+    val backStackEntry = navController.currentBackStackEntryAsState().value
 
-    val proxyDetails by produceState(initialValue = ProxyDetails()) {
+    val proxyDetails by produceState(initialValue = ProxyDetails(), backStackEntry) {
         value = withContext(Dispatchers.IO) {
             val tunnels = loadTunnels()
-            val bypass = runCatching { appInfoRepository.getAppInfo() }.getOrDefault(emptyList())
+            val s5 = if (appConfig.isCustomSocks5Enabled()) {
+                appConfig.getSocks5ProxyDetails()?.let { "Active · ${it.proxyIP}:${it.proxyPort}" }
+            } else {
+                appConfig.getSocks5ProxyDetails()
+                    ?.takeIf { !it.proxyIP.isNullOrBlank() && it.proxyPort > 0 }
+                    ?.let { "Inactive · ${it.proxyIP}:${it.proxyPort}" }
+            }
+            val httpSummary = formatHttpProxySummary(appConfig.getHttpProxyDetails())
+            val http = if (appConfig.isCustomHttpProxyEnabled()) {
+                httpSummary?.let { "Active · $it" }
+            } else {
+                httpSummary?.let { "Inactive · $it" }
+            }
             ProxyDetails(
-                socks5 = appConfig.getSocks5ProxyDetails()?.let { "${it.proxyIP}:${it.proxyPort}" },
-                http = appConfig.getHttpProxyDetails()?.let { "${it.proxyIP}:${it.proxyPort}" },
+                socks5 = s5,
+                http = http,
                 orbot = appConfig.isOrbotProxyEnabled(),
                 wgSummary = summarizeActiveWgs(
                     tunnels.filter { it.isActive }
                         .map { it.name.ifBlank { "tunnel #${it.id}" } },
                     tunnels.size,
                 ),
-                bypassCount = bypass.count { it.isProxyExcluded },
-                bypassTotal = bypass.size,
             )
         }
     }
 
-    val rpnStatus by produceState(initialValue = "Subscribe") {
+    val rpnStatus by produceState(initialValue = "Subscribe", backStackEntry) {
         if (!rpnVisible) return@produceState
         value = withContext(Dispatchers.IO) { rpnStatusValue() }
-    }
-
-    // Debug-only remote service card; startRemoteService is a no-op
-    // outside debug builds, so the entry is hidden with the same flag.
-    val remoteServiceOn by produceState(false) {
-        if (!com.celzero.bravedns.RethinkDnsApplication.DEBUG) return@produceState
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                GoVpnAdapter.RemoteServiceType.entries.any { type ->
-                    val status = VpnController.remoteServiceStatus(type)
-                    status != null && !GoVpnAdapter.isRemoteServiceStopped(status)
-                }
-            }.getOrDefault(false)
-        }
     }
 
     TvScreenScaffold(
         title = "Proxy",
         subtitle = "RPN, WireGuard, plus SOCKS5 / HTTP / Orbot status.",
+        compactHeader = true,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            if (rpnVisible) {
-                SettingSectionHeader("Rethink Private Network")
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 960.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+            ) {
+                if (rpnVisible) {
+                    SettingSectionHeader("RPN")
+                    ProxyStatusCard(
+                        label = "RPN",
+                        value = rpnStatus,
+                        onClick = { navController.navigate("rpn") },
+                    )
+                }
+
+                SettingSectionHeader("WireGuard")
                 ProxyStatusCard(
-                    label = "RPN",
-                    value = rpnStatus,
-                    onClick = { navController.navigate("rpn") },
+                    label = "WireGuard",
+                    value = proxyDetails.wgSummary,
+                    onClick = { navController.navigate("wg/list") },
+                )
+
+                SettingSectionHeader("Other proxies")
+                ProxyStatusCard(
+                    label = "SOCKS5",
+                    value = proxyDetails.socks5,
+                    onClick = { navController.navigate("proxy/socks5") },
+                )
+                ProxyStatusCard(
+                    label = "HTTP",
+                    value = proxyDetails.http,
+                    onClick = { navController.navigate("proxy/http") },
+                )
+                ProxyStatusCard(
+                    label = "Orbot",
+                    value = if (proxyDetails.orbot) "Active" else null,
+                    onClick = null,
+                )
+
+                Spacer(Modifier.height(TvSpacing.SectionGap))
+                Text(
+                    text = "Select RPN to manage your locations, bypass apps, and subscription. Select WireGuard to add or manage tunnels. Select SOCKS5 or HTTP to edit proxy credentials.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(bottom = 24.dp),
                 )
             }
-
-            // Outside the paid gate: the bypass route lives in `tv/` and
-            // works on every TV variant.
-            SettingSectionHeader("RPN bypass")
-            ProxyStatusCard(
-                label = "Bypass apps",
-                value = "${proxyDetails.bypassCount}/${proxyDetails.bypassTotal} apps bypass RPN",
-                onClick = { navController.navigate("proxy/rpn-bypass") },
-            )
-
-            SettingSectionHeader("WireGuard")
-            ProxyStatusCard(
-                label = "WireGuard",
-                value = proxyDetails.wgSummary,
-                onClick = { navController.navigate("wg/list") },
-            )
-
-            SettingSectionHeader("Other proxies")
-            if (com.celzero.bravedns.RethinkDnsApplication.DEBUG) {
-                ProxyStatusCard(
-                    label = "Remote service",
-                    value = if (remoteServiceOn) "On" else "Off",
-                    onClick = { navController.navigate("proxy/rpn-remote-service") },
-                )
-            }
-            ProxyStatusCard(
-                label = "SOCKS5",
-                value = proxyDetails.socks5,
-                onClick = { navController.navigate("proxy/socks5") },
-            )
-            ProxyStatusCard(
-                label = "HTTP",
-                value = proxyDetails.http,
-                onClick = { navController.navigate("proxy/http") },
-            )
-            ProxyStatusCard(
-                label = "Orbot",
-                value = if (proxyDetails.orbot) "Active" else null,
-                onClick = null,
-            )
-
-            Spacer(Modifier.height(TvSpacing.SectionGap))
-            Text(
-                text = "Tap RPN to manage your subscription and servers. Tap WireGuard to add or manage tunnels. Tap SOCKS5 or HTTP to edit the proxy credentials.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(bottom = 24.dp),
-            )
         }
     }
 }
@@ -200,8 +164,6 @@ private data class ProxyDetails(
     val http: String? = null,
     val orbot: Boolean = false,
     val wgSummary: String? = null,
-    val bypassCount: Int = 0,
-    val bypassTotal: Int = 0,
 )
 
 // "2 active · Home, Work" / "+3 more" once names exceed the cap;
@@ -254,7 +216,7 @@ private fun ProxyStatusCard(label: String, value: String?, onClick: (() -> Unit)
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.width(96.dp),
+                modifier = Modifier.width(110.dp),
             )
             Text(
                 text = value ?: "Not configured",
@@ -274,6 +236,7 @@ private fun ProxyStatusCard(label: String, value: String?, onClick: (() -> Unit)
             onClick = onClick,
             shape = TvSurfaceStyles.interactiveShape(),
             colors = TvSurfaceStyles.rowColors(),
+            border = TvSurfaceStyles.interactiveBorder(),
             modifier = Modifier.fillMaxWidth(),
         ) { content() }
     } else {
@@ -282,6 +245,7 @@ private fun ProxyStatusCard(label: String, value: String?, onClick: (() -> Unit)
             colors = androidx.tv.material3.SurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
             ),
+            border = TvSurfaceStyles.cardBorder(TvShapes.Small),
             modifier = Modifier.fillMaxWidth(),
         ) { content() }
     }

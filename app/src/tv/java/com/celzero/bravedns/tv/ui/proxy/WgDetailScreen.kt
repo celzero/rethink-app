@@ -9,6 +9,9 @@
  */
 package com.celzero.bravedns.tv.ui.proxy
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,67 +36,79 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
-import androidx.navigation.NavController
+import com.celzero.bravedns.R
 import com.celzero.bravedns.database.WgConfigFilesImmutable
+import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
-import com.celzero.bravedns.wireguard.Config
-import com.celzero.bravedns.wireguard.Peer
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.SettingToggleRow
+import com.celzero.bravedns.tv.ui.common.Surface
+import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.common.TvSheetDialog
+import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.util.UIUtils
+import com.celzero.bravedns.util.Utilities
+import com.celzero.bravedns.wireguard.Config
+import com.celzero.bravedns.wireguard.Peer
+import com.celzero.bravedns.wireguard.util.ErrorMessages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
+
+private data class PeerEditorState(
+    val existing: Peer? = null,
+)
 
 /**
  * Per-tunnel WireGuard detail screen.
  *
- * Pushed onto the back-stack from [ProxyScreen] when the user
- * activates a tunnel card. Mirrors the phone's
- * `WgConfigDetailActivity` — interface info, the four secondary
- * toggles (catch-all / lockdown / one-WG / use-only-on-metered),
- * and the peers list.
- *
- * Reads:
- *  * [WireguardManager.getConfigFilesById] for the mutable mapping
- *    (status flags).
- *  * [WireguardManager.getConfigById] for the parsed [Config]
- *    (interface + peers).
- *
- * Writes:
- *  * [WireguardManager.updateCatchAllConfig]
- *  * [WireguardManager.updateLockdownConfig]
- *  * [WireguardManager.updateOneWireGuardConfig]
- *  * [WireguardManager.updateUseOnMobileNetworkConfig]
- *
- * The "Included apps" row pushes `wg/{id}/apps`
- * ([WgIncludeAppsScreen]) — the TV counterpart of the phone's
- * `WgIncludeAppsActivity`, which `WgConfigDetailActivity` launches via
- * `WgIncludeAppsActivity.newIntent(this, ID_WG_BASE + configId, name)`.
- *
- * Add / delete / edit peers is upstream's `WgConfigEditorActivity`
- * territory and is intentionally deferred — TV remotes can't type a
- * 44-char base64 public key without a Bluetooth keyboard, so peer
- * mutation is a follow-up that needs a file-picker import flow.
+ * Supports:
+ *  * Editing interface (`wg/edit?id=$configId`) & deleting the tunnel (`deleteConfig`).
+ *  * Adding, editing, and deleting peers (`WireguardManager.addPeer` / `deletePeer`).
+ *  * Enabling/disabling the tunnel and its Catch-all, Lockdown, Exclusive
+ *    (one-WireGuard), and Metered-only modes with full phone-parity validation
+ *    (`WgConfigAdapter` / `OneWgConfigAdapter` / `WgConfigDetailActivity`).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun WgDetailScreen(configId: Int, navController: NavController? = null) {
+    val context = LocalContext.current
+    val persistentState = koinInject<PersistentState>()
     val scope = rememberCoroutineScope()
-    var reloadKey by remember { mutableStateOf(0) }
+    val backStackEntry = navController?.currentBackStackEntryAsState()?.value
 
-    LaunchedEffect(Unit) {
+    var reloadKey by remember { mutableStateOf(0) }
+    var confirmDeleteTunnel by remember { mutableStateOf(false) }
+    var peerEditorState by remember { mutableStateOf<PeerEditorState?>(null) }
+    var peerPendingDelete by remember { mutableStateOf<Peer?>(null) }
+    var duplicateKeysAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun toast(msg: String) {
+        Utilities.showToastUiCentered(context, msg, Toast.LENGTH_LONG)
+    }
+
+    LaunchedEffect(configId, backStackEntry) {
         withContext(Dispatchers.IO) { WireguardManager.load(false) }
         reloadKey++
     }
@@ -111,9 +127,174 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
     val name = mapping?.name?.ifBlank { "tunnel #$configId" } ?: "tunnel #$configId"
     val active = mapping?.isActive == true
 
+    fun handleEnableToggle(targetActive: Boolean, m: WgConfigFilesImmutable) {
+        scope.launch(Dispatchers.IO) {
+            if (!VpnController.hasTunnel()) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.settings_socks5_vpn_disabled_error))
+                }
+                return@launch
+            }
+
+            if (targetActive) {
+                if (!WireguardManager.canEnableProxy()) {
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.wireguard_dns_mode_conflict))
+                    }
+                    return@launch
+                }
+                if (WireguardManager.oneWireGuardEnabled() && !m.oneWireGuard) {
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.wireguard_one_wg_active_conflict))
+                    }
+                    return@launch
+                }
+                if (!WireguardManager.isValidConfig(configId)) {
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.wireguard_invalid_config_message))
+                    }
+                    return@launch
+                }
+                if (!WireguardManager.canEnableProxy(configId)) {
+                    withContext(Dispatchers.Main) {
+                        duplicateKeysAction = {
+                            scope.launch(Dispatchers.IO) {
+                                WireguardManager.enableConfig(m)
+                                withContext(Dispatchers.Main) { reloadKey++ }
+                            }
+                        }
+                    }
+                    return@launch
+                }
+                WireguardManager.enableConfig(m)
+                withContext(Dispatchers.Main) { reloadKey++ }
+            } else {
+                if (m.oneWireGuard) {
+                    WireguardManager.updateOneWireGuardConfig(configId, false)
+                    val refreshed = WireguardManager.getConfigFilesById(configId) ?: m
+                    WireguardManager.disableConfig(refreshed)
+                    withContext(Dispatchers.Main) { reloadKey++ }
+                } else if (WireguardManager.canDisableConfig(m)) {
+                    WireguardManager.disableConfig(m)
+                    withContext(Dispatchers.Main) { reloadKey++ }
+                } else {
+                    val errRes = if (m.isCatchAll) {
+                        R.string.wireguard_disable_failure
+                    } else {
+                        R.string.wireguard_disable_failure_relay
+                    }
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(errRes))
+                    }
+                }
+            }
+        }
+    }
+
+    fun handleCatchAllToggle(targetCatchAll: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            if (!VpnController.hasTunnel()) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.settings_socks5_vpn_disabled_error))
+                }
+                return@launch
+            }
+            if (!WireguardManager.canEnableProxy()) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.wireguard_dns_mode_conflict))
+                }
+                return@launch
+            }
+            if (WireguardManager.oneWireGuardEnabled()) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.wireguard_one_wg_active_conflict))
+                }
+                return@launch
+            }
+            if (targetCatchAll && WireguardManager.isSocks5AllAppsOn()) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.wireguard_socks5_all_apps_conflict))
+                }
+                return@launch
+            }
+            if (targetCatchAll && !WireguardManager.isValidConfig(configId)) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.wireguard_invalid_config_message))
+                }
+                return@launch
+            }
+            if (targetCatchAll && !WireguardManager.canEnableProxy(configId)) {
+                withContext(Dispatchers.Main) {
+                    duplicateKeysAction = {
+                        scope.launch(Dispatchers.IO) {
+                            WireguardManager.updateCatchAllConfig(configId, true)
+                            withContext(Dispatchers.Main) { reloadKey++ }
+                        }
+                    }
+                }
+                return@launch
+            }
+            WireguardManager.updateCatchAllConfig(configId, targetCatchAll)
+            withContext(Dispatchers.Main) { reloadKey++ }
+        }
+    }
+
+    fun handleOneWgToggle(targetOneWg: Boolean, m: WgConfigFilesImmutable) {
+        scope.launch(Dispatchers.IO) {
+            if (!VpnController.hasTunnel()) {
+                withContext(Dispatchers.Main) {
+                    toast(context.getString(R.string.settings_socks5_vpn_disabled_error))
+                }
+                return@launch
+            }
+            if (targetOneWg) {
+                if (!WireguardManager.canEnableProxy()) {
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.wireguard_dns_mode_conflict))
+                    }
+                    return@launch
+                }
+                if (WireguardManager.isSocks5AllAppsOn()) {
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.wireguard_socks5_all_apps_conflict))
+                    }
+                    return@launch
+                }
+                if (!WireguardManager.isValidConfig(configId)) {
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.wireguard_invalid_config_message))
+                    }
+                    return@launch
+                }
+                val replacedOthers = WireguardManager.isAnyOtherOneWgEnabled(configId)
+                if (replacedOthers) {
+                    WireguardManager.disableOtherOneWireGuardConfigs(configId)
+                }
+                WireguardManager.updateOneWireGuardConfig(configId, true)
+                val updated = WireguardManager.getConfigFilesById(configId) ?: m
+                WireguardManager.enableConfig(updated)
+                withContext(Dispatchers.Main) {
+                    reloadKey++
+                    if (replacedOthers) {
+                        toast(context.getString(R.string.wireguard_replaced_active_config))
+                    }
+                }
+            } else {
+                WireguardManager.updateOneWireGuardConfig(configId, false)
+                val updated = WireguardManager.getConfigFilesById(configId) ?: m
+                WireguardManager.disableConfig(updated)
+                withContext(Dispatchers.Main) { reloadKey++ }
+            }
+        }
+    }
+
     TvScreenScaffold(
         title = name,
-        subtitle = if (active) "Active — traffic is currently flowing through this tunnel." else "Inactive.",
+        subtitle = if (active) {
+            "Active — traffic is currently flowing through this tunnel."
+        } else {
+            "Inactive — configure peers or enable this tunnel when Rethink VPN is running."
+        },
     ) {
         Column(
             modifier = Modifier
@@ -121,7 +302,8 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (mapping == null) {
+            val m = mapping
+            if (m == null) {
                 Text(
                     text = "Tunnel not found.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -129,39 +311,47 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
                 return@Column
             }
 
-            InterfaceCard(config = config, mapping = mapping!!)
-
-            SettingSectionHeader("Tunnel status")
-            val m = mapping!!
-            SettingToggleRow(
-                title = "Active",
-                description = "Route traffic through this WireGuard tunnel.",
-                checked = m.isActive,
-                onCheckedChange = { v ->
-                    scope.launch(Dispatchers.IO) {
-                        if (v) WireguardManager.enableConfig(m) else WireguardManager.disableConfig(m)
-                        withContext(Dispatchers.Main) { reloadKey++ }
-                    }
+            InterfaceCard(
+                config = config,
+                mapping = m,
+                onEditInterface = { navController?.navigate("wg/edit?id=$configId") },
+                onCopyPublicKey = { pubKey ->
+                    val copied = UIUtils.clipboardCopy(context, pubKey, "Public Key")
+                    toast(
+                        context.getString(
+                            if (copied) R.string.public_key_copy_toast_msg else R.string.copy_failed_toast,
+                        ),
+                    )
                 },
+                onDeleteTunnel = { confirmDeleteTunnel = true },
             )
 
-            Spacer(Modifier.height(16.dp))
+            SettingSectionHeader("Tunnel status")
+            SettingToggleRow(
+                title = "Active",
+                description = if (config?.getPeers().isNullOrEmpty()) {
+                    "Add at least one peer below before enabling this tunnel."
+                } else {
+                    "Route traffic through this WireGuard tunnel."
+                },
+                checked = m.isActive,
+                onCheckedChange = { v -> handleEnableToggle(v, m) },
+            )
+
+            Spacer(Modifier.height(12.dp))
             SettingSectionHeader("Tunnel behaviour")
             SettingToggleRow(
                 title = "Catch-all",
                 description = "Route every app whose proxy mapping is unset through this tunnel.",
                 checked = m.isCatchAll,
-                onCheckedChange = { v ->
-                    scope.launch(Dispatchers.IO) {
-                        WireguardManager.updateCatchAllConfig(configId, v)
-                        withContext(Dispatchers.Main) { reloadKey++ }
-                    }
-                },
+                enabled = !m.oneWireGuard,
+                onCheckedChange = { v -> handleCatchAllToggle(v) },
             )
             SettingToggleRow(
                 title = "Lockdown",
-                description = "Block any traffic when this tunnel is down.",
+                description = "Block traffic mapped to this tunnel when the tunnel is unreachable.",
                 checked = m.isLockdown,
+                enabled = !m.oneWireGuard,
                 onCheckedChange = { v ->
                     scope.launch(Dispatchers.IO) {
                         WireguardManager.updateLockdownConfig(configId, v)
@@ -171,71 +361,318 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
             )
             SettingToggleRow(
                 title = "Exclusive (one-WireGuard)",
-                description = "Disable Rethink's other proxies so all VPN traffic is forced through this tunnel.",
+                description = "Disable Rethink's other proxies so all VPN traffic is routed exclusively through this tunnel.",
                 checked = m.oneWireGuard,
-                onCheckedChange = { v ->
-                    scope.launch(Dispatchers.IO) {
-                        WireguardManager.updateOneWireGuardConfig(configId, v)
-                        withContext(Dispatchers.Main) { reloadKey++ }
-                    }
-                },
+                onCheckedChange = { v -> handleOneWgToggle(v, m) },
             )
+            val taskerOwned = persistentState.wgTaskerAutomationEnabled
             SettingToggleRow(
                 title = "Use only on metered networks",
-                description = "Engage this tunnel only when the active network is metered (mobile data).",
+                description = if (taskerOwned) {
+                    "Managed by external automation."
+                } else {
+                    "Engage this tunnel only when the active network is metered."
+                },
                 checked = m.useOnlyOnMetered,
+                enabled = !m.oneWireGuard && !taskerOwned,
                 onCheckedChange = { v ->
                     scope.launch(Dispatchers.IO) {
                         WireguardManager.updateUseOnMobileNetworkConfig(configId, v)
+                        if (v) persistentState.enableStabilityDependentSettings()
                         withContext(Dispatchers.Main) { reloadKey++ }
                     }
                 },
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             if (navController != null) {
+                val allAppsForced = m.isCatchAll || m.oneWireGuard
                 IncludedAppsRow(
+                    allAppsForced = allAppsForced,
                     onClick = { navController.navigate("wg/$configId/apps") },
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             val peers = config?.getPeers().orEmpty()
-            SettingSectionHeader("Peers (${peers.size})")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SettingSectionHeader(
+                    text = "Peers (${peers.size})",
+                    modifier = Modifier.weight(1f),
+                )
+                TvButton(
+                    text = "+ Add peer",
+                    onClick = { peerEditorState = PeerEditorState(existing = null) },
+                )
+            }
             if (peers.isEmpty()) {
                 Text(
-                    text = "No peers in this tunnel. Editing peers from the TV will land alongside the import flow.",
+                    text = "No peers configured yet. Select \"+ Add peer\" to enter a peer public key, endpoint, and allowed IPs.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                 )
             } else {
                 peers.forEachIndexed { i, peer ->
-                    PeerCard(index = i + 1, peer = peer)
+                    PeerCard(
+                        index = i + 1,
+                        peer = peer,
+                        onEdit = { peerEditorState = PeerEditorState(existing = peer) },
+                        onDelete = { peerPendingDelete = peer },
+                    )
                 }
             }
 
             Spacer(Modifier.height(TvSpacing.SectionGap))
-            Text(
-                text = "Tap a peer for raw allowed-IPs. Editing peers requires a paste-friendly text-entry flow that will land alongside the WG import screen.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+    }
+
+    if (confirmDeleteTunnel) {
+        RulesConfirmDialog(
+            title = stringResource(
+                R.string.two_argument_space,
+                stringResource(R.string.config_delete_dialog_title),
+                stringResource(R.string.lbl_wireguard),
+            ),
+            message = stringResource(R.string.config_delete_dialog_desc),
+            confirmLabel = stringResource(R.string.lbl_delete),
+            onConfirm = {
+                confirmDeleteTunnel = false
+                scope.launch(Dispatchers.IO) {
+                    WireguardManager.deleteConfig(configId)
+                    withContext(Dispatchers.Main) {
+                        toast(context.getString(R.string.config_add_success_toast))
+                        navController?.popBackStack()
+                    }
+                }
+            },
+            onDismiss = { confirmDeleteTunnel = false },
+        )
+    }
+
+    peerPendingDelete?.let { targetPeer ->
+        RulesConfirmDialog(
+            title = "Delete peer?",
+            message = "Remove peer ${targetPeer.getPublicKey().base64().take(16)}… from this tunnel?",
+            confirmLabel = stringResource(R.string.lbl_delete),
+            onConfirm = {
+                peerPendingDelete = null
+                scope.launch(Dispatchers.IO) {
+                    WireguardManager.deletePeer(configId, targetPeer)
+                    withContext(Dispatchers.Main) {
+                        reloadKey++
+                        toast(context.getString(R.string.config_add_success_toast))
+                    }
+                }
+            },
+            onDismiss = { peerPendingDelete = null },
+        )
+    }
+
+    duplicateKeysAction?.let { proceed ->
+        RulesConfirmDialog(
+            title = stringResource(R.string.wireguard_duplicate_keys_warning_title),
+            message = stringResource(R.string.wireguard_duplicate_keys_warning),
+            confirmLabel = stringResource(R.string.lbl_proceed),
+            onConfirm = {
+                duplicateKeysAction = null
+                proceed()
+            },
+            onDismiss = { duplicateKeysAction = null },
+        )
+    }
+
+    peerEditorState?.let { editor ->
+        WgPeerEditorDialog(
+            configId = configId,
+            existingPeer = editor.existing,
+            onSaved = {
+                peerEditorState = null
+                reloadKey++
+            },
+            onDismiss = { peerEditorState = null },
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun WgPeerEditorDialog(
+    configId: Int,
+    existingPeer: Peer?,
+    onSaved: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var publicKey by remember(existingPeer) {
+        mutableStateOf(existingPeer?.getPublicKey()?.base64().orEmpty())
+    }
+    var preSharedKey by remember(existingPeer) {
+        mutableStateOf(
+            if (existingPeer?.getPreSharedKey()?.isPresent == true) {
+                existingPeer.getPreSharedKey().get().base64().orEmpty()
+            } else {
+                ""
+            },
+        )
+    }
+    var allowedIps by remember(existingPeer) {
+        mutableStateOf(
+            existingPeer?.getAllowedIps()?.joinToString(", ") { it.toString() }
+                ?: "0.0.0.0/0, ::/0",
+        )
+    }
+    var endpoint by remember(existingPeer) {
+        mutableStateOf(existingPeer?.getEndpoint()?.orElse("").orEmpty())
+    }
+    var keepalive by remember(existingPeer) {
+        mutableStateOf(
+            if (existingPeer?.persistentKeepalive?.isPresent == true) {
+                existingPeer.persistentKeepalive.get().toString()
+            } else {
+                ""
+            },
+        )
+    }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    TvSheetDialog(
+        title = if (existingPeer != null) "Edit WireGuard peer" else "Add WireGuard peer",
+        onDismiss = onDismiss,
+        confirmLabel = if (saving) "Saving…" else "Save peer",
+        dismissLabel = "Cancel",
+        onConfirm = {
+            if (saving) return@TvSheetDialog
+            error = null
+            try {
+                val builder = Peer.Builder()
+                if (publicKey.trim().isNotEmpty()) builder.parsePublicKey(publicKey.trim())
+                if (allowedIps.trim().isNotEmpty()) builder.parseAllowedIPs(allowedIps.trim())
+                if (endpoint.trim().isNotEmpty()) builder.parseEndpoint(endpoint.trim())
+                if (keepalive.trim().isNotEmpty()) builder.parsePersistentKeepalive(keepalive.trim())
+                if (preSharedKey.trim().isNotEmpty()) builder.parsePreSharedKey(preSharedKey.trim())
+                val newPeer = builder.build()
+
+                saving = true
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        if (existingPeer != null) {
+                            WireguardManager.deletePeer(configId, existingPeer)
+                        }
+                        WireguardManager.addPeer(configId, newPeer)
+                        withContext(Dispatchers.Main) {
+                            saving = false
+                            Utilities.showToastUiCentered(
+                                context,
+                                context.getString(R.string.config_add_success_toast),
+                                Toast.LENGTH_SHORT,
+                            )
+                            onSaved()
+                        }
+                    } catch (e: Throwable) {
+                        val msg = ErrorMessages[context, e]
+                        withContext(Dispatchers.Main) {
+                            saving = false
+                            error = msg
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                error = ErrorMessages[context, e]
+            }
+        },
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+            TvSelectableChip(
+                label = "Paste public key",
+                selected = false,
+                onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val pasted = cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) {
+                        publicKey = pasted
+                        error = null
+                    } else {
+                        error = "Clipboard is empty."
+                    }
+                },
+            )
+            TvSelectableChip(
+                label = "All IPs (0.0.0.0/0, ::/0)",
+                selected = allowedIps.trim() == "0.0.0.0/0, ::/0",
+                onClick = { allowedIps = "0.0.0.0/0, ::/0" },
+            )
+            TvSelectableChip(
+                label = "IPv4 only (0.0.0.0/0)",
+                selected = allowedIps.trim() == "0.0.0.0/0",
+                onClick = { allowedIps = "0.0.0.0/0" },
+            )
+        }
+
+        WgField(
+            label = "Peer public key (Base64)",
+            value = publicKey,
+            onValueChange = { publicKey = it.trim() },
+            hint = "Required 44-character Base64 public key",
+        )
+        WgField(
+            label = "Endpoint (host:port)",
+            value = endpoint,
+            onValueChange = { endpoint = it.trim() },
+            hint = "e.g. engage.cloudflareclient.com:2408",
+        )
+        WgField(
+            label = "Allowed IPs (comma-separated CIDRs)",
+            value = allowedIps,
+            onValueChange = { allowedIps = it },
+            hint = "0.0.0.0/0, ::/0",
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            WgField(
+                label = "Pre-shared key (optional)",
+                value = preSharedKey,
+                onValueChange = { preSharedKey = it.trim() },
+                hint = "Optional Base64 key",
+                modifier = Modifier.weight(1f),
+            )
+            WgField(
+                label = "Persistent keepalive (sec)",
+                value = keepalive,
+                onValueChange = { v -> keepalive = v.filter { it.isDigit() }.take(5) },
+                hint = "e.g. 25",
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Done,
+                modifier = Modifier.weight(0.7f),
+            )
+        }
+
+        error?.let { msg ->
+            M3Text(
+                text = msg,
+                color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(bottom = 24.dp),
             )
         }
     }
 }
 
-/**
- * Entry row for the per-tunnel app mapping ([WgIncludeAppsScreen]).
- * Mirrors the phone's `WgConfigDetailActivity` "Applications" button.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun IncludedAppsRow(onClick: () -> Unit) {
+private fun IncludedAppsRow(allAppsForced: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
+        enabled = !allAppsForced,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -252,14 +689,18 @@ private fun IncludedAppsRow(onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Choose which apps route through this tunnel.",
+                    text = if (allAppsForced) {
+                        "All apps are routed automatically while Catch-all or Exclusive mode is enabled."
+                    } else {
+                        "Choose which apps route through this tunnel."
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             Spacer(Modifier.width(TvSpacing.IconTextGap))
             Text(
-                text = "Open ›",
+                text = if (allAppsForced) "All apps" else "Open ›",
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -268,30 +709,65 @@ private fun IncludedAppsRow(onClick: () -> Unit) {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun InterfaceCard(config: Config?, mapping: WgConfigFilesImmutable) {
+private fun InterfaceCard(
+    config: Config?,
+    mapping: WgConfigFilesImmutable,
+    onEditInterface: () -> Unit,
+    onCopyPublicKey: (String) -> Unit,
+    onDeleteTunnel: () -> Unit,
+) {
+    val iface = config?.getInterface()
+    val pubKey = iface?.getKeyPair()?.getPublicKey()?.base64().orEmpty()
+
     Surface(
-        shape = TvShapes.Small,
+        shape = TvShapes.Medium,
         colors = SurfaceDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 ActiveTile(active = mapping.isActive)
                 Spacer(Modifier.width(12.dp))
                 Text(
                     text = "Interface",
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+                    TvButton(
+                        text = "Edit interface",
+                        onClick = onEditInterface,
+                        containerColor = TvColors.SurfaceContainerHigh,
+                        contentColor = TvColors.OnSurface,
+                    )
+                    if (pubKey.isNotBlank()) {
+                        TvButton(
+                            text = "Copy key",
+                            onClick = { onCopyPublicKey(pubKey) },
+                            containerColor = TvColors.SurfaceContainerHigh,
+                            contentColor = TvColors.OnSurface,
+                        )
+                    }
+                    TvButton(
+                        text = "Delete tunnel",
+                        destructive = true,
+                        onClick = onDeleteTunnel,
+                    )
+                }
             }
-            val iface = config?.getInterface()
             if (iface == null) {
                 Text(
-                    text = "Config not loaded.",
+                    text = "Configuration not loaded.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -299,43 +775,60 @@ private fun InterfaceCard(config: Config?, mapping: WgConfigFilesImmutable) {
             }
             val addrs = iface.getAddresses().joinToString(", ") { it.toString() }
             val dns = iface.dnsServers.joinToString(", ") { it.hostAddress ?: it.toString() }
-            val pub = iface.getKeyPair().getPublicKey().base64()
             InfoLine("Addresses", addrs.ifBlank { "—" })
             if (dns.isNotBlank()) InfoLine("DNS", dns)
             if (iface.mtu.isPresent) InfoLine("MTU", iface.mtu.get().toString())
-            if (iface.listenPort.isPresent) InfoLine("Listen port", iface.listenPort.get().toString())
-            InfoLine("Public key", pub, monospace = true)
+            if (iface.listenPort.isPresent && iface.listenPort.get() > 1) {
+                InfoLine("Listen port", iface.listenPort.get().toString())
+            }
+            InfoLine("Public key", pubKey, monospace = true)
         }
     }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun PeerCard(index: Int, peer: Peer) {
+private fun PeerCard(
+    index: Int,
+    peer: Peer,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Surface(
-        shape = TvShapes.Small,
-        colors = SurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
+        onClick = onEdit,
+        shape = TvSurfaceStyles.interactiveShape(),
+        colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
+        Row(
             modifier = Modifier.padding(horizontal = TvSpacing.ContentHorizontal, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Peer #$index",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Spacer(Modifier.height(2.dp))
-            InfoLine("Public key", peer.getPublicKey().base64(), monospace = true)
-            val allowed = peer.getAllowedIps().joinToString(", ") { it.toString() }
-            InfoLine("Allowed IPs", allowed.ifBlank { "—" })
-            val endpoint = peer.getEndpoint().orElse(null) ?: "—"
-            InfoLine("Endpoint", endpoint)
-            if (peer.persistentKeepalive.isPresent) {
-                InfoLine("Keepalive", "${peer.persistentKeepalive.get()} s")
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Peer #$index · Click to edit",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Spacer(Modifier.height(2.dp))
+                InfoLine("Public key", peer.getPublicKey().base64(), monospace = true)
+                val allowed = peer.getAllowedIps().joinToString(", ") { it.toString() }
+                InfoLine("Allowed IPs", allowed.ifBlank { "—" })
+                val endpoint = peer.getEndpoint().orElse(null) ?: "—"
+                InfoLine("Endpoint", endpoint)
+                if (peer.persistentKeepalive.isPresent) {
+                    InfoLine("Keepalive", "${peer.persistentKeepalive.get()} s")
+                }
             }
+            Spacer(Modifier.width(TvSpacing.GroupGap))
+            TvButton(
+                text = "Delete",
+                destructive = true,
+                onClick = onDelete,
+            )
         }
     }
 }
@@ -353,7 +846,7 @@ private fun InfoLine(label: String, value: String, monospace: Boolean = false) {
         Text(
             text = value,
             style = if (monospace) {
-                MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
             } else {
                 MaterialTheme.typography.bodyMedium
             },
@@ -368,9 +861,8 @@ private fun InfoLine(label: String, value: String, monospace: Boolean = false) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ActiveTile(active: Boolean) {
-    // Tertiary carries the positive/"good" status accent in this theme.
-    val container = if (active) TvColors.Success else MaterialTheme.colorScheme.surface
-    val content = if (active) TvColors.OnSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+    val container = if (active) TvColors.SuccessContainer else TvColors.SurfaceContainerHighest
+    val content = if (active) TvColors.Success else MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         modifier = Modifier
             .background(container, TvShapes.Pill)
