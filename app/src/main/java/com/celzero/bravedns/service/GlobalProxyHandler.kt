@@ -16,6 +16,7 @@
 package com.celzero.bravedns.service
 
 import android.os.SystemClock
+import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
@@ -23,6 +24,7 @@ import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.RpnType
 import com.celzero.bravedns.service.ProxyManager.ID_HTTP_BASE
 import com.celzero.bravedns.service.ProxyManager.ID_ORBOT_BASE
+import com.celzero.bravedns.service.ProxyManager.ID_ORBOT_HTTP
 import com.celzero.bravedns.service.ProxyManager.ID_S5_BASE
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
 import com.celzero.bravedns.util.Logger
@@ -217,6 +219,7 @@ object GlobalProxyHandler : KoinComponent {
     }
 
     private suspend fun isProxyStillWanted(id: String): Boolean {
+        val appConfig = getKoin().getOrNull<AppConfig>()
         return when {
             id == Backend.RpnWin -> RpnProxyManager.isRpnActive()
             id.startsWith(Backend.RpnWin) -> {
@@ -227,7 +230,15 @@ object GlobalProxyHandler : KoinComponent {
                 val proxyId = id.substring(ID_WG_BASE.length).toIntOrNull()
                 proxyId != null && WireguardManager.getConfigById(proxyId) != null
             }
-            // S5/HTTP/Orbot have no persistent config to reconcile against
+            id == ID_S5_BASE -> appConfig?.isCustomSocks5Enabled() ?: true
+            id == ID_HTTP_BASE -> appConfig?.isCustomHttpProxyEnabled() ?: true
+            id == ID_ORBOT_BASE -> appConfig?.isOrbotProxyEnabled() ?: true
+            id == ID_ORBOT_HTTP -> {
+                appConfig?.let {
+                    it.isOrbotProxyEnabled() &&
+                        AppConfig.ProxyType.of(it.getOrbotProxyType()).isProxyTypeHttpSocks5()
+                } ?: true
+            }
             else -> true
         }
     }
@@ -247,6 +258,15 @@ object GlobalProxyHandler : KoinComponent {
             }
             id.startsWith(ID_WG_BASE) -> {
                 VpnController.addWireGuardProxy(id, force = true)
+            }
+            id == ID_S5_BASE -> {
+                VpnController.readdSocks5Proxy()
+            }
+            id == ID_HTTP_BASE -> {
+                VpnController.readdHttpProxy()
+            }
+            id == ID_ORBOT_BASE || id == ID_ORBOT_HTTP -> {
+                VpnController.readdOrbotProxy()
             }
             else -> {
                 Logger.w(LOG_TAG_PROXY, "$TAG unknown proxy id, skip re-add: $id")

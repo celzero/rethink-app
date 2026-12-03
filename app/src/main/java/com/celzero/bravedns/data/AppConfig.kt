@@ -50,6 +50,7 @@ import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.TcpProxyHelper
+import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.MAX_ENDPOINT
@@ -544,8 +545,9 @@ internal constructor(
     }
 
     fun isWireGuardEnabled(): Boolean {
-        val proxyType = ProxyType.of(persistentState.proxyType)
-        return proxyType.isProxyTypeWireguard()
+        return persistentState.wireguardEnabled ||
+            WireguardManager.isAnyWgActive() ||
+            ProxyType.of(persistentState.proxyType).isProxyTypeWireguard()
     }
 
     private suspend fun getDNSProxyServerDetails(): DnsProxyEndpoint? {
@@ -1065,12 +1067,12 @@ internal constructor(
         }
 
         if (provider == ProxyProvider.WIREGUARD) {
-            setProxy(proxyType, provider)
+            setWireGuard(true)
             return
         }
 
         if (provider == ProxyProvider.ORBOT) {
-            setProxy(proxyType, provider)
+            setOrbot(true, proxyType)
             return
         }
 
@@ -1079,15 +1081,24 @@ internal constructor(
             return
         }
 
-        // custom socks5 does not occupy the provider slot; it runs alongside wireguard,
-        // orbot or the custom http proxy and routes only the apps mapped to it
+        // custom socks5 and custom http each have independent state so all proxies can run together
         if (proxyType.isSocks5Enabled()) {
             setCustomSocks5(true)
         }
 
         if (proxyType.isProxyTypeHasHttp()) {
-            setProxy(ProxyType.HTTP, provider)
+            setCustomHttp(true)
         }
+    }
+
+    private fun setWireGuard(enabled: Boolean) {
+        val changed = persistentState.wireguardEnabled != enabled
+        persistentState.wireguardEnabled = enabled
+        if (!enabled && ProxyProvider.WIREGUARD.name == persistentState.proxyProvider) {
+            persistentState.proxyProvider = ProxyProvider.NONE.name
+            persistentState.proxyType = ProxyType.NONE.name
+        }
+        if (changed) persistentState.updateProxyStatus()
     }
 
     private fun setCustomSocks5(enabled: Boolean) {
@@ -1096,30 +1107,110 @@ internal constructor(
         persistentState.updateProxyStatus()
     }
 
-    // moves the pre-0.5.8 CUSTOM/SOCKS5 provider state over to customSocks5Enabled. back then
-    // socks5 routed every app, so it is migrated in simple (all apps) mode to keep the behaviour.
-    suspend fun migrateCustomSocks5IfNeeded() {
-        if (persistentState.customSocks5Migrated) return
-
-        val provider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
-        val type = ProxyType.of(persistentState.proxyType)
-        if (provider.isProxyProviderCustom() && type.isSocks5Enabled()) {
-            if (type.isProxyTypeHttpSocks5()) {
-                setProxy(ProxyType.HTTP, ProxyProvider.CUSTOM)
-            } else {
-                setProxy(ProxyType.NONE, ProxyProvider.NONE)
-            }
-            persistentState.customSocks5AllApps = true
-            setCustomSocks5(true)
-            Logger.i(LOG_TAG_VPN, "migrated custom socks5 from provider slot, type: $type")
+    private fun setCustomHttp(enabled: Boolean) {
+        val wasLegacy =
+            ProxyProvider.getProxyProvider(persistentState.proxyProvider).isProxyProviderCustom() &&
+                ProxyType.of(persistentState.proxyType).isProxyTypeHasHttp()
+        if (!enabled && wasLegacy) {
+            persistentState.proxyProvider = ProxyProvider.NONE.name
+            persistentState.proxyType = ProxyType.NONE.name
         }
-        persistentState.customSocks5Migrated = true
+        if (persistentState.customHttpEnabled == enabled && !wasLegacy) return
+        persistentState.customHttpEnabled = enabled
+        persistentState.updateProxyStatus()
     }
 
-    // resets the provider slot (wireguard, orbot, tcp, custom http); custom socks5 is left
-    // as is, see removeProxy(SOCKS5, CUSTOM) to turn it off
+    private fun setOrbot(enabled: Boolean, type: ProxyType) {
+        val targetType = if (enabled) type.name else ProxyType.NONE.name
+        OrbotHelper.selectedProxyType = targetType
+        if (!enabled && ProxyProvider.ORBOT.name == persistentState.proxyProvider) {
+            persistentState.proxyProvider = ProxyProvider.NONE.name
+            persistentState.proxyType = ProxyType.NONE.name
+        }
+        val changed =
+            persistentState.orbotEnabled != enabled ||
+                persistentState.orbotProxyType != targetType
+        persistentState.orbotProxyType = targetType
+        persistentState.orbotEnabled = enabled
+        if (changed) persistentState.updateProxyStatus()
+    }
+
+    // migrates legacy provider/type slot entries (WIREGUARD, ORBOT, CUSTOM/SOCKS5, CUSTOM/HTTP)
+    // to their dedicated independent preferences while preserving pre-upgrade all-apps routing.
+    suspend fun migrateCustomSocks5IfNeeded() {
+        migrateMultiProxyIfNeeded()
+    }
+
+    suspend fun migrateMultiProxyIfNeeded() {
+        val provider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
+        val type = ProxyType.of(persistentState.proxyType)
+
+        if (!persistentState.customSocks5Migrated) {
+            if (provider.isProxyProviderCustom() && type.isSocks5Enabled()) {
+                persistentState.customSocks5AllApps = true
+                persistentState.customSocks5Enabled = true
+                Logger.i(LOG_TAG_VPN, "migrated custom socks5 from provider slot, type: $type")
+            }
+            persistentState.customSocks5Migrated = true
+        }
+
+        // Also handle un-migrated state from either upgrade or backup restore
+        val needsSlotMigration =
+            !persistentState.multiProxyMigrated ||
+                provider.isProxyProviderWireguard() ||
+                provider.isProxyProviderCustom() ||
+                provider.isProxyProviderOrbot()
+
+        if (!needsSlotMigration) return
+
+        when (provider) {
+            ProxyProvider.WIREGUARD -> {
+                persistentState.wireguardEnabled = WireguardManager.isAnyWgActive()
+                persistentState.proxyProvider = ProxyProvider.NONE.name
+                persistentState.proxyType = ProxyType.NONE.name
+                Logger.i(LOG_TAG_VPN, "migrated wireguard from provider slot")
+            }
+            ProxyProvider.CUSTOM -> {
+                if (type.isSocks5Enabled()) {
+                    persistentState.customSocks5AllApps = true
+                    persistentState.customSocks5Enabled = true
+                }
+                if (type.isProxyTypeHasHttp()) {
+                    persistentState.customHttpAllApps = true
+                    persistentState.customHttpEnabled = true
+                }
+                persistentState.proxyProvider = ProxyProvider.NONE.name
+                persistentState.proxyType = ProxyType.NONE.name
+                Logger.i(LOG_TAG_VPN, "migrated custom proxy ($type) from provider slot")
+            }
+            ProxyProvider.ORBOT -> {
+                if (type.isAnyProxyEnabled()) {
+                    persistentState.orbotProxyType = type.name
+                    persistentState.orbotEnabled = true
+                    OrbotHelper.selectedProxyType = type.name
+                }
+                persistentState.proxyProvider = ProxyProvider.NONE.name
+                persistentState.proxyType = ProxyType.NONE.name
+                Logger.i(LOG_TAG_VPN, "migrated orbot ($type) from provider slot")
+            }
+            ProxyProvider.TCP, ProxyProvider.NONE -> {
+                // keep legacy TCP in provider/type slot; NONE is already clear
+            }
+        }
+        if (WireguardManager.isAnyWgActive() && !persistentState.wireguardEnabled) {
+            persistentState.wireguardEnabled = true
+        }
+        persistentState.multiProxyMigrated = true
+        persistentState.updateProxyStatus()
+    }
+
+    // resets non-WireGuard/non-SOCKS5 provider slots (orbot, tcp, custom http); WireGuard and
+    // custom socks5 are managed via removeProxy(WIREGUARD, WIREGUARD) / removeProxy(SOCKS5, CUSTOM)
     fun removeAllProxies() {
         removeOrbot()
+        persistentState.orbotEnabled = false
+        persistentState.orbotProxyType = ProxyType.NONE.name
+        persistentState.customHttpEnabled = false
         persistentState.proxyProvider = ProxyProvider.NONE.name
         persistentState.proxyType = ProxyType.NONE.name
         persistentState.updateProxyStatus()
@@ -1130,29 +1221,40 @@ internal constructor(
     }
 
     fun removeProxy(removeType: ProxyType, removeProvider: ProxyProvider) {
-        if (removeProvider.isProxyProviderCustom() && removeType.isProxyTypeSocks5()) {
-            setCustomSocks5(false)
+        if (removeProvider.isProxyProviderCustom()) {
+            if (removeType.isProxyTypeSocks5()) {
+                setCustomSocks5(false)
+                return
+            }
+            if (removeType.isProxyTypeHttp()) {
+                setCustomHttp(false)
+                return
+            }
+            if (removeType.isProxyTypeHttpSocks5()) {
+                setCustomSocks5(false)
+                setCustomHttp(false)
+                return
+            }
+        }
+
+        if (removeProvider.isProxyProviderOrbot()) {
+            setOrbot(false, ProxyType.NONE)
             return
         }
 
-        val currentProxyType = ProxyType.of(getProxyType())
-
-        if (currentProxyType.isProxyTypeHttpSocks5()) {
-            if (removeType.isProxyTypeHttp()) {
-                setProxy(ProxyType.SOCKS5, removeProvider)
-                return
-            } else if (removeType.isProxyTypeSocks5()) {
-                setProxy(ProxyType.HTTP, removeProvider)
-                return
-            } else {
-                Logger.w(
-                    LOG_TAG_VPN,
-                    "invalid remove proxy call, type: ${removeType.name}, provider: ${removeProvider.name}"
-                )
-            }
-        } else {
-            removeAllProxies()
+        if (removeProvider.isProxyProviderWireguard()) {
+            setWireGuard(false)
+            return
         }
+
+        if (removeProvider.isProxyProviderTcp()) {
+            persistentState.proxyProvider = ProxyProvider.NONE.name
+            persistentState.proxyType = ProxyType.NONE.name
+            persistentState.updateProxyStatus()
+            return
+        }
+
+        removeAllProxies()
     }
 
     fun getProxyType(): String {
@@ -1163,74 +1265,89 @@ internal constructor(
         return persistentState.proxyProvider
     }
 
+    fun getOrbotProxyType(): String {
+        if (persistentState.orbotEnabled) {
+            return persistentState.orbotProxyType
+        }
+        if (ProxyProvider.getProxyProvider(persistentState.proxyProvider).isProxyProviderOrbot()) {
+            return persistentState.proxyType
+        }
+        return ProxyType.NONE.name
+    }
+
     private fun setProxy(type: ProxyType, provider: ProxyProvider) {
         persistentState.proxyProvider = provider.name
         persistentState.proxyType = type.name
         persistentState.updateProxyStatus()
     }
 
-    // Returns the proxymode to set in Tunnel.
-    // Settings.ProxyModeNone
-    // Settings.ProxyModeSOCKS5
-    // Settings.ProxyModeHTTPS
+    // Returns the primary TunProxyMode (legacy diagnostic/TCP compatibility; GoVpnAdapter
+    // registers each enabled proxy independently).
     fun getTunProxyMode(): TunProxyMode {
+        if (isWireGuardEnabled()) {
+            return TunProxyMode.WIREGUARD
+        }
+
+        if (isOrbotProxyEnabled()) {
+            return TunProxyMode.ORBOT
+        }
+
+        if (isCustomHttpProxyEnabled()) {
+            return TunProxyMode.HTTPS
+        }
+
+        if (isCustomSocks5Enabled()) {
+            return TunProxyMode.SOCKS5
+        }
+
         val type = persistentState.proxyType
         val provider = persistentState.proxyProvider
         Logger.d(LOG_TAG_VPN, "selected proxy type: $type, with provider as $provider")
 
-        if (ProxyProvider.WIREGUARD.name == provider) {
-            return TunProxyMode.WIREGUARD
-        }
-
-        if (ProxyProvider.ORBOT.name == provider) {
-            return TunProxyMode.ORBOT
-        }
-
-        when (type) {
-            ProxyType.HTTP.name -> {
-                return TunProxyMode.HTTPS
-            }
-            ProxyType.SOCKS5.name -> {
-                return TunProxyMode.SOCKS5
-            }
-            ProxyType.HTTP_SOCKS5.name -> {
-                // only reachable for orbot (handled above) or un-migrated custom state
-                return TunProxyMode.HTTPS
-            }
+        if (ProxyProvider.TCP.name == provider || ProxyType.TCP.name == type) {
+            return TunProxyMode.TCP
         }
         return TunProxyMode.NONE
     }
 
     fun isCustomHttpProxyEnabled(): Boolean {
+        if (persistentState.customHttpEnabled) return true
+
         val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
-        // return false if the proxy provider is not custom
         if (!proxyProvider.isProxyProviderCustom()) return false
 
         val proxyType = ProxyType.of(persistentState.proxyType)
         return proxyType.isProxyTypeHttp() || proxyType.isProxyTypeHttpSocks5()
     }
 
+    fun isCustomHttpAllApps(): Boolean {
+        return isCustomHttpProxyEnabled() && persistentState.customHttpAllApps
+    }
+
     fun isCustomSocks5Enabled(): Boolean {
         return persistentState.customSocks5Enabled
     }
 
-    // custom socks5 is on in simple mode, see PersistentState#customSocks5AllApps
+    // custom socks5 is on in all-apps mode, see PersistentState#customSocks5AllApps
     fun isCustomSocks5AllApps(): Boolean {
         return persistentState.customSocks5Enabled && persistentState.customSocks5AllApps
     }
 
     fun isOrbotProxyEnabled(): Boolean {
+        if (persistentState.orbotEnabled) return true
         val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
         return proxyProvider.isProxyProviderOrbot()
     }
 
     fun isWgEnabled(): Boolean {
-        val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
-        return proxyProvider.isProxyProviderWireguard()
+        return isWireGuardEnabled()
     }
 
     fun isProxyEnabled(): Boolean {
+        if (isWireGuardEnabled()) return true
         if (isCustomSocks5Enabled()) return true
+        if (isCustomHttpProxyEnabled()) return true
+        if (isOrbotProxyEnabled()) return true
 
         val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
         if (proxyProvider.isProxyProviderNone()) return false
@@ -1243,21 +1360,17 @@ internal constructor(
         return !getBraveMode().isDnsMode()
     }
 
-    // custom socks5 can run with any provider (wireguard, orbot, http)
+    // all proxies can run simultaneously as long as the app is not in DNS-only mode
     fun canEnableSocks5Proxy(): Boolean {
         return !getBraveMode().isDnsMode()
     }
 
     fun canEnableWireguardProxy(): Boolean {
-        val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
-        return !getBraveMode().isDnsMode() &&
-            (proxyProvider.isProxyProviderNone() || proxyProvider.isProxyProviderWireguard())
+        return !getBraveMode().isDnsMode()
     }
 
     fun canEnableHttpProxy(): Boolean {
-        val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
-        return !getBraveMode().isDnsMode() &&
-            (proxyProvider.isProxyProviderNone() || proxyProvider.isProxyProviderCustom())
+        return !getBraveMode().isDnsMode()
     }
 
     fun canEnableTcpProxy(): Boolean {
@@ -1267,9 +1380,7 @@ internal constructor(
     }
 
     fun canEnableOrbotProxy(): Boolean {
-        val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
-        return canEnableProxy() &&
-            (proxyProvider.isProxyProviderNone() || proxyProvider.isProxyProviderOrbot())
+        return canEnableProxy()
     }
 
     suspend fun getConnectedSocks5Proxy(): ProxyEndpoint? {
@@ -1307,10 +1418,31 @@ internal constructor(
         orbotEndpoint = proxyEndpoint
     }
 
+    // saves the endpoint and turns custom http on
     suspend fun updateCustomHttpProxy(proxyEndpoint: ProxyEndpoint) {
-        proxyEndpointRepository.update(proxyEndpoint)
-        customHttpEndpoint = proxyEndpoint
-        addProxy(ProxyType.HTTP, ProxyProvider.CUSTOM)
+        val wasEnabled = isCustomHttpProxyEnabled()
+        saveCustomHttpEndpoint(proxyEndpoint)
+        if (!wasEnabled) addProxy(ProxyType.HTTP, ProxyProvider.CUSTOM)
+    }
+
+    // saves the endpoint without changing the on/off state; a running http proxy picks it up now
+    suspend fun saveCustomHttpEndpoint(proxyEndpoint: ProxyEndpoint) {
+        val prevFwdr = getHttpProxyDetails()?.proxyAppName.orEmpty()
+        if (proxyEndpoint.id == 0) {
+            proxyEndpointRepository.insert(proxyEndpoint)
+            customHttpEndpoint = proxyEndpointRepository.getHttpProxyDetails() ?: proxyEndpoint
+        } else {
+            proxyEndpointRepository.update(proxyEndpoint)
+            customHttpEndpoint = proxyEndpoint
+        }
+        if (!isCustomHttpProxyEnabled()) return
+
+        // the flag does not change, so the pref listener won't fire; re-add directly
+        if (prevFwdr != proxyEndpoint.proxyAppName.orEmpty()) {
+            VpnController.onCustomHttpForwarderChanged()
+        } else {
+            VpnController.readdHttpProxy()
+        }
     }
 
     suspend fun updateOrbotHttpProxy(proxyEndpoint: ProxyEndpoint) {
@@ -1338,8 +1470,11 @@ internal constructor(
         sb.append("   bypass-dns-mode: ${BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.fromMode(persistentState.blockFreeDnsMode).name}\n")
 
         sb.append("Proxy \n")
-        sb.append("   Proxy type: ${ProxyType.of(getProxyType()).name}\n")
-        sb.append("   Proxy provider: ${getProxyProvider()}\n")
+        sb.append("   wg enabled: ${isWireGuardEnabled()}\n")
+        sb.append("   socks5 enabled: ${isCustomSocks5Enabled()} (allApps=${isCustomSocks5AllApps()})\n")
+        sb.append("   http enabled: ${isCustomHttpProxyEnabled()} (allApps=${isCustomHttpAllApps()})\n")
+        sb.append("   orbot enabled: ${isOrbotProxyEnabled()} (type=${getOrbotProxyType()})\n")
+        sb.append("   legacy type/provider: ${ProxyType.of(getProxyType()).name}/${getProxyProvider()}\n")
 
         sb.append("VPN \n")
         sb.append("   stall on nw loss: ${persistentState.stallOnNoNetwork}\n")

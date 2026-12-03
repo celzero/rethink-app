@@ -157,6 +157,12 @@ class OrbotHelper(
     private var socks5Ip: String? = null
     private var httpsIp: String? = null
 
+    init {
+        if (appConfig.isOrbotProxyEnabled()) {
+            selectedProxyType = appConfig.getOrbotProxyType()
+        }
+    }
+
     /** Returns the intent which will initiate the Orbot in non-vpn mode. */
     private fun getOrbotStartIntent(): Intent {
         val intent = Intent(ACTION_START)
@@ -254,7 +260,7 @@ class OrbotHelper(
         orbotSocks5Port = null
         orbotHttpIp = null
         orbotHttpPort = null
-        appConfig.removeAllProxies()
+        appConfig.removeProxy(AppConfig.ProxyType.NONE, AppConfig.ProxyProvider.ORBOT)
         persistentState.orbotConnectionStatus.postValue(false)
         context.sendBroadcast(getOrbotStopIntent())
         Logger.i(LOG_TAG_VPN, "stop orbot, remove from proxy")

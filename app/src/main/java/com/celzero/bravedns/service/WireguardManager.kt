@@ -153,13 +153,13 @@ object WireguardManager : KoinComponent {
             }
         }
         // Recovery path above (and any other non-disableConfig deactivation) can leave the
-        // persisted proxy provider stuck at WIREGUARD with no config actually active; clear it
+        // persisted wireguard flag on with no config actually active; sync it to reality
         // so the proxy card and related UI do not report a WireGuard that is not running.
-        if (mappings.none { it.isActive } &&
-            AppConfig.ProxyProvider.WIREGUARD.name == appConfig.getProxyProvider()
-        ) {
-            Logger.w(LOG_TAG_PROXY, "no active wg configs but provider is WIREGUARD; resetting proxy provider")
+        if (mappings.none { it.isActive } && appConfig.isWireGuardEnabled()) {
+            Logger.w(LOG_TAG_PROXY, "no active wg configs but wireguard enabled; resetting wg flag")
             appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
+        } else if (mappings.any { it.isActive } && !persistentState.wireguardEnabled) {
+            appConfig.addProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
         }
         configs.size
     }
@@ -577,7 +577,7 @@ object WireguardManager : KoinComponent {
         return false
     }
 
-    private fun isAnyProxyLockdown(proxies: List<String>): Boolean {
+    fun isAnyProxyLockdown(proxies: List<String>): Boolean {
         var lockdown = false
         proxies.forEach { it ->
             val confId = convertStringIdToId(it)
@@ -587,6 +587,10 @@ object WireguardManager : KoinComponent {
         }
 
         return lockdown
+    }
+
+    fun isOneWgSplitProxy(id: Int): Boolean {
+        return mappings.find { it.id == id }?.isSplitProxy ?: false
     }
 
     private fun isLockdownConfig(idStr: String): Boolean {
@@ -892,7 +896,7 @@ object WireguardManager : KoinComponent {
         allIds.forEach { id ->
             deleteConfig(id)
         }
-        appConfig.removeAllProxies()
+        appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
     }
 
     suspend fun updateLockdownConfig(id: Int, isLockdown: Boolean) {

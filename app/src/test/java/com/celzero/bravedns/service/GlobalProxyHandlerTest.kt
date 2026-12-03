@@ -56,6 +56,7 @@ class GlobalProxyHandlerTest : KoinTest {
 
     private lateinit var context: Context
     private val mockEventLogger: EventLogger = mockk(relaxed = true)
+    private val mockAppConfig: com.celzero.bravedns.data.AppConfig = mockk(relaxed = true)
 
     private val proxies: ConcurrentHashMap<String, GlobalProxyHandler.ProxyEntry>
         get() = getPrivateField<ConcurrentHashMap<String, GlobalProxyHandler.ProxyEntry>>(
@@ -71,6 +72,7 @@ class GlobalProxyHandlerTest : KoinTest {
             modules(module {
                 single { context }
                 single { mockEventLogger }
+                single { mockAppConfig }
             })
         }
 
@@ -82,11 +84,19 @@ class GlobalProxyHandlerTest : KoinTest {
         coEvery { VpnController.hasProxy(any()) } returns false
         coEvery { VpnController.hasRpnProxy(any()) } returns false
         coJustRun { VpnController.addWireGuardProxy(any(), any()) }
+        coJustRun { VpnController.readdSocks5Proxy() }
+        coJustRun { VpnController.readdHttpProxy() }
+        coJustRun { VpnController.readdOrbotProxy() }
         coEvery { VpnController.addNewWinServer(any()) } returns Pair(true, "ok")
         every { WireguardManager.getConfigById(any()) } returns mockk(relaxed = true)
         every { RpnProxyManager.isRpnActive() } returns true
         coEvery { RpnProxyManager.registerProxy(any()) } returns true
         coEvery { RpnProxyManager.getEnabledConfigs() } returns emptySet()
+        every { mockAppConfig.isCustomSocks5Enabled() } returns true
+        every { mockAppConfig.isCustomHttpProxyEnabled() } returns true
+        every { mockAppConfig.isOrbotProxyEnabled() } returns true
+        every { mockAppConfig.getOrbotProxyType() } returns
+            com.celzero.bravedns.data.AppConfig.ProxyType.HTTP_SOCKS5.name
 
         proxies.clear()
     }
@@ -243,6 +253,40 @@ class GlobalProxyHandlerTest : KoinTest {
         GlobalProxyHandler.untrackRpn()
         assertFalse(proxies.containsKey(Backend.RpnWin))
         assertFalse(proxies.containsKey(Backend.RpnWin + "IN"))
+    }
+
+    @Test
+    fun `readds socks5, http, and orbot proxies when missing after grace`() = runTest {
+        proxyMissingAfterGrace(ProxyManager.ID_S5_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_HTTP_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_ORBOT_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_ORBOT_HTTP)
+
+        GlobalProxyHandler.checkAndReadd()
+
+        coVerify(exactly = 1) { VpnController.readdSocks5Proxy() }
+        coVerify(exactly = 1) { VpnController.readdHttpProxy() }
+        coVerify(exactly = 2) { VpnController.readdOrbotProxy() }
+    }
+
+    @Test
+    fun `drops socks5, http, and orbot proxies when disabled in AppConfig`() = runTest {
+        every { mockAppConfig.isCustomSocks5Enabled() } returns false
+        every { mockAppConfig.isCustomHttpProxyEnabled() } returns false
+        every { mockAppConfig.isOrbotProxyEnabled() } returns false
+
+        proxyMissingAfterGrace(ProxyManager.ID_S5_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_HTTP_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_ORBOT_BASE)
+
+        GlobalProxyHandler.checkAndReadd()
+
+        coVerify(exactly = 0) { VpnController.readdSocks5Proxy() }
+        coVerify(exactly = 0) { VpnController.readdHttpProxy() }
+        coVerify(exactly = 0) { VpnController.readdOrbotProxy() }
+        assertNull(proxies[ProxyManager.ID_S5_BASE])
+        assertNull(proxies[ProxyManager.ID_HTTP_BASE])
+        assertNull(proxies[ProxyManager.ID_ORBOT_BASE])
     }
 
     private inline fun <reified T> getPrivateField(obj: Any, name: String): T {

@@ -550,7 +550,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     private fun wireGuardCleanup() {
         if (appConfig.isWireGuardEnabled()) {
             Logger.i(LOG_TAG_BACKUP_RESTORE, "wireGuard is enabled, reset the wireguard entries")
-            appConfig.removeAllProxies()
+            appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
         }
         // cleaning up the wireguard entries are handled in RefreshDatabase
     }

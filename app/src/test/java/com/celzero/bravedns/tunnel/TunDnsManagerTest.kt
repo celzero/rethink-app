@@ -121,6 +121,7 @@ class TunDnsManagerTest {
         mockkObject(DomainRulesManager)
         mockkObject(WireguardManager)
         mockkObject(RpnProxyManager)
+        mockkObject(com.celzero.bravedns.service.ProxyManager)
 
         every { Utilities.isAtleastR() } returns true
         every { Utilities.isMissingOrInvalidUid(any()) } answers { it.invocation.args[0] as Int == INVALID_UID }
@@ -129,6 +130,10 @@ class TunDnsManagerTest {
         every { DomainRulesManager.isDomainTrusted(any()) } returns false
         every { WireguardManager.getOneWireGuardProxyId() } returns null
         every { RpnProxyManager.isRpnActive() } returns false
+        every { com.celzero.bravedns.service.ProxyManager.getProxyIdsForApp(any()) } returns emptySet()
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaSocks5(any()) } returns false
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaHttp(any()) } returns false
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaOrbot(any()) } returns false
         every { persistentState.routeRethinkInRethink } returns false
         coEvery { FirewallManager.isTempAllowed(any()) } returns false
         coEvery { FirewallManager.connectionStatus(any()) } returns FirewallManager.ConnectionStatus.ALLOW
@@ -147,6 +152,7 @@ class TunDnsManagerTest {
         unmockkObject(DomainRulesManager)
         unmockkObject(WireguardManager)
         unmockkObject(RpnProxyManager)
+        unmockkObject(com.celzero.bravedns.service.ProxyManager)
     }
 
     // region handleOnResponse tests
@@ -1139,6 +1145,63 @@ class TunDnsManagerTest {
         assertEquals(Backend.Preferred, decision.tid.first)
         assertEquals("", decision.tid.second)
         assertTrue(decision.noblock)
+    }
+
+    @Test
+    fun `decideQuery - global proxy lockdown with splitDns allows SOCKS5-routed app via preferred transport`() = runTest {
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns true
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.proxyDns } returns true
+        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+        every { appConfig.isCustomSocks5Enabled() } returns true
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaSocks5(10123) } returns true
+
+        val decision = TunDnsManager.decideQuery(createQueryParams(isCaptivePortal = false))
+
+        assertEquals(Backend.Preferred, decision.tid.first)
+    }
+
+    @Test
+    fun `decideQuery - global proxy lockdown with splitDns blocks unproxied app`() = runTest {
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns true
+        every { persistentState.wgGlobalLockdown } returns true
+        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+
+        val decision = TunDnsManager.decideQuery(createQueryParams(isCaptivePortal = false))
+
+        assertEquals(Backend.BlockAll, decision.tid.first)
+    }
+
+    @Test
+    fun `handleOnQuery - combines app-specific WG, SOCKS5, and catch-all HTTP proxy IDs when proxyDns enabled`() = runTest {
+        // Use real ShadowDNSOpts-backed DNSOpts so tidcsv/pid properties are stored
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.proxyDns } returns true
+        every { persistentState.enableDnsCache } returns false
+        every { persistentState.wgGlobalLockdown } returns false
+        coEvery { FirewallManager.getPackageNameByUid(10123) } returns "com.example.browser"
+        every { com.celzero.bravedns.service.ProxyManager.getProxyIdsForApp(10123) } returns
+            setOf("wg1", com.celzero.bravedns.service.ProxyManager.ID_S5_BASE)
+        every { WireguardManager.oneWireGuardEnabled() } returns false
+        every { WireguardManager.isAnyProxyLockdown(any()) } returns false
+        coEvery {
+            WireguardManager.getAllPossibleConfigIdsForApp(10123, any(), any(), any(), any(), any(), any())
+        } returns listOf("wg1", "wg2") // wg1 = app-specific, wg2 = catch-all
+        every { appConfig.isCustomSocks5Enabled() } returns true
+        every { appConfig.isCustomSocks5AllApps() } returns false
+        coEvery { appConfig.getSocks5ProxyDetails() } returns null
+        every { appConfig.isCustomHttpProxyEnabled() } returns true
+        every { appConfig.isCustomHttpAllApps() } returns true
+        coEvery { appConfig.getHttpProxyDetails() } returns null
+        every { appConfig.isOrbotProxyEnabled() } returns false
+        every { appConfig.isDnsProxyActive() } returns false
+
+        val opts = TunDnsManager.handleOnQuery(createQueryParams(isCaptivePortal = false))
+
+        assertEquals("Preferred:wg1:S5:wg2:HTTP:Base", opts.tidcsv)
     }
 
     // endregion

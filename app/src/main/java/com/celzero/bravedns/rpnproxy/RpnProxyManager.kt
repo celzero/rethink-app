@@ -3594,7 +3594,7 @@ object RpnProxyManager : KoinComponent {
          }
      }
 
-    private suspend fun isAnyProxyLockdown(proxies: List<String>): Boolean {
+    suspend fun isAnyProxyLockdown(proxies: List<String>): Boolean {
         var lockdown = false
         proxies.forEach { pid ->
             val config = winCacheMutex.withLock {

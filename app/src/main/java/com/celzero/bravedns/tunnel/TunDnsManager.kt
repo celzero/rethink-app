@@ -542,6 +542,9 @@ object TunDnsManager: KoinComponent {
                 } else if (combinedIds.isNotEmpty() && isAnyWgOrRpnDns(combinedIds)) {
                     logd("(onQuery-pid) fid: $fid, wg/rpn ids($wgRpnIds) found for uid: $uid")
                     wgRpnIds
+                } else if (globalProxyLockdown && persistentState.proxyDns && isAppRoutedByLocalProxy(uid)) {
+                    logd("(onQuery) fid: $fid, local proxy routes uid: $uid under global-proxy-lockdown, return $defaultTid")
+                    defaultTid
                 } else {
                     logd("(onQuery) fid: $fid, no wg/rpn found, return $fallbackTid, global-proxy-lockdown? $globalProxyLockdown")
                     fallbackTid
@@ -549,6 +552,31 @@ object TunDnsManager: KoinComponent {
             logd("(onQuery) fid: $fid, dns ids($rpnOrWgOrDefaultTid) found for uid: $uid")
             return Pair(rpnOrWgOrDefaultTid, "")
         }
+    }
+
+    private suspend fun isAppRoutedByLocalProxy(uid: Int): Boolean {
+        val pkgName = FirewallManager.getAppInfoByUid(uid)?.packageName.orEmpty()
+        val appMappedPids = ProxyManager.getProxyIdsForApp(uid)
+        val s5Fwdr = if (appConfig.isCustomSocks5Enabled()) appConfig.getSocks5ProxyDetails()?.proxyAppName else null
+        val httpFwdr = if (appConfig.isCustomHttpProxyEnabled()) appConfig.getHttpProxyDetails()?.proxyAppName else null
+        val viaS5 =
+            appConfig.isCustomSocks5Enabled() &&
+                (pkgName.isEmpty() || s5Fwdr != pkgName) &&
+                (ProxyManager.isAppRoutedViaSocks5(uid) ||
+                    ProxyManager.ID_S5_BASE in appMappedPids ||
+                    appConfig.isCustomSocks5AllApps())
+        val viaHttp =
+            appConfig.isCustomHttpProxyEnabled() &&
+                (pkgName.isEmpty() || httpFwdr != pkgName) &&
+                (ProxyManager.isAppRoutedViaHttp(uid) ||
+                    ProxyManager.ID_HTTP_BASE in appMappedPids ||
+                    appConfig.isCustomHttpAllApps())
+        val viaOrbot =
+            appConfig.isOrbotProxyEnabled() &&
+                pkgName != com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME &&
+                (ProxyManager.isAppRoutedViaOrbot(uid) ||
+                    ProxyManager.ID_ORBOT_BASE in appMappedPids)
+        return viaS5 || viaHttp || viaOrbot
     }
 
     private fun isAlreadyBlocked(tidcsv: String): Boolean {
@@ -625,7 +653,7 @@ object TunDnsManager: KoinComponent {
                 proxyIds.joinToString(":")
             }
 
-            "$id:$pids"
+            if (pids.isEmpty()) id else "$id:$pids"
         }
     }
 
@@ -704,80 +732,132 @@ object TunDnsManager: KoinComponent {
             }
         }
         val usesCellularNw = isIfaceCellular
-        val ssid = ssid ?: ""
-        val rpnIds = if (RpnProxyManager.isRpnActive()) RpnProxyManager.getAllPossibleConfigIdsForApp(uid, "", 0, domain, usesCellularNw, ssid) else emptyList()
+        val ssidStr = ssid ?: ""
+        val appMappedPids = ProxyManager.getProxyIdsForApp(uid)
 
-        val emptyOrDefault = if (isGlobalProxyLockdown) "" else defaultProxy
-        // custom socks5 routes the apps mapped to it, or in simple mode every app no wireguard
-        // config routes; other apps fall through. the forwarder app is never routed into socks5,
-        // even when mapped to it, as flows already skip it and its queries would loop back
-        val viaSocks5 =
-            appConfig.isCustomSocks5Enabled() &&
-                appConfig.getSocks5ProxyDetails()?.proxyAppName != pkgName &&
-                (ProxyManager.isAppRoutedViaSocks5(uid) ||
-                    isSocks5AllAppsFor(pkgName, uid, domain, usesCellularNw, ssid))
-        return if (viaSocks5) {
-            val id = proxyIdBuilder(ProxyManager.ID_S5_BASE, emptyOrDefault)
-            logd("(onQuery-pid) fid: $fid, customSocks5 enabled for app, return $rpnIds,$id, global-proxy-lockdown? $isGlobalProxyLockdown")
-            rpnIds.plus(id).joinToString(":")
-        } else if (appConfig.isCustomHttpProxyEnabled()) {
-            val id = proxyIdBuilder(ProxyManager.ID_HTTP_BASE, emptyOrDefault)
-            logd("(onQuery-pid) fid: $fid, customHttp enabled, return $rpnIds,$id, global-proxy-lockdown? $isGlobalProxyLockdown")
-            rpnIds.plus(id).joinToString(":")
-        } else if (appConfig.isOrbotProxyEnabled() &&
-            ProxyManager.getProxyIdForApp(uid).contains(ProxyManager.ID_ORBOT_BASE)) {
-            val id = proxyIdBuilder(ProxyManager.ID_ORBOT_BASE, emptyOrDefault)
-            logd("(onQuery-pid) fid: $fid, orbot enabled, return $rpnIds,$id, global-proxy-lockdown? $isGlobalProxyLockdown")
-            rpnIds.plus(id).joinToString(":")
-        } else {
-            // if the enabled wireguard is catchall-wireguard, then return wireguard id
-            val ids = WireguardManager.getAllPossibleConfigIdsForApp(
+        val s5Enabled = appConfig.isCustomSocks5Enabled()
+        val httpEnabled = appConfig.isCustomHttpProxyEnabled()
+        val orbotEnabled = appConfig.isOrbotProxyEnabled()
+
+        val s5Fwdr = if (s5Enabled) appConfig.getSocks5ProxyDetails()?.proxyAppName else null
+        val httpFwdr = if (httpEnabled) appConfig.getHttpProxyDetails()?.proxyAppName else null
+
+        // custom socks5/http/orbot route the apps mapped to them (or all apps when all-apps
+        // toggle is on). the forwarder app is never routed into its own proxy, even when
+        // mapped to it, as flows already skip it and its queries would loop back
+        val isS5Forwarder = pkgName.isNotEmpty() && s5Fwdr == pkgName
+        val isHttpForwarder = pkgName.isNotEmpty() && httpFwdr == pkgName
+        val isOrbotForwarder =
+            orbotEnabled && pkgName == com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME
+
+        val rpnIds =
+            if (RpnProxyManager.isRpnActive()) {
+                RpnProxyManager.getAllPossibleConfigIdsForApp(uid, "", 0, domain, usesCellularNw, ssidStr)
+            } else {
+                emptyList()
+            }
+        // if the enabled wireguard is catchall-wireguard or one-wireguard, wgIds includes
+        // that wireguard id
+        val wgIds =
+            WireguardManager.getAllPossibleConfigIdsForApp(
                 uid,
                 ip = "",
                 port = 0,
                 domain,
                 usesCellularNw,
-                ssid,
-                if (rpnIds.isNotEmpty()) "" else emptyOrDefault // no need add default proxy in case if rpn id's available
+                ssidStr,
+                ""
             )
-            val proxyIds = rpnIds + ids
-            if (proxyIds.any { it == Backend.Block || it == Backend.BlockAll }) {
-                return Backend.Block
-            }
-            val noWgOrRpnTransport = !isAnyWgOrRpnDns(proxyIds)
-            if (noWgOrRpnTransport) {
-                logd("(onQuery-pid) fid: $fid, no wg/rpn found, return $fallbackProxy [${proxyIds}], global-proxy-lockdown? $isGlobalProxyLockdown for uid: $uid")
-                fallbackProxy
+
+        if (
+            wgIds.any { it == Backend.Block || it == Backend.BlockAll } ||
+                rpnIds.any { it == Backend.Block || it == Backend.BlockAll }
+        ) {
+            return Backend.Block
+        }
+
+        val hasMappedAutoRpn =
+            appMappedPids.any { it.contains(RpnProxyManager.AUTO_SERVER_ID, ignoreCase = true) }
+        val autoWinId =
+            if (hasMappedAutoRpn && rpnIds.isNotEmpty()) VpnController.getWinByKey("")?.id()
+            else null
+        val (appRpnIds, catchAllRpnIds) =
+            rpnIds.partition { rid -> rid in appMappedPids || (autoWinId != null && rid == autoWinId) }
+
+        val (appWgIds, catchAllWgIds) =
+            if (WireguardManager.oneWireGuardEnabled()) {
+                emptyList<String>() to wgIds
             } else {
-                logd("(onQuery-pid) fid: $fid, wg ids(${proxyIds}) found for uid: $uid")
-                proxyIds.joinToString(":")
+                wgIds.partition { it in appMappedPids }
             }
-        }
-    }
 
-    private suspend fun isSocks5AllAppsFor(
-        pkgName: String,
-        uid: Int,
-        domain: String,
-        usesCellularNw: Boolean,
-        ssid: String,
-    ): Boolean {
-        if (!appConfig.isCustomSocks5AllApps()) return false
-        // the forwarder app's own queries must not loop back into socks5
-        if (appConfig.getSocks5ProxyDetails()?.proxyAppName == pkgName) return false
-        // same order as flows: a wireguard config that routes the app wins (Block included)
-        val wgs = WireguardManager.getAllPossibleConfigIdsForApp(uid, ip = "", port = 0, domain, usesCellularNw, ssid, "")
-        return wgs.none { it == Backend.Block || it.startsWith(ID_WG_BASE, ignoreCase = true) }
-    }
-
-    private fun proxyIdBuilder(id: String, emptyOrDefault: String): String {
-        return buildString {
-            append(id)
-            if (emptyOrDefault.isNotEmpty()) {
-                append(':')
-                append(emptyOrDefault)
+        // Tier 1: Explicit per-app proxy mappings across RPN, WireGuard, SOCKS5, Orbot, and HTTP
+        val tier1Ids = buildList {
+            addAll(appRpnIds)
+            addAll(appWgIds)
+            if (s5Enabled && !isS5Forwarder && ProxyManager.ID_S5_BASE in appMappedPids) {
+                add(ProxyManager.ID_S5_BASE)
             }
+            if (orbotEnabled && !isOrbotForwarder && ProxyManager.ID_ORBOT_BASE in appMappedPids) {
+                add(ProxyManager.ID_ORBOT_BASE)
+                if (AppConfig.ProxyType.of(appConfig.getOrbotProxyType()).isProxyTypeHttpSocks5()) {
+                    add(ProxyManager.ID_ORBOT_HTTP)
+                }
+            }
+            if (httpEnabled && !isHttpForwarder && ProxyManager.ID_HTTP_BASE in appMappedPids) {
+                add(ProxyManager.ID_HTTP_BASE)
+            }
+        }.distinct()
+
+        // When an app-specific RPN or WireGuard lockdown config is mapped to this app, keep all
+        // explicit per-app proxies (Tier 1) assigned by the user, but omit catch-all/all-apps
+        // proxies (Tier 2) and omit defaultProxy (Base) so DNS queries never leak unproxied.
+        val appRpnLockdown = appRpnIds.isNotEmpty() && RpnProxyManager.isAnyProxyLockdown(appRpnIds)
+        val appWgLockdown = appWgIds.isNotEmpty() && WireguardManager.isAnyProxyLockdown(appWgIds)
+        if (appRpnLockdown || appWgLockdown) {
+            logd("(onQuery-pid) fid: $fid, app lockdown proxy for uid: $uid => $tier1Ids")
+            return tier1Ids.joinToString(",")
         }
+
+        // Combine Tier 1 (explicit per-app mappings) + Tier 2 (all active catch-all / all-apps proxies)
+        val combined = buildList {
+            addAll(tier1Ids)
+
+            // Tier 2: Catch-all / All-apps proxies
+            addAll(catchAllRpnIds)
+            addAll(catchAllWgIds)
+            if (s5Enabled && appConfig.isCustomSocks5AllApps() && !isS5Forwarder) {
+                add(ProxyManager.ID_S5_BASE)
+            }
+            if (httpEnabled && appConfig.isCustomHttpAllApps() && !isHttpForwarder) {
+                add(ProxyManager.ID_HTTP_BASE)
+            }
+        }.distinct().toMutableList()
+
+        if (combined.isEmpty()) {
+            logd("(onQuery-pid) fid: $fid, no proxy found, return $fallbackProxy, global-proxy-lockdown? $isGlobalProxyLockdown for uid: $uid")
+            return fallbackProxy
+        }
+
+        val oneWgId = WireguardManager.getOneWireGuardProxyId()
+        val hasNonSplitOneWg =
+            oneWgId != null &&
+                (ID_WG_BASE + oneWgId) in combined &&
+                !WireguardManager.isOneWgSplitProxy(oneWgId)
+        val anyLockdown =
+            isGlobalProxyLockdown ||
+                WireguardManager.isAnyProxyLockdown(wgIds) ||
+                (rpnIds.isNotEmpty() && RpnProxyManager.isAnyProxyLockdown(rpnIds))
+        val onlyRpn = combined.all { it.startsWith(Backend.RpnWin, ignoreCase = true) }
+
+        // no need to add default proxy (Base) in case only rpn ids are available,
+        // when non-split one-wg is active, or when lockdown is active
+        if (!anyLockdown && !hasNonSplitOneWg && !onlyRpn && defaultProxy !in combined) {
+            combined.add(defaultProxy)
+        }
+
+        logd("(onQuery-pid) fid: $fid, proxy ids($combined) found for uid: $uid")
+        return combined.joinToString(",")
     }
 
 

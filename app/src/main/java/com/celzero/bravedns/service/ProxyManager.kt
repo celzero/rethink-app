@@ -37,6 +37,7 @@ object ProxyManager : KoinComponent {
     private val appConfig: AppConfig by inject()
 
     const val ID_ORBOT_BASE = "ORBOT"
+    const val ID_ORBOT_HTTP = "ORBOT_HTTP"
     const val ID_WG_BASE = "wg"
     const val ID_TCP_BASE = "TCP"
     const val ID_S5_BASE = "S5"
@@ -142,29 +143,35 @@ object ProxyManager : KoinComponent {
         return pids
     }
 
-    // wireguard configs and the custom socks5 proxy share one app assignment: an app routed via
-    // one of them cannot be assigned to another. rpn, orbot, http and tcp are not part of it.
-    fun isExclusiveProxyId(pid: String): Boolean {
-        return pid == ID_S5_BASE || WireguardManager.isWgProxyId(pid)
+    // apps can be assigned to multiple proxies simultaneously (WireGuard, SOCKS5, HTTP, Orbot, RPN)
+    fun isExclusiveProxyId(@Suppress("UNUSED_PARAMETER") pid: String): Boolean {
+        return false
     }
 
-    // returns the exclusive proxy (other than exceptPid) the app is already routed via, if any.
-    // routing is per uid, so a mapping on any package sharing the uid counts
-    fun getExclusiveOwner(uid: Int, exceptPid: String): String? {
-        return pamSet.firstOrNull {
-            it.uid == uid &&
-                it.proxyId != exceptPid &&
-                isExclusiveProxyId(it.proxyId)
-        }?.proxyId
+    fun getExclusiveOwner(
+        @Suppress("UNUSED_PARAMETER") uid: Int,
+        @Suppress("UNUSED_PARAMETER") exceptPid: String
+    ): String? {
+        return null
     }
 
     fun isAppRoutedViaSocks5(uid: Int): Boolean {
         return pamSet.any { it.uid == uid && it.proxyId == ID_S5_BASE }
     }
 
+    fun isAppRoutedViaHttp(uid: Int): Boolean {
+        return pamSet.any { it.uid == uid && it.proxyId == ID_HTTP_BASE }
+    }
+
+    fun isAppRoutedViaOrbot(uid: Int): Boolean {
+        return pamSet.any { it.uid == uid && it.proxyId == ID_ORBOT_BASE }
+    }
+
     // user-facing name for a proxy id: wireguard config name, or the proxy type
     fun proxyDisplayName(pid: String): String {
         if (pid == ID_S5_BASE) return AppConfig.ProxyType.SOCKS5.name
+        if (pid == ID_HTTP_BASE) return AppConfig.ProxyType.HTTP.name
+        if (pid == ID_ORBOT_BASE || pid == ID_ORBOT_HTTP) return ORBOT_PROXY_NAME
         if (WireguardManager.isWgProxyId(pid)) {
             val id = pid.removePrefix(ID_WG_BASE).toIntOrNull() ?: return pid
             return WireguardManager.getConfigFilesById(id)?.name ?: pid
@@ -173,7 +180,7 @@ object ProxyManager : KoinComponent {
     }
 
     suspend fun migrateCustomSocks5IfNeeded() {
-        appConfig.migrateCustomSocks5IfNeeded()
+        appConfig.migrateMultiProxyIfNeeded()
     }
 
     fun trackedApps(): MutableSet<FirewallManager.AppInfoTuple> {
@@ -543,11 +550,13 @@ object ProxyManager : KoinComponent {
             add(Backend.Exit)
             add(Backend.Base)
 
-            when {
-                appConfig.isOrbotProxyEnabled() -> add(ID_ORBOT_BASE)
-                appConfig.isCustomHttpProxyEnabled() -> add(ID_HTTP_BASE)
+            if (appConfig.isOrbotProxyEnabled()) {
+                add(ID_ORBOT_BASE)
+                if (AppConfig.ProxyType.of(appConfig.getOrbotProxyType()).isProxyTypeHttpSocks5()) {
+                    add(ID_ORBOT_HTTP)
+                }
             }
-            // custom socks5 runs alongside the provider above
+            if (appConfig.isCustomHttpProxyEnabled()) add(ID_HTTP_BASE)
             if (appConfig.isCustomSocks5Enabled()) add(ID_S5_BASE)
         }
         proxies.forEach {
@@ -562,6 +571,8 @@ object ProxyManager : KoinComponent {
 
         sb.append("apps: ${pamSet.size}\n")
         sb.append("socks5 apps: ${getAppCountForProxy(ID_S5_BASE)}\n")
+        sb.append("http apps: ${getAppCountForProxy(ID_HTTP_BASE)}\n")
+        sb.append("orbot apps: ${getAppCountForProxy(ID_ORBOT_BASE)}\n")
         sb.append("added wg:${WireguardManager.getNumberOfMappings()}\n")
         sb.append("active wgs: ${WireguardManager.getActiveWgCount()}\n")
         sb.append("isOneWgActive: ${WireguardManager.oneWireGuardEnabled()}\n")
