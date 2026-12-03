@@ -15,31 +15,46 @@
  */
 package com.celzero.bravedns.ui.custom
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.core.graphics.ColorUtils
+import com.celzero.bravedns.R
 import com.celzero.bravedns.util.UIUtils
-import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.ln1p
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Combined RX/TX spline chart for the home-screen traffic card. Both
- * directions share one plot and time axis; each has its own labeled log rate
- * scale so a quieter upload wave remains visible beside download.
+ * Dual-lane TX (top) and RX (bottom) quantile wave chart for the home-screen
+ * traffic card. Both lanes grow upward from their own baseline on independent
+ * logarithmic rate scales so quieter upload traffic remains clearly readable
+ * alongside download bursts.
  *
- * The display-smoothed P25-P99 envelope and dimmed P50 median keep the graph
- * legible without plotting every percentile. Unsampled buckets remain distinct
- * from sampled idle buckets.
+ * Each lane embeds its directional byte total and subtle P25/P50/P75/P99 rate
+ * readouts along the upper edge of the wave. All four quantile curves share
+ * identical smoothing and monotonic clamping so P50 never escapes P25-P75 and
+ * P75 never exceeds P99. Sampled idle buckets rest continuously on the baseline
+ * while unsampled (VPN-off) periods render as shaded vertical bands.
+ *
+ * Tapping any slot selects that 10-minute bucket (snapping within fingertip
+ * radius to nearby sampled waves), draws a vertical inspection cursor across
+ * both lanes, and notifies [onSlotSelected]; tapping near the selected slot
+ * again clears the selection.
  */
 class TrafficSplineView @JvmOverloads constructor(
     context: Context,
@@ -48,69 +63,136 @@ class TrafficSplineView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     data class Slot(
+        val startMs: Long = 0L,
+        val txBytes: Long = 0L,
+        val rxBytes: Long = 0L,
         val txP25: Float,
         val txP50: Float,
+        val txP75: Float,
         val txP99: Float,
         val rxP25: Float,
         val rxP50: Float,
+        val rxP75: Float,
         val rxP99: Float,
         // false for buckets without rate samples: dimmed background band
         val sampled: Boolean
     )
 
-    // the app supports manual light/dark themes that can diverge from the
-    // system uiMode, so the fragment passes its resolved theme down before
-    // submit(); defaults to the system setting
+    data class LaneHud(
+        val tag: String,
+        val totalLabel: String,
+        val p25: Long,
+        val p50: Long,
+        val p75: Long,
+        val p99: Long
+    )
+
+    /** Reports the tapped slot index, or null when the selection was cleared. */
+    var onSlotSelected: ((Int?) -> Unit)? = null
+
     private var lightTheme = isLightThemeBySystem()
 
     private var slots: List<Slot> = emptyList()
-    private var rxScaleLabel = ""
-    private var txScaleLabel = ""
+    private var sampledFlags: BooleanArray = BooleanArray(0)
+    private var rxHud: LaneHud = LaneHud("RX", "", 0L, 0L, 0L, 0L)
+    private var txHud: LaneHud = LaneHud("TX", "", 0L, 0L, 0L, 0L)
 
-    // geometry, recomputed on size/data changes
+    private var selectedIndex = -1
+    private var selectedStartMs = -1L
+
+    // touch tracking for swipe-safe tap-to-inspect inside ViewPager2
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var trackingTap = false
+
+    // lane geometry, recomputed on size/data changes
     private var slotPitch = 0f
-    private var plotTop = 0f
-    private var plotBottom = 0f
-    private var rxScale = 1f
-    private var txScale = 1f
+    private var rxLaneTop = 0f
+    private var rxPlotTop = 0f
+    private var rxLaneBottom = 0f
+    private var txLaneTop = 0f
+    private var txPlotTop = 0f
+    private var txLaneBottom = 0f
+    private var rxScale = MIN_SCALE_BYTES_PER_SEC
+    private var txScale = MIN_SCALE_BYTES_PER_SEC
     private var rxPeakRate = 0f
     private var txPeakRate = 0f
+
     private var seriesRxP25: FloatArray = FloatArray(0)
     private var seriesRxP50: FloatArray = FloatArray(0)
+    private var seriesRxP75: FloatArray = FloatArray(0)
     private var seriesRxP99: FloatArray = FloatArray(0)
     private var seriesTxP25: FloatArray = FloatArray(0)
     private var seriesTxP50: FloatArray = FloatArray(0)
+    private var seriesTxP75: FloatArray = FloatArray(0)
     private var seriesTxP99: FloatArray = FloatArray(0)
-    // contiguous [start, end] slot-index runs of unsampled slots
     private var stoppedBands: List<Pair<Int, Int>> = emptyList()
-    private var rxPercentileValid: BooleanArray = BooleanArray(0)
-    private var txPercentileValid: BooleanArray = BooleanArray(0)
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
+    private val peakLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        val d = resources.displayMetrics.density
+        strokeWidth = P99_STROKE_DP * d
+        pathEffect = DashPathEffect(floatArrayOf(3f * d, 2.5f * d), 0f)
+    }
     private val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+    }
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
         strokeWidth = resources.displayMetrics.density
     }
-    private val scaleLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val hudTotalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+    private val hudTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val hudQuantLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+    private val hudQuantValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val hudScrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val splinePath = Path()
     private val bandPath = Path()
+    private val scrimRect = RectF()
 
-    private var colorRx = Color.TRANSPARENT
-    private var colorTx = Color.TRANSPARENT
-    private var colorRxWave = Color.TRANSPARENT
-    private var colorTxWave = Color.TRANSPARENT
-    private var colorRxBand = Color.TRANSPARENT
-    private var colorTxBand = Color.TRANSPARENT
-    private var colorBand = Color.TRANSPARENT
-    private var colorGrid = Color.TRANSPARENT
+    private var colorRxTextAccent = Color.TRANSPARENT
+    private var colorTxTextAccent = Color.TRANSPARENT
+    private var colorRxP50 = Color.TRANSPARENT
+    private var colorTxP50 = Color.TRANSPARENT
+    private var colorRxP99 = Color.TRANSPARENT
+    private var colorTxP99 = Color.TRANSPARENT
+    private var colorRxIqrBand = Color.TRANSPARENT
+    private var colorTxIqrBand = Color.TRANSPARENT
+    private var colorRxBurstBand = Color.TRANSPARENT
+    private var colorTxBurstBand = Color.TRANSPARENT
+    private var colorLegendRange = Color.TRANSPARENT
+    private var colorLegendWave = Color.TRANSPARENT
+    private var colorLegendPeak = Color.TRANSPARENT
+    private var colorUnsampledBand = Color.TRANSPARENT
+    private var colorBaseline = Color.TRANSPARENT
+    private var colorMidGrid = Color.TRANSPARENT
+    private var colorCursor = Color.TRANSPARENT
+    private var colorHudTotal = Color.TRANSPARENT
+    private var colorHudLabel = Color.TRANSPARENT
+    private var colorHudValue = Color.TRANSPARENT
+    private var colorHudScrim = Color.TRANSPARENT
+
+    init {
+        resolvePalette()
+    }
 
     fun setLightTheme(light: Boolean) {
         lightTheme = light
@@ -118,27 +200,35 @@ class TrafficSplineView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setScaleLabels(rx: String, tx: String) {
-        rxScaleLabel = rx
-        txScaleLabel = tx
+    fun setLaneHuds(rx: LaneHud, tx: LaneHud) {
+        rxHud = rx
+        txHud = tx
         invalidate()
     }
 
     /** Legend swatch colors, resolved even before the first submit. */
-    fun rxColor(): Int = colorRx
-    fun txColor(): Int = colorTx
+    fun rangeColor(): Int = colorLegendRange
+    fun waveColor(): Int = colorLegendWave
+    fun peakColor(): Int = colorLegendPeak
 
-    /** Blend of both median hues for the percentile legend. */
-    fun waveColor(): Int = ColorUtils.blendARGB(colorRxWave, colorTxWave, 0.5f)
-    fun rangeColor(): Int = ColorUtils.blendARGB(colorRxBand, colorTxBand, 0.5f)
+    fun selectedSlotIndex(): Int? = selectedIndex.takeIf { it in slots.indices }
 
-    fun rxRangeMaxRate(): Long = rxPeakRate.toLong()
-    fun txRangeMaxRate(): Long = txPeakRate.toLong()
-
-    fun rateLabel(bytesPerSecond: Long): String = formatRate(bytesPerSecond.toFloat())
+    fun clearSelection(notify: Boolean = false) {
+        if (selectedIndex == -1) return
+        selectedIndex = -1
+        selectedStartMs = -1L
+        invalidate()
+        if (notify) onSlotSelected?.invoke(null)
+    }
 
     fun submit(items: List<Slot>) {
         slots = items
+        if (selectedStartMs > 0L) {
+            selectedIndex = items.indexOfFirst { it.startMs == selectedStartMs }
+            if (selectedIndex < 0) selectedStartMs = -1L
+        } else if (selectedIndex !in items.indices) {
+            selectedIndex = -1
+        }
         computeSeries()
         computeGeometry()
         invalidate()
@@ -150,70 +240,170 @@ class TrafficSplineView @JvmOverloads constructor(
     }
 
     private fun resolvePalette() {
-        val base = UIUtils.fetchColor(context, com.celzero.bravedns.R.attr.primaryLightColorText)
-        // Keep the rate lines subordinate so the percentile envelope and
-        // median remain the chart's visual focus.
-        val rxHue = UIUtils.fetchColor(context, com.celzero.bravedns.R.attr.accentInfo)
-        val txHue = UIUtils.fetchColor(context, com.celzero.bravedns.R.attr.colorGolden)
-        colorRx =
-            ColorUtils.setAlphaComponent(rxHue, if (lightTheme) RATE_ALPHA_LIGHT else RATE_ALPHA_DARK)
-        colorTx =
-            ColorUtils.setAlphaComponent(txHue, if (lightTheme) RATE_ALPHA_LIGHT else RATE_ALPHA_DARK)
-        colorRxWave =
-            ColorUtils.setAlphaComponent(rxHue, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK)
-        colorTxWave =
-            ColorUtils.setAlphaComponent(txHue, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK)
-        colorRxBand =
-            ColorUtils.setAlphaComponent(rxHue, if (lightTheme) BAND_ALPHA_LIGHT else BAND_ALPHA_DARK)
-        colorTxBand =
-            ColorUtils.setAlphaComponent(txHue, if (lightTheme) BAND_ALPHA_LIGHT else BAND_ALPHA_DARK)
-        colorBand =
+        val primaryText = UIUtils.fetchColor(context, R.attr.colorOnSurface)
+            .takeIf { it != 0 }
+            ?: UIUtils.fetchColor(context, R.attr.primaryTextColor)
+        val secondaryText = UIUtils.fetchColor(context, R.attr.colorOnSurfaceVariant)
+            .takeIf { it != 0 }
+            ?: UIUtils.fetchColor(context, R.attr.primaryLightColorText)
+        // Prefer the actual card surface (including Dark Frost's translucent
+        // frost_glass_fill) so embedded HUD scrims match the card in all 6 themes.
+        val rawCardBg = UIUtils.fetchColor(context, androidx.cardview.R.attr.cardBackgroundColor)
+            .takeIf { it != 0 }
+            ?: UIUtils.fetchColor(context, R.attr.colorSurfaceContainer)
+        val opaqueCardBg = ColorUtils.setAlphaComponent(rawCardBg, 0xFF)
+        val opaquePrimary = ColorUtils.setAlphaComponent(primaryText, 0xFF)
+        val isFrostCard = Color.alpha(rawCardBg) < 0xFF
+
+        val rxHue = UIUtils.fetchColor(context, R.attr.accentInfo)
+        val txHue = UIUtils.fetchColor(context, R.attr.colorGolden)
+        val rxOpaque = ColorUtils.setAlphaComponent(rxHue, 0xFF)
+        val txOpaque = ColorUtils.setAlphaComponent(txHue, 0xFF)
+
+        // Guarantee WCAG 2.2 AA (>= 4.5:1) for small embedded accent text
+        // (e.g., colorGoldenLight on Light / Light Plus cards) while preserving
+        // each theme's hue identity.
+        colorRxTextAccent = ensureContrastColor(
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_TEXT_CONTRAST
+        )
+        colorTxTextAccent = ensureContrastColor(
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_TEXT_CONTRAST
+        )
+
+        colorRxP50 =
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK)
+        colorTxP50 =
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK)
+        colorRxP99 =
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) P99_ALPHA_LIGHT else P99_ALPHA_DARK)
+        colorTxP99 =
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) P99_ALPHA_LIGHT else P99_ALPHA_DARK)
+        colorRxIqrBand =
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) IQR_ALPHA_LIGHT else IQR_ALPHA_DARK)
+        colorTxIqrBand =
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) IQR_ALPHA_LIGHT else IQR_ALPHA_DARK)
+        colorRxBurstBand =
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) BURST_ALPHA_LIGHT else BURST_ALPHA_DARK)
+        colorTxBurstBand =
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) BURST_ALPHA_LIGHT else BURST_ALPHA_DARK)
+
+        val blendedLegendHue = ColorUtils.blendARGB(rxOpaque, txOpaque, 0.5f)
+        colorLegendRange =
             ColorUtils.setAlphaComponent(
-                base,
+                blendedLegendHue,
+                if (lightTheme) LEGEND_RANGE_ALPHA_LIGHT else LEGEND_RANGE_ALPHA_DARK
+            )
+        colorLegendWave =
+            ColorUtils.setAlphaComponent(
+                blendedLegendHue,
+                if (lightTheme) LEGEND_WAVE_ALPHA_LIGHT else LEGEND_WAVE_ALPHA_DARK
+            )
+        colorLegendPeak =
+            ColorUtils.setAlphaComponent(
+                blendedLegendHue,
+                if (lightTheme) LEGEND_PEAK_ALPHA_LIGHT else LEGEND_PEAK_ALPHA_DARK
+            )
+
+        val secondaryRgb = ColorUtils.setAlphaComponent(secondaryText, 0xFF)
+        colorUnsampledBand =
+            ColorUtils.setAlphaComponent(
+                secondaryRgb,
                 if (lightTheme) UNSAMPLED_ALPHA_LIGHT else UNSAMPLED_ALPHA_DARK
             )
-        colorGrid =
-            ColorUtils.setAlphaComponent(base, if (lightTheme) GRID_ALPHA_LIGHT else GRID_ALPHA_DARK)
+        colorBaseline =
+            ColorUtils.setAlphaComponent(
+                secondaryRgb,
+                if (lightTheme) BASELINE_ALPHA_LIGHT else BASELINE_ALPHA_DARK
+            )
+        colorMidGrid =
+            ColorUtils.setAlphaComponent(
+                secondaryRgb,
+                if (lightTheme) MID_GRID_ALPHA_LIGHT else MID_GRID_ALPHA_DARK
+            )
+        colorCursor =
+            ColorUtils.setAlphaComponent(
+                opaquePrimary,
+                if (lightTheme) CURSOR_ALPHA_LIGHT else CURSOR_ALPHA_DARK
+            )
+
+        colorHudTotal = ColorUtils.setAlphaComponent(opaquePrimary, HUD_TOTAL_ALPHA)
+        colorHudLabel = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                secondaryRgb,
+                if (lightTheme) HUD_LABEL_ALPHA_LIGHT else HUD_LABEL_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_TEXT_CONTRAST
+        )
+        colorHudValue = ColorUtils.setAlphaComponent(
+            opaquePrimary,
+            if (lightTheme) HUD_VALUE_ALPHA_LIGHT else HUD_VALUE_ALPHA_DARK
+        )
+        colorHudScrim =
+            ColorUtils.setAlphaComponent(
+                rawCardBg,
+                when {
+                    isFrostCard -> HUD_SCRIM_ALPHA_FROST
+                    lightTheme -> HUD_SCRIM_ALPHA_LIGHT
+                    else -> HUD_SCRIM_ALPHA_DARK
+                }
+            )
     }
 
     private fun computeSeries() {
         val n = slots.size
-        seriesRxP25 = FloatArray(n)
-        seriesRxP50 = FloatArray(n)
-        seriesRxP99 = FloatArray(n)
-        seriesTxP25 = FloatArray(n)
-        seriesTxP50 = FloatArray(n)
-        seriesTxP99 = FloatArray(n)
-        rxPercentileValid = BooleanArray(n)
-        txPercentileValid = BooleanArray(n)
+        val rawRxP25 = FloatArray(n)
+        val rawRxP50 = FloatArray(n)
+        val rawRxP75 = FloatArray(n)
+        val rawRxP99 = FloatArray(n)
+        val rawTxP25 = FloatArray(n)
+        val rawTxP50 = FloatArray(n)
+        val rawTxP75 = FloatArray(n)
+        val rawTxP99 = FloatArray(n)
+        val valid = BooleanArray(n)
+
         for (i in 0 until n) {
             val s = slots[i]
-            seriesRxP25[i] = s.rxP25
-            seriesRxP50[i] = s.rxP50
-            seriesRxP99[i] = s.rxP99
-            seriesTxP25[i] = s.txP25
-            seriesTxP50[i] = s.txP50
-            seriesTxP99[i] = s.txP99
-            rxPercentileValid[i] =
-                s.sampled && hasValidQuantiles(s.rxP25, s.rxP50, s.rxP99)
-            txPercentileValid[i] =
-                s.sampled && hasValidQuantiles(s.txP25, s.txP50, s.txP99)
+            rawRxP25[i] = s.rxP25
+            rawRxP50[i] = s.rxP50
+            rawRxP75[i] = s.rxP75
+            rawRxP99[i] = s.rxP99
+            rawTxP25[i] = s.txP25
+            rawTxP50[i] = s.txP50
+            rawTxP75[i] = s.txP75
+            rawTxP99[i] = s.txP99
+            valid[i] = s.sampled
         }
+
+        sampledFlags = valid
+        val rxSeries = prepareQuantileSeries(rawRxP25, rawRxP50, rawRxP75, rawRxP99, valid)
+        val txSeries = prepareQuantileSeries(rawTxP25, rawTxP50, rawTxP75, rawTxP99, valid)
+
+        seriesRxP25 = rxSeries.p25
+        seriesRxP50 = rxSeries.p50
+        seriesRxP75 = rxSeries.p75
+        seriesRxP99 = rxSeries.p99
+        seriesTxP25 = txSeries.p25
+        seriesTxP50 = txSeries.p50
+        seriesTxP75 = txSeries.p75
+        seriesTxP99 = txSeries.p99
+
         rxPeakRate = 0f
         txPeakRate = 0f
-        for (i in slots.indices) {
-            if (rxPercentileValid[i]) rxPeakRate = max(rxPeakRate, seriesRxP99[i])
-            if (txPercentileValid[i]) txPeakRate = max(txPeakRate, seriesTxP99[i])
+        for (i in 0 until n) {
+            if (!valid[i]) continue
+            rxPeakRate = max(rxPeakRate, seriesRxP99[i])
+            txPeakRate = max(txPeakRate, seriesTxP99[i])
         }
-        seriesRxP25 = smoothThreeBucketSeries(seriesRxP25, rxPercentileValid)
-        seriesRxP99 = smoothThreeBucketSeries(seriesRxP99, rxPercentileValid)
-        seriesTxP25 = smoothThreeBucketSeries(seriesTxP25, txPercentileValid)
-        seriesTxP99 = smoothThreeBucketSeries(seriesTxP99, txPercentileValid)
-        stoppedBands = buildStoppedBands()
-    }
 
-    private fun hasValidQuantiles(p25: Float, p50: Float, p99: Float): Boolean {
-        return p25 >= 0f && p25 <= p50 && p50 <= p99 && p99 > 0f
+        stoppedBands = buildStoppedBands()
     }
 
     private fun buildStoppedBands(): List<Pair<Int, Int>> {
@@ -236,31 +426,36 @@ class TrafficSplineView @JvmOverloads constructor(
 
         slotPitch = width / slots.size.toFloat()
         val density = resources.displayMetrics.density
-        val scaleLabelSize = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP,
-            SCALE_LABEL_SIZE_SP,
-            resources.displayMetrics
-        )
-        val scaleHeaderHeight =
-            max(SCALE_HEADER_DP * density, scaleLabelSize + SCALE_LABEL_BOTTOM_GAP_DP * density)
-        val bottomInset = GRID_INSET_DP * density
-        plotTop = scaleHeaderHeight
-        plotBottom = max(plotTop + 1f, height - bottomInset)
+        val topPad = TOP_PAD_DP * density
+        val bottomPad = BOTTOM_PAD_DP * density
+        val laneGap = LANE_GAP_DP * density
+        val laneHeight = max(1f, (height - topPad - bottomPad - laneGap) / 2f)
 
-        rxScale = max(rxPeakRate * PEAK_HEADROOM, 1f)
-        txScale = max(txPeakRate * PEAK_HEADROOM, 1f)
+        // Reserve subtle breathing room at the upper edge of each lane for the
+        // embedded total & quantile HUD while letting peak bursts glide behind
+        // the translucent HUD pill.
+        val hudHeadroom = (HUD_PLOT_HEADROOM_DP * density).coerceAtMost(laneHeight * 0.28f)
+
+        txLaneTop = topPad
+        txLaneBottom = txLaneTop + laneHeight
+        txPlotTop = (txLaneTop + hudHeadroom).coerceAtMost(txLaneBottom - 1f)
+
+        rxLaneTop = txLaneBottom + laneGap
+        rxLaneBottom = rxLaneTop + laneHeight
+        rxPlotTop = (rxLaneTop + hudHeadroom).coerceAtMost(rxLaneBottom - 1f)
+
+        rxScale = max(rxPeakRate * PEAK_HEADROOM, MIN_SCALE_BYTES_PER_SEC)
+        txScale = max(txPeakRate * PEAK_HEADROOM, MIN_SCALE_BYTES_PER_SEC)
     }
 
-    private fun yFor(value: Float, scale: Float): Float {
+    private fun yFor(value: Float, scale: Float, plotTop: Float, plotBottom: Float): Float {
         val normalized =
-            ln1p(value.coerceAtLeast(0f).toDouble() / KB) /
-                ln1p(scale.toDouble() / KB)
-        return plotBottom - normalized.toFloat() * (plotBottom - plotTop)
+            ln1p(value.coerceAtLeast(0f).toDouble() / LOG_KNEE_BYTES_PER_SEC) /
+                ln1p(scale.toDouble() / LOG_KNEE_BYTES_PER_SEC)
+        return plotBottom - normalized.toFloat().coerceIn(0f, 1f) * (plotBottom - plotTop)
     }
 
-    private fun xFor(index: Int): Float {
-        return index * slotPitch + slotPitch / 2f
-    }
+    private fun xFor(index: Int): Float = index * slotPitch + slotPitch / 2f
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -271,67 +466,264 @@ class TrafficSplineView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (slots.isEmpty() || slotPitch <= 0f) return
 
-        drawStoppedBands(canvas)
-        drawGridlines(canvas)
-        drawPercentileBand(
-            canvas, seriesRxP25, seriesRxP99, colorRxBand, rxPercentileValid, rxScale
+        drawStoppedBands(canvas, txLaneTop, txLaneBottom)
+        drawStoppedBands(canvas, rxLaneTop, rxLaneBottom)
+
+        drawLaneGrid(canvas, txPlotTop, txLaneBottom)
+        drawLaneGrid(canvas, rxPlotTop, rxLaneBottom)
+
+        drawLaneWaves(
+            canvas = canvas,
+            p25 = seriesTxP25,
+            p50 = seriesTxP50,
+            p75 = seriesTxP75,
+            p99 = seriesTxP99,
+            iqrColor = colorTxIqrBand,
+            burstColor = colorTxBurstBand,
+            p99Color = colorTxP99,
+            p50Color = colorTxP50,
+            scale = txScale,
+            plotTop = txPlotTop,
+            plotBottom = txLaneBottom
         )
-        drawPercentileBand(
-            canvas, seriesTxP25, seriesTxP99, colorTxBand, txPercentileValid, txScale
+
+        drawLaneWaves(
+            canvas = canvas,
+            p25 = seriesRxP25,
+            p50 = seriesRxP50,
+            p75 = seriesRxP75,
+            p99 = seriesRxP99,
+            iqrColor = colorRxIqrBand,
+            burstColor = colorRxBurstBand,
+            p99Color = colorRxP99,
+            p50Color = colorRxP50,
+            scale = rxScale,
+            plotTop = rxPlotTop,
+            plotBottom = rxLaneBottom
         )
-        drawSeries(
-            canvas, seriesRxP50, colorRxWave, P50_STROKE_DP, rxScale,
-            valid = rxPercentileValid
+
+        drawSelectionCursor(canvas)
+
+        drawLaneHud(
+            canvas = canvas,
+            hud = txHud,
+            arrow = ARROW_UP,
+            accentColor = colorTxTextAccent,
+            laneTop = txLaneTop,
+            laneHeight = txLaneBottom - txLaneTop
         )
-        drawSeries(
-            canvas, seriesTxP50, colorTxWave, P50_STROKE_DP, txScale,
-            valid = txPercentileValid
+        drawLaneHud(
+            canvas = canvas,
+            hud = rxHud,
+            arrow = ARROW_DOWN,
+            accentColor = colorRxTextAccent,
+            laneTop = rxLaneTop,
+            laneHeight = rxLaneBottom - rxLaneTop
         )
-        drawCurrentMedian(canvas, seriesRxP50, rxPercentileValid, rxScale, colorRxWave)
-        drawCurrentMedian(canvas, seriesTxP50, txPercentileValid, txScale, colorTxWave)
-        drawScaleLabels(canvas)
     }
 
-    private fun drawStoppedBands(canvas: Canvas) {
+    private fun drawStoppedBands(canvas: Canvas, top: Float, bottom: Float) {
         val halfPitch = slotPitch / 2f
+        bandPaint.color = colorUnsampledBand
         for ((from, to) in stoppedBands) {
             val left = (xFor(from) - halfPitch).coerceAtLeast(0f)
             val right = (xFor(to) + halfPitch).coerceAtMost(width.toFloat())
-            bandPaint.color = colorBand
-            canvas.drawRect(RectF(left, plotTop, right, plotBottom), bandPaint)
+            canvas.drawRect(left, top, right, bottom, bandPaint)
         }
     }
 
-    private fun drawGridlines(canvas: Canvas) {
-        gridPaint.color = colorGrid
+    private fun drawLaneGrid(canvas: Canvas, plotTop: Float, plotBottom: Float) {
+        val density = resources.displayMetrics.density
+        gridPaint.strokeWidth = 0.75f * density
+        gridPaint.color = colorMidGrid
         val middle = plotTop + (plotBottom - plotTop) / 2f
-        canvas.drawLine(0f, plotTop, width.toFloat(), plotTop, gridPaint)
         canvas.drawLine(0f, middle, width.toFloat(), middle, gridPaint)
+
+        gridPaint.strokeWidth = density
+        gridPaint.color = colorBaseline
         canvas.drawLine(0f, plotBottom, width.toFloat(), plotBottom, gridPaint)
     }
 
-    private fun drawScaleLabels(canvas: Canvas) {
-        if (rxScaleLabel.isEmpty() && txScaleLabel.isEmpty()) return
-        val textSize = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP,
-            SCALE_LABEL_SIZE_SP,
-            resources.displayMetrics
-        )
-        val inset = SCALE_LABEL_INSET_DP * resources.displayMetrics.density
-        val baseline = textSize
-        scaleLabelPaint.textSize = textSize
-        scaleLabelPaint.color = colorRx
-        if (rxScaleLabel.isNotEmpty()) {
-            canvas.drawText(rxScaleLabel, inset, baseline, scaleLabelPaint)
+    private fun drawLaneWaves(
+        canvas: Canvas,
+        p25: FloatArray,
+        p50: FloatArray,
+        p75: FloatArray,
+        p99: FloatArray,
+        iqrColor: Int,
+        burstColor: Int,
+        p99Color: Int,
+        p50Color: Int,
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float
+    ) {
+        // Outer burst envelope (P75–P99)
+        drawPercentileBand(canvas, p75, p99, burstColor, sampledFlags, scale, plotTop, plotBottom)
+        // Core interquartile wave body (P25–P75)
+        drawPercentileBand(canvas, p25, p75, iqrColor, sampledFlags, scale, plotTop, plotBottom)
+        // Subtle dashed P99 peak crest
+        drawPeakCrest(canvas, p99, p99Color, sampledFlags, scale, plotTop, plotBottom)
+        // Primary P50 median spline
+        drawMedianSeries(canvas, p50, p50Color, sampledFlags, scale, plotTop, plotBottom)
+        // Live endpoint dot on the most recent sampled slot when not inspecting
+        if (selectedIndex !in slots.indices) {
+            drawCurrentMedian(canvas, p50, sampledFlags, scale, plotTop, plotBottom, p50Color)
         }
-        scaleLabelPaint.color = colorTx
-        if (txScaleLabel.isNotEmpty()) {
-            canvas.drawText(
-                txScaleLabel,
-                (width - scaleLabelPaint.measureText(txScaleLabel) - inset).coerceAtLeast(inset),
-                baseline,
-                scaleLabelPaint
+    }
+
+    private fun drawSelectionCursor(canvas: Canvas) {
+        val idx = selectedIndex
+        if (idx !in slots.indices) return
+        val x = xFor(idx)
+        cursorPaint.color = colorCursor
+        canvas.drawLine(x, txLaneTop, x, rxLaneBottom, cursorPaint)
+        if (sampledFlags.getOrNull(idx) == true) {
+            drawMedianMarker(canvas, idx, seriesTxP50[idx], txScale, txPlotTop, txLaneBottom, colorTxP50)
+            drawMedianMarker(canvas, idx, seriesRxP50[idx], rxScale, rxPlotTop, rxLaneBottom, colorRxP50)
+        }
+    }
+
+    private fun drawLaneHud(
+        canvas: Canvas,
+        hud: LaneHud,
+        arrow: String,
+        accentColor: Int,
+        laneTop: Float,
+        laneHeight: Float
+    ) {
+        val density = resources.displayMetrics.density
+        val inset = HUD_INSET_DP * density
+        val maxHudTextPx = laneHeight * 0.25f
+
+        var totalTextSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            HUD_TOTAL_SIZE_SP,
+            resources.displayMetrics
+        ).coerceAtMost(maxHudTextPx)
+        var quantTextSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            HUD_QUANT_SIZE_SP,
+            resources.displayMetrics
+        ).coerceAtMost(maxHudTextPx * 0.9f)
+
+        val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        val leftPrefix = "$arrow ${hud.tag}"
+        val leftValue = hud.totalLabel
+
+        val qLabels = arrayOf("P25", "P50", "P75", "P99")
+        var qValues = arrayOf(
+            formatCompactRate(hud.p25, includePerSec = true),
+            formatCompactRate(hud.p50, includePerSec = true),
+            formatCompactRate(hud.p75, includePerSec = true),
+            formatCompactRate(hud.p99, includePerSec = true)
+        )
+
+        val available = (width - inset * 2f).coerceAtLeast(1f)
+        val minCenterGap = 8f * density
+        var pairGap = 5.5f * density
+        val kvGap = 2f * density
+        val prefixGap = 3.5f * density
+
+        fun measureStart(): Float {
+            hudTagPaint.textSize = totalTextSize * 0.92f
+            hudTotalPaint.textSize = totalTextSize
+            val w1 = hudTagPaint.measureText(leftPrefix)
+            val w2 = if (leftValue.isNotEmpty()) prefixGap + hudTotalPaint.measureText(leftValue) else 0f
+            return w1 + w2
+        }
+
+        fun measureQuantiles(): Float {
+            hudQuantLabelPaint.textSize = quantTextSize * 0.92f
+            hudQuantValuePaint.textSize = quantTextSize
+            var total = 0f
+            for (i in qLabels.indices) {
+                if (i > 0) total += pairGap
+                total += hudQuantLabelPaint.measureText(qLabels[i]) + kvGap +
+                    hudQuantValuePaint.measureText(qValues[i])
+            }
+            return total
+        }
+
+        // First compact pass: drop "/s" suffix if full strip is tight on narrow screens / large fonts
+        if (measureStart() + minCenterGap + measureQuantiles() > available) {
+            pairGap = 4f * density
+            qValues = arrayOf(
+                formatCompactRate(hud.p25, false),
+                formatCompactRate(hud.p50, false),
+                formatCompactRate(hud.p75, false),
+                formatCompactRate(hud.p99, false)
             )
+        }
+
+        // Second pass: proportionally scale HUD font down cleanly if still wider than available
+        val needed = measureStart() + minCenterGap + measureQuantiles()
+        if (needed > available) {
+            val scaleFactor = (available / needed).coerceIn(0.65f, 1f)
+            totalTextSize *= scaleFactor
+            quantTextSize *= scaleFactor
+            pairGap *= scaleFactor
+        }
+
+        val startWidth = measureStart()
+        val quantWidth = measureQuantiles()
+
+        hudTotalPaint.textSize = totalTextSize
+        hudTagPaint.textSize = totalTextSize * 0.92f
+        hudQuantLabelPaint.textSize = quantTextSize * 0.92f
+        hudQuantValuePaint.textSize = quantTextSize
+
+        val fm = hudTotalPaint.fontMetrics
+        val pillTop = laneTop + 1f * density
+        val textHeight = fm.descent - fm.ascent
+        val baseline = pillTop + HUD_PILL_PAD_V_DP * density - fm.ascent
+        val pillBottom = pillTop + textHeight + HUD_PILL_PAD_V_DP * 2f * density
+        val pillPadH = HUD_PILL_PAD_H_DP * density
+        val pillRadius = (pillBottom - pillTop) / 2f
+
+        val startX = if (isRtl) width - inset - startWidth else inset
+        val quantX = if (isRtl) inset else (width - inset - quantWidth).coerceAtLeast(startX + startWidth + 4f * density)
+
+        // Subtle surface scrim behind both HUD segments so tall P99 bursts
+        // passing underneath never degrade text contrast.
+        hudScrimPaint.color = colorHudScrim
+        scrimRect.set(
+            (startX - pillPadH).coerceAtLeast(0f),
+            pillTop,
+            (startX + startWidth + pillPadH).coerceAtMost(width.toFloat()),
+            pillBottom
+        )
+        canvas.drawRoundRect(scrimRect, pillRadius, pillRadius, hudScrimPaint)
+
+        scrimRect.set(
+            (quantX - pillPadH).coerceAtLeast(0f),
+            pillTop,
+            (quantX + quantWidth + pillPadH).coerceAtMost(width.toFloat()),
+            pillBottom
+        )
+        canvas.drawRoundRect(scrimRect, pillRadius, pillRadius, hudScrimPaint)
+
+        // Draw start badge: "↓ RX 700 MB"
+        var cursorX = startX
+        hudTagPaint.color = accentColor
+        canvas.drawText(leftPrefix, cursorX, baseline, hudTagPaint)
+        cursorX += hudTagPaint.measureText(leftPrefix) + prefixGap
+        if (leftValue.isNotEmpty()) {
+            hudTotalPaint.color = colorHudTotal
+            canvas.drawText(leftValue, cursorX, baseline, hudTotalPaint)
+        }
+
+        // Draw end quantile strip: "P25 12K/s  P50 48K/s  P75 180K/s  P99 2.4M/s"
+        var qx = quantX
+        hudQuantLabelPaint.color = colorHudLabel
+        for (i in qLabels.indices) {
+            if (i > 0) qx += pairGap
+            canvas.drawText(qLabels[i], qx, baseline, hudQuantLabelPaint)
+            qx += hudQuantLabelPaint.measureText(qLabels[i]) + kvGap
+            // Subtle accent emphasis on P50 median value, calm primary text on others
+            hudQuantValuePaint.color = if (i == 1) accentColor else colorHudValue
+            canvas.drawText(qValues[i], qx, baseline, hudQuantValuePaint)
+            qx += hudQuantValuePaint.measureText(qValues[i])
         }
     }
 
@@ -340,11 +732,13 @@ class TrafficSplineView @JvmOverloads constructor(
         values: FloatArray,
         valid: BooleanArray,
         scale: Float,
+        plotTop: Float,
+        plotBottom: Float,
         color: Int
     ) {
         val last = valid.indexOfLast { it }
         if (last <= 0 || !valid[last - 1]) return
-        drawMedianMarker(canvas, last, values[last], scale, color)
+        drawMedianMarker(canvas, last, values[last], scale, plotTop, plotBottom, color)
     }
 
     private fun drawMedianMarker(
@@ -352,40 +746,52 @@ class TrafficSplineView @JvmOverloads constructor(
         index: Int,
         value: Float,
         scale: Float,
+        plotTop: Float,
+        plotBottom: Float,
         color: Int
     ) {
         val density = resources.displayMetrics.density
+        val x = xFor(index)
+        val y = yFor(value, scale, plotTop, plotBottom)
         bandPaint.color = ColorUtils.setAlphaComponent(color, MEDIAN_HALO_ALPHA)
-        canvas.drawCircle(xFor(index), yFor(value, scale), ENDPOINT_HALO_DP * density, bandPaint)
+        canvas.drawCircle(x, y, ENDPOINT_HALO_DP * density, bandPaint)
         bandPaint.color = color
-        canvas.drawCircle(xFor(index), yFor(value, scale), ENDPOINT_DOT_DP * density, bandPaint)
+        canvas.drawCircle(x, y, ENDPOINT_DOT_DP * density, bandPaint)
     }
 
-    // Percentile curves only draw runs with actual estimates.
-    private fun drawSeries(
+    private fun drawMedianSeries(
         canvas: Canvas,
         values: FloatArray,
         color: Int,
-        strokeDp: Float,
+        valid: BooleanArray,
         scale: Float,
-        valid: BooleanArray? = null
+        plotTop: Float,
+        plotBottom: Float
     ) {
         linePaint.color = color
-        linePaint.strokeWidth = strokeDp * resources.displayMetrics.density
+        linePaint.strokeWidth = P50_STROKE_DP * resources.displayMetrics.density
+        drawRuns(valid) { runStart, runEnd ->
+            if (runStart == runEnd) {
+                drawMedianMarker(canvas, runStart, values[runStart], scale, plotTop, plotBottom, color)
+            } else {
+                drawSplineRun(canvas, values, runStart, runEnd, scale, plotTop, plotBottom, linePaint)
+            }
+        }
+    }
 
-        var runStart = -1
-        for (i in 0..values.size) {
-            val inRun = i < values.size && (valid == null || valid[i])
-            if (inRun && runStart < 0) {
-                runStart = i
-            } else if (!inRun && runStart >= 0) {
-                val runEnd = i - 1
-                if (runStart == runEnd) {
-                    drawMedianMarker(canvas, runStart, values[runStart], scale, color)
-                } else {
-                    drawSplineRun(canvas, values, runStart, runEnd, scale)
-                }
-                runStart = -1
+    private fun drawPeakCrest(
+        canvas: Canvas,
+        values: FloatArray,
+        color: Int,
+        valid: BooleanArray,
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float
+    ) {
+        peakLinePaint.color = color
+        drawRuns(valid) { runStart, runEnd ->
+            if (runEnd > runStart) {
+                drawSplineRun(canvas, values, runStart, runEnd, scale, plotTop, plotBottom, peakLinePaint)
             }
         }
     }
@@ -396,21 +802,28 @@ class TrafficSplineView @JvmOverloads constructor(
         upper: FloatArray,
         color: Int,
         valid: BooleanArray,
-        scale: Float
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float
     ) {
         bandPaint.color = color
+        drawRuns(valid) { runStart, runEnd ->
+            if (runStart == runEnd) {
+                drawSingleBand(canvas, lower[runStart], upper[runStart], runStart, scale, plotTop, plotBottom)
+            } else {
+                drawBandRun(canvas, lower, upper, runStart, runEnd, scale, plotTop, plotBottom)
+            }
+        }
+    }
+
+    private inline fun drawRuns(valid: BooleanArray, onRun: (Int, Int) -> Unit) {
         var runStart = -1
-        for (i in 0..lower.size) {
-            val inRun = i < lower.size && valid[i]
+        for (i in 0..valid.size) {
+            val inRun = i < valid.size && valid[i]
             if (inRun && runStart < 0) {
                 runStart = i
             } else if (!inRun && runStart >= 0) {
-                val runEnd = i - 1
-                if (runStart == runEnd) {
-                    drawSingleBand(canvas, lower[runStart], upper[runStart], runStart, scale)
-                } else {
-                    drawBandRun(canvas, lower, upper, runStart, runEnd, scale)
-                }
+                onRun(runStart, i - 1)
                 runStart = -1
             }
         }
@@ -421,13 +834,16 @@ class TrafficSplineView @JvmOverloads constructor(
         lower: Float,
         upper: Float,
         index: Int,
-        scale: Float
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float
     ) {
+        if (upper <= 0f && lower <= 0f) return
         val density = resources.displayMetrics.density
         val x = xFor(index)
         val halfWidth = max(SINGLE_BAND_WIDTH_DP * density, slotPitch * 0.8f) / 2f
-        var top = yFor(upper, scale)
-        var bottom = yFor(lower, scale)
+        var top = yFor(upper, scale, plotTop, plotBottom)
+        var bottom = yFor(lower, scale, plotTop, plotBottom)
         val minHeight = SINGLE_BAND_HEIGHT_DP * density
         if (bottom - top < minHeight) {
             val center = (top + bottom) / 2f
@@ -448,15 +864,17 @@ class TrafficSplineView @JvmOverloads constructor(
         upper: FloatArray,
         from: Int,
         to: Int,
-        scale: Float
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float
     ) {
         val pointCount = to - from + 1
         val center = FloatArray(pointCount)
         val halfWidth = FloatArray(pointCount)
         for (offset in 0 until pointCount) {
             val index = from + offset
-            val top = yFor(upper[index], scale)
-            val bottom = yFor(lower[index], scale)
+            val top = yFor(upper[index], scale, plotTop, plotBottom)
+            val bottom = yFor(lower[index], scale, plotTop, plotBottom)
             center[offset] = (top + bottom) / 2f
             halfWidth[offset] = max((bottom - top) / 2f, 0f)
         }
@@ -540,12 +958,15 @@ class TrafficSplineView @JvmOverloads constructor(
         values: FloatArray,
         from: Int,
         to: Int,
-        scale: Float
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float,
+        paint: Paint
     ) {
         if (to < from) return
         splinePath.reset()
-        appendSpline(splinePath, values, from, to, scale)
-        canvas.drawPath(splinePath, linePaint)
+        appendSpline(splinePath, values, from, to, scale, plotTop, plotBottom)
+        canvas.drawPath(splinePath, paint)
     }
 
     private fun appendSpline(
@@ -553,13 +974,15 @@ class TrafficSplineView @JvmOverloads constructor(
         values: FloatArray,
         from: Int,
         to: Int,
-        scale: Float
+        scale: Float,
+        plotTop: Float,
+        plotBottom: Float
     ) {
         val step = if (to >= from) 1 else -1
         val pointCount = if (to >= from) to - from + 1 else from - to + 1
         val yValues =
             FloatArray(pointCount) { offset ->
-                yFor(values[from + offset * step], scale)
+                yFor(values[from + offset * step], scale, plotTop, plotBottom)
             }
         val tangents = monotoneSplineTangents(yValues)
         path.moveTo(xFor(from), yValues[0])
@@ -581,45 +1004,131 @@ class TrafficSplineView @JvmOverloads constructor(
         }
     }
 
-    // compact rate label: whole numbers below MB/s, one decimal above
-    private fun formatRate(bytesPerSec: Float): String {
-        val v = max(bytesPerSec, 0f)
-        return when {
-            v >= GB -> String.format(Locale.US, "%.1f GB/s", v / GB)
-            v >= MB -> String.format(Locale.US, "%.1f MB/s", v / MB)
-            v >= KB -> String.format(Locale.US, "%.0f KB/s", v / KB)
-            else -> String.format(Locale.US, "%.0f B/s", v)
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (slots.isEmpty() || slotPitch <= 0f) return false
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownX = event.x
+                touchDownY = event.y
+                trackingTap = true
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                trackingTap = false
+                return false
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!trackingTap) return false
+                trackingTap = false
+                if (hypot(event.x - touchDownX, event.y - touchDownY) > touchSlop) {
+                    return false
+                }
+                handleTap(event.x)
+                performClick()
+                return true
+            }
         }
+        return super.onTouchEvent(event)
+    }
+
+    private fun handleTap(x: Float) {
+        val density = resources.displayMetrics.density
+        // Tapping near the active cursor deselects immediately, mirroring
+        // AppHistogramView's toggle-off behavior.
+        if (selectedIndex in slots.indices &&
+            abs(x - xFor(selectedIndex)) <= DESELECT_RADIUS_DP * density
+        ) {
+            clearSelection(notify = true)
+            return
+        }
+
+        val rawIndex = (x / slotPitch).toInt().coerceIn(0, slots.lastIndex)
+        val searchRadiusSlots = ((TAP_SNAP_RADIUS_DP * density) / slotPitch).roundToInt().coerceAtLeast(1)
+        val resolved = findNearestInspectSlot(sampledFlags, rawIndex, searchRadiusSlots)
+        if (resolved !in slots.indices) return
+
+        if (resolved == selectedIndex) {
+            clearSelection(notify = true)
+            return
+        }
+
+        selectedIndex = resolved
+        selectedStartMs = slots[resolved].startMs
+        invalidate()
+        onSlotSelected?.invoke(resolved)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 
     companion object {
-        private const val P50_STROKE_DP = 2.25f
-        private const val SCALE_HEADER_DP = 14f
-        private const val SCALE_LABEL_BOTTOM_GAP_DP = 3f
-        private const val SCALE_LABEL_INSET_DP = 4f
-        private const val SCALE_LABEL_SIZE_SP = 9f
-        private const val GRID_INSET_DP = 4f
-        private const val ENDPOINT_HALO_DP = 5f
+        private const val ARROW_DOWN = "↓"
+        private const val ARROW_UP = "↑"
+
+        private const val P50_STROKE_DP = 2.0f
+        private const val P99_STROKE_DP = 1.0f
+        private const val TOP_PAD_DP = 1f
+        private const val BOTTOM_PAD_DP = 2f
+        private const val LANE_GAP_DP = 6f
+        private const val HUD_PLOT_HEADROOM_DP = 10f
+        private const val HUD_INSET_DP = 4f
+        private const val HUD_PILL_PAD_H_DP = 3.5f
+        private const val HUD_PILL_PAD_V_DP = 1f
+        private const val HUD_TOTAL_SIZE_SP = 10f
+        private const val HUD_QUANT_SIZE_SP = 8.75f
+
+        private const val ENDPOINT_HALO_DP = 4.75f
         private const val ENDPOINT_DOT_DP = 2.25f
         private const val SINGLE_BAND_WIDTH_DP = 3f
         private const val SINGLE_BAND_HEIGHT_DP = 2f
         private const val SINGLE_BAND_CORNER_DP = 1.5f
-        private const val MEDIAN_HALO_ALPHA = 0x38
+
+        private const val TAP_SNAP_RADIUS_DP = 8f
+        private const val DESELECT_RADIUS_DP = 12f
+
+        private const val LOG_KNEE_BYTES_PER_SEC = 64.0
+        private const val MIN_SCALE_BYTES_PER_SEC = 1024f
         private const val PEAK_HEADROOM = 1.15f
 
-        private const val KB = 1024f
-        private const val MB = KB * 1024f
-        private const val GB = MB * 1024f
+        private const val MIN_TEXT_CONTRAST = 4.5
 
-        private const val RATE_ALPHA_LIGHT = 0xA6
-        private const val RATE_ALPHA_DARK = 0x8C
-        private const val P50_ALPHA_LIGHT = 0xA6
-        private const val P50_ALPHA_DARK = 0x8C
-        private const val BAND_ALPHA_LIGHT = 0x35
-        private const val BAND_ALPHA_DARK = 0x2F
+        private const val ACCENT_ALPHA_LIGHT = 0xFF
+        private const val ACCENT_ALPHA_DARK = 0xEB
+        private const val P50_ALPHA_LIGHT = 0xEB
+        private const val P50_ALPHA_DARK = 0xD9
+        private const val P99_ALPHA_LIGHT = 0x8C
+        private const val P99_ALPHA_DARK = 0x7A
+        private const val IQR_ALPHA_LIGHT = 0x4A
+        private const val IQR_ALPHA_DARK = 0x42
+        private const val BURST_ALPHA_LIGHT = 0x22
+        private const val BURST_ALPHA_DARK = 0x1D
+        private const val LEGEND_RANGE_ALPHA_LIGHT = 0x7A
+        private const val LEGEND_RANGE_ALPHA_DARK = 0x6E
+        private const val LEGEND_WAVE_ALPHA_LIGHT = 0xEB
+        private const val LEGEND_WAVE_ALPHA_DARK = 0xDB
+        private const val LEGEND_PEAK_ALPHA_LIGHT = 0xBA
+        private const val LEGEND_PEAK_ALPHA_DARK = 0xAD
         private const val UNSAMPLED_ALPHA_LIGHT = 0x14
         private const val UNSAMPLED_ALPHA_DARK = 0x1F
-        private const val GRID_ALPHA_LIGHT = 0x1F
-        private const val GRID_ALPHA_DARK = 0x24
+        private const val BASELINE_ALPHA_LIGHT = 0x33
+        private const val BASELINE_ALPHA_DARK = 0x38
+        private const val MID_GRID_ALPHA_LIGHT = 0x18
+        private const val MID_GRID_ALPHA_DARK = 0x1F
+        private const val CURSOR_ALPHA_LIGHT = 0x66
+        private const val CURSOR_ALPHA_DARK = 0x70
+        private const val MEDIAN_HALO_ALPHA = 0x3D
+
+        private const val HUD_TOTAL_ALPHA = 0xF5
+        private const val HUD_LABEL_ALPHA_LIGHT = 0xCC
+        private const val HUD_LABEL_ALPHA_DARK = 0xB8
+        private const val HUD_VALUE_ALPHA_LIGHT = 0xEB
+        private const val HUD_VALUE_ALPHA_DARK = 0xEB
+        private const val HUD_SCRIM_ALPHA_LIGHT = 0xCC
+        private const val HUD_SCRIM_ALPHA_DARK = 0xCC
+        private const val HUD_SCRIM_ALPHA_FROST = 0xAD
     }
 }
