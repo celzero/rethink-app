@@ -32,6 +32,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -178,21 +180,21 @@ class TrafficStatsAggregatorTest {
     }
 
     @Test
-    fun `sample records into the current bucket and persists a row`() = runTest {
+    fun `sample records in memory without persisting until boundary reset`() = runTest {
         val agg = aggregator()
         agg.onSample(6000, 3000, nowMs)
-        flush(agg)
 
+        // _pulse has not emitted mid-bucket and Room has zero writes
+        assertTrue(upsertedRows.isEmpty())
+        assertEquals(0L, at(agg.pulse.value, 0).txBytes)
+
+        // in-memory ring holds the accumulated sample
+        flush(agg)
         val last = at(agg.pulse.value, 0)
         assertEquals(6000L, last.txBytes)
         assertEquals(3000L, last.rxBytes)
         assertEquals(1, last.sampleCount)
-
-        val row = upsertedRows.last()
-        assertEquals(TrafficStatsAggregator.bucketFloor(nowMs), row.bucketStartMs)
-        assertEquals(6000L, row.txBytes)
-        assertEquals(3000L, row.rxBytes)
-        assertEquals(1, row.sampleCount)
+        assertTrue(upsertedRows.isEmpty())
     }
 
     @Test
@@ -215,6 +217,40 @@ class TrafficStatsAggregatorTest {
         val (tx, rx) = TrafficStatsAggregator.computeDeltas(current, baseline)
         assertEquals(0L, tx)
         assertEquals(0L, rx)
+    }
+
+    @Test
+    fun `computeDeltas deducts 1x VPN duplicate bytes and ignores tunnel recreation resets`() {
+        // Normal tunneled tick: total includes physical + tun0 (2x), deduct removes tun0 (1x)
+        val baseTun = TxRxSample(
+            tx = 20_000L, rx = 100_000L, at = 1_000L,
+            deductTx = 10_000L, deductRx = 50_000L, deductKey = "iface:tun0"
+        )
+        val currTun = TxRxSample(
+            tx = 24_000L, rx = 120_000L, at = 6_000L,
+            deductTx = 12_000L, deductRx = 60_000L, deductKey = "iface:tun0"
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(currTun, baseTun))
+
+        // API 23-30 UID deduction path behaves identically
+        val baseUid = baseTun.copy(deductKey = "uid:10123")
+        val currUid = currTun.copy(deductKey = "uid:10123")
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(currUid, baseUid))
+
+        // Tunnel recreate (tun0 counters reset to near zero while device totals kept growing):
+        // must NOT subtract a negative delta or inflate raw bytes
+        val resetTun = TxRxSample(
+            tx = 26_000L, rx = 130_000L, at = 11_000L,
+            deductTx = 100L, deductRx = 500L, deductKey = "iface:tun0"
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(resetTun, currTun))
+
+        // Interface switch (tun0 -> tun1): skip cross-source deduction for that single transition tick
+        val switchedTun = currTun.copy(
+            tx = 26_000L, rx = 130_000L, at = 11_000L,
+            deductTx = 15_000L, deductRx = 70_000L, deductKey = "iface:tun1"
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(switchedTun, currTun))
     }
 
     @Test
@@ -259,7 +295,7 @@ class TrafficStatsAggregatorTest {
     }
 
     @Test
-    fun `live percentile snapshot persists all four directions and quantiles`() = runTest {
+    fun `boundary reset persists all four directions and quantiles once`() = runTest {
         val agg = aggregator()
         quantiles.snap = TrafficPercentiles(
             txP25 = 10, txP50 = 20, txP75 = 30, txP99 = 40,
@@ -267,43 +303,57 @@ class TrafficStatsAggregatorTest {
         )
 
         agg.onSample(900, 600, nowMs)
-        flush(agg)
+        assertTrue(upsertedRows.isEmpty())
 
-        val slot = agg.pulse.value.slots.last()
-        assertEquals(10L, slot.txP25)
-        assertEquals(20L, slot.txP50)
-        assertEquals(30L, slot.txP75)
-        assertEquals(40L, slot.txP99)
-        assertEquals(50L, slot.rxP25)
-        assertEquals(60L, slot.rxP50)
-        assertEquals(70L, slot.rxP75)
-        assertEquals(80L, slot.rxP99)
+        mutableClock.setMillis(nowMs + BUCKET_MS)
+        quantiles.sinceMs = nowMs
+        agg.reanchor()
 
-        val row = upsertedRows.last()
+        val ended = agg.pulse.value.slots[TOTAL_SLOTS - 2]
+        assertEquals(10L, ended.txP25)
+        assertEquals(20L, ended.txP50)
+        assertEquals(30L, ended.txP75)
+        assertEquals(40L, ended.txP99)
+        assertEquals(50L, ended.rxP25)
+        assertEquals(60L, ended.rxP50)
+        assertEquals(70L, ended.rxP75)
+        assertEquals(80L, ended.rxP99)
+
+        assertEquals(1, upsertedRows.size)
+        val row = upsertedRows.single()
+        assertEquals(TrafficStatsAggregator.bucketFloor(nowMs), row.bucketStartMs)
+        assertEquals(10L, row.txP25)
+        assertEquals(20L, row.txP50)
         assertEquals(30L, row.txP75)
         assertEquals(40L, row.txP99)
+        assertEquals(50L, row.rxP25)
+        assertEquals(60L, row.rxP50)
         assertEquals(70L, row.rxP75)
         assertEquals(80L, row.rxP99)
     }
 
     @Test
-    fun `production sample uses wall time for buckets and uptime for rates`() = runTest {
+    fun `production sample uses wall time for buckets and uptime for rates without persisting mid-bucket`() = runTest {
         val agg = aggregator()
         agg.onSample(100, 200, nowMs)
-        mutableClock.setMillis(nowMs + BUCKET_MS)
+        assertTrue(upsertedRows.isEmpty())
 
+        mutableClock.setMillis(nowMs + BUCKET_MS)
         agg.processSample(
             TxRxSample(6000, 9000, 65_000),
             TxRxSample(1000, 4000, 60_000)
         )
-        flush(agg)
 
+        // crossing the boundary persisted ONLY the ended bucket (nowMs), not the new in-flight bucket
+        assertEquals(1, upsertedRows.size)
+        assertEquals(TrafficStatsAggregator.bucketFloor(nowMs), upsertedRows.single().bucketStartMs)
+        assertEquals(1000L to 1000L, quantiles.added.last())
+
+        flush(agg)
         val state = agg.pulse.value
         assertEquals(100L, state.slots[TOTAL_SLOTS - 2].txBytes)
         assertEquals(5000L, state.slots[TOTAL_SLOTS - 1].txBytes)
         assertEquals(5000L, state.slots[TOTAL_SLOTS - 1].rxBytes)
-        assertEquals(1000L to 1000L, quantiles.added.last())
-        assertEquals(nowMs + BUCKET_MS, upsertedRows.last().bucketStartMs)
     }
 
     @Test
@@ -381,46 +431,60 @@ class TrafficStatsAggregatorTest {
     }
 
     @Test
-    fun `live refresh applies the in-flight window to the current bucket`() = runTest {
+    fun `gap across buckets persists completed buckets and holds active partial bucket in memory`() = runTest {
         val agg = aggregator()
-        quantiles.sinceMs = TrafficStatsAggregator.bucketFloor(nowMs)
+        agg.restoreFromDatabase()
+        agg.onSample(1000, 500, nowMs)
+        quantiles.sinceMs = nowMs
+        quantiles.rxSinceMs = nowMs
         quantiles.snap = TrafficPercentiles(
-            txP25 = 1, txP50 = 2, txP75 = 3, txP99 = 4,
-            rxP25 = 5, rxP50 = 6, rxP75 = 7, rxP99 = 8
+            txP25 = 10, txP50 = 20, txP75 = 30, txP99 = 40,
+            rxP25 = 50, rxP50 = 60, rxP75 = 70, rxP99 = 80
         )
 
-        agg.refreshLivePercentiles()
-        // the sampler loop persists right after the live refresh
-        agg.onSample(1000, 0, nowMs)
-        flush(agg)
+        // 20-minute sleep starting 5 minutes into [nowMs] and ending at [nowMs + 25m]
+        val gapDurationMs = 20L * 60_000L
+        val wakeMs = nowMs + 25L * 60_000L
+        mutableClock.setMillis(wakeMs)
+        agg.processSample(
+            TxRxSample(1400, 900, 100_000L + gapDurationMs),
+            TxRxSample(1000, 500, 100_000L)
+        )
 
-        val last = at(agg.pulse.value, 0)
-        assertEquals(2L, last.txP50)
-        assertEquals(6L, last.rxP50)
-        assertEquals(1000L, last.txBytes)
+        // Two buckets ended (12:00 and 12:10); 12:20 is still in-flight and NOT persisted yet
+        assertEquals(2, upsertedRows.size)
+        assertEquals(nowMs, upsertedRows[0].bucketStartMs)
+        assertEquals(1100L, upsertedRows[0].txBytes) // 1000 sampled + 100 (5/20 of 400)
+        assertEquals(20L, upsertedRows[0].txP50)
+        assertEquals(60L, upsertedRows[0].rxP50)
 
-        val row = upsertedRows.last()
-        assertEquals(2L, row.txP50)
-        assertEquals(6L, row.rxP50)
+        assertEquals(nowMs + BUCKET_MS, upsertedRows[1].bucketStartMs)
+        assertEquals(200L, upsertedRows[1].txBytes) // 10/20 of 400
+        assertEquals(0, upsertedRows[1].sampleCount)
+
+        // In-flight 12:20 bucket holds the remaining 100 bytes in memory
+        val state = agg.pulse.value
+        assertEquals(100L, state.slots[TOTAL_SLOTS - 1].txBytes)
     }
 
     @Test
-    fun `live refresh skips a stale window`() = runTest {
+    fun `gap within same bucket does not persist or reset estimator`() = runTest {
         val agg = aggregator()
-        agg.onSample(1000, 0, nowMs)
-        quantiles.sinceMs = TrafficStatsAggregator.bucketFloor(nowMs) - BUCKET_MS
-        quantiles.snap = TrafficPercentiles(
-            txP25 = 1, txP50 = 2, txP75 = 3, txP99 = 4,
-            rxP25 = 5, rxP50 = 6, rxP75 = 7, rxP99 = 8
+        agg.restoreFromDatabase()
+        val resetsBefore = quantiles.resets
+
+        // 30-second stall inside the same 10-minute bucket
+        val stallMs = 30_000L
+        mutableClock.setMillis(nowMs + 60_000L)
+        agg.processSample(
+            TxRxSample(800, 400, 50_000L + stallMs),
+            TxRxSample(0, 0, 50_000L)
         )
 
-        agg.refreshLivePercentiles()
+        assertTrue(upsertedRows.isEmpty())
+        assertEquals(resetsBefore, quantiles.resets)
         flush(agg)
-
-        val last = at(agg.pulse.value, 0)
-        assertEquals(0L, last.txP50)
-        assertEquals(0L, last.rxP50)
-        assertEquals(1000L, last.txBytes)
+        assertEquals(800L, agg.pulse.value.slots.last().txBytes)
     }
 
     @Test
@@ -494,7 +558,7 @@ class TrafficStatsAggregatorTest {
     }
 
     @Test
-    fun `mid-bucket restart adds deltas to the restored partial bucket`() = runTest {
+    fun `mid-bucket restart adds deltas to the restored partial bucket and persists on boundary`() = runTest {
         val currentStart = TrafficStatsAggregator.bucketFloor(nowMs)
         coEvery { repo.getBuckets(any(), any()) } returns listOf(
             bucketRow(currentStart, tx = 1000, rx = 500, samples = 3)
@@ -503,6 +567,7 @@ class TrafficStatsAggregatorTest {
         val agg = aggregator()
         agg.restoreFromDatabase()
         agg.onSample(500, 250, nowMs)
+        assertTrue(upsertedRows.isEmpty())
         flush(agg)
 
         val last = at(agg.pulse.value, 0)
@@ -510,9 +575,13 @@ class TrafficStatsAggregatorTest {
         assertEquals(750L, last.rxBytes)
         assertEquals(4, last.sampleCount)
 
-        val row = upsertedRows.last()
+        mutableClock.setMillis(nowMs + BUCKET_MS)
+        agg.reanchor()
+        val row = upsertedRows.single()
         assertEquals(currentStart, row.bucketStartMs)
         assertEquals(1500L, row.txBytes)
+        assertEquals(750L, row.rxBytes)
+        assertEquals(4, row.sampleCount)
     }
 
     @Test
@@ -568,5 +637,81 @@ class TrafficStatsAggregatorTest {
         assertEquals(1, sampled)
         assertTrue(state.slots[TOTAL_SLOTS - 2].txBytes == 0L)
         assertEquals(0, state.slots[TOTAL_SLOTS - 2].sampleCount)
+    }
+
+    @Test
+    fun `notificationSummary reports completed 10m P50, includes unflushed 24h bytes, and excludes expired slots`() = runTest {
+        val emptyState = TrafficPulseState.empty(nowMs + BUCKET_MS)
+        assertNull(emptyState.notificationSummary(nowMs))
+
+        coEvery { repo.getBuckets(any(), any()) } returns listOf(
+            bucketRow(
+                nowMs - (TOTAL_SLOTS - 1) * BUCKET_MS,
+                tx = 1_000,
+                rx = 4_000,
+                samples = 5
+            ),
+            bucketRow(
+                nowMs - 6 * BUCKET_MS,
+                tx = 2_000,
+                rx = 8_000,
+                samples = 10
+            )
+        )
+
+        val agg = aggregator()
+        agg.restoreFromDatabase()
+
+        // Last two 10m slots are idle, so P50 is 0 while 24h totals sum valid slots
+        val idleRecent = agg.notificationSummary(nowMs)
+        assertNotNull(idleRecent)
+        assertEquals(0L, idleRecent!!.rxP50)
+        assertEquals(0L, idleRecent.txP50)
+        assertEquals(12_000L, idleRecent.rxBytes24h)
+        assertEquals(3_000L, idleRecent.txBytes24h)
+
+        // Mid-bucket sample in 12:00: no Room write yet, but unflushed bytes appear in 24h totals
+        agg.onSample(3_000, 12_000, nowMs)
+        assertTrue(upsertedRows.isEmpty())
+        val midBucket = agg.notificationSummary(nowMs)
+        assertNotNull(midBucket)
+        assertEquals(24_000L, midBucket!!.rxBytes24h)
+        assertEquals(6_000L, midBucket.txBytes24h)
+
+        // Cross 12:10 boundary: oldest slot (nowMs - 143 * BUCKET_MS) expires out of 24h window,
+        // and completed 12:00 bucket supplies P50 rates
+        mutableClock.setMillis(nowMs + BUCKET_MS)
+        quantiles.sinceMs = nowMs
+        quantiles.rxSinceMs = nowMs
+        quantiles.snap = TrafficPercentiles(
+            txP25 = 50, txP50 = 512, txP75 = 900, txP99 = 1_500,
+            rxP25 = 200, rxP50 = 4_096, rxP75 = 8_000, rxP99 = 16_000
+        )
+        agg.reanchor()
+
+        val afterReset = agg.notificationSummary(nowMs + BUCKET_MS)
+        assertNotNull(afterReset)
+        assertEquals(4_096L, afterReset!!.rxP50)
+        assertEquals(512L, afterReset.txP50)
+        // 8_000 (from -6 buckets) + 12_000 (completed 12:00); the 4_000 oldest slot slid out
+        assertEquals(20_000L, afterReset.rxBytes24h)
+        assertEquals(5_000L, afterReset.txBytes24h)
+
+        // Even if a brief mid-bucket stop drain populates in-flight 12:10, completed 12:00 P50 wins
+        agg.onSample(500, 1_000, nowMs + BUCKET_MS)
+        quantiles.sinceMs = nowMs + BUCKET_MS
+        quantiles.rxSinceMs = nowMs + BUCKET_MS
+        quantiles.snap = TrafficPercentiles(
+            txP25 = 1, txP50 = 10, txP75 = 20, txP99 = 30,
+            rxP25 = 2, rxP50 = 20, rxP75 = 40, rxP99 = 60
+        )
+        agg.stopWithFinalDrain()
+
+        val afterMidBucketDrain = agg.notificationSummary(nowMs + BUCKET_MS)
+        assertNotNull(afterMidBucketDrain)
+        assertEquals(4_096L, afterMidBucketDrain!!.rxP50)
+        assertEquals(512L, afterMidBucketDrain.txP50)
+        assertEquals(21_000L, afterMidBucketDrain.rxBytes24h)
+        assertEquals(5_500L, afterMidBucketDrain.txBytes24h)
     }
 }
