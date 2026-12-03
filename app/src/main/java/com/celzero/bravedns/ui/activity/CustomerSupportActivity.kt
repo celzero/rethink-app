@@ -60,9 +60,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * CustomerSupportActivity: lets users submit a support request via email.
@@ -295,8 +292,7 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                         val sb = StringBuilder()
                         sb.append("cid: " + details.cid()?.take(12) + "\n")
                         sb.append("did: " + SupportDiagnostics.redactDid(details.did()) + "\n")
-                        sb.append("expiry: " + Utilities.convertLongToTime(details.expiry(),
-                            Constants.TIME_FORMAT_4) + "\n")
+                        sb.append("expiry: " + SupportDiagnostics.formatTs(details.expiry()) + "\n")
                         sb.append("providerId: " + details.providerID() + "\n")
                         sb.append("test: " + details.test() + "\n")
                         sb.append("allowRestore: " + details.allowRestore() + "\n\n")
@@ -503,7 +499,7 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
         val heavy = "===========================================================\n"
         val light = "-----------------------------------------------------------\n"
         val sb = StringBuilder()
-        val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.getDefault()).format(Date())
+        val now = formatTs(System.currentTimeMillis())
         val versionName = appVersionName()
 
         sb.append(heavy)
@@ -885,8 +881,5 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
         currentFocus?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
     }
 
-    private fun formatTs(ms: Long): String {
-        if (ms <= 0L || ms == Long.MAX_VALUE) return "N/A"
-        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
-    }
+    private fun formatTs(ms: Long): String = SupportDiagnostics.formatTs(ms)
 }

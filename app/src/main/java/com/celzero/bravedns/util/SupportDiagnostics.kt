@@ -33,6 +33,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 // builds and sends Rethink Plus support diagnostics, shared by phone and TV support screens
 object SupportDiagnostics {
@@ -72,7 +73,7 @@ object SupportDiagnostics {
         val heavy = "===========================================================\n"
         val light = "-----------------------------------------------------------\n"
         val sb = StringBuilder()
-        val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.getDefault()).format(Date())
+        val now = formatTs(System.currentTimeMillis())
         val versionName = appVersionName(ctx)
 
         sb.append(heavy)
@@ -499,7 +500,9 @@ object SupportDiagnostics {
 
     fun formatTs(ms: Long): String {
         if (ms <= 0L || ms == Long.MAX_VALUE) return "N/A"
-        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
+        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(ms))
     }
 
     /** Files to attach to the support zip, either of which may be null when absent or dropped. */

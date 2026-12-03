@@ -15,13 +15,18 @@
  */
 package com.celzero.bravedns.util
 
+import android.content.Context
+import com.celzero.bravedns.database.SubscriptionStateHistory
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.iab.InAppBillingHandler
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.TimeZone
 
 class SupportDiagnosticsTest {
 
@@ -82,5 +87,78 @@ class SupportDiagnosticsTest {
         assertTrue(body.contains("Account (CID): account-cid"))
         assertTrue(body.contains("Order ID     : GPA.1234-5678"))
         assertFalse(body.contains("Device ID"))
+    }
+
+    @Test
+    fun formatTsAlwaysFormatsInUtcRegardlessOfDefaultTimezone() {
+        // 2026-04-12 12:34:56 UTC
+        val epochMs = 1_775_997_296_000L
+        val originalTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            assertEquals("2026-04-12 12:34:56 UTC", SupportDiagnostics.formatTs(epochMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+            assertEquals("2026-04-12 12:34:56 UTC", SupportDiagnostics.formatTs(epochMs))
+        } finally {
+            TimeZone.setDefault(originalTz)
+        }
+    }
+
+    @Test
+    fun formatTsReturnsNaForNonPositiveAndSentinelValues() {
+        assertEquals("N/A", SupportDiagnostics.formatTs(0L))
+        assertEquals("N/A", SupportDiagnostics.formatTs(-1000L))
+        assertEquals("N/A", SupportDiagnostics.formatTs(Long.MAX_VALUE))
+    }
+
+    @Test
+    fun buildDiagnosticTextFormatsAllTimestampsInUtc() {
+        val originalTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            val ctx = mockk<Context>(relaxed = true) {
+                every { packageName } returns "com.celzero.bravedns"
+            }
+            val status = SubscriptionStatus().apply {
+                id = 1
+                status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+                productId = InAppBillingHandler.STD_PRODUCT_ID
+                planId = InAppBillingHandler.SUBS_PRODUCT_MONTHLY
+                purchaseTime = 1_775_997_296_000L   // 2026-04-12 12:34:56 UTC
+                billingExpiry = 1_778_589_296_000L  // 2026-05-12 12:34:56 UTC
+                accountExpiry = 1_778_675_696_000L  // 2026-05-13 12:34:56 UTC
+                lastUpdatedTs = 1_776_000_000_000L  // 2026-04-12 13:20:00 UTC
+                replacedAt = 1_775_900_000_000L     // 2026-04-11 09:33:20 UTC
+            }
+            val history = listOf(
+                SubscriptionStateHistory(
+                    id = 1,
+                    subscriptionId = 1,
+                    fromState = SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id,
+                    toState = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+                    timestamp = 1_775_997_296_000L, // 2026-04-12 12:34:56 UTC
+                    reason = "test",
+                )
+            )
+
+            val report = SupportDiagnostics.buildDiagnosticText(
+                ctx = ctx,
+                description = "Need help",
+                category = "Payment",
+                statuses = listOf(status),
+                history = history,
+            )
+
+            assertTrue(report.lines().any { it.startsWith("Generated   : ") && it.endsWith(" UTC") })
+            assertTrue(report.contains("purchaseTime     : 2026-04-12 12:34:56 UTC"))
+            assertTrue(report.contains("billingExpiry    : 2026-05-12 12:34:56 UTC"))
+            assertTrue(report.contains("accountExpiry    : 2026-05-13 12:34:56 UTC"))
+            assertTrue(report.contains("lastUpdatedTs    : 2026-04-12 13:20:00 UTC"))
+            assertTrue(report.contains("replacedAt       : 2026-04-11 09:33:20 UTC"))
+            assertTrue(report.contains("  2026-04-12 12:34:56 UTC  ACK_PENDING -> ACTIVE  [test]"))
+        } finally {
+            TimeZone.setDefault(originalTz)
+        }
     }
 }
