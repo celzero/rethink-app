@@ -13,24 +13,35 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -40,27 +51,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.R
-import com.celzero.bravedns.tv.ui.common.Surface
-import com.celzero.bravedns.tv.ui.common.TvTabRow
+import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
-import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
+import com.celzero.bravedns.tv.ui.common.Surface
+import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.TvSectionHeader
+import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.common.TvStatusDot
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
 import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -73,22 +90,19 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /**
- * DNS destination — encrypted-DNS resolver picker.
+ * DNS destination — 3-tier structured console for TV:
  *
- * Layout:
- *
- *  1. **Current resolver banner**: the live connected resolver name +
- *     protocol pill (derived from the connected-name stream, so it can
- *     not go stale).
- *  2. **Protocol tabs**: RDNS / DoH / DoT / DNSCrypt / DNS Proxy /
- *     ODoH / Smart DNS / System.
- *  3. **Endpoint list**: rows activate through [DnsEndpointStore];
- *     custom rows offer Edit and Delete (Delete refuses on the active
- *     row, and a proxy-lockdown conflict blocks DNS-proxy picks with
- *     the phone's message).
- *  4. **Header actions**: Refresh resolvers, restore DNS defaults,
- *     RDNS blocklist config and advanced view, DNSCrypt relays, SKY/MAX
- *     on the RDNS tab, and a System DNS panel on the System tab.
+ *  * **Header trailing**: Global maintenance actions (`Refresh`, `Reset defaults`)
+ *    stay tucked in the top-right corner rather than competing with protocols.
+ *  * **Tier 1 — Active Resolver Bar**: Slim telemetry capsule showing the
+ *    currently connected resolver and transport badge.
+ *  * **Tier 2 — Framed Protocol Selector Track**: Recessed capsule grouping
+ *    `RDNS`, `DoH`, `DoT`, `DNSCrypt`, `DNS Proxy`, `ODoH`, `Smart DNS`, `System`.
+ *  * **Tier 3 — Context Console & Compact 2-Column Resolver Grid**:
+ *    - On `RDNS`: Dedicated `RdnsConsoleCard` pairing Upstream Engine
+ *      (`Sky` vs `Max`) with On-Server Blocklists (`Configure blocklists`).
+ *    - On custom protocols: Inline `+ Add custom` / `Relays` actions on the
+ *      section header row above a crisp 2-column endpoint grid.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -101,22 +115,40 @@ fun DnsScreen(navController: NavController? = null) {
     val tabSaver = Saver<DnsTab, Int>(save = { it.ordinal }, restore = { DnsTab.entries[it] })
     var activeTab by rememberSaveable(stateSaver = tabSaver) { mutableStateOf(DnsTab.RDNS) }
 
-    var reloadKey by remember { mutableStateOf(0) }
+    var reloadKey by remember { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<DnsRow?>(null) }
     var inlineError by remember { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
 
+    val backStackEntry = navController?.currentBackStackEntryAsState()?.value
+    LaunchedEffect(backStackEntry) {
+        if (backStackEntry != null) {
+            reloadKey++
+        }
+    }
+
     val connectedDnsName by rememberAsImmutableState(
         liveData = appConfig.getConnectedDnsObservable(),
         initial = "—",
     ) { it.orEmpty().ifBlank { "—" } }
 
-    // D13: derive the live type from the connected-name stream instead
-    // of snapshotting; postConnectedDnsName always runs after the
-    // dnsType pref is written, so this can not go stale.
     val activeType = remember(connectedDnsName) { appConfig.getDnsType() }
+
+    val rows by produceState(initialValue = emptyList<DnsRow>(), reloadKey, activeTab) {
+        value = if (activeTab == DnsTab.SYSTEM) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.IO) { DnsEndpointStore.rows(activeTab) }
+        }
+    }
+
+    val rdnsBlocklistCount by produceState(initialValue = 0, reloadKey, connectedDnsName) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { appConfig.getRethinkPlusEndpoint()?.blocklistCount ?: 0 }.getOrDefault(0)
+        }
+    }
 
     fun showToast(msg: String) {
         Utilities.showToastUiCentered(context, msg, Toast.LENGTH_SHORT)
@@ -158,195 +190,206 @@ fun DnsScreen(navController: NavController? = null) {
 
     TvScreenScaffold(
         title = "DNS",
-        subtitle = "Pick the resolver Rethink sends all DNS through.",
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-        ) {
-            CurrentResolverBanner(name = connectedDnsName, type = activeType)
-            Spacer(Modifier.height(TvSpacing.RowGap))
-
-            // Header actions: refresh + restore on every tab; tab
-            // specific buttons follow in the header row.
+        subtitle = "Encrypted DNS transport and on-server blocklists.",
+        compactHeader = true,
+        headerTrailing = {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-            ) {
-                HeaderButton(
-                    label = if (refreshing) {
-                        stringResource(R.string.dc_refresh_toast)
-                    } else {
-                        "Refresh"
-                    },
-                    icon = Icons.Filled.Autorenew,
-                    enabled = !refreshing,
-                    onClick = { refreshResolvers() },
-                )
-                HeaderButton(label = "Reset", icon = null, enabled = true) { confirmReset = true }
-            }
-            notice?.let {
-                Text(
-                    text = it,
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
-            inlineError?.let {
-                Text(
-                    text = it,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
-
-            DnsTabs(active = activeTab, onSelect = { activeTab = it; inlineError = null })
-            Spacer(Modifier.height(4.dp))
-
-            if (activeTab == DnsTab.RDNS) {
-                SkyMaxRow(
-                    onSwitch = { toMax ->
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    if (toMax) DnsEndpointStore.switchRdnsToMax()
-                                    else DnsEndpointStore.switchRdnsToSky()
-                                }
-                            }
-                            withContext(Dispatchers.Main) { reloadKey++ }
-                        }
-                    },
-                    reloadKey = reloadKey,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SettingSectionHeader(
-                    text = when (activeTab) {
-                        DnsTab.SYSTEM -> stringResource(R.string.network_dns)
-                        DnsTab.SMART -> "${activeTab.label} endpoints"
-                        else -> "${activeTab.label} endpoints"
-                    },
-                    modifier = Modifier.weight(1f),
+                HeaderUtilityPill(
+                    icon = Icons.Filled.Autorenew,
+                    label = if (refreshing) "Refreshing…" else "Refresh",
+                    enabled = !refreshing,
+                    onClick = ::refreshResolvers,
                 )
-                val addRoute = activeTab.addRoute
-                val configRoute = activeTab.configRoute
-                if (activeTab == DnsTab.DNSCRYPT) {
-                    AddCustomButton(
-                        label = "Relays",
-                        showIcon = false,
-                        onClick = { navController?.navigate("dns/dnscrypt/relays") },
-                    )
-                    Spacer(Modifier.width(TvSpacing.RowGap))
-                }
-                if (activeTab == DnsTab.RDNS) {
-                    AddCustomButton(
-                        label = "Configure blocklists",
-                        showIcon = false,
-                        onClick = { navController?.navigate(configRoute ?: "dns/rdns-plus") },
-                    )
-                    Spacer(Modifier.width(TvSpacing.RowGap))
-                    AddCustomButton(
-                        label = "Advanced",
-                        showIcon = false,
-                        onClick = { navController?.navigate("dns/rdns-plus/advanced") },
-                    )
-                } else if (configRoute != null) {
-                    AddCustomButton(
-                        label = "Configure blocklists",
-                        showIcon = false,
-                        onClick = { navController?.navigate(configRoute) },
-                    )
-                } else if (addRoute != null) {
-                    AddCustomButton(onClick = { navController?.navigate(addRoute) })
-                }
+                HeaderUtilityPill(
+                    icon = Icons.Filled.RestartAlt,
+                    label = "Reset defaults",
+                    onClick = { confirmReset = true },
+                )
             }
+        },
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1040.dp),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap + 2.dp),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 36.dp),
+            ) {
+                item(key = "current-resolver", contentType = "banner") {
+                    CurrentResolverBanner(name = connectedDnsName, type = activeType)
+                }
 
-            if (activeTab == DnsTab.SYSTEM) {
-                SystemDnsPanel(
-                    onError = { inlineError = it },
-                    onDone = { reloadKey++ },
-                )
-            } else {
-                key(activeTab) {
-                    val rows by produceState(initialValue = emptyList<DnsRow>(), reloadKey, activeTab) {
-                        value = withContext(Dispatchers.IO) { DnsEndpointStore.rows(activeTab) }
+                if (notice != null) {
+                    item(key = "notice", contentType = "notice") {
+                        Text(
+                            text = notice!!,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
                     }
+                }
 
-                    if (rows.isEmpty()) {
+                if (inlineError != null) {
+                    item(key = "inline-error", contentType = "error") {
+                        Text(
+                            text = inlineError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                }
+
+                item(key = "protocol-track", contentType = "tabs") {
+                    DnsProtocolTrack(
+                        active = activeTab,
+                        onSelect = {
+                            activeTab = it
+                            inlineError = null
+                        },
+                    )
+                }
+
+                if (activeTab == DnsTab.RDNS) {
+                    item(key = "rdns-console", contentType = "rdns_console") {
+                        RdnsConsolePanel(
+                            reloadKey = reloadKey,
+                            blocklistCount = rdnsBlocklistCount,
+                            onSwitchEngine = { toMax ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            if (toMax) DnsEndpointStore.switchRdnsToMax()
+                                            else DnsEndpointStore.switchRdnsToSky()
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) { reloadKey++ }
+                                }
+                            },
+                            onConfigureBlocklists = {
+                                navController?.navigate("dns/rdns-plus")
+                            },
+                        )
+                    }
+                }
+
+                item(key = "section-header-${activeTab.name}", contentType = "header") {
+                    TvSectionHeader(
+                        text = when (activeTab) {
+                            DnsTab.SYSTEM -> stringResource(R.string.network_dns)
+                            else -> "${activeTab.label} resolvers (${rows.size})"
+                        },
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (activeTab == DnsTab.DNSCRYPT) {
+                                HeaderUtilityPill(
+                                    icon = Icons.Filled.Hub,
+                                    label = "Relays",
+                                    onClick = { navController?.navigate("dns/dnscrypt/relays") },
+                                )
+                            }
+                            val addRoute = activeTab.addRoute
+                            if (addRoute != null) {
+                                HeaderUtilityPill(
+                                    icon = Icons.Filled.Add,
+                                    label = "Add custom",
+                                    highlighted = true,
+                                    onClick = { navController?.navigate(addRoute) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (activeTab == DnsTab.SYSTEM) {
+                    item(key = "system-panel", contentType = "system_panel") {
+                        SystemDnsPanel(
+                            onError = { inlineError = it },
+                            onDone = { reloadKey++ },
+                        )
+                    }
+                } else if (rows.isEmpty()) {
+                    item(key = "empty-${activeTab.name}", contentType = "empty") {
                         Text(
                             text = when (activeTab) {
-                                DnsTab.RDNS -> "No RDNS endpoints found."
-                                DnsTab.SMART -> "No Smart DNS endpoints found."
-                                else -> "No ${activeTab.label} endpoints. Use + Add custom to add one."
+                                DnsTab.RDNS -> "No RDNS resolvers found."
+                                DnsTab.SMART -> "No Smart DNS resolvers found."
+                                else -> "No ${activeTab.label} resolvers yet. Select Add custom above to add one."
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                            modifier = Modifier.padding(start = 6.dp, top = 8.dp),
                         )
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 24.dp),
+                    }
+                } else {
+                    val rowPairs = rows.chunked(2)
+                    items(
+                        items = rowPairs,
+                        key = { pair -> "${activeTab.name}-${pair.first().key}" },
+                        contentType = { "dns_row_pair" },
+                    ) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            items(rows, key = { it.key }) { row ->
-                                DnsRowItem(
-                                    row = row,
-                                    onSelect = {
-                                        val selectedTab = activeTab
-                                        scope.launch(Dispatchers.IO) {
-                                            val ok = DnsEndpointStore.activate(selectedTab, row.key)
-                                            withContext(Dispatchers.Main) {
-                                                if (ok) {
-                                                    inlineError = null
-                                                    reloadKey++
-                                                } else {
-                                                    inlineError =
-                                                        context.getString(R.string.lockdown_check_setting_disabled)
+                            pair.forEach { row ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    DnsRowItem(
+                                        row = row,
+                                        onSelect = {
+                                            val selectedTab = activeTab
+                                            scope.launch(Dispatchers.IO) {
+                                                val ok = DnsEndpointStore.activate(selectedTab, row.key)
+                                                withContext(Dispatchers.Main) {
+                                                    if (ok) {
+                                                        inlineError = null
+                                                        reloadKey++
+                                                    } else {
+                                                        inlineError =
+                                                            context.getString(R.string.lockdown_check_setting_disabled)
+                                                    }
                                                 }
                                             }
-                                        }
-                                    },
-                                    onEdit = if (row.isCustom &&
-                                        (activeTab == DnsTab.RDNS || row.id > 0)
-                                    ) {
-                                        {
-                                            if (activeTab == DnsTab.RDNS) {
-                                                if (row.name == context.getString(R.string.rdns_plus)) {
-                                                    if (VpnController.hasTunnel()) {
+                                        },
+                                        onEdit = if (row.isCustom && (activeTab == DnsTab.RDNS || row.id > 0)) {
+                                            {
+                                                if (activeTab == DnsTab.RDNS) {
+                                                    if (row.name == context.getString(R.string.rdns_plus)) {
                                                         navController?.navigate("dns/rdns-plus")
                                                     } else {
-                                                        showToast(
-                                                            context.getString(R.string.ssv_toast_start_rethink),
+                                                        navController?.navigate(
+                                                            "dns/rdns/edit?name=${Uri.encode(row.name)}" +
+                                                                "&url=${Uri.encode(row.url)}",
                                                         )
                                                     }
                                                 } else {
-                                                    navController?.navigate(
-                                                        "dns/rdns/edit?name=${Uri.encode(row.name)}" +
-                                                            "&url=${Uri.encode(row.url)}",
-                                                    )
+                                                    navController?.navigate("${activeTab.addRoute}?id=${row.id}")
                                                 }
-                                            } else {
-                                                navController?.navigate(
-                                                    "${activeTab.addRoute}?id=${row.id}",
-                                                )
                                             }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onDelete = if (row.isCustom && !row.isSelected) {
-                                        { pendingDelete = row }
-                                    } else {
-                                        null
-                                    },
-                                )
+                                        } else {
+                                            null
+                                        },
+                                        onDelete = if (row.isCustom && !row.isSelected) {
+                                            { pendingDelete = row }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -396,54 +439,264 @@ fun DnsScreen(navController: NavController? = null) {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun HeaderButton(
+private fun HeaderUtilityPill(
+    icon: ImageVector,
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector?,
-    enabled: Boolean,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = TvSurfaceStyles.rowColors(),
+        colors = if (highlighted) {
+            TvSurfaceStyles.railItemColors(selected = true)
+        } else {
+            TvSurfaceStyles.rowColors(
+                container = TvColors.SurfaceContainerHigh,
+                content = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (icon != null) {
-                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.width(16.dp))
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
 
-/** D6: RDNS SKY / MAX segmented switch with the phone's descriptions. */
+/**
+ * Tier 2 — Recessed segmented track for DNS transport selection.
+ * Visually separates protocol tabs from action buttons and engine controls.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun SkyMaxRow(onSwitch: (Boolean) -> Unit, reloadKey: Int) {
-    val isMax by produceState(false, reloadKey) {
-        value = withContext(Dispatchers.IO) { runCatching { DnsEndpointStore.isRdnsMax() }.getOrDefault(false) }
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-        modifier = Modifier.padding(horizontal = 4.dp),
+private fun DnsProtocolTrack(active: DnsTab, onSelect: (DnsTab) -> Unit) {
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Pill,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        HeaderButton(label = "Sky", icon = null, enabled = isMax) { onSwitch(false) }
-        HeaderButton(label = "Max", icon = null, enabled = !isMax) { onSwitch(true) }
-        Text(
-            text = stringResource(if (isMax) R.string.rethink_max_desc else R.string.rethink_sky_desc),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DnsTab.entries.forEach { tab ->
+                key(tab) {
+                    TvSelectableChip(
+                        label = tab.label,
+                        selected = tab == active,
+                        onClick = { onSelect(tab) },
+                    )
+                }
+            }
+        }
     }
 }
 
-/** D1: the System DNS panel with the phone's lockdown guard. */
+/**
+ * Tier 3 (RDNS only) — Dedicated RDNS Console pairing the Sky/Max upstream
+ * engine selector with the on-server blocklist configurator.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RdnsConsolePanel(
+    reloadKey: Int,
+    blocklistCount: Int,
+    onSwitchEngine: (Boolean) -> Unit,
+    onConfigureBlocklists: () -> Unit,
+) {
+    val isMax by produceState(false, reloadKey) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { DnsEndpointStore.isRdnsMax() }.getOrDefault(false)
+        }
+    }
+
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Panel,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Panel),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(brush = TvGradients.heroAccent(), shape = TvShapes.Panel),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                // Left: Upstream Engine (Sky vs Max)
+                Column(
+                    modifier = Modifier.weight(1.25f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "UPSTREAM ENGINE",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        EngineModeCard(
+                            title = "Sky",
+                            subtitle = "Cloudflare edge",
+                            selected = !isMax,
+                            onClick = { if (isMax) onSwitchEngine(false) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        EngineModeCard(
+                            title = "Max",
+                            subtitle = "Global bare-metal",
+                            selected = isMax,
+                            onClick = { if (!isMax) onSwitchEngine(true) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            if (isMax) R.string.rethink_max_desc else R.string.rethink_sky_desc,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(86.dp)
+                        .background(TvColors.BorderVariant),
+                )
+
+                // Right: On-server Blocklists
+                Column(
+                    modifier = Modifier.weight(0.95f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "ON-SERVER BLOCKLISTS",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text(
+                        text = if (blocklistCount > 0) {
+                            "$blocklistCount blocklists active"
+                        } else {
+                            "Curated packs & 190+ lists"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Simple packs, individual lists, updates, and stamp restore.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TvButton(
+                        text = "Configure blocklists",
+                        leadingIcon = Icons.Filled.Shield,
+                        onClick = onConfigureBlocklists,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun EngineModeCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+        colors = TvSurfaceStyles.selectableRowColors(selected = selected),
+        border = TvSurfaceStyles.interactiveBorder(
+            shape = TvShapes.Medium,
+            restingColor = if (selected) TvColors.Border else TvColors.BorderVariant,
+        ),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TvStatusDot(
+                color = if (selected) TvColors.Success else TvColors.DisabledContent,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) {
+                        TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** System DNS panel with the phone's lockdown guard. */
 @Composable
 private fun SystemDnsPanel(onError: (String) -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
@@ -455,40 +708,49 @@ private fun SystemDnsPanel(onError: (String) -> Unit, onDone: () -> Unit) {
             runCatching { VpnController.getSystemDns() }.getOrDefault("")
         }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Medium,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = sysDns?.takeIf { it.isNotBlank() } ?: "Start Rethink to see the system DNS.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(start = 4.dp),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
-            PrimaryButton(label = "Use System DNS", enabled = sysDns != null) {
-                if (persistentState.wgGlobalLockdown) {
-                    onError(context.getString(R.string.lockdown_check_setting_disabled))
-                } else {
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            runCatching { appConfig.enableSystemDns() }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(TvSpacing.ContentHorizontal),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+        ) {
+            Text(
+                text = sysDns?.takeIf { it.isNotBlank() } ?: "Start Rethink to see the system DNS.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+                PrimaryButton(label = "Use System DNS", enabled = sysDns != null) {
+                    if (persistentState.wgGlobalLockdown) {
+                        onError(context.getString(R.string.lockdown_check_setting_disabled))
+                    } else {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching { appConfig.enableSystemDns() }
+                            }
+                            onDone()
                         }
-                        onDone()
                     }
                 }
-            }
-            sysDns?.takeIf { it.isNotBlank() }?.let { dns ->
-                SecondaryButton(label = "Copy") {
-                    val copied = UIUtils.clipboardCopy(context, dns, dns)
-                    showToast(
-                        context,
-                        context.getString(
-                            if (copied) R.string.info_dialog_url_copy_toast_msg else R.string.copy_failed_toast,
-                        ),
-                    )
+                sysDns?.takeIf { it.isNotBlank() }?.let { dns ->
+                    SecondaryButton(label = "Copy") {
+                        val copied = UIUtils.clipboardCopy(context, dns, dns)
+                        showToast(
+                            context,
+                            context.getString(
+                                if (copied) R.string.info_dialog_url_copy_toast_msg else R.string.copy_failed_toast,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -498,35 +760,39 @@ private fun SystemDnsPanel(onError: (String) -> Unit, onDone: () -> Unit) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun CurrentResolverBanner(name: String, type: AppConfig.DnsType) {
-    Surface(
-        shape = TvShapes.Small,
-        colors = androidx.tv.material3.SurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Large,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Large),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(
-                horizontal = TvSpacing.ContentHorizontal,
-                vertical = TvSpacing.ContentVertical,
-            ),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Currently connected",
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = name,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            TvStatusDot(
+                color = if (name == "—") TvColors.Warning else TvColors.Success,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = "Connected via",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = name,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(TvSpacing.CardGap))
             TypePill(type)
         }
     }
@@ -546,30 +812,23 @@ private fun TypePill(type: AppConfig.DnsType) {
     }
     Box(
         modifier = Modifier
-            .background(
-                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
-                TvShapes.Pill,
-            )
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .background(TvColors.PrimaryContainer, TvShapes.Pill)
+            .padding(horizontal = 14.dp, vertical = 5.dp),
     ) {
         Text(
             text = label,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = TvColors.OnPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
 
-@Composable
-private fun DnsTabs(active: DnsTab, onSelect: (DnsTab) -> Unit) {
-    TvTabRow(
-        tabs = DnsTab.entries.toList(),
-        selected = active,
-        label = { it.label },
-        onSelect = onSelect,
-    )
-}
-
+/**
+ * Compact endpoint card with optional sibling Edit / Delete pills so
+ * D-pad Left/Right moves deterministically without nested focusables.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DnsRowItem(
@@ -578,56 +837,109 @@ private fun DnsRowItem(
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
-    Surface(
-        onClick = onSelect,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.rowColors(),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = TvSpacing.ContentHorizontal,
-                vertical = 14.dp,
+        Surface(
+            onClick = onSelect,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+            colors = TvSurfaceStyles.selectableRowColors(selected = row.isSelected),
+            border = TvSurfaceStyles.interactiveBorder(
+                shape = TvShapes.Medium,
+                restingColor = if (row.isSelected) TvColors.Border else TvColors.BorderVariant,
             ),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f)
+                .height(68.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = row.name,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    if (row.isSelected) {
-                        Spacer(Modifier.width(TvSpacing.GroupGap))
-                        ActivePill()
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvStatusDot(
+                    color = if (row.isSelected) TvColors.Success else TvColors.DisabledContent,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = row.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (row.isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (row.isSelected) {
+                            Spacer(Modifier.width(8.dp))
+                            ActivePill()
+                        } else if (row.isCustom) {
+                            Spacer(Modifier.width(8.dp))
+                            TagPill("custom")
+                        }
                     }
-                    if (row.isCustom) {
-                        Spacer(Modifier.width(TvSpacing.RowGap))
-                        TagPill("custom")
+                    if (row.url.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = row.url,
+                            color = if (row.isSelected) {
+                                TvColors.OnPrimaryContainer.copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                }
-                if (row.url.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = row.url,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (onEdit != null) {
-                Spacer(Modifier.width(TvSpacing.RowGap))
-                HeaderButton(label = "Edit", icon = null, enabled = true) { onEdit() }
-            }
-            if (onDelete != null) {
-                Spacer(Modifier.width(TvSpacing.RowGap))
-                HeaderButton(label = stringResource(R.string.lbl_delete), icon = null, enabled = true) {
-                    onDelete()
                 }
             }
         }
+        if (onEdit != null) {
+            RowActionPill(label = "Edit", onClick = onEdit)
+        }
+        if (onDelete != null) {
+            RowActionPill(
+                label = stringResource(R.string.lbl_delete),
+                destructive = true,
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RowActionPill(
+    label: String,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        colors = if (destructive) {
+            TvSurfaceStyles.destructiveButtonColors()
+        } else {
+            TvSurfaceStyles.secondaryButtonColors()
+        },
+        border = if (destructive) {
+            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill)
+        } else {
+            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill)
+        },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        )
     }
 }
 
@@ -653,13 +965,15 @@ private fun deleteSuccessRes(tab: DnsTab): Int = when (tab) {
 private fun ActivePill() {
     Box(
         modifier = Modifier
-            .background(TvColors.Success, TvShapes.Pill)
-            .padding(horizontal = 10.dp, vertical = 2.dp),
+            .background(TvColors.SuccessContainer, TvShapes.Pill)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
             "Active",
-            color = TvColors.OnSuccess,
+            color = TvColors.Success,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -676,46 +990,9 @@ private fun TagPill(label: String) {
             label,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
         )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun AddCustomButton(
-    label: String = "Add custom",
-    showIcon: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showIcon) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    modifier = Modifier.width(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
     }
 }
 

@@ -189,22 +189,8 @@ private fun RelayRow(
     Surface(
         onClick = onToggle,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (relay.isSelected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            contentColor = if (relay.isSelected) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
+        colors = TvSurfaceStyles.selectableRowColors(selected = relay.isSelected),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

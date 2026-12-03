@@ -67,19 +67,31 @@ internal object RdnsAdvancedBlocklistStore : KoinComponent {
 
     suspend fun initialSnapshot(): RdnsBlocklistSnapshot? {
         val endpoint = appConfig.getRethinkPlusEndpoint() ?: return null
-        val currentTags = RdnsPlusBlocklistStore.initialTags() ?: return null
-        val stamp = Utilities.getRemoteBlocklistStamp(endpoint.url)
-        val restoredTags = if (stamp.isBlank()) {
-            emptySet()
-        } else {
-            RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE)
-                .ifEmpty { return null }
+        val resolvedCurrent = RdnsPlusBlocklistStore.initialTags()
+        if (resolvedCurrent != null) {
+            val stamp = Utilities.getRemoteBlocklistStamp(endpoint.url)
+            val restoredTags = if (stamp.isBlank()) {
+                emptySet()
+            } else {
+                RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE)
+                    .ifEmpty { resolvedCurrent }
+            }
+            return RdnsBlocklistSnapshot(
+                url = endpoint.url,
+                blocklistCount = endpoint.blocklistCount,
+                tags = restoredTags,
+                currentTags = resolvedCurrent,
+            )
         }
+        // When the VPN tunnel is stopped, Go RDNS cannot decode a non-empty stamp.
+        // Fall back to the Room-persisted tag selection for read/edit display without
+        // overwriting endpoint.url; revert still restores snapshot.url verbatim.
+        val dbTags = selectedTags()
         return RdnsBlocklistSnapshot(
             url = endpoint.url,
             blocklistCount = endpoint.blocklistCount,
-            tags = restoredTags,
-            currentTags = currentTags,
+            tags = dbTags,
+            currentTags = dbTags,
         )
     }
 

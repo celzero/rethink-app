@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,8 +52,13 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.celzero.bravedns.R
+import com.celzero.bravedns.customdownloader.RemoteBlocklistCoordinator
 import com.celzero.bravedns.database.RethinkRemoteFileTag
+import com.celzero.bravedns.download.AppDownloadManager
+import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.RethinkBlocklistManager
 import com.celzero.bravedns.service.RethinkBlocklistManager.RethinkBlocklistType
 import com.celzero.bravedns.service.VpnController
@@ -60,6 +68,7 @@ import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.common.TvSheetDialog
 import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -79,11 +88,14 @@ private data class StampRestoreRequest(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
+    val context = koinInject<android.content.Context>()
+    val appDownloadManager = koinInject<AppDownloadManager>()
+    val persistentState = koinInject<PersistentState>()
     val appScope = koinInject<CoroutineScope>()
     val scope = rememberCoroutineScope()
     val serialDispatcher = remember { Dispatchers.IO.limitedParallelism(1) }
 
-    var loadAttempt by remember { mutableStateOf(0) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var snapshot by remember { mutableStateOf<RdnsBlocklistSnapshot?>(null) }
@@ -94,6 +106,13 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     var applying by remember { mutableStateOf(false) }
     var mutating by remember { mutableStateOf(false) }
     var applyJob by remember { mutableStateOf<Job?>(null) }
+
+    // Download & update state (shared parity with RdnsPlusBlocklistScreen)
+    var downloading by remember { mutableStateOf(false) }
+    var needsDownload by remember { mutableStateOf(false) }
+    var downloadBusy by remember { mutableStateOf(false) }
+    var downloadError by remember { mutableStateOf<String?>(null) }
+    var suppressed by remember { mutableStateOf(false) }
 
     var query by remember { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf("") }
@@ -110,6 +129,113 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     var showRevertConfirm by remember { mutableStateOf(false) }
     var showBackConfirm by remember { mutableStateOf(false) }
 
+    fun refreshDownloadFlags() {
+        scope.launch(Dispatchers.IO) {
+            val active = RdnsPlusBlocklistStore.isDownloadActive()
+            val has = RdnsPlusBlocklistStore.hasBlocklists()
+            withContext(Dispatchers.Main) {
+                downloading = active
+                needsDownload = !active && !has
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshDownloadFlags() }
+
+    val requiredStatus by appDownloadManager.downloadRequired.observeAsState()
+    LaunchedEffect(requiredStatus) {
+        val st = requiredStatus ?: return@LaunchedEffect
+        when (st) {
+            AppDownloadManager.DownloadManagerStatus.NOT_AVAILABLE ->
+                notice = context.getString(R.string.blocklist_not_available_toast)
+            AppDownloadManager.DownloadManagerStatus.NOT_REQUIRED -> {
+                notice = context.getString(R.string.blocklist_update_check_not_required)
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
+            AppDownloadManager.DownloadManagerStatus.FAILURE -> {
+                applyError = context.getString(R.string.blocklist_update_check_failure)
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
+            AppDownloadManager.DownloadManagerStatus.SUCCESS -> {
+                notice = "Update available."
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
+            else -> {}
+        }
+    }
+
+    val downloadState by appDownloadManager.downloadState.observeAsState()
+    LaunchedEffect(downloadState) {
+        when (val s = downloadState) {
+            is AppDownloadManager.DownloadState.Success -> {
+                downloadError = null
+                notice = "Blocklists updated."
+                appDownloadManager.resetDownloadState()
+                refreshDownloadFlags()
+                loadAttempt++
+            }
+            is AppDownloadManager.DownloadState.Error -> {
+                downloadError = s.reason
+                appDownloadManager.resetDownloadState()
+                refreshDownloadFlags()
+            }
+            else -> {}
+        }
+    }
+
+    val remoteWorkInfos by remember {
+        WorkManager.getInstance(context)
+            .getWorkInfosByTagLiveData(RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER)
+    }.observeAsState()
+    LaunchedEffect(remoteWorkInfos) {
+        val list = remoteWorkInfos
+        if (list != null) {
+            val inFlight = list.firstOrNull {
+                it.state == WorkInfo.State.ENQUEUED ||
+                    it.state == WorkInfo.State.RUNNING ||
+                    it.state == WorkInfo.State.BLOCKED
+            }
+            if (inFlight != null) {
+                downloading = true
+                needsDownload = false
+                return@LaunchedEffect
+            }
+            val terminal = list.lastOrNull()
+            if (terminal != null &&
+                (terminal.state == WorkInfo.State.FAILED ||
+                    terminal.state == WorkInfo.State.CANCELLED) &&
+                !suppressed
+            ) {
+                downloadError = persistentState.lastDownloadFailureReason
+                    .ifBlank { "Blocklist download failed." }
+                WorkManager.getInstance(context).pruneWork()
+            } else if (terminal?.state == WorkInfo.State.SUCCEEDED) {
+                downloadError = null
+                WorkManager.getInstance(context).pruneWork()
+                loadAttempt++
+            }
+        }
+        refreshDownloadFlags()
+    }
+
+    LaunchedEffect(needsDownload, downloadError, suppressed) {
+        if (needsDownload && downloadError == null && !downloadBusy && !suppressed) {
+            downloadBusy = true
+            val started = withContext(Dispatchers.IO) { RdnsPlusBlocklistStore.startDownload() }
+            downloadBusy = false
+            if (started) {
+                downloading = true
+                needsDownload = false
+            }
+        }
+    }
+
     LaunchedEffect(loadAttempt) {
         loading = true
         loadError = null
@@ -120,7 +246,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         val loaded = result.getOrNull()
         if (loaded == null) {
             loadError = result.exceptionOrNull()?.message
-                ?: "Could not load the current blocklist selection. Start Rethink and retry."
+                ?: "Could not load the current blocklist selection."
         } else {
             snapshot = loaded
             selectedTags = loaded.currentTags
@@ -128,15 +254,12 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
             dirty = needsApply
             if (needsApply) RdnsAdvancedBlocklistStore.applyPending = true
         }
-        loading = false
-    }
-
-    LaunchedEffect(Unit) {
-        val result = runCatching {
+        val subRes = runCatching {
             withContext(Dispatchers.IO) { RdnsAdvancedBlocklistStore.subgroups() }
         }
-        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        result.getOrNull()?.let { availableSubgroups = it }
+        subRes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        subRes.getOrNull()?.let { availableSubgroups = it }
+        loading = false
     }
 
     LaunchedEffect(query) {
@@ -144,7 +267,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         debouncedQuery = query.trim()
     }
 
-    val pagingFlow = remember(debouncedQuery, selectedOnly, selectedSubgroups) {
+    val pagingFlow = remember(debouncedQuery, selectedOnly, selectedSubgroups, loadAttempt) {
         RdnsAdvancedBlocklistStore
             .page(debouncedQuery, selectedOnly, selectedSubgroups)
             .cachedIn(scope)
@@ -169,7 +292,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                 dirty = true
                 RdnsAdvancedBlocklistStore.applyPending = true
                 applyError = result.exceptionOrNull()?.message
-                    ?: "Could not apply the selection. Start Rethink and try again."
+                    ?: "Saved locally — start Rethink to apply onto resolver."
             }
         }
         return applied
@@ -184,6 +307,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     }
 
     val vpnStatus by VpnController.connectionStatus.observeAsState()
+    val hasTunnel = remember(vpnStatus) { VpnController.hasTunnel() }
     LaunchedEffect(vpnStatus, dirty) {
         if (dirty && VpnController.hasTunnel()) scheduleApply()
     }
@@ -219,7 +343,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         if (restoreLoading) return
         restoreError = null
         if (!VpnController.hasTunnel()) {
-            restoreError = "Start Rethink to restore blocklists."
+            restoreError = "Start Rethink to restore blocklists from a stamp."
             return
         }
         val stamp = extractRdnsStamp(restoreText)
@@ -301,6 +425,17 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         }
     }
 
+    fun switchToSimple() {
+        if (dirty) {
+            applyJob?.cancel()
+            appScope.launch { applySelection() }
+        }
+        navController?.navigate("dns/rdns-plus") {
+            popUpTo("dns/rdns-plus/advanced") { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
     BackHandler(
         enabled = dirty && !showBackConfirm && !showRevertConfirm &&
             pendingRestore == null && !showSubgroups && !mutating && !applying,
@@ -308,200 +443,289 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         showBackConfirm = true
     }
 
+    val vpnHint = if (hasTunnel) "" else " · Start Rethink to apply live"
+
     TvScreenScaffold(
-        title = "Advanced RDNS blocklists",
-        subtitle = "Choose individual blocklists and restore a selection from a stamp.",
+        title = "RDNS blocklists",
+        subtitle = "${selectedTags.size} lists selected · Choose individual blocklists or restore from a stamp$vpnHint",
+        compactHeader = true,
     ) {
-        Column(
+        Box(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1040.dp),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
             ) {
-                OutlinedTextField(
-                    value = restoreText,
-                    onValueChange = {
-                        restoreText = it
-                        restoreError = null
-                    },
-                    label = { Text("Restore from link or stamp") },
-                    singleLine = true,
-                    enabled = !restoreLoading && !mutating,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submitRestore() }),
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
-                TvButton(
-                    text = if (restoreLoading) "Reading…" else "Restore",
-                    enabled = !restoreLoading && !mutating && restoreText.isNotBlank(),
-                    onClick = ::submitRestore,
-                )
-            }
-            restoreError?.let { InlineError(it) }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Search blocklists") },
-                    singleLine = true,
-                    enabled = loadError == null,
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
-                TvSelectableChip(
-                    label = stringResource(R.string.lbl_all),
-                    selected = !selectedOnly,
-                    onClick = { selectedOnly = false },
-                )
-                TvSelectableChip(
-                    label = stringResource(R.string.rt_filter_parent_selected),
-                    selected = selectedOnly,
-                    onClick = { selectedOnly = true },
-                )
-                TvSelectableChip(
-                    label = if (selectedSubgroups.isEmpty()) "Subgroups" else
-                        "Subgroups (${selectedSubgroups.size})",
-                    selected = selectedSubgroups.isNotEmpty(),
-                    enabled = availableSubgroups.isNotEmpty(),
-                    onClick = {
-                        draftSubgroups = selectedSubgroups
-                        showSubgroups = true
-                    },
-                )
-            }
-
-            val caption = if (selectedSubgroups.isEmpty()) {
-                stringResource(R.string.rt_filter_desc, rows.itemCount.toString())
-                    .replace("<u>", "")
-                    .replace("</u>", "")
-            } else {
-                stringResource(
-                    R.string.rt_filter_desc_subgroups,
-                    rows.itemCount.toString(),
-                    stringResource(R.string.lbl_all),
-                    selectedSubgroups.sorted().joinToString(),
-                ).replace("<u>", "").replace("</u>", "")
-            }
-            Text(
-                text = caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            if (loading) {
-                Text(
-                    text = "Loading blocklists…",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            } else if (loadError != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
-                    InlineError(loadError.orEmpty())
-                    TvButton(
-                        text = "Retry",
-                        onClick = { loadAttempt++ },
-                    )
-                }
-            } else {
-                val refreshState = rows.loadState.refresh
-                if (refreshState is LoadState.Error) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-                    ) {
-                        InlineError(
-                            refreshState.error.message ?: "Could not load blocklists.",
-                            modifier = Modifier.weight(1f),
-                        )
-                        TvButton(text = "Retry", onClick = { rows.retry() })
-                    }
-                }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-                    contentPadding = PaddingValues(bottom = TvSpacing.RowGap),
-                ) {
-                    items(
-                        count = rows.itemCount,
-                        key = rows.itemKey { it.value },
-                    ) { index ->
-                        val tag = rows[index] ?: return@items
-                        BlocklistRow(
-                            tag = tag,
-                            selected = selectedTags.contains(tag.value),
-                            enabled = !mutating,
-                            onClick = { toggleTag(tag) },
-                        )
-                    }
-                    if (rows.loadState.append is LoadState.Loading) {
-                        item(key = "loading-more") {
-                            Text(
-                                text = "Loading more blocklists…",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = TvSpacing.RowGap),
-                            )
+                RdnsBlocklistModeToolbar(
+                    isAdvanced = true,
+                    onSelectSimple = ::switchToSimple,
+                    onSelectAdvanced = {},
+                    version = RdnsPlusBlocklistStore.versionLabel(),
+                    updateAvailable = RdnsPlusBlocklistStore.updateAvailable(),
+                    busy = downloadBusy || downloading,
+                    onCheck = {
+                        downloadError = null
+                        notice = null
+                        downloadBusy = true
+                        scope.launch(Dispatchers.IO) {
+                            RdnsPlusBlocklistStore.checkUpdate()
+                            withContext(Dispatchers.Main) { downloadBusy = false }
                         }
-                    }
-                }
-            }
-
-            applyError?.let { InlineError(it) }
-            notice?.let {
-                Text(
-                    text = it,
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
-            ) {
-                TvButton(
-                    text = if (applying) "Applying…" else stringResource(R.string.lbl_apply),
-                    enabled = dirty && !applying && !mutating && loadError == null,
-                    onClick = {
-                        if (!applying) {
-                            applyJob?.cancel()
-                            scope.launch {
-                                applying = true
-                                val applied = applySelection()
-                                applying = false
-                                if (applied) navController?.popBackStack()
+                    },
+                    onUpdate = {
+                        suppressed = false
+                        downloadError = null
+                        notice = null
+                        downloadBusy = true
+                        scope.launch(Dispatchers.IO) {
+                            val started = RdnsPlusBlocklistStore.download(update = true)
+                            withContext(Dispatchers.Main) {
+                                downloadBusy = false
+                                if (started) {
+                                    downloading = true
+                                    needsDownload = false
+                                } else {
+                                    notice =
+                                        context.getString(R.string.blocklist_update_check_not_required)
+                                }
+                            }
+                        }
+                    },
+                    onRedownload = {
+                        suppressed = false
+                        downloadError = null
+                        notice = null
+                        downloadBusy = true
+                        scope.launch(Dispatchers.IO) {
+                            val started = RdnsPlusBlocklistStore.download(update = false)
+                            withContext(Dispatchers.Main) {
+                                downloadBusy = false
+                                if (started) {
+                                    downloading = true
+                                    needsDownload = false
+                                } else {
+                                    applyError =
+                                        context.getString(R.string.blocklist_update_check_failure)
+                                }
                             }
                         }
                     },
                 )
-                TvButton(
-                    text = "Revert",
-                    enabled = dirty && !applying && !mutating && snapshot != null,
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = { showRevertConfirm = true },
-                )
+
+                if (downloading) {
+                    DownloadStatusView(
+                        message = stringResource(R.string.notif_download_content_text),
+                        error = downloadError,
+                        showCancel = true,
+                        busy = downloadBusy,
+                        onCancel = {
+                            suppressed = true
+                            RdnsPlusBlocklistStore.cancelDownload()
+                            appDownloadManager.resetDownloadState()
+                            refreshDownloadFlags()
+                        },
+                    )
+                    return@Column
+                }
+
+                if (needsDownload) {
+                    DownloadStatusView(
+                        message = "Blocklists not available yet.",
+                        error = downloadError,
+                        showCancel = false,
+                        busy = downloadBusy,
+                        onRetry = {
+                            downloadError = null
+                            suppressed = false
+                            downloadBusy = true
+                            scope.launch(Dispatchers.IO) {
+                                val started = RdnsPlusBlocklistStore.startDownload()
+                                withContext(Dispatchers.Main) {
+                                    downloadBusy = false
+                                    if (started) {
+                                        downloading = true
+                                        needsDownload = false
+                                    } else {
+                                        refreshDownloadFlags()
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    return@Column
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search blocklists") },
+                        singleLine = true,
+                        enabled = loadError == null,
+                        modifier = Modifier.weight(1.3f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    TvSelectableChip(
+                        label = stringResource(R.string.lbl_all),
+                        selected = !selectedOnly,
+                        onClick = { selectedOnly = false },
+                    )
+                    TvSelectableChip(
+                        label = stringResource(R.string.rt_filter_parent_selected),
+                        selected = selectedOnly,
+                        onClick = { selectedOnly = true },
+                    )
+                    TvSelectableChip(
+                        label = if (selectedSubgroups.isEmpty()) {
+                            "Subgroups"
+                        } else {
+                            "Subgroups (${selectedSubgroups.size})"
+                        },
+                        selected = selectedSubgroups.isNotEmpty(),
+                        enabled = availableSubgroups.isNotEmpty(),
+                        onClick = {
+                            draftSubgroups = selectedSubgroups
+                            showSubgroups = true
+                        },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                ) {
+                    OutlinedTextField(
+                        value = restoreText,
+                        onValueChange = {
+                            restoreText = it
+                            restoreError = null
+                        },
+                        label = { Text("Restore from link or stamp") },
+                        singleLine = true,
+                        enabled = !restoreLoading && !mutating,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitRestore() }),
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    TvButton(
+                        text = if (restoreLoading) "Reading…" else "Restore",
+                        enabled = !restoreLoading && !mutating && restoreText.isNotBlank(),
+                        onClick = ::submitRestore,
+                    )
+                    if (dirty) {
+                        TvButton(
+                            text = if (applying) "Applying…" else stringResource(R.string.lbl_apply),
+                            enabled = !applying && !mutating && loadError == null,
+                            onClick = {
+                                if (!applying) {
+                                    applyJob?.cancel()
+                                    scope.launch {
+                                        applying = true
+                                        val applied = applySelection()
+                                        applying = false
+                                        if (applied) navController?.popBackStack()
+                                    }
+                                }
+                            },
+                        )
+                        TvButton(
+                            text = "Revert",
+                            enabled = !applying && !mutating && snapshot != null,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = { showRevertConfirm = true },
+                        )
+                    }
+                }
+                restoreError?.let { InlineError(it) }
+                applyError?.let { InlineError(it) }
+                downloadError?.let { InlineError(it) }
+                notice?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                if (loading) {
+                    Text(
+                        text = "Loading blocklists…",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                } else if (loadError != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+                        InlineError(loadError.orEmpty())
+                        TvButton(
+                            text = "Retry",
+                            onClick = { loadAttempt++ },
+                        )
+                    }
+                } else {
+                    val refreshState = rows.loadState.refresh
+                    if (refreshState is LoadState.Error) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                        ) {
+                            InlineError(
+                                refreshState.error.message ?: "Could not load blocklists.",
+                                modifier = Modifier.weight(1f),
+                            )
+                            TvButton(text = "Retry", onClick = { rows.retry() })
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                        contentPadding = PaddingValues(bottom = 24.dp, end = 8.dp),
+                    ) {
+                        items(
+                            count = rows.itemCount,
+                            key = rows.itemKey { it.value },
+                        ) { index ->
+                            val tag = rows[index] ?: return@items
+                            BlocklistRow(
+                                tag = tag,
+                                selected = selectedTags.contains(tag.value),
+                                enabled = !mutating,
+                                onClick = { toggleTag(tag) },
+                            )
+                        }
+                        if (rows.loadState.append is LoadState.Loading) {
+                            item(key = "loading-more") {
+                                Text(
+                                    text = "Loading more blocklists…",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = TvSpacing.RowGap),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -574,13 +798,16 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                         val applied = applySelection()
                         applying = false
                         showBackConfirm = false
-                        if (applied) navController?.popBackStack()
+                        if (applied || !hasTunnel) navController?.popBackStack()
                     }
                 }
             },
             onDismiss = { showBackConfirm = false },
             neutralLabel = stringResource(R.string.rt_dialog_neutral),
-            onNeutral = { showBackConfirm = false },
+            onNeutral = {
+                showBackConfirm = false
+                navController?.popBackStack()
+            },
             dismissLabel = stringResource(R.string.notif_dialog_pause_dialog_negative),
             confirmDestructive = false,
         )
@@ -601,10 +828,13 @@ private fun BlocklistRow(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.rowColors(),
+        colors = TvSurfaceStyles.selectableRowColors(selected = selected),
+        border = TvSurfaceStyles.interactiveBorder(
+            restingColor = if (selected) TvColors.Border else TvColors.BorderVariant,
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(84.dp),
+            .height(74.dp),
     ) {
         Row(
             modifier = Modifier
@@ -616,6 +846,7 @@ private fun BlocklistRow(
                 Text(
                     text = tag.vname,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -623,7 +854,11 @@ private fun BlocklistRow(
                 Text(
                     text = listOf(tag.group, tag.subg).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) {
+                        TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -632,16 +867,18 @@ private fun BlocklistRow(
             androidx.tv.material3.Surface(
                 shape = TvShapes.Pill,
                 colors = SurfaceDefaults.colors(
-                    containerColor = if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surface,
-                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                    containerColor = if (selected) TvColors.SuccessContainer
+                    else TvColors.SurfaceContainerHighest,
+                    contentColor = if (selected) TvColors.Success
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             ) {
                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Text(
-                        text = if (selected) "Selected" else "Not selected",
+                        text = if (selected) "Selected" else "Off",
                         style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

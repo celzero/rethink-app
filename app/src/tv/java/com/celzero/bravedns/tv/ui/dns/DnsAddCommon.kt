@@ -103,20 +103,12 @@ internal fun SegmentedChoice(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun PrimaryButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(
+    com.celzero.bravedns.tv.ui.common.Surface(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-        ),
+        colors = TvSurfaceStyles.primaryButtonColors(),
+        border = TvSurfaceStyles.primaryButtonBorder(),
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
@@ -127,17 +119,11 @@ internal fun PrimaryButton(label: String, enabled: Boolean, onClick: () -> Unit)
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun SecondaryButton(label: String, onClick: () -> Unit) {
-    Surface(
+    com.celzero.bravedns.tv.ui.common.Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
+        colors = TvSurfaceStyles.secondaryButtonColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
