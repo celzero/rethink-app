@@ -75,7 +75,7 @@ private enum class BulkAction { BYPASS_ALL, CLEAR_ALL }
  * TV counterpart of the phone's `RpnBypassAppsActivity`.
  *
  * Lists all tracked apps and lets the user mark them as **excluded
- * from RPN (Rethink Private Network) proxies**. Excluded apps skip
+ * from RPN proxies**. Excluded apps skip
  * Rethink Proxy servers and use the direct connection.
  *
  * Writes go through [FirewallManager.updateIsProxyExcluded] — the same
@@ -180,9 +180,9 @@ fun RpnBypassAppsScreen() {
         subtitle = if (rows.isEmpty()) {
             "Discovering installed apps…"
         } else if (bypassedCount == 0) {
-            "No apps bypass Rethink Private Network. Press center on a row to exclude it."
+            "No apps bypass RPN. Press center on a row to exclude it."
         } else {
-            "$bypassedCount of ${rows.size} apps bypass Rethink Private Network " +
+            "$bypassedCount of ${rows.size} apps bypass RPN " +
                 "(use the direct connection). Press center on a row to change it."
         },
     ) {

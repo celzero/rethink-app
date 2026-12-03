@@ -9,16 +9,16 @@
  */
 package com.celzero.bravedns.tv.ui.apps
 
-import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,15 +33,13 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,10 +49,10 @@ import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.Text
 import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.service.FirewallManager
+import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.theme.TvColors
@@ -65,10 +63,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * In-memory cache of rasterized [ImageBitmap] app icons keyed by `packageName@size`.
+ * Eliminates repeated `PackageManager` IPC and main-thread adaptive icon rasterization
+ * during D-pad scrolling across the Apps grid.
+ */
+private val appIconCache = LruCache<String, ImageBitmap>(192)
+
+/**
  * Immutable snapshot of an [AppInfo] row, projected out of the upstream
- * mutate-in-place LiveData collection. Holding plain `AppInfo`s in
- * Compose state hits the structural-equality-doesn't-fire problem
- * documented in [com.celzero.bravedns.tv.ui.common.rememberAsImmutableState].
+ * mutate-in-place LiveData collection.
  */
 internal data class AppRow(
     val uid: Int,
@@ -94,17 +97,6 @@ internal fun AppInfo.toRow() = AppRow(
 
 /**
  * Apps destination — per-app firewall rules at-a-glance.
- *
- * Mirrors upstream's `AppListActivity`: a grid of installed apps with
- * icon + name + status pill. Focused cards are highlighted with the
- * standard TV selection ring; pressing the D-pad center pushes a
- * detail screen onto the nav back-stack where the user changes
- * firewall + connection status (the same fields the phone's
- * `AppInfoActivity` exposes via spinners).
- *
- * Caveat: per-app domain/IP rules and per-app proxy mapping aren't
- * surfaced in v1 — those will land as their own sub-destinations
- * during the polish phase.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -148,9 +140,13 @@ fun AppsScreen(navController: NavController? = null) {
             verticalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp, end = 24.dp),
+            contentPadding = PaddingValues(bottom = 32.dp, end = 24.dp),
         ) {
-            items(rows, key = { it.uid.toString() + "/" + it.packageName }) { row ->
+            items(
+                items = rows,
+                key = { it.uid.toString() + "/" + it.packageName },
+                contentType = { "app_card" },
+            ) { row ->
                 AppCard(
                     row = row,
                     onClick = {
@@ -172,6 +168,7 @@ private fun AppCard(row: AppRow, onClick: () -> Unit) {
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
             .height(112.dp),
@@ -207,9 +204,7 @@ private fun AppCard(row: AppRow, onClick: () -> Unit) {
 }
 
 /**
- * One-word status pill summarising the (FirewallStatus, ConnectionStatus)
- * pair into the same shorthand upstream uses in its rule-summary
- * tooltips.
+ * One-word status pill summarising the (FirewallStatus, ConnectionStatus) pair.
  */
 @Composable
 internal fun StatusPill(
@@ -219,7 +214,6 @@ internal fun StatusPill(
     val (label, container, content) = pillFor(firewallStatus, connectionStatus)
     Box(
         modifier = Modifier
-            .padding(horizontal = 0.dp)
             .background(container, TvShapes.Pill)
             .padding(horizontal = 10.dp, vertical = 2.dp),
     ) {
@@ -243,16 +237,16 @@ internal fun pillFor(
     connectionStatus: FirewallManager.ConnectionStatus,
 ): StatusPillStyle = when (firewallStatus) {
     FirewallManager.FirewallStatus.BYPASS_UNIVERSAL ->
-        StatusPillStyle("Bypass", TvColors.SecondaryContainer, TvColors.OnSecondaryContainer)
+        StatusPillStyle("Bypass", TvColors.WarningContainer, TvColors.OnWarningContainer)
     FirewallManager.FirewallStatus.BYPASS_DNS_FIREWALL ->
         StatusPillStyle("Bypass+", TvColors.SecondaryContainer, TvColors.OnSecondaryContainer)
     FirewallManager.FirewallStatus.EXCLUDE ->
-        StatusPillStyle("Exclude", TvColors.SurfaceVariant, TvColors.OnSurfaceVariant)
+        StatusPillStyle("Exclude", TvColors.SurfaceContainerHighest, TvColors.OnSurfaceVariant)
     FirewallManager.FirewallStatus.ISOLATE ->
-        StatusPillStyle("Isolate", TvColors.Tertiary, TvColors.OnTertiary)
+        StatusPillStyle("Isolate", TvColors.TertiaryContainer, TvColors.OnTertiaryContainer)
     FirewallManager.FirewallStatus.NONE -> when (connectionStatus) {
         FirewallManager.ConnectionStatus.ALLOW ->
-            StatusPillStyle("Allow", TvColors.TertiaryContainer, TvColors.OnTertiaryContainer)
+            StatusPillStyle("Allow", TvColors.SuccessContainer, TvColors.OnSuccessContainer)
         FirewallManager.ConnectionStatus.BOTH ->
             StatusPillStyle("Block", TvColors.ErrorContainer, TvColors.OnErrorContainer)
         FirewallManager.ConnectionStatus.METERED ->
@@ -263,18 +257,28 @@ internal fun pillFor(
 }
 
 /**
- * Async-loads the app icon via PackageManager on a background
- * dispatcher. Falls back to a generic Android glyph if PM can't find
- * the package (uninstalled mid-grid, or a synthetic Rethink uid).
+ * Loads & rasterizes the app icon completely off the main thread and
+ * memoizes the [ImageBitmap] in [appIconCache].
  */
 @Composable
 internal fun AppIcon(packageName: String, size: Int) {
     val context = LocalContext.current
-    val drawable by produceState<Drawable?>(initialValue = null, packageName) {
+    val cacheKey = remember(packageName, size) { "$packageName@$size" }
+    val cachedSync = remember(cacheKey) { appIconCache.get(cacheKey) }
+    val imageBitmap by produceState<ImageBitmap?>(initialValue = cachedSync, cacheKey) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
-            runCatching {
-                context.packageManager.getApplicationIcon(packageName)
+            appIconCache.get(cacheKey)?.let { return@withContext it }
+            val loaded = runCatching {
+                context.packageManager
+                    .getApplicationIcon(packageName)
+                    .toSafeBitmap(size)
+                    ?.asImageBitmap()
             }.getOrNull()
+            if (loaded != null) {
+                appIconCache.put(cacheKey, loaded)
+            }
+            loaded
         }
     }
 
@@ -282,41 +286,38 @@ internal fun AppIcon(packageName: String, size: Int) {
     Box(
         modifier = Modifier
             .size(sizeDp)
-            .background(MaterialTheme.colorScheme.surface, TvShapes.ExtraSmall),
+            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall),
         contentAlignment = Alignment.Center,
     ) {
-        val d = drawable
-        if (d != null) {
-            val bitmap = remember(d) { d.toSafeBitmap(size) }
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = packageName,
-                    modifier = Modifier.size(sizeDp),
-                )
-                return@Box
-            }
+        val bmp = imageBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = packageName,
+                modifier = Modifier.size(sizeDp),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Filled.Android,
+                contentDescription = packageName,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size((size * 0.6f).dp),
+            )
         }
-        Icon(
-            imageVector = Icons.Filled.Android,
-            contentDescription = packageName,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size((size * 0.6f).dp),
-        )
     }
 }
 
 /**
- * Drawable -> Bitmap helper that avoids the IllegalArgumentException
- * Android throws for zero-sized adaptive drawables before their bounds
- * are set.
+ * Drawable -> Bitmap helper bounded to target pixel dimensions so large
+ * vector/adaptive icons do not allocate oversized bitmaps.
  */
 private fun Drawable.toSafeBitmap(sizeDp: Int): Bitmap? = try {
+    val targetPx = (sizeDp * 2).coerceAtLeast(64)
     when (this) {
         is BitmapDrawable -> bitmap
         else -> {
-            val w = if (intrinsicWidth > 0) intrinsicWidth else sizeDp * 2
-            val h = if (intrinsicHeight > 0) intrinsicHeight else sizeDp * 2
+            val w = intrinsicWidth.takeIf { it in 1..256 } ?: targetPx
+            val h = intrinsicHeight.takeIf { it in 1..256 } ?: targetPx
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = android.graphics.Canvas(bmp)
             setBounds(0, 0, canvas.width, canvas.height)
@@ -324,6 +325,6 @@ private fun Drawable.toSafeBitmap(sizeDp: Int): Bitmap? = try {
             bmp
         }
     }
-} catch (t: Throwable) {
+} catch (_: Throwable) {
     null
 }

@@ -459,6 +459,7 @@ private fun AppFilterPicker(
                 onClick = onDismiss,
                 shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
                 colors = TvSurfaceStyles.rowColors(),
+                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
                 modifier = Modifier.focusRequester(closeFocusRequester),
             ) {
                 Text(
@@ -472,12 +473,17 @@ private fun AppFilterPicker(
             modifier = Modifier.fillMaxSize().clip(TvShapes.Small),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
-            items(items = options, key = { it.uid }) { option ->
+            items(
+                items = options,
+                key = { it.uid },
+                contentType = { "app_filter_option" },
+            ) { option ->
                 val selected = option.uid == selectedUid
                 Surface(
                     onClick = { onSelect(option.uid) },
                     shape = TvSurfaceStyles.interactiveShape(),
-                    colors = TvSurfaceStyles.railItemColors(selected = selected),
+                    colors = TvSurfaceStyles.selectableRowColors(selected = selected),
+                    border = TvSurfaceStyles.interactiveBorder(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -639,6 +645,7 @@ private fun <T : Any> PagedList(
             items(
                 count = items.itemCount,
                 key = items.itemKey { keyFor(it) },
+                contentType = { "log_row" },
             ) { index ->
                 val item = items[index] ?: return@items
                 row(item)
@@ -677,6 +684,7 @@ private fun ConnectionRow(c: ConnectionTracker, onClick: () -> Unit) {
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
         colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.ExtraSmall),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -725,6 +733,7 @@ private fun DnsRow(d: DnsLog, onClick: () -> Unit) {
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
         colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.ExtraSmall),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

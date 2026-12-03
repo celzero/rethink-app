@@ -27,7 +27,10 @@ import androidx.compose.material.icons.filled.SignalCellular4Bar
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.celzero.bravedns.service.PersistentState
@@ -36,7 +39,6 @@ import com.celzero.bravedns.tv.ui.common.SettingToggleRow
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -44,33 +46,21 @@ import org.koin.compose.koinInject
 /**
  * Firewall destination — universal-firewall toggles.
  *
- * Mirrors the phone's
- * [com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity]
- * screen, dropping the toggles that are either unsupported on TV
- * (background-mode requires the accessibility-service shim, which
- * Leanback devices generally don't expose) or have always been
- * commented out upstream (filterIpv4inIpv6).
- *
- * Each row writes directly through [PersistentState] setters — those
- * are the same code paths the phone screen uses, and they each call
- * `setUniversalRulesCount()` internally, which keeps the rule-count
- * badge in the title in sync via [PersistentState.universalRulesCount]
- * LiveData.
- *
- * State reads route through [rememberAsImmutableState] to dodge the
- * mutate-in-place LiveData / Compose identity bug documented for
- * upstream's manager singletons.
- *
- * Per-app firewall rules and custom domain/IP rules live under the
- * Apps destination — adding their entry points to this screen is a
- * Phase E/J task.
+ * Mirrors [com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity].
  */
 @Composable
 fun FirewallScreen() {
     val persistentState = koinInject<PersistentState>()
-    // background scope — PersistentState setters write to shared prefs,
-    // which is cheap but technically off-thread by convention upstream.
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
+
+    var udpBlocked by remember { mutableStateOf(persistentState.getUdpBlocked()) }
+    var blockHttp by remember { mutableStateOf(persistentState.getBlockHttpConnections()) }
+    var blockMetered by remember { mutableStateOf(persistentState.getBlockMeteredConnections()) }
+    var blockUnknown by remember { mutableStateOf(persistentState.getBlockUnknownConnections()) }
+    var disallowDnsBypass by remember { mutableStateOf(persistentState.getDisallowDnsBypass()) }
+    var blockWhenLocked by remember { mutableStateOf(persistentState.getBlockWhenDeviceLocked()) }
+    var blockNewlyInstalled by remember { mutableStateOf(persistentState.getBlockNewlyInstalledApp()) }
+    var universalLockdown by remember { mutableStateOf(persistentState.getUniversalLockdown()) }
 
     val rulesCount by rememberAsImmutableState(
         persistentState.universalRulesCount,
@@ -96,36 +86,40 @@ fun FirewallScreen() {
                 title = "Block UDP",
                 description = "Drops all UDP except DNS (port 53). Breaks QUIC, gaming, voice — useful for forcing TCP.",
                 leadingIcon = Icons.Filled.Speed,
-                checked = remember { persistentState.getUdpBlocked() },
+                checked = udpBlocked,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setUdpBlocked(next) }
+                    udpBlocked = next
+                    scope.launch(Dispatchers.IO) { persistentState.setUdpBlocked(next) }
                 },
             )
             SettingToggleRow(
                 title = "Block HTTP",
                 description = "Drops plain-text HTTP. Apps fall back to HTTPS or fail.",
                 leadingIcon = Icons.Filled.Http,
-                checked = remember { persistentState.getBlockHttpConnections() },
+                checked = blockHttp,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockHttpConnections(next) }
+                    blockHttp = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockHttpConnections(next) }
                 },
             )
             SettingToggleRow(
                 title = "Block metered connections",
                 description = "Stops traffic on cellular / hot-spotted networks. On Android TV this also matches Ethernet flagged metered.",
                 leadingIcon = Icons.Filled.SignalCellular4Bar,
-                checked = remember { persistentState.getBlockMeteredConnections() },
+                checked = blockMetered,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockMeteredConnections(next) }
+                    blockMetered = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockMeteredConnections(next) }
                 },
             )
             SettingToggleRow(
                 title = "Block unknown / unsolicited",
                 description = "Drops connections Rethink can't tie to any installed app (rare on TV but possible with sideloaded services).",
                 leadingIcon = Icons.AutoMirrored.Filled.HelpOutline,
-                checked = remember { persistentState.getBlockUnknownConnections() },
+                checked = blockUnknown,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockUnknownConnections(next) }
+                    blockUnknown = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockUnknownConnections(next) }
                 },
             )
 
@@ -135,9 +129,10 @@ fun FirewallScreen() {
                 title = "Disallow DNS bypass",
                 description = "Forces all DNS through Rethink. Apps using hard-coded resolvers (e.g. 8.8.8.8) will fail.",
                 leadingIcon = Icons.Filled.NoEncryption,
-                checked = remember { persistentState.getDisallowDnsBypass() },
+                checked = disallowDnsBypass,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setDisallowDnsBypass(next) }
+                    disallowDnsBypass = next
+                    scope.launch(Dispatchers.IO) { persistentState.setDisallowDnsBypass(next) }
                 },
             )
 
@@ -147,18 +142,20 @@ fun FirewallScreen() {
                 title = "Block when screen is off",
                 description = "Stops all network traffic while the TV display is off / standby.",
                 leadingIcon = Icons.Filled.PhonelinkLock,
-                checked = remember { persistentState.getBlockWhenDeviceLocked() },
+                checked = blockWhenLocked,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockWhenDeviceLocked(next) }
+                    blockWhenLocked = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockWhenDeviceLocked(next) }
                 },
             )
             SettingToggleRow(
                 title = "Block newly installed apps",
                 description = "Any app sideloaded after this toggle is enabled starts in the firewalled state.",
                 leadingIcon = Icons.Filled.NewReleases,
-                checked = remember { persistentState.getBlockNewlyInstalledApp() },
+                checked = blockNewlyInstalled,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockNewlyInstalledApp(next) }
+                    blockNewlyInstalled = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockNewlyInstalledApp(next) }
                 },
             )
 
@@ -168,9 +165,10 @@ fun FirewallScreen() {
                 title = "Universal lockdown",
                 description = "Drops every connection except DNS to Rethink. Use as an emergency kill-switch.",
                 leadingIcon = Icons.Filled.Lock,
-                checked = remember { persistentState.getUniversalLockdown() },
+                checked = universalLockdown,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setUniversalLockdown(next) }
+                    universalLockdown = next
+                    scope.launch(Dispatchers.IO) { persistentState.setUniversalLockdown(next) }
                 },
             )
 

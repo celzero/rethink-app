@@ -127,28 +127,11 @@ internal fun RulePrimaryButton(
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = if (destructive) {
-            ClickableSurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError,
-                focusedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                focusedContentColor = MaterialTheme.colorScheme.onErrorContainer,
-                pressedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                pressedContentColor = MaterialTheme.colorScheme.onErrorContainer,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            )
+            TvSurfaceStyles.destructiveButtonColors()
         } else {
-            ClickableSurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            )
+            TvSurfaceStyles.primaryButtonColors()
         },
+        border = TvSurfaceStyles.primaryButtonBorder(),
         modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
@@ -167,14 +150,8 @@ internal fun RuleSecondaryButton(
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
+        colors = TvSurfaceStyles.secondaryButtonColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
