@@ -409,7 +409,6 @@
                             android:textSize="@dimen/default_font_text_view" />
                     </LinearLayout>
 
-                    <!-- opens the socks5 screen, like a wireguard config -->
                     <androidx.appcompat.widget.AppCompatImageView
                         android:id="@+id/settings_activity_socks5_img"
                         android:layout_width="wrap_content"
@@ -446,12 +445,12 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:layout_toStartOf="@+id/settings_activity_http_proxy_switch"
+                        android:layout_toStartOf="@id/settings_activity_http_proxy_img"
                         android:layout_toEndOf="@id/settings_activity_http_icon"
-                        android:baselineAligned="true"
                         android:orientation="vertical">
 
                         <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/settings_activity_http_proxy_heading"
                             style="@style/TextAppearance.AppCompat.Subhead"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -462,31 +461,20 @@
                             android:id="@+id/settings_activity_http_proxy_desc"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_gravity="fill"
                             android:paddingTop="5dp"
-                            android:paddingBottom="5dp"
                             android:text="@string/settings_https_desc"
                             android:textSize="@dimen/default_font_text_view" />
                     </LinearLayout>
 
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/settings_activity_http_proxy_switch"
-                        style="@style/CustomWidget.Material3.CompoundButton.MaterialSwitch"
+                    <androidx.appcompat.widget.AppCompatImageView
+                        android:id="@+id/settings_activity_http_proxy_img"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:padding="10dp" />
-
-                    <ProgressBar
-                        android:id="@+id/settings_activity_http_proxy_progress"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_alignParentEnd="true"
-                        android:layout_centerVertical="true"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginEnd="8dp"
-                        android:padding="10dp" />
+                        android:layout_marginEnd="10dp"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_right_arrow_white" />
                 </RelativeLayout>
 
             </LinearLayout>

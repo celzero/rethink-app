@@ -1349,7 +1349,6 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
 
     private fun disableConflictingOptions(checks: List<LockdownCheckItem>) {
         io {
-            var proxiesRemoved = false
             for (check in checks) {
                 if (!check.hasConflict) continue
                 when (check.type) {
@@ -1364,21 +1363,12 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                         appConfig.enableRethinkDnsPlus()
                     }
                     CheckType.ORBOT -> {
-                        if (!proxiesRemoved) {
-                            appConfig.removeAllProxies()
-                            proxiesRemoved = true
-                        }
+                        appConfig.removeProxy(AppConfig.ProxyType.NONE, AppConfig.ProxyProvider.ORBOT)
                     }
                     CheckType.HTTP_PROXY -> {
-                        if (!proxiesRemoved) {
-                            val pt = AppConfig.ProxyType.valueOf(appConfig.getProxyType())
-                            val pp = AppConfig.ProxyProvider.valueOf(appConfig.getProxyProvider())
-                            appConfig.removeProxy(pt, pp)
-                            proxiesRemoved = true
-                        }
+                        appConfig.removeProxy(AppConfig.ProxyType.HTTP, AppConfig.ProxyProvider.CUSTOM)
                     }
                     CheckType.SOCKS5 -> {
-                        // custom socks5 is independent of the provider slot, turn off only it
                         appConfig.removeProxy(AppConfig.ProxyType.SOCKS5, AppConfig.ProxyProvider.CUSTOM)
                     }
                     CheckType.ANTI_CENSORSHIP -> {

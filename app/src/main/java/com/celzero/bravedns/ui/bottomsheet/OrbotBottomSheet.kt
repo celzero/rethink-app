@@ -336,7 +336,11 @@ class OrbotBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun updateUi(isOrbotDns: Boolean) {
-        when (OrbotHelper.selectedProxyType) {
+        val activeType =
+            if (appConfig.isOrbotProxyEnabled()) appConfig.getOrbotProxyType()
+            else AppConfig.ProxyType.NONE.name
+        OrbotHelper.selectedProxyType = activeType
+        when (activeType) {
             AppConfig.ProxyType.SOCKS5.name -> {
                 b.bsOrbotRadioSocks5.isChecked = true
                 b.bsOrbotRadioNone.isChecked = false
@@ -472,7 +476,7 @@ class OrbotBottomSheet : BaseBottomSheetDialogFragment() {
 
     /** Stop the Orbot - Calls the Orbot helper to initiate the stop orbot call. */
     private fun stopOrbot() {
-        appConfig.removeAllProxies()
+        appConfig.removeProxy(AppConfig.ProxyType.NONE, AppConfig.ProxyProvider.ORBOT)
         b.bsOrbotRadioSocks5.isChecked = false
         b.bsOrbotRadioHttp.isChecked = false
         b.bsOrbotRadioBoth.isChecked = false

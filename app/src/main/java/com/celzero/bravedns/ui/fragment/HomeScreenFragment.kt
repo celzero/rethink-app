@@ -117,6 +117,8 @@ import com.celzero.bravedns.ui.bottomsheet.HomeScreenSettingBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.LogActivityIntervalBottomSheet
 import com.celzero.bravedns.ui.custom.AppHistogramView
 import com.celzero.bravedns.ui.custom.TrafficSplineView
+import com.celzero.bravedns.ui.custom.formatCompactRate
+import com.celzero.bravedns.ui.custom.summarizeQuantileRates
 import com.celzero.bravedns.ui.tour.GuidedTourManager
 import com.celzero.bravedns.ui.tour.TourOverlayController
 import com.celzero.bravedns.util.Constants
@@ -134,6 +136,7 @@ import com.celzero.bravedns.util.UIUtils.openAppInfo
 import com.celzero.bravedns.util.UIUtils.openNetworkSettings
 import com.celzero.bravedns.util.UIUtils.openVpnProfile
 import com.celzero.bravedns.util.Utilities
+import com.celzero.bravedns.util.Utilities.convertLongToTime
 import com.celzero.bravedns.util.Utilities.delay
 import com.celzero.bravedns.util.Utilities.getPrivateDnsMode
 import com.celzero.bravedns.util.Utilities.isAtleast37
@@ -238,6 +241,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     // pending revert of the header back to window totals after a bar tap
     private var topAppsHeaderRevertJob: Job? = null
+
+    // latest published traffic snapshot + pending revert after a wave tap
+    private var lastTrafficPulseState: TrafficPulseState? = null
+    private var trafficInspectRevertJob: Job? = null
 
     // swipeable rules card: one page per universal rule type (firewall, IP,
     // domain); counts are pushed in by the rule-count LiveData observers
@@ -366,6 +373,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         // how long a tapped app's values stay in the header before reverting
         // to the window totals
         private const val TOP_APPS_HEADER_REVERT_MS = 5_000L
+        private const val TRAFFIC_BUCKET_TIME_TEMPLATE = "HH:mm"
 
         // in-memory logs-card view state: survives fragment/view recreation
         // (navigation, tab switches, config changes) until the process is
@@ -572,14 +580,19 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         b.fhsCardProxyLl.setOnClickListener {
             Logger.v(LOG_TAG_UI, "$TAG: click event on proxy card")
             // RPN-owned cards (active or stopped-but-purchased) land on RPN
-            // server selection; only when RPN AND WireGuard are both active
-            // does the tap open the combined proxy settings screen.
+            // server selection unless another proxy is also active, in which
+            // case the tap opens the combined proxy settings screen.
             val isRpnOwned = RpnProxyManager.isRpnActive() || RpnProxyManager.hasValidSubscription()
+            val isOtherProxyOn =
+                appConfig.isCustomSocks5Enabled() ||
+                    appConfig.isCustomHttpProxyEnabled() ||
+                    appConfig.isOrbotProxyEnabled()
             when {
-                isRpnOwned && appConfig.isWireGuardEnabled() -> startActivity(ScreenType.PROXY)
+                isRpnOwned && (appConfig.isWireGuardEnabled() || isOtherProxyOn) ->
+                    startActivity(ScreenType.PROXY)
                 isRpnOwned -> openRpnServerSelection()
-                // with socks5 also on, land on the combined screen that shows both
-                appConfig.isWireGuardEnabled() && !appConfig.isCustomSocks5Enabled() ->
+                // with only WireGuard on, jump straight to WireGuard; otherwise open combined screen
+                appConfig.isWireGuardEnabled() && !isOtherProxyOn ->
                     startActivity(ScreenType.PROXY_WIREGUARD)
                 else -> startActivity(ScreenType.PROXY)
             }
@@ -1001,6 +1014,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             while (isAdded && view != null) {
                 val checkStart = SystemClock.elapsedRealtime()
                 updateUiWithDnsStatusPolled()
+                if (!isAdded || view == null) break
                 syncDnsStatus()
                 val elapsed = SystemClock.elapsedRealtime() - checkStart
                 val nextDelay = elapsed.coerceIn(MIN_POLL_DELAY_MS, MAX_PROXY_POLL_DELAY_MS)
@@ -1118,28 +1132,24 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             return
         }
 
-        // get proxy type from app config
-        val proxyType = AppConfig.ProxyType.of(appConfig.getProxyType())
-
-        // custom socks5 can run alongside wireguard / rpn, so it is counted with them
+        val isWg = appConfig.isWireGuardEnabled()
         val isSocks5 = appConfig.isCustomSocks5Enabled()
-        if (proxyType.isProxyTypeWireguard() || RpnProxyManager.isRpnActive() || isSocks5) {
+        val isHttp = appConfig.isCustomHttpProxyEnabled()
+        val isOrbot = appConfig.isOrbotProxyEnabled()
+        if (isWg || RpnProxyManager.isRpnActive() || isSocks5 || isHttp || isOrbot) {
             withContext(Dispatchers.IO) {
                 if (view == null || !isAdded) return@withContext
 
-                val proxies =
-                    if (proxyType.isProxyTypeWireguard()) WireguardManager.getActiveConfigs() else emptyList()
+                val proxies = if (isWg) WireguardManager.getActiveConfigs() else emptyList()
                 val rpnProxies = if (RpnProxyManager.isRpnActive()) RpnProxyManager.getEnabledConfigs() else emptyList()
                 var active = 0
                 var failing = 0
                 var idle = 0
                 val now = System.currentTimeMillis()
-                Logger.v(LOG_TAG_UI, "$TAG active proxies; wg: ${proxies.size}, rpn: ${rpnProxies.size}")
+                Logger.v(LOG_TAG_UI, "$TAG active proxies; wg: ${proxies.size}, rpn: ${rpnProxies.size}, s5: $isSocks5, http: $isHttp, orbot: $isOrbot")
 
-                // If no proxies are configured but WireGuard/rpn is enabled, show appropriate message
-                if (proxies.isEmpty() && rpnProxies.isEmpty() && !isSocks5) {
-                    // counts are pending, but the RPN stopped flag is
-                    // independent of them
+                // If no proxies are configured yet while WireGuard/RPN is initializing, show checking
+                if (proxies.isEmpty() && rpnProxies.isEmpty() && !isSocks5 && !isHttp && !isOrbot) {
                     val stoppedCount =
                         (if (isRpnStoppedEarly()) RpnProxyManager.getEnabledConfigs().size else 0) +
                             getStoppedWgCount()
@@ -1175,13 +1185,34 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                     idle = triple.third
                     Logger.v(LOG_TAG_UI, "$TAG socks5 proxy status: act: $active, fail: $failing, idle: $idle")
                 }
+                if (isHttp) {
+                    val triple = getProxyStatus(ProxyManager.ID_HTTP_BASE, now, active, failing, idle)
+                    active = triple.first
+                    failing = triple.second
+                    idle = triple.third
+                    Logger.v(LOG_TAG_UI, "$TAG http proxy status: act: $active, fail: $failing, idle: $idle")
+                }
+                if (isOrbot) {
+                    val triple = getProxyStatus(ProxyManager.ID_ORBOT_BASE, now, active, failing, idle)
+                    active = triple.first
+                    failing = triple.second
+                    idle = triple.third
+                    if (AppConfig.ProxyType.of(appConfig.getOrbotProxyType()).isProxyTypeHttpSocks5()) {
+                        val dual = getProxyStatus(ProxyManager.ID_ORBOT_HTTP, now, active, failing, idle)
+                        active = dual.first
+                        failing = dual.second
+                        idle = dual.third
+                    }
+                    Logger.v(LOG_TAG_UI, "$TAG orbot proxy status: act: $active, fail: $failing, idle: $idle")
+                }
 
-                val isBoth = proxies.isNotEmpty() && rpnProxies.isNotEmpty()
-                // headline lists every kind of proxy that is on, e.g. "WireGuard / SOCKS5"
+                // headline lists every kind of proxy that is on, e.g. "WireGuard / SOCKS5 / HTTP"
                 val headlines = buildList {
                     if (rpnProxies.isNotEmpty()) add(getString(R.string.rpn_title))
                     if (proxies.isNotEmpty()) add(getString(R.string.lbl_wireguard))
                     if (isSocks5) add(getString(R.string.lbl_socks5))
+                    if (isHttp) add(getString(R.string.lbl_http))
+                    if (isOrbot) add(getString(R.string.orbot))
                 }
 
                 val isRpnStopped = RpnProxyManager.hasValidSubscription() && !RpnProxyManager.isRpnActive()
@@ -1191,8 +1222,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 uiCtx {
                     showProxyCardHeader()
                     // Colored scheme is reserved for RPN (also when RPN and
-                    // WireGuard are both active); WireGuard-only or any other
-                    // proxy renders monochrome.
+                    // other proxies are active together); non-RPN proxies render monochrome.
                     updateProxyHealthCounts(
                         active,
                         idle,
@@ -1201,26 +1231,23 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                         stopped = stoppedCount,
                         showStopped = isStoppedSlotVisible()
                     )
-                    Logger.v(LOG_TAG_UI, "$TAG overall wg proxy status; proxies: ${proxies.size}, active: $active, failing: $failing, idle: $idle")
+                    Logger.v(LOG_TAG_UI, "$TAG overall proxy status; wg: ${proxies.size}, active: $active, failing: $failing, idle: $idle")
 
                     if (active == 0 && idle == 0 && failing == 0 && (proxies.isNotEmpty() || rpnProxies.isNotEmpty())) {
                         Logger.w(LOG_TAG_UI, "$TAG proxy status empty but proxies exist, health row shows no state")
                     }
 
-                    if (isSocks5 && headlines.size > 1) {
-                        b.fhsCardOtherProxyCount.isSelected = true
-                        b.fhsCardOtherProxyCount.setTextAnimated(headlines.joinToString(" / "))
-                    } else if (isSocks5) {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.lbl_socks5))
-                    } else if (isBoth) {
-                        b.fhsCardOtherProxyCount.isSelected = true
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.two_argument, getString(R.string.rpn_title), getString(R.string.lbl_wireguard)))
-                    } else if (rpnProxies.isNotEmpty()) {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.rpn_title))
-                    } else if (proxies.isNotEmpty()) {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.lbl_wireguard))
-                    } else {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(resId))
+                    when {
+                        headlines.size > 1 -> {
+                            b.fhsCardOtherProxyCount.isSelected = true
+                            b.fhsCardOtherProxyCount.setTextAnimated(headlines.joinToString(" / "))
+                        }
+                        headlines.size == 1 -> {
+                            b.fhsCardOtherProxyCount.setTextAnimated(headlines.first())
+                        }
+                        resId != -1 -> {
+                            b.fhsCardOtherProxyCount.setTextAnimated(getString(resId))
+                        }
                     }
                 }
             }
@@ -1286,9 +1313,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         var idle = i
         Logger.vv(LOG_TAG_UI, "$TAG init stats check for $proxyId")
 
-        // socks5 has neither a per-proxy dns nor a wireguard handshake, so it is judged by
-        // its status the same way rpn is
-        val isRpn = proxyId.startsWith(Backend.RpnWin) || proxyId == ProxyManager.ID_S5_BASE
+        // socks5, http, and orbot have neither per-proxy dns nor a wireguard handshake, so they
+        // are judged by their status enum the same way rpn is
+        val isRpn =
+            proxyId.startsWith(Backend.RpnWin) ||
+                proxyId == ProxyManager.ID_S5_BASE ||
+                proxyId == ProxyManager.ID_HTTP_BASE ||
+                proxyId == ProxyManager.ID_ORBOT_BASE ||
+                proxyId == ProxyManager.ID_ORBOT_HTTP
 
         val stats = VpnController.getProxyStats(proxyId)
         val statusPair = VpnController.getProxyStatusById(proxyId)
@@ -1662,6 +1694,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         }
 
         trafficPage.fhsTrafficChart.setLightTheme(isLightTheme())
+        trafficPage.fhsTrafficChart.onSlotSelected = { index ->
+            showTrafficSlotInspection(index)
+        }
+        bindTrafficLegend()
 
         topAppsPage.fhsTopAppsToggleGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val blocked = checkedIds.contains(R.id.fhs_top_apps_blocked_chip)
@@ -2085,59 +2121,185 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     /**
-     * Renders the traffic chart page: separate RX/TX percentile lanes,
-     * 24-hour totals, hour-axis labels and the empty state.
+     * Renders the traffic chart page: split TX (top) and RX (bottom) quantile
+     * waves with embedded totals & P25/P50/P75/P99 readouts, static relative
+     * hour-axis labels (24h–now), tap-to-inspect support, and empty state.
      */
     private fun renderTrafficPulse(state: TrafficPulseState) {
         if (view == null || !isAdded) return
 
+        lastTrafficPulseState = state
+
         val slots = state.slots.map { slot ->
             TrafficSplineView.Slot(
+                startMs = slot.startMs,
+                txBytes = slot.txBytes,
+                rxBytes = slot.rxBytes,
                 txP25 = slot.txP25.toFloat(),
                 txP50 = slot.txP50.toFloat(),
+                txP75 = slot.txP75.toFloat(),
                 txP99 = slot.txP99.toFloat(),
                 rxP25 = slot.rxP25.toFloat(),
                 rxP50 = slot.rxP50.toFloat(),
+                rxP75 = slot.rxP75.toFloat(),
                 rxP99 = slot.rxP99.toFloat(),
                 sampled = slot.sampleCount > 0
             )
         }
-        trafficPage.fhsTrafficChart.submit(slots)
+        val chart = trafficPage.fhsTrafficChart
+        chart.submit(slots)
 
         val anySampled = state.slots.any { it.sampleCount > 0 }
         trafficPage.fhsTrafficEmpty.isVisible = !anySampled
-
-        var txTotal = 0L
-        var rxTotal = 0L
-        for (slot in state.slots) {
-            txTotal += slot.txBytes
-            rxTotal += slot.rxBytes
+        chart.visibility = if (anySampled) View.VISIBLE else View.INVISIBLE
+        if (!anySampled) {
+            trafficInspectRevertJob?.cancel()
+            trafficInspectRevertJob = null
+            chart.clearSelection()
         }
-        trafficPage.fhsTrafficRxValue.text = formatBytesCompact(rxTotal)
-        trafficPage.fhsTrafficTxValue.text = formatBytesCompact(txTotal)
-        val chart = trafficPage.fhsTrafficChart
-        chart.setScaleLabels(
-            getString(
-                R.string.logs_card_traffic_rx_scale,
-                chart.rateLabel(chart.rxRangeMaxRate())
-            ),
-            getString(
-                R.string.logs_card_traffic_tx_scale,
-                chart.rateLabel(chart.txRangeMaxRate())
-            )
-        )
 
+        renderTrafficHud(state, chart.selectedSlotIndex())
         bindTrafficLegend()
+    }
+
+    private fun showTrafficSlotInspection(index: Int?) {
+        if (view == null || !isAdded) return
+
+        trafficInspectRevertJob?.cancel()
+        trafficInspectRevertJob = null
+        val state = lastTrafficPulseState ?: return
+        renderTrafficHud(state, index)
+        if (index == null) return
+
+        trafficInspectRevertJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(TOP_APPS_HEADER_REVERT_MS.milliseconds)
+            if (isAdded && view != null) {
+                trafficPage.fhsTrafficChart.clearSelection()
+                lastTrafficPulseState?.let { renderTrafficHud(it, null) }
+            }
+        }
+    }
+
+    private fun renderTrafficHud(state: TrafficPulseState, selectedIndex: Int?) {
+        if (view == null || !isAdded) return
+
+        val rxTag = "RX"
+        val txTag = "TX"
+        val selectedSlot = selectedIndex?.let { state.slots.getOrNull(it) }
+
+        val rxHud: TrafficSplineView.LaneHud
+        val txHud: TrafficSplineView.LaneHud
+        if (selectedSlot != null) {
+            val startLabel = convertLongToTime(selectedSlot.startMs, TRAFFIC_BUCKET_TIME_TEMPLATE)
+            val endLabel = convertLongToTime(
+                selectedSlot.startMs + TrafficStatsAggregator.BUCKET_MS,
+                TRAFFIC_BUCKET_TIME_TEMPLATE
+            )
+            trafficPage.fhsTrafficWindow.text =
+                getString(R.string.single_argument, "$startLabel–$endLabel")
+            trafficPage.fhsTrafficWindow.setTextColor(
+                UIUtils.fetchColor(requireContext(), R.attr.colorOnSurface)
+            )
+
+            rxHud = TrafficSplineView.LaneHud(
+                tag = rxTag,
+                totalLabel = formatBytesCompact(selectedSlot.rxBytes),
+                p25 = selectedSlot.rxP25,
+                p50 = selectedSlot.rxP50,
+                p75 = selectedSlot.rxP75,
+                p99 = selectedSlot.rxP99
+            )
+            txHud = TrafficSplineView.LaneHud(
+                tag = txTag,
+                totalLabel = formatBytesCompact(selectedSlot.txBytes),
+                p25 = selectedSlot.txP25,
+                p50 = selectedSlot.txP50,
+                p75 = selectedSlot.txP75,
+                p99 = selectedSlot.txP99
+            )
+        } else {
+            trafficPage.fhsTrafficWindow.setText(R.string.logs_card_heatmap_window)
+            trafficPage.fhsTrafficWindow.setTextColor(
+                UIUtils.fetchColor(requireContext(), R.attr.colorOnSurfaceVariant)
+            )
+
+            val n = state.slots.size
+            val rxP25 = LongArray(n)
+            val rxP50 = LongArray(n)
+            val rxP75 = LongArray(n)
+            val rxP99 = LongArray(n)
+            val txP25 = LongArray(n)
+            val txP50 = LongArray(n)
+            val txP75 = LongArray(n)
+            val txP99 = LongArray(n)
+            val sampled = BooleanArray(n)
+            var txTotal = 0L
+            var rxTotal = 0L
+            for (i in 0 until n) {
+                val slot = state.slots[i]
+                txTotal += slot.txBytes
+                rxTotal += slot.rxBytes
+                rxP25[i] = slot.rxP25
+                rxP50[i] = slot.rxP50
+                rxP75[i] = slot.rxP75
+                rxP99[i] = slot.rxP99
+                txP25[i] = slot.txP25
+                txP50[i] = slot.txP50
+                txP75[i] = slot.txP75
+                txP99[i] = slot.txP99
+                sampled[i] = slot.sampleCount > 0
+            }
+            val rxSummary = summarizeQuantileRates(rxP25, rxP50, rxP75, rxP99, sampled)
+            val txSummary = summarizeQuantileRates(txP25, txP50, txP75, txP99, sampled)
+
+            rxHud = TrafficSplineView.LaneHud(
+                tag = rxTag,
+                totalLabel = formatBytesCompact(rxTotal),
+                p25 = rxSummary.p25,
+                p50 = rxSummary.p50,
+                p75 = rxSummary.p75,
+                p99 = rxSummary.p99
+            )
+            txHud = TrafficSplineView.LaneHud(
+                tag = txTag,
+                totalLabel = formatBytesCompact(txTotal),
+                p25 = txSummary.p25,
+                p50 = txSummary.p50,
+                p75 = txSummary.p75,
+                p99 = txSummary.p99
+            )
+        }
+
+        val chart = trafficPage.fhsTrafficChart
+        chart.setLaneHuds(rxHud, txHud)
+        chart.contentDescription =
+            if (state.slots.any { it.sampleCount > 0 }) {
+                getString(
+                    R.string.logs_card_traffic_chart_summary_desc,
+                    txHud.totalLabel,
+                    formatCompactRate(txHud.p25),
+                    formatCompactRate(txHud.p50),
+                    formatCompactRate(txHud.p75),
+                    formatCompactRate(txHud.p99),
+                    rxHud.totalLabel,
+                    formatCompactRate(rxHud.p25),
+                    formatCompactRate(rxHud.p50),
+                    formatCompactRate(rxHud.p75),
+                    formatCompactRate(rxHud.p99)
+                )
+            } else {
+                getString(R.string.logs_card_traffic_chart_desc)
+            }
     }
 
     private fun bindTrafficLegend() {
         val chart = trafficPage.fhsTrafficChart
-        trafficPage.fhsTrafficRxLabel.setTextColor(chart.rxColor())
-        trafficPage.fhsTrafficTxLabel.setTextColor(chart.txColor())
         trafficPage.fhsTrafficLegendRangeDot.backgroundTintList =
             ColorStateList.valueOf(chart.rangeColor())
         trafficPage.fhsTrafficLegendP50Line.backgroundTintList =
             ColorStateList.valueOf(chart.waveColor())
+        trafficPage.fhsTrafficLegendP99Line.backgroundTintList =
+            ColorStateList.valueOf(chart.peakColor())
     }
 
     /**
@@ -3025,6 +3187,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
      * The label is hidden when the VPN is not running.
      */
     private fun updateActiveSinceUi() {
+        if (view == null || !isAdded) return
         val uptimeMs = VpnController.uptimeMs()
         if (!isVpnActivated || uptimeMs < INIT_TIME_MS) {
             b.fhsActiveSinceTxt.visibility = View.GONE
@@ -3228,6 +3391,8 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         // Cancel any running jobs before the view is destroyed
         proxyStateListenerJob?.cancel()
         proxyStateListenerJob = null
+        dnsStateListenerJob?.cancel()
+        dnsStateListenerJob = null
         proxyStatusLiveData = null
         dnsObserverActive = false
         stopBorderAnimation()
@@ -3241,6 +3406,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsDotsHideJob = null
         topAppsHeaderRevertJob?.cancel()
         topAppsHeaderRevertJob = null
+        trafficInspectRevertJob?.cancel()
+        trafficInspectRevertJob = null
+        lastTrafficPulseState = null
         rulesPagerCallback?.let { b.fhsFirewallRulesPager.unregisterOnPageChangeCallback(it) }
         rulesPagerCallback = null
         // RecyclerView unregisters its AdapterDataObserver only on adapter
@@ -3453,6 +3621,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     @Throws(ActivityNotFoundException::class)
     private fun prepareVpnService(): Boolean {
+        val ctx = context ?: return false
         val prepareVpnIntent: Intent? =
             try {
                 // In some cases, the intent used to register the VPN service does not open the
@@ -3461,7 +3630,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 // VpnService.prepare() is now registered with requireContext() instead of context.
                 // Issue #469
                 Logger.i(LOG_TAG_VPN, "Preparing VPN service")
-                VpnService.prepare(requireContext())
+                VpnService.prepare(ctx)
             } catch (e: NullPointerException) {
                 // This exception is not mentioned in the documentation, but it has been encountered
                 // users and also by other developers, e.g.
@@ -3474,8 +3643,18 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 // without VPN" enabled. See ConnectivityService.throwIfLockdownEnabled().
                 Logger.e(LOG_TAG_VPN, "VPN is in lockdown mode, cannot prepare VPN service.", e)
                 showToastUiCentered(
-                    requireContext(),
+                    ctx,
                     getString(R.string.hsf_vpn_lockdown_prepare_failure),
+                    Toast.LENGTH_LONG
+                )
+                return false
+            } catch (e: SecurityException) {
+                // On some OEM multi-user / cloned-app environments, VpnManagerService rejects
+                // prepareVpn() with SecurityException ("<pkg> does not belong to uid <uid>").
+                Logger.e(LOG_TAG_VPN, "SecurityException preparing VPN service: ${e.message}", e)
+                showToastUiCentered(
+                    ctx,
+                    getString(R.string.hsf_vpn_prepare_failure),
                     Toast.LENGTH_LONG
                 )
                 return false
@@ -3630,6 +3809,8 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     // Sets the UI DNS status on/off.
     private fun syncDnsStatus() {
+        if (view == null || !isAdded) return
+        val ctx = context ?: return
         if (canRethinkBlockItself) {
             b.fhsProtectionLevelTxt.text = getString(R.string.rethink_home_screen_warning).capitalizeWords()
             return
@@ -3637,7 +3818,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         val vpnState = VpnController.state()
         // Change status and explanation text
         var statusId: Int
-        val privateDnsMode: Utilities.PrivateDnsMode = getPrivateDnsMode(requireContext())
+        val privateDnsMode: Utilities.PrivateDnsMode = getPrivateDnsMode(ctx)
 
         if (vpnState.on) {
             statusId = if (appConfig.getBraveMode().isFirewallMode()) {
@@ -3660,18 +3841,18 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         if (statusId == R.string.status_protected) {
             if (RpnProxyManager.isRpnActive()) {
                 statusId = R.string.status_protected_with_rpn
-            } else if (appConfig.getBraveMode().isDnsMode() && isPrivateDnsActive(requireContext())) {
+            } else if (appConfig.getBraveMode().isDnsMode() && isPrivateDnsActive(ctx)) {
                 statusId = R.string.status_protected_with_private_dns
             } else if (appConfig.getBraveMode().isDnsMode()) {
                 statusId = R.string.status_protected
-            } else if (appConfig.isOrbotProxyEnabled() && isPrivateDnsActive(requireContext())) {
+            } else if (appConfig.isOrbotProxyEnabled() && isPrivateDnsActive(ctx)) {
                 statusId = R.string.status_protected_with_tor_private_dns
             } else if (appConfig.isOrbotProxyEnabled()) {
                 statusId = R.string.status_protected_with_tor
             } else if (
                 appConfig.isCustomSocks5Enabled() &&
                 (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled()) &&
-                isPrivateDnsActive(requireContext())
+                isPrivateDnsActive(ctx)
             ) { // SOCKS5 + (Http or WireGuard) + PrivateDns
                 statusId = R.string.status_protected_with_proxy_private_dns
             } else if (
@@ -3679,19 +3860,19 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled())
             ) {
                 statusId = R.string.status_protected_with_proxy
-            } else if (appConfig.isCustomSocks5Enabled() && isPrivateDnsActive(requireContext())) {
+            } else if (appConfig.isCustomSocks5Enabled() && isPrivateDnsActive(ctx)) {
                 statusId = R.string.status_protected_with_socks5_private_dns
             } else if (
-                appConfig.isCustomHttpProxyEnabled() && isPrivateDnsActive(requireContext())
+                appConfig.isCustomHttpProxyEnabled() && isPrivateDnsActive(ctx)
             ) {
                 statusId = R.string.status_protected_with_http_private_dns
             } else if (appConfig.isCustomHttpProxyEnabled()) {
                 statusId = R.string.status_protected_with_http
             } else if (appConfig.isCustomSocks5Enabled()) {
                 statusId = R.string.status_protected_with_socks5
-            } else if (isPrivateDnsActive(requireContext())) {
+            } else if (isPrivateDnsActive(ctx)) {
                 statusId = R.string.status_protected_with_private_dns
-            } else if (appConfig.isWireGuardEnabled() && isPrivateDnsActive(requireContext())) {
+            } else if (appConfig.isWireGuardEnabled() && isPrivateDnsActive(ctx)) {
                 statusId = R.string.status_protected_with_wg_private_dns
             } else if (appConfig.isWireGuardEnabled()) {
                 statusId = R.string.status_protected_with_wg
@@ -3714,9 +3895,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun isAnotherVpnActive(): Boolean {
+        val ctx = context ?: return false
         return try {
             val connectivityManager =
-                requireContext().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val activeNetwork = connectivityManager.activeNetwork ?: return false
             val capabilities =
                 connectivityManager.getNetworkCapabilities(activeNetwork)

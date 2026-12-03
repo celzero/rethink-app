@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- custom socks5 proxy: status + on/off, per-app routing, endpoint, options -->
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -14,42 +13,11 @@
         android:orientation="vertical"
         android:paddingBottom="30dp">
 
-        <!-- simple: socks5 for all apps; advanced: only the picked apps (same as wireguard) -->
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/mode_toggle_group"
-            style="@style/toggleButtonStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="15dp"
-            android:layout_marginBottom="10dp"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/simple_toggle_btn"
-                style="@style/toggleButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="125dp"
-                android:text="@string/rt_list_simple_btn_txt"
-                android:textColor="?attr/defaultToggleBtnTxt"
-                app:cornerRadius="16dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/advanced_toggle_btn"
-                style="@style/toggleButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="125dp"
-                android:text="@string/lbl_advanced"
-                android:textColor="?attr/defaultToggleBtnTxt"
-                app:cornerRadius="16dp" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
-
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/status_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="15dp"
             android:layout_marginBottom="16dp"
             app:cardCornerRadius="18dp"
             app:strokeWidth="0dp">
@@ -453,6 +421,49 @@
                     android:text="@string/socks5_options_title"
                     android:textAppearance="?attr/textAppearanceHeadline6"
                     android:textColor="?attr/primaryTextColor" />
+
+                <RelativeLayout
+                    android:id="@+id/all_apps_rl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:paddingStart="15dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="15dp"
+                    android:paddingBottom="10dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_toStartOf="@id/all_apps_switch"
+                        android:orientation="vertical">
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            style="@style/TextAppearance.AppCompat.Subhead"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/proxy_route_all_apps_title"
+                            android:textSize="@dimen/large_font_text_view" />
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingTop="5dp"
+                            android:text="@string/socks5_route_all_apps_desc"
+                            android:textColor="?attr/primaryLightColorText"
+                            android:textSize="@dimen/default_font_text_view" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/all_apps_switch"
+                        style="@style/CustomWidget.Material3.CompoundButton.MaterialSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
 
                 <RelativeLayout
                     android:id="@+id/forwarder_rl"
