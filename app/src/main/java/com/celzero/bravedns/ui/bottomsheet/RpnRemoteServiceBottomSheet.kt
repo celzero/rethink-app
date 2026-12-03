@@ -250,10 +250,13 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         isStopping = false
         render()
         viewLifecycleOwner.lifecycleScope.launch {
-            val info = withContext(Dispatchers.IO) { VpnController.startRemoteService(target, config) }
+            val (info, lan) = withContext(Dispatchers.IO) {
+                VpnController.startRemoteService(target, config) to Utilities.getLanIpv4()
+            }
             if (!isAdded) return@launch
             isTransitioning = false
             hasTunnel = true
+            lanIp = lan
             if (info != null) {
                 runningType = target
                 runningStatus = null
@@ -319,9 +322,12 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         render()
         viewLifecycleOwner.lifecycleScope.launch {
             withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
-            val info = withContext(Dispatchers.IO) { VpnController.startRemoteService(newMode, config) }
+            val (info, lan) = withContext(Dispatchers.IO) {
+                VpnController.startRemoteService(newMode, config) to Utilities.getLanIpv4()
+            }
             if (!isAdded) return@launch
             isTransitioning = false
+            lanIp = lan
             if (info != null) {
                 runningType = newMode
                 runningStatus = null
@@ -569,22 +575,15 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         }
     }
 
-    /** Display/copy string: scheme://<lan-ip>:<port>, falling back to the raw addr. */
+    /** Display/copy string: scheme://<lan-ip>:<port>, falling back to local bind/loopback. */
     private fun displayUrl(type: GoVpnAdapter.RemoteServiceType): String {
         val info = if (runningType == type) runningInfo else null
-        if (info == null || info.addr.isEmpty() || info.port.isEmpty()) return ""
+        if (info == null || info.port.isEmpty()) return ""
         val scheme = when (type) {
             GoVpnAdapter.RemoteServiceType.SOCKS5 -> "socks5"
             GoVpnAdapter.RemoteServiceType.HTTP -> "http"
         }
-        // go may report a bind address ("0.0.0.0:port" / ":port"); prefer the lan ip
-        val bindHost = info.addr.substringBeforeLast(':', missingDelimiterValue = "")
-        val host = when {
-            lanIp.isNotEmpty() -> lanIp
-            bindHost.isNotEmpty() && bindHost != "0.0.0.0" -> bindHost
-            else -> ""
-        }
-        return if (host.isNotEmpty()) "$scheme://$host:${info.port}" else ""
+        return RemoteServiceConfig.displayUrl(scheme, info.addr, info.port, lanIp)
     }
 
     private fun onCopyClicked(type: GoVpnAdapter.RemoteServiceType) {

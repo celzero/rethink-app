@@ -1235,32 +1235,45 @@ object Utilities {
 
     /**
      * Best-effort LAN IPv4 address of this device (site-local, non-loopback),
-     * preferring Wi-Fi/Ethernet interfaces. VPN (tun) interfaces are excluded
-     * so the VPN address is never reported. Empty string when none is
-     * available.
+     * preferring Wi-Fi/Ethernet interfaces. VPN (`tun`) and cellular interfaces
+     * are excluded so tunnel or CGNAT addresses are never reported. Empty string
+     * when none is available.
      */
     fun getLanIpv4(): String {
         return try {
             val candidates = NetworkInterface.getNetworkInterfaces().asSequence()
-                .filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") }
+                .filter { it.isUp && !it.isLoopback && !isNonLanInterface(it.name) }
                 .flatMap { nic ->
                     nic.inetAddresses.asSequence()
                         .filter { addr -> addr is Inet4Address && !addr.isLoopbackAddress }
                         .map { it as Inet4Address to nic.name }
                 }
                 .toList()
-            val isWifiOrEth = { name: String ->
-                name.startsWith("wlan") || name.startsWith("eth")
-            }
-            candidates.firstOrNull { (addr, name) ->
-                addr.isSiteLocalAddress && isWifiOrEth(name)
-            }?.first?.hostAddress
-                ?: candidates.firstOrNull { (addr, _) -> addr.isSiteLocalAddress }?.first?.hostAddress
-                ?: candidates.firstOrNull()?.first?.hostAddress.orEmpty()
+            selectLanIpv4(candidates)
         } catch (e: Exception) {
             Logger.w(LOG_TAG_VPN, "err get lan ipv4: ${e.message}")
             ""
         }
+    }
+
+    private fun isNonLanInterface(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.startsWith("tun") ||
+            lower.startsWith("rmnet") ||
+            lower.startsWith("ccmni") ||
+            lower.startsWith("pdp") ||
+            lower.startsWith("clat")
+    }
+
+    internal fun selectLanIpv4(candidates: List<Pair<Inet4Address, String>>): String {
+        val isWifiOrEth = { name: String ->
+            val lower = name.lowercase(Locale.ROOT)
+            lower.startsWith("wlan") || lower.startsWith("eth") || lower.startsWith("ap")
+        }
+        return candidates.firstOrNull { (addr, name) ->
+            addr.isSiteLocalAddress && isWifiOrEth(name)
+        }?.first?.hostAddress
+            ?: candidates.firstOrNull { (addr, _) -> addr.isSiteLocalAddress }?.first?.hostAddress.orEmpty()
     }
 
 }

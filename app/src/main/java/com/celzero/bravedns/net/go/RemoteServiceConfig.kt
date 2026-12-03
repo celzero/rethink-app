@@ -15,6 +15,8 @@
  */
 package com.celzero.bravedns.net.go
 
+import inet.ipaddr.IPAddress
+import inet.ipaddr.IPAddressString
 import java.net.URI
 import java.net.URLEncoder
 
@@ -62,12 +64,83 @@ data class RemoteServiceConfig(
         const val MIN_PORT = 1024
         const val MAX_PORT = 65535
 
+        private const val LOOPBACK_IPV4 = "127.0.0.1"
+
         // blank means auto; anything else must be a bindable port
         fun parsePort(text: String): Int? {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return AUTO_PORT
             val port = trimmed.toIntOrNull() ?: return null
             return if (port in MIN_PORT..MAX_PORT) port else null
+        }
+
+        /**
+         * Extracts the bound port (`1..65535`) from a local listener `host:port` string
+         * (such as `:49152`, `0.0.0.0:49152`, `[::]:49152`, or `127.0.0.1:49152`).
+         * Rejects port `0` and rejects public/CGNAT addresses so an upstream proxy's
+         * remote endpoint can never be mistaken for the local listener port.
+         */
+        fun extractLocalBoundPort(addr: String): String {
+            if (addr.isBlank()) return ""
+            val rawPort = addr.substringAfterLast(':', missingDelimiterValue = "")
+            val port = rawPort.toIntOrNull() ?: return ""
+            if (port !in 1..MAX_PORT) return ""
+
+            val rawHost = addr.substringBeforeLast(':', missingDelimiterValue = "").trim()
+            if (rawHost.isEmpty()) return port.toString()
+
+            val ip = parseLiteralIp(rawHost) ?: return ""
+            return if (isLocalBindIp(ip)) port.toString() else ""
+        }
+
+        /**
+         * Builds the user-facing `scheme://host:port` URL for a running listener.
+         * Prefers [lanIp] when available; otherwise uses a concrete local bind address
+         * from [addr], falling back to `127.0.0.1` for wildcard binds (`:port`, `0.0.0.0`, `[::]`).
+         */
+        fun displayUrl(scheme: String, addr: String, port: String, lanIp: String): String {
+            val validPort = port.toIntOrNull()?.takeIf { it in 1..MAX_PORT } ?: return ""
+            val preferredLan = lanIp.trim()
+            val host = if (preferredLan.isNotEmpty()) {
+                preferredLan
+            } else {
+                val rawHost = addr.substringBeforeLast(':', missingDelimiterValue = "").trim()
+                val ip = parseLiteralIp(rawHost)
+                if (ip != null && isLocalBindIp(ip) && !ip.toInetAddress().isAnyLocalAddress) {
+                    ip.toCanonicalString()
+                } else {
+                    LOOPBACK_IPV4
+                }
+            }
+            val formattedHost = if (host.contains(':') && !host.startsWith("[")) {
+                "[$host]"
+            } else {
+                host
+            }
+            return "$scheme://$formattedHost:$validPort"
+        }
+
+        private fun parseLiteralIp(rawHost: String): IPAddress? {
+            if (rawHost.isEmpty()) return null
+            val unwrapped = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
+                rawHost.substring(1, rawHost.length - 1)
+            } else {
+                if (rawHost.contains(':')) return null
+                rawHost
+            }
+            if (unwrapped.isEmpty() || unwrapped.contains('/')) return null
+            val parsed = IPAddressString(unwrapped)
+            return if (parsed.isIPAddress) parsed.address else null
+        }
+
+        private fun isLocalBindIp(ip: IPAddress): Boolean {
+            val inet = ip.toInetAddress()
+            val isUlaV6 = ip.isIPv6 && (inet.address[0].toInt() and 0xfe) == 0xfc
+            return inet.isAnyLocalAddress ||
+                inet.isLoopbackAddress ||
+                inet.isSiteLocalAddress ||
+                inet.isLinkLocalAddress ||
+                isUlaV6
         }
 
         // URLEncoder is form encoding; swap in the RFC 3986 differences

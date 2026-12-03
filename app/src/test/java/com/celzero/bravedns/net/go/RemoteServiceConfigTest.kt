@@ -134,4 +134,54 @@ class RemoteServiceConfigTest {
         assertEquals("a%3Ab:c%40d", userInfo(url))
         assertEquals(":1080", url.substringAfter('@'))
     }
+
+    @Test
+    fun extractLocalBoundPortAcceptsWildcardAndLocalAddressesOnly() {
+        assertEquals("1080", RemoteServiceConfig.extractLocalBoundPort(":1080"))
+        assertEquals("49152", RemoteServiceConfig.extractLocalBoundPort("0.0.0.0:49152"))
+        assertEquals("49152", RemoteServiceConfig.extractLocalBoundPort("[::]:49152"))
+        assertEquals("49152", RemoteServiceConfig.extractLocalBoundPort("127.0.0.1:49152"))
+        assertEquals("49152", RemoteServiceConfig.extractLocalBoundPort("[::1]:49152"))
+        assertEquals("49152", RemoteServiceConfig.extractLocalBoundPort("192.168.1.25:49152"))
+        assertEquals("49152", RemoteServiceConfig.extractLocalBoundPort("[fd00::1]:49152"))
+
+        // Unbound / malformed / leaked upstream proxy addresses must be rejected
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort(""))
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort(":0"))
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort("0.0.0.0:0"))
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort("[::]:0"))
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort("[::]"))
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort("146.70.244.4:65142"))
+        assertEquals("", RemoteServiceConfig.extractLocalBoundPort("100.97.143.121:39806"))
+    }
+
+    @Test
+    fun displayUrlPrefersLanIpAndFallsBackToLoopbackInsteadOfWildcardOrRemote() {
+        assertEquals(
+            "socks5://192.168.1.42:1080",
+            RemoteServiceConfig.displayUrl("socks5", ":1080", "1080", "192.168.1.42")
+        )
+        assertEquals(
+            "socks5://127.0.0.1:1080",
+            RemoteServiceConfig.displayUrl("socks5", ":1080", "1080", "")
+        )
+        assertEquals(
+            "http://127.0.0.1:8080",
+            RemoteServiceConfig.displayUrl("http", "[::]:8080", "8080", "")
+        )
+        assertEquals(
+            "socks5://127.0.0.1:1080",
+            RemoteServiceConfig.displayUrl("socks5", "146.70.244.4:65142", "1080", "")
+        )
+        assertEquals(
+            "socks5://192.168.0.10:1080",
+            RemoteServiceConfig.displayUrl("socks5", "192.168.0.10:1080", "1080", "")
+        )
+        assertEquals(
+            "socks5://[::1]:1080",
+            RemoteServiceConfig.displayUrl("socks5", "[::1]:1080", "1080", "")
+        )
+        assertEquals("", RemoteServiceConfig.displayUrl("socks5", ":0", "0", "192.168.1.42"))
+        assertEquals("", RemoteServiceConfig.displayUrl("socks5", ":1080", "", "192.168.1.42"))
+    }
 }
