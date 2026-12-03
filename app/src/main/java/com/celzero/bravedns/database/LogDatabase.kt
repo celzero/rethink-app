@@ -19,6 +19,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_APP_DB
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteException
 import androidx.room.Database
 import androidx.room.Room
@@ -27,8 +28,12 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.celzero.bravedns.util.Constants.Companion.EMPTY_PACKAGE_NAME
 import com.celzero.bravedns.util.Utilities
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 @Database(
     entities = [
@@ -67,27 +72,23 @@ abstract class LogDatabase : RoomDatabase() {
         // https://developer.android.com/reference/android/arch/persistence/room/RoomDatabase.JournalMode#automatic
         @Suppress("DEPRECATION")
         fun buildDatabase(context: Context): LogDatabase {
-            rethinkDnsDbPath = context.getDatabasePath(AppDatabase.DATABASE_NAME).toString()
-            isFreshInstall = Utilities.isFreshInstall(context)
             val appContext = context.applicationContext
-
-            return try {
-                newBuilder(appContext).also { it.openHelper.writableDatabase }
-            } catch (e: IllegalStateException) {
-                val message = e.message.orEmpty()
-                Logger.w(LOG_TAG_APP_DB, "Schema mismatch; recreating log database: $message")
-                // deleteDatabase() also removes the wal/shm/journal files
-                appContext.deleteDatabase(LOGS_DATABASE_NAME)
-                newBuilder(appContext).also { it.openHelper.writableDatabase }
-            }
+            // Return the RoomDatabase lazily without opening SQLite or querying
+            // PackageManager on the caller's thread (Koin initializes this on the
+            // main thread). Schema-mismatch / corruption recovery happens inside
+            // SelfHealingOpenHelper when the first background query opens the DB.
+            return newBuilder(appContext)
         }
 
         private fun newBuilder(context: Context): LogDatabase =
             baseBuilder(context, LOGS_DATABASE_NAME)
+                .openHelperFactory(SelfHealingOpenHelperFactory(context, LOGS_DATABASE_NAME))
                 .fallbackToDestructiveMigration(false) // recreate the database if no migration is found
                 .build()
 
         // see AppDatabase#restoreProbeBuilder()
+        // Intentionally omits SelfHealingOpenHelperFactory so backup/restore validation
+        // fails fast on corrupt or schema-mismatched probe databases.
         internal fun restoreProbeBuilder(context: Context, name: String): LogDatabase =
             baseBuilder(context, name).build()
 
@@ -101,7 +102,7 @@ abstract class LogDatabase : RoomDatabase() {
                 name
             )
                 .setJournalMode(JournalMode.AUTOMATIC)
-                .addCallback(roomCallback)
+                .addCallback(createRoomCallback(context.applicationContext))
                 .addMigrations(MIGRATION_2_3)
                 .addMigrations(MIGRATION_3_4)
                 .addMigrations(MIGRATION_4_5)
@@ -118,14 +119,16 @@ abstract class LogDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_15_16)
                 .addMigrations(MIGRATION_16_17)
 
-        private val roomCallback: Callback =
+        private fun createRoomCallback(appContext: Context): Callback =
             object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     super.onCreate(db)
+                    isFreshInstall = Utilities.isFreshInstall(appContext)
                     if (isFreshInstall) return
                     // need to call populateDatabase() only if the app is not a fresh install
                     // and the version is less than 6, as older versions had logs in the main db
                     if (db.version > 5) return
+                    rethinkDnsDbPath = appContext.getDatabasePath(AppDatabase.DATABASE_NAME).toString()
                     populateDatabase(db)
                 }
 
@@ -134,6 +137,97 @@ abstract class LogDatabase : RoomDatabase() {
                     setJournalSizeLimit(db)
                 }
             }
+
+        private class SelfHealingOpenHelperFactory(
+            private val appContext: Context,
+            private val dbName: String,
+            private val delegateFactory: SupportSQLiteOpenHelper.Factory =
+                FrameworkSQLiteOpenHelperFactory()
+        ) : SupportSQLiteOpenHelper.Factory {
+            override fun create(
+                configuration: SupportSQLiteOpenHelper.Configuration
+            ): SupportSQLiteOpenHelper {
+                return SelfHealingOpenHelper(
+                    appContext = appContext,
+                    dbName = dbName,
+                    initialDelegate = delegateFactory.create(configuration),
+                    recreateDelegate = { delegateFactory.create(configuration) }
+                )
+            }
+        }
+
+        private class SelfHealingOpenHelper(
+            private val appContext: Context,
+            private val dbName: String,
+            initialDelegate: SupportSQLiteOpenHelper,
+            private val recreateDelegate: () -> SupportSQLiteOpenHelper
+        ) : SupportSQLiteOpenHelper {
+            private val lock = ReentrantLock()
+            @Volatile private var initialized: Boolean = false
+            @Volatile private var delegate: SupportSQLiteOpenHelper = initialDelegate
+            private var walEnabled: Boolean? = null
+
+            override val databaseName: String?
+                get() = delegate.databaseName
+
+            override fun setWriteAheadLoggingEnabled(enabled: Boolean) {
+                lock.withLock {
+                    walEnabled = enabled
+                    delegate.setWriteAheadLoggingEnabled(enabled)
+                }
+            }
+
+            override val writableDatabase: SupportSQLiteDatabase
+                get() = openDatabase { it.writableDatabase }
+
+            override val readableDatabase: SupportSQLiteDatabase
+                get() = openDatabase { it.readableDatabase }
+
+            override fun close() {
+                lock.withLock {
+                    initialized = false
+                    delegate.close()
+                }
+            }
+
+            private inline fun openDatabase(
+                open: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase
+            ): SupportSQLiteDatabase {
+                if (initialized) {
+                    return open(delegate)
+                }
+                return lock.withLock {
+                    if (initialized) {
+                        return@withLock open(delegate)
+                    }
+                    try {
+                        open(delegate).also { initialized = true }
+                    } catch (e: IllegalStateException) {
+                        recoverAndOpen("Schema mismatch", e, open)
+                    } catch (e: SQLiteDatabaseCorruptException) {
+                        recoverAndOpen("Corrupt log database", e, open)
+                    }
+                }
+            }
+
+            private inline fun recoverAndOpen(
+                reason: String,
+                error: Throwable,
+                open: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase
+            ): SupportSQLiteDatabase {
+                Logger.w(
+                    LOG_TAG_APP_DB,
+                    "$reason; recreating log database: ${error.message.orEmpty()}"
+                )
+                runCatching { delegate.close() }
+                // deleteDatabase() also removes the wal/shm/journal files
+                appContext.deleteDatabase(dbName)
+                val fresh = recreateDelegate()
+                walEnabled?.let { fresh.setWriteAheadLoggingEnabled(it) }
+                delegate = fresh
+                return open(fresh).also { initialized = true }
+            }
+        }
 
         // PRAGMA journal_size_limit sets *and* returns the new limit, i.e. it is a
         // result-returning pragma; SQLiteDatabase.execSQL() rejects such statements
