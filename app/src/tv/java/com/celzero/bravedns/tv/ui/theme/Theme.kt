@@ -15,17 +15,15 @@ import androidx.tv.material3.MaterialTheme
 /**
  * Root theme for the `tv` flavor — Material 3 Expressive on tv-material.
  *
- * Android TV apps are almost universally dark-themed — the "ten-foot UI"
- * pattern assumes the device is in a living room and bright surfaces are
- * uncomfortable to look at from the couch. We lock the TV flavor to the
- * dark "Indigo Deep" expressive scheme ([TvColors]) — no system-following
- * light/dark toggle.
+ * Android TV apps are dark-themed for 10-foot living-room viewing.
+ * We lock the TV flavor to the "Cryptographic Iris & Pearl" scheme ([TvColors]) —
+ * no system-following light/dark toggle.
  *
  * Expressive adoption lives in the token objects next to this file:
- *  * [TvColors] — bright indigo emphasis on deep indigo-black surfaces.
- *    tv-material 1.1.0's color scheme has no surface-container slots,
- *    so the full tonal container ladder lives in [TvColors] and
- *    screens/components pick steps from there directly.
+ *  * [TvColors] — iris-violet emphasis and pearl-lavender focus rings on
+ *    obsidian-graphite surfaces. tv-material 1.1.0's color scheme has no
+ *    surface-container slots, so the full tonal container ladder lives in
+ *    [TvColors] and screens/components pick steps from there directly.
  *  * [ExpressiveTypography] — bold display heroes, emphasized titles.
  *  * [TvShapes] — steep roundness progression plus the asymmetric
  *    Hero/Panel opt-in tokens.

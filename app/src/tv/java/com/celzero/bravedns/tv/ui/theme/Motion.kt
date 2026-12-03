@@ -66,11 +66,12 @@ object TvSpacing {
 }
 
 object TvSizes {
-    // Focus-scale behavior for clickable surfaces. TV-material's
-    // default grows 1.0 → 1.1; the expressive direction is subtler.
+    // Focus-scale behavior for clickable surfaces: crisp 1.025x lift
+    // that feels responsive on 10-foot displays without clipping or
+    // colliding with neighboring cards in dense rows/grids.
     val FocusScaleDown = 1f
-    val FocusScaleUp = 1.06f
-    val PressedScale = 0.97f
+    val FocusScaleUp = 1.025f
+    val PressedScale = 0.985f
 
     // Repeated component dimensions.
     val RailWidth = 232.dp
@@ -79,14 +80,11 @@ object TvSizes {
     val ToggleTile = 44.dp
     val LeadingIcon = 28.dp
 
-    // Network activity visualization — flowing-wave composition
-    // (segmented LinearWavyProgressIndicator rows). The Home screen's
-    // visual centerpiece: Total gets the tallest band, Blocked the
-    // shortest, so the layering mirrors the semantics.
+    // Network activity visualization dimensions.
     val ActivityWaveTotalHeight = 64.dp
     val ActivityWaveAllowedHeight = 44.dp
     val ActivityWaveBlockedHeight = 28.dp
-    val ActivityWaveStroke = 4.dp
+    val ActivityWaveStroke = 3.dp
     val ActivityWaveWavelength = 28.dp
     val ActivityWaveCompositionHeight = 160.dp
 }
@@ -94,7 +92,8 @@ object TvSizes {
 /**
  * Tonal elevation ladder. tv-material surfaces are flat-color; the
  * layering effect comes from stepping container tones upward
- * (see [TvColors] surface roles) plus a soft focus glow.
+ * (see [TvColors] surface roles) plus a crisp pearl-lavender focus border
+ * and restrained ambient glow.
  */
 object TvElevation {
     /** Base screen level — flat background. */
@@ -107,5 +106,5 @@ object TvElevation {
     val Level2 = 6.dp
 
     /** Focus glow halo radius for interactive surfaces. */
-    val FocusGlow = 16.dp
+    val FocusGlow = 12.dp
 }

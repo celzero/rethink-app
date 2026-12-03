@@ -10,61 +10,62 @@
 package com.celzero.bravedns.tv.ui.theme
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 
 /**
- * Tasteful tonal transitions for expressive surfaces.
+ * Low-contrast tonal transitions for hero and backdrop surfaces.
  *
- * Deliberately low-contrast washes that read as material depth on the
- * deep base — not decoration, and never neon. Layered use (a tonal
- * base, an indigo bloom, a teal counterweight) is what gives the Home
- * hero its expressive feel; individual washes stay quiet on purpose.
- * Reserve these for the largest content on a screen (home hero,
- * dashboards) — not every card.
+ * Uses [ShaderBrush] so diagonal corner-to-corner washes scale with the
+ * actual measured [Size] of the hero container (Compose caches the shader
+ * across frames unless [Size] changes).
  */
 object TvGradients {
-    /** Diagonal indigo-to-card wash for hero panels. */
-    fun hero(): Brush = Brush.linearGradient(
+    private val heroBrush: Brush = object : ShaderBrush() {
+        override fun createShader(size: Size): Shader = LinearGradientShader(
+            from = Offset.Zero,
+            to = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
+            colors = listOf(TvColors.HeroGradientStart, TvColors.HeroGradientEnd),
+        )
+    }
+
+    private val heroAccentBrush: Brush = object : ShaderBrush() {
+        override fun createShader(size: Size): Shader = LinearGradientShader(
+            from = Offset(size.width.coerceAtLeast(1f), 0f),
+            to = Offset(0f, size.height.coerceAtLeast(1f)),
+            colors = listOf(TvColors.HeroAccentStart, Color.Transparent),
+        )
+    }
+
+    private val slateAccentBrush: Brush = object : ShaderBrush() {
+        override fun createShader(size: Size): Shader = LinearGradientShader(
+            from = Offset(0f, size.height.coerceAtLeast(1f)),
+            to = Offset(size.width.coerceAtLeast(1f), 0f),
+            colors = listOf(TvColors.TealAccentStart, Color.Transparent),
+        )
+    }
+
+    private val headerBrush: Brush = Brush.verticalGradient(
         colorStops = arrayOf(
-            0f to TvColors.HeroGradientStart,
-            1f to TvColors.HeroGradientEnd,
+            0f to TvColors.HeroGradientStart.copy(alpha = 0.42f),
+            0.45f to TvColors.Background.copy(alpha = 0f),
+            1f to Color.Transparent,
         ),
     )
 
-    /**
-     * Expressive primary tonal layer: an indigo bloom fading to
-     * transparent, anchored to the hero's top-right corner. Layer it
-     * over [hero] inside the hero shape.
-     */
-    fun heroAccent(): Brush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to TvColors.HeroAccentStart,
-            1f to androidx.compose.ui.graphics.Color.Transparent,
-        ),
-        start = Offset(1f, 0f),
-        end = Offset(0f, 1f),
-    )
+    /** Diagonal iris-to-graphite wash for hero panels. */
+    fun hero(): Brush = heroBrush
 
-    /**
-     * Secondary tonal layer: a teal wash fading to transparent,
-     * anchored to the hero's bottom-left corner — offset from
-     * [heroAccent] so the two overlapping fades read as depth rather
-     * than two flat colors.
-     */
-    fun tealAccent(): Brush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to TvColors.TealAccentStart,
-            1f to androidx.compose.ui.graphics.Color.Transparent,
-        ),
-        start = Offset(0f, 1f),
-        end = Offset(1f, 0f),
-    )
+    /** Top-right iris bloom fading across the hero diagonal. */
+    fun heroAccent(): Brush = heroAccentBrush
 
-    /** Gentle vertical wash for full-screen headers. */
-    fun header(): Brush = Brush.verticalGradient(
-        colorStops = arrayOf(
-            0f to TvColors.HeroGradientStart.copy(alpha = 0.7f),
-            1f to TvColors.HeroGradientEnd.copy(alpha = 0f),
-        ),
-    )
+    /** Bottom-left cool-slate counterweight wash fading across the hero diagonal. */
+    fun tealAccent(): Brush = slateAccentBrush
+
+    /** Gentle top ambient wash behind the main content pane. */
+    fun header(): Brush = headerBrush
 }

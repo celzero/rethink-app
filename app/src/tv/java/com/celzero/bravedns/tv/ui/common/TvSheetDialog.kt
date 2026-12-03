@@ -56,6 +56,7 @@ fun TvSheetDialog(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
+            border = com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles.cardBorder(TvShapes.Medium),
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 48.dp),
