@@ -136,6 +136,12 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             productId.contains("onetime", ignoreCase = true) ||
             productId.contains("inapp",   ignoreCase = true)
 
+        /** Unknown/unlimited expiry is not proof that a one-time billing window ended. */
+        internal fun hasExpiredInAppBillingWindow(sub: SubscriptionStatus?, now: Long): Boolean =
+            sub != null && isInAppProduct(sub.productId) &&
+                sub.billingExpiry > 0L && sub.billingExpiry != Long.MAX_VALUE &&
+                sub.billingExpiry <= now
+
         /**
          * Guard window after a local server-driven cancel/revoke during which a Play
          * reconcile will NOT overwrite the locally-set CANCELLED/REVOKED status.
@@ -1088,6 +1094,75 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         processEventSafely(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
     }
 
+    /** Refreshes a reconciled INAPP row without displacing another valid purchase. */
+    internal suspend fun refreshReconciledInAppPurchase(
+        purchaseDetail: PurchaseDetail,
+        expectedRowVersion: InAppRowVersion? = null,
+        expectedPayload: String? = null
+    ) {
+        withStateLock {
+            val row = subscriptionDb.getByPurchaseToken(purchaseDetail.purchaseToken)
+            // Validate under the same lock as the write, including timestamp-preserving updates.
+            if (expectedRowVersion != null &&
+                (row == null || InAppRowVersion(row) != expectedRowVersion ||
+                    row.developerPayload != expectedPayload)
+            ) return@withStateLock
+
+            val current = stateMachine.getCurrentData()?.subscriptionStatus
+            val machineState = stateMachine.getCurrentState()
+            val samePurchase = current?.purchaseToken == purchaseDetail.purchaseToken
+            // PurchaseInitiated still holds the previous purchase. PurchaseCompleted installs
+            // the new token before PurchasePending, whose own result may finish checkout.
+            val checkoutAllowsRefresh = machineState != SubscriptionState.PurchaseInitiated &&
+                (machineState != SubscriptionState.PurchasePending || samePurchase)
+            val hasPendingFlow = machineState == SubscriptionState.ServerAckPending
+            if (checkoutAllowsRefresh && (samePurchase ||
+                (!hasPendingFlow && (current == null || !hasValidSubscription())))
+            ) {
+                stateMachine.processEvent(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
+                return@withStateLock
+            }
+
+            if (row == null) return@withStateLock
+            if (row.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id ||
+                row.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+            ) return@withStateLock
+
+            val refreshedRow = copySubscriptionStatus(row)
+            syncAllFields(
+                refreshedRow,
+                purchaseDetail,
+                purchaseDetail.expiryTime,
+                RpnProxyManager.getSessionTokenFromPayload(purchaseDetail.payload),
+                samePurchase = true
+            )
+            // A background entitlement refresh must not make this the primary purchase on reload.
+            refreshedRow.lastUpdatedTs = row.lastUpdatedTs
+            if (subscriptionDb.updatePreservingTimestamp(refreshedRow) <= 0) {
+                throw IllegalStateException("Unable to refresh INAPP entitlement for row=${row.id}")
+            }
+        }
+    }
+
+    /** Checks again under the state lock after the linked entitlement's network query. */
+    internal suspend fun reactivateLinkedPurchase(purchaseDetail: PurchaseDetail): Boolean =
+        withStateLock {
+            val current = stateMachine.getCurrentData()?.subscriptionStatus
+            val hasPendingFlow = stateMachine.getCurrentState() == SubscriptionState.ServerAckPending
+            if (current?.purchaseToken != purchaseDetail.purchaseToken &&
+                ((hasValidSubscription() &&
+                    !hasExpiredInAppBillingWindow(current, System.currentTimeMillis())) || hasPendingFlow)
+            ) return@withStateLock false
+
+            stateMachine.processEvent(SubscriptionEvent.PaymentSuccessful(purchaseDetail))
+            if (stateMachine.getCurrentData()?.subscriptionStatus?.purchaseToken != purchaseDetail.purchaseToken ||
+                !hasValidSubscription()
+            ) return@withStateLock false
+
+            RpnProxyManager.activateRpn(purchaseDetail)
+            true
+        }
+
     open suspend fun purchaseFailed(error: String, billingResultCode: Int? = null) {
         processEventSafely(SubscriptionEvent.PurchaseFailed(error, billingResultCode))
     }
@@ -1924,6 +1999,17 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         }
     }
 
+    /** Immutable persisted-row version, including writes that deliberately preserve timestamps. */
+    data class InAppRowVersion private constructor(private val fields: List<Any>) {
+        constructor(sub: SubscriptionStatus) : this(listOf(
+            sub.id, sub.accountId, sub.deviceId, sub.purchaseToken, sub.orderId,
+            sub.productId, sub.planId, sub.sessionToken, sub.productTitle, sub.state,
+            sub.purchaseTime, sub.accountExpiry, sub.billingExpiry, sub.developerPayload,
+            sub.status, sub.windowDays, sub.lastUpdatedTs, sub.previousProductId,
+            sub.previousPurchaseToken, sub.replacedAt
+        ))
+    }
+
     /**
      * Expire stale one-time (INAPP) purchase rows in the local DB.
      *
@@ -1949,10 +2035,17 @@ open class SubscriptionStateMachineV2 : KoinComponent {
      *
      * @param playTokens The set of purchaseTokens returned by the current Play INAPP query.
      *                   Pass an empty set when Play returned an empty INAPP list.
+     * @param preservedRowIds Rows retained for retry; preservation alone does not prove validity.
+     * @param confirmedValidRowIds Rows with a confirmed future entitlement, eligible for fallback.
+     * @param candidateRowVersions Rows covered by the caller's snapshot and entitlement validation.
+     *                             Changed rows are deferred until the next validation pass.
+     *                             Null retains the legacy sweep for callers without a snapshot.
      */
     suspend fun expireStaleInAppFromDb(
         playTokens: Set<String>,
-        preservedRowIds: Set<Int> = emptySet()
+        preservedRowIds: Set<Int> = emptySet(),
+        candidateRowVersions: Map<Int, InAppRowVersion>? = null,
+        confirmedValidRowIds: Set<Int> = emptySet()
     ) {
         withStateLock {
             try {
@@ -1981,6 +2074,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
             inAppRows.forEach { sub ->
                 try {
+                    // IDs alone are insufficient: another pass can refresh an existing row,
+                    // sometimes preserving lastUpdatedTs to avoid changing primary-purchase order.
+                    if (candidateRowVersions != null &&
+                        candidateRowVersions[sub.id] != InAppRowVersion(sub)
+                    ) return@forEach
                     if (sub.id in preservedRowIds) {
                         Logger.i(LOG_IAB, "$TAG: expireStaleInAppFromDb: preserving row id=${sub.id} (server validation)")
                         return@forEach
@@ -2104,10 +2202,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                             SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
                             SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id
                         ) &&
-                        (row.id in preservedRowIds ||
-                            row.billingExpiry <= 0L ||
-                            row.billingExpiry == Long.MAX_VALUE ||
-                            row.billingExpiry > now)
+                        (row.id in confirmedValidRowIds ||
+                            (row.id !in preservedRowIds &&
+                                (row.billingExpiry <= 0L ||
+                                    row.billingExpiry == Long.MAX_VALUE ||
+                                    row.billingExpiry > now)))
                 }
                 if (validInAppRow != null) {
                     val validPd = createPurchaseDetailFromSubscription(validInAppRow)

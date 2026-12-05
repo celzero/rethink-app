@@ -3182,7 +3182,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
         try {
             unregisterAccessibilityServiceState()
-            orbotHelper.unregisterReceiver()
             unregisterUserPresentReceiver()
         } catch (e: IllegalArgumentException) {
             Logger.w(LOG_TAG_VPN, "Unregister receiver error: ${e.message}")

@@ -22,6 +22,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
@@ -36,6 +37,7 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.unzip
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
+import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Logger
@@ -75,22 +77,54 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         private const val PROBE_PREFIX = "restore_probe_"
 
         /**
-         * Clears SubscriptionStatus and SubscriptionStateHistory tables after a restore.
+         * Reconciles subscription rows after a backup restore.
+         *
+         * Subscription (SUBS) rows are dropped: Google Play is the single source of
+         * truth for subscriptions and recreates the current row on the next billing
+         * query, so keeping a restored SUBS row can briefly surface a subscription
+         * that no longer belongs to this Play account.
+         *
+         * One-time (INAPP) rows are preserved. Google Play does not return consumed
+         * one-time products on a new device (or after a reinstall), so the restored
+         * row is the only local record that can restore RPN access. The billing
+         * pipeline re-validates these rows against the server before expiring them.
          */
-        suspend fun clearSubscriptionEntries(appDb: AppDatabase) {
+        suspend fun reconcileSubscriptionEntries(appDb: AppDatabase) {
             try {
-                appDb.subscriptionStatusDao().deleteAll()
-                appDb.subscriptionStateHistoryDao().deleteAll()
+                val statusDao = appDb.subscriptionStatusDao()
+                val historyDao = appDb.subscriptionStateHistoryDao()
+                val restored = statusDao.getAllSubscriptions()
+                val oneTimeIds = restored
+                    .filter { SubscriptionStateMachineV2.isInAppProduct(it.productId) }
+                    .map { it.id }
+                    .toSet()
+
+                restored.filter { it.id !in oneTimeIds }.forEach { sub ->
+                    try {
+                        appDb.withTransaction {
+                            statusDao.deleteById(sub.id)
+                            historyDao.deleteHistoryBySubscriptionId(sub.id)
+                        }
+                    } catch (e: Exception) {
+                        Logger.crash(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "err while dropping restored subscription row id=${sub.id}, reason? ${e.message}",
+                            e
+                        )
+                    }
+                }
+
                 Logger.i(
                     LOG_TAG_BACKUP_RESTORE,
-                    "cleared subscription status and history entries during restore"
+                    "reconciled restored subscription entries: preserved ${oneTimeIds.size} one-time, " +
+                        "dropped ${restored.size - oneTimeIds.size} subscription row(s)"
                 )
             } catch (e: Exception) {
-                // non-fatal: reconcileWithPlayBilling() will expire orphaned rows on the
-                // next Play snapshot even if this cleanup fails
+                // Non-fatal: Play reconciliation and the empty-INAPP server validation
+                // remain as the safety nets for any row this cleanup could not process.
                 Logger.crash(
                     LOG_TAG_BACKUP_RESTORE,
-                    "err while clearing subscription entries during restore, reason? ${e.message}",
+                    "err while reconciling subscription entries during restore, reason? ${e.message}",
                     e
                 )
             }
