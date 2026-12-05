@@ -1,0 +1,1 @@
+Aplikacje typu firewall, korzystanie VPN WireGuard, monitorowanie sieci, blokowanie złośliwego oprogramowania, zmiana serwerów DNS.
