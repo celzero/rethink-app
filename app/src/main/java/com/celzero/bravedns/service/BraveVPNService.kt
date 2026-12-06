@@ -51,6 +51,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -1986,13 +1987,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         vpnAdapter?.addTransport()
     }
 
-    private suspend fun handleIPProtoChanges() {
+    @VisibleForTesting
+    internal suspend fun handleIPProtoChanges() {
         Logger.i(LOG_TAG_VPN, "handle ip proto changes")
-        if (InternetProtocol.isAuto(persistentState.internetProtocolType)) {
-            // initiates connectivity checks if Auto mode and calls onNetworkConnected
-            // or onNetworkDisconnected. onNetworkConnected may call restartVpn
-            notifyConnectionMonitor()
-        }
+        // Always notify ConnectionMonitor when entering or leaving Auto so reachability probes
+        // and tracked networks update, and onNetworkChange -> handleIpProtocolMismatch runs for non-Auto modes too.
+        notifyConnectionMonitor()
         val reason = "ipProto: ${persistentState.internetProtocolType}"
         vpnRestartTrigger.value = reason
         setTunMode()
@@ -2715,6 +2715,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             // update the network mtu even though no restart is needed
             // can set multiple times, no issues
             vpnAdapter?.setLinkMtu(mtu())
+            if (isBoundNetworksChanged) {
+                // Underlying v4/v6 availability changed without triggering a full VPN restart
+                // (e.g., leaving Auto restored a probe-dropped family, or switching networks
+                // in IPv4/IPv6/ALWAYSv46 mode); refresh protocol translation mode on the tunnel.
+                setTunMode()
+            }
         }
 
         // now the proxy need to be either paused/resumed/refreshed/readded
