@@ -31,6 +31,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkAll
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -774,5 +775,378 @@ class ConnectionMonitorTest {
         val alwaysResult = capturedNetworks.last()
         assertTrue(alwaysResult.ipv4Net.isNotEmpty())
         assertTrue(alwaysResult.ipv6Net.isNotEmpty())
+    }
+
+    @Test
+    fun `8A stallOnNoNetwork true stalls and false fails open on unvalidated network`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns false
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+        val testNetwork = mockNetwork(8101L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = false)
+        val route4 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("0.0.0.0")
+            }
+        }
+        val lp = mockk<LinkProperties>(relaxed = true) {
+            every { routes } returns listOf(route4)
+        }
+        every { cm.activeNetwork } returns testNetwork
+        every { cm.getNetworkCapabilities(testNetwork) } returns cap
+        every { cm.getLinkProperties(testNetwork) } returns lp
+
+        // Case 1: stallOnNoNetwork = true -> stalls (empty ipv4Net and ipv6Net)
+        every { persistentState.stallOnNoNetwork } returns true
+        val callbackSlot1 = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot1))
+        } just Runs
+        val captured1 = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured1)) } just Runs
+
+        val monitor1 = newMonitor()
+        assertTrue(monitor1.onVpnStart(context))
+        callbackSlot1.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+        monitor1.onVpnStop()
+        advanceUntilIdle()
+
+        assertTrue(captured1.isNotEmpty())
+        assertTrue(captured1.last().ipv4Net.isEmpty())
+        assertTrue(captured1.last().ipv6Net.isEmpty())
+
+        // Case 2: stallOnNoNetwork = false -> fails open (network added to ipv4Net)
+        every { persistentState.stallOnNoNetwork } returns false
+        val callbackSlot2 = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot2))
+        } just Runs
+        val captured2 = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured2)) } just Runs
+
+        val monitor2 = newMonitor()
+        assertTrue(monitor2.onVpnStart(context))
+        callbackSlot2.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+        monitor2.onVpnStop()
+        advanceUntilIdle()
+
+        assertTrue(captured2.isNotEmpty())
+        assertTrue(captured2.last().ipv4Net.any { it.network == testNetwork })
+        assertTrue(captured2.last().ipv6Net.isEmpty())
+    }
+
+    @Test
+    fun `8B redoReachabilityIfNeeded does not block channel consumer and cancels on valid network`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.RELAXED.ordinal
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns false
+        every { persistentState.stallOnNoNetwork } returns true
+
+        val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+        } just Runs
+
+        val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+
+        // Initial message processed immediately (t < 10_000ms) with empty networks, scheduling 10s retry
+        scheduler.advanceTimeBy(100L)
+        scheduler.runCurrent()
+        assertTrue(scheduler.currentTime < 10_000L)
+        assertTrue(captured.isNotEmpty())
+        assertTrue(captured.last().ipv4Net.isEmpty())
+        val countAfterEmpty = captured.size
+
+        // Valid network arrives at t = 2_000ms during pending 10s retry
+        val validNw = mockNetwork(8201L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+        val route4 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("0.0.0.0")
+            }
+        }
+        val lp = mockk<LinkProperties>(relaxed = true) {
+            every { routes } returns listOf(route4)
+        }
+        every { cm.activeNetwork } returns validNw
+        every { cm.getNetworkCapabilities(validNw) } returns cap
+        every { cm.getLinkProperties(validNw) } returns lp
+
+        scheduler.advanceTimeBy(1_900L) // t = 2_000ms
+        callbackSlot.captured.onAvailable(validNw)
+        scheduler.runCurrent()
+
+        assertTrue(scheduler.currentTime < 10_000L)
+        assertTrue(captured.size > countAfterEmpty)
+        assertTrue(captured.last().ipv4Net.any { it.network == validNw })
+        val countAfterValid = captured.size
+
+        // Pending 10s retry must have been cancelled; advancing past 10s triggers no extra notification
+        scheduler.advanceTimeBy(15_000L)
+        scheduler.runCurrent()
+        assertEquals(countAfterValid, captured.size)
+
+        monitor.onVpnStop()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `8B onVpnStop cancels pending retry so no post-stop notifications fire`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.RELAXED.ordinal
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns false
+        every { persistentState.stallOnNoNetwork } returns true
+
+        val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+
+        scheduler.advanceTimeBy(100L)
+        scheduler.runCurrent()
+        assertTrue(captured.isNotEmpty())
+        val countBeforeStop = captured.size
+
+        monitor.onVpnStop()
+        scheduler.advanceTimeBy(60_000L)
+        scheduler.runCurrent()
+
+        assertEquals(countBeforeStop, captured.size)
+    }
+
+    @Test
+    fun `8C determineVpnProtos ORs default routes across trailing non-default routes`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns false
+
+        val defaultV4 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("0.0.0.0")
+            }
+        }
+        val defaultV6 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("::")
+            }
+        }
+        val nonDefaultSubnet = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns false
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("10.111.222.0")
+            }
+        }
+
+        val vpnNw = mockNetwork(8301L)
+        val vpnCap = mockNetworkCapabilities(hasVpn = true)
+        every { cm.getNetworkCapabilities(vpnNw) } returns vpnCap
+
+        val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+        // Case 1: IPv4 default + IPv6 default + trailing non-default subnet -> Pair(true, true)
+        every { cm.getLinkProperties(vpnNw) } returns mockk(relaxed = true) {
+            every { routes } returns listOf(defaultV4, defaultV6, nonDefaultSubnet)
+        }
+        val cb1 = slot<ConnectivityManager.NetworkCallback>()
+        every { cm.registerNetworkCallback(any<NetworkRequest>(), capture(cb1)) } just Runs
+        val m1 = newMonitor()
+        assertTrue(m1.onVpnStart(context))
+        cb1.captured.onAvailable(vpnNw)
+        advanceUntilIdle()
+        m1.onVpnStop()
+        advanceUntilIdle()
+        assertEquals(Pair(true, true), captured.last().vpnRoutes)
+
+        // Case 2: IPv4 default + trailing non-default subnet -> Pair(true, false)
+        every { cm.getLinkProperties(vpnNw) } returns mockk(relaxed = true) {
+            every { routes } returns listOf(defaultV4, nonDefaultSubnet)
+        }
+        val cb2 = slot<ConnectivityManager.NetworkCallback>()
+        every { cm.registerNetworkCallback(any<NetworkRequest>(), capture(cb2)) } just Runs
+        val m2 = newMonitor()
+        assertTrue(m2.onVpnStart(context))
+        cb2.captured.onAvailable(vpnNw)
+        advanceUntilIdle()
+        m2.onVpnStop()
+        advanceUntilIdle()
+        assertEquals(Pair(true, false), captured.last().vpnRoutes)
+
+        // Case 3: IPv6 default + trailing non-default subnet -> Pair(false, true)
+        every { cm.getLinkProperties(vpnNw) } returns mockk(relaxed = true) {
+            every { routes } returns listOf(defaultV6, nonDefaultSubnet)
+        }
+        val cb3 = slot<ConnectivityManager.NetworkCallback>()
+        every { cm.registerNetworkCallback(any<NetworkRequest>(), capture(cb3)) } just Runs
+        val m3 = newMonitor()
+        assertTrue(m3.onVpnStart(context))
+        cb3.captured.onAvailable(vpnNw)
+        advanceUntilIdle()
+        m3.onVpnStop()
+        advanceUntilIdle()
+        assertEquals(Pair(false, true), captured.last().vpnRoutes)
+    }
+
+    @Test
+    fun `8C partial URL to IP probe fallback probes only missing protocol family`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns true
+        every { persistentState.performAutoNetworkConnectivityChecks } returns true
+
+        mockkObject(ConnectivityCheckHelper)
+        try {
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_HTTPS), eq(ConnectionMonitor.PROTOCOL_V4), any(), any()
+                )
+            } returns true
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_HTTPS), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            } returns false
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            } returns true
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val testNetwork = mockNetwork(8302L)
+            val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+            every { cm.activeNetwork } returns testNetwork
+            every { cm.getNetworkCapabilities(testNetwork) } returns cap
+            every { cm.getLinkProperties(testNetwork) } returns LinkProperties()
+
+            val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+            callbackSlot.captured.onAvailable(testNetwork)
+            advanceUntilIdle()
+            monitor.onVpnStop()
+            advanceUntilIdle()
+
+            // SCHEME_IP must NOT be called for V4 since HTTPS succeeded, and MUST be called for V6
+            coVerify(exactly = 0) {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V4), any(), any()
+                )
+            }
+            coVerify(atLeast = 1) {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            }
+
+            assertTrue(captured.isNotEmpty())
+            val result = captured.last()
+            assertTrue(result.ipv4Net.any { it.network == testNetwork })
+            assertTrue(result.ipv6Net.any { it.network == testNetwork })
+        } finally {
+            unmockkObject(ConnectivityCheckHelper)
+        }
+    }
+
+    @Test
+    fun `hasNwDnsChanged and hasLinkAddrChanged compare address bytes by value`() {
+        val handlerClass = Class.forName("com.celzero.bravedns.service.ConnectionMonitor\$NetworkRequestHandler")
+        val ctor = handlerClass.declaredConstructors.first()
+        ctor.isAccessible = true
+        val ips = ConnectionMonitor.IpsAndUrlToProbe(emptyList(), emptyList(), emptyList(), emptyList())
+        val redrive: suspend () -> Unit = {}
+        val handler = ctor.newInstance(cm, networkListener, ips, redrive, scope, dispatcher)
+
+        val dnsMethod = handlerClass.getDeclaredMethod(
+            "hasNwDnsChanged",
+            Set::class.java,
+            Set::class.java,
+            kotlin.coroutines.Continuation::class.java
+        )
+        dnsMethod.isAccessible = true
+
+        val linkMethod = handlerClass.getDeclaredMethod(
+            "hasLinkAddrChanged",
+            Set::class.java,
+            Set::class.java,
+            kotlin.coroutines.Continuation::class.java
+        )
+        linkMethod.isAccessible = true
+
+        val cont = object : kotlin.coroutines.Continuation<Any?> {
+            override val context = kotlin.coroutines.EmptyCoroutineContext
+            override fun resumeWith(result: Result<Any?>) {}
+        }
+
+        val nw = mockNetwork(8401L)
+        val cap = mockNetworkCapabilities(hasInternet = true)
+
+        val dnsA = mockk<java.net.InetAddress> { every { address } returns byteArrayOf(8, 8, 8, 8) }
+        val dnsACopy = mockk<java.net.InetAddress> { every { address } returns byteArrayOf(8, 8, 8, 8) }
+        val dnsB = mockk<java.net.InetAddress> { every { address } returns byteArrayOf(1, 1, 1, 1) }
+
+        val laA = mockk<android.net.LinkAddress> {
+            every { address } returns mockk { every { address } returns byteArrayOf(10, 0, 0, 2) }
+        }
+        val laACopy = mockk<android.net.LinkAddress> {
+            every { address } returns mockk { every { address } returns byteArrayOf(10, 0, 0, 2) }
+        }
+        val laB = mockk<android.net.LinkAddress> {
+            every { address } returns mockk { every { address } returns byteArrayOf(10, 0, 0, 3) }
+        }
+
+        val prop1 = ConnectionMonitor.NetworkProperties(
+            nw,
+            cap,
+            mockk(relaxed = true) {
+                every { dnsServers } returns listOf(dnsA)
+                every { linkAddresses } returns listOf(laA)
+            },
+            "WiFi",
+            null
+        )
+        val prop1Copy = ConnectionMonitor.NetworkProperties(
+            nw,
+            cap,
+            mockk(relaxed = true) {
+                every { dnsServers } returns listOf(dnsACopy)
+                every { linkAddresses } returns listOf(laACopy)
+            },
+            "WiFi",
+            null
+        )
+        val prop2 = ConnectionMonitor.NetworkProperties(
+            nw,
+            cap,
+            mockk(relaxed = true) {
+                every { dnsServers } returns listOf(dnsB)
+                every { linkAddresses } returns listOf(laB)
+            },
+            "WiFi",
+            null
+        )
+
+        assertFalse(dnsMethod.invoke(handler, setOf(prop1), setOf(prop1Copy), cont) as Boolean)
+        assertTrue(dnsMethod.invoke(handler, setOf(prop1), setOf(prop2), cont) as Boolean)
+
+        assertFalse(linkMethod.invoke(handler, setOf(prop1), setOf(prop1Copy), cont) as Boolean)
+        assertTrue(linkMethod.invoke(handler, setOf(prop1), setOf(prop2), cont) as Boolean)
     }
 }
