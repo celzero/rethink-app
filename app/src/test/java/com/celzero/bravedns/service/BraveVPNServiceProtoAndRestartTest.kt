@@ -147,12 +147,6 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         field.set(target, value)
     }
 
-    private fun getVpnRestartTriggerValue(target: Any): String? {
-        val field = BraveVPNService::class.java.getDeclaredField("vpnRestartTrigger")
-        field.isAccessible = true
-        return (field.get(target) as kotlinx.coroutines.flow.MutableStateFlow<*>).value as? String
-    }
-
     private fun mockNetProp(handle: Long): ConnectionMonitor.NetworkProperties {
         val nw = mockk<Network>(relaxed = true) {
             every { networkHandle } returns handle
@@ -205,7 +199,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
 
             service.handleIPProtoChanges()
 
-            assertEquals("ipProto: ${proto.id}", getVpnRestartTriggerValue(service))
+            assertEquals("ipProto: ${proto.id}", service.vpnRestartTrigger.value)
             verify(exactly = idx + 1) { mockMonitor.onUserPreferenceChanged() }
             verify(exactly = idx + 1) { vpnAdapter.setTunMode(any()) }
         }
@@ -234,7 +228,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
             vpnAdapter.setTunMode(capture(tunOptionsSlot))
         }
         assertEquals(AppConfig.ProtoTranslationMode.PTMODEFORCE, tunOptionsSlot.captured.ptMode)
-        assertEquals("startVpn", getVpnRestartTriggerValue(service))
+        assertNull(service.vpnRestartTrigger.value)
     }
 
     @Test
@@ -256,6 +250,83 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
 
         coVerify(exactly = 1) { vpnAdapter.setLinkMtu(1500) }
         verify(exactly = 0) { vpnAdapter.setTunMode(any()) }
-        assertEquals("startVpn", getVpnRestartTriggerValue(service))
+        assertNull(service.vpnRestartTrigger.value)
+    }
+
+    // --- Track 6B Tests ---
+
+    @Test
+    fun `observeVpnRestartRequests does not trigger restart on cold start when trigger is null`() {
+        val scheduler = TestCoroutineScheduler()
+        val testScope = TestScope(StandardTestDispatcher(scheduler))
+        injectedTestScope = testScope
+
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        setField(spyService, "vpnScope", testScope)
+        coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
+
+        spyService.observeVpnRestartRequests()
+        testScope.runCurrent()
+        testScope.advanceTimeBy(10_000)
+        testScope.runCurrent()
+
+        coVerify(exactly = 0) { spyService.restartVpnWithNewAppConfig(any()) }
+        verify(exactly = 0) { eventLogger.logHigh(EventType.VPN_RESTART, any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `observeVpnRestartRequests preserves trigger written before subscription after 3s debounce`() {
+        val scheduler = TestCoroutineScheduler()
+        val testScope = TestScope(StandardTestDispatcher(scheduler))
+        injectedTestScope = testScope
+
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        setField(spyService, "vpnScope", testScope)
+        coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
+
+        spyService.vpnRestartTrigger.value = "nwConnect;"
+        spyService.observeVpnRestartRequests()
+        testScope.runCurrent()
+
+        testScope.advanceTimeBy(2_999)
+        testScope.runCurrent()
+        coVerify(exactly = 0) { spyService.restartVpnWithNewAppConfig(any()) }
+
+        testScope.advanceTimeBy(2)
+        testScope.runCurrent()
+        coVerify(exactly = 1) { spyService.restartVpnWithNewAppConfig("nwConnect;") }
+    }
+
+    @Test
+    fun `observeVpnRestartRequests debounces rapid toggles and emits only latest reason`() {
+        val scheduler = TestCoroutineScheduler()
+        val testScope = TestScope(StandardTestDispatcher(scheduler))
+        injectedTestScope = testScope
+
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        setField(spyService, "vpnScope", testScope)
+        coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
+
+        spyService.observeVpnRestartRequests()
+        testScope.runCurrent()
+
+        spyService.vpnRestartTrigger.value = "ipProto: 0"
+        testScope.runCurrent()
+        testScope.advanceTimeBy(1_500)
+        testScope.runCurrent()
+
+        spyService.vpnRestartTrigger.value = "ipProto: 3"
+        testScope.runCurrent()
+        testScope.advanceTimeBy(2_999)
+        testScope.runCurrent()
+        coVerify(exactly = 0) { spyService.restartVpnWithNewAppConfig(any()) }
+
+        testScope.advanceTimeBy(2)
+        testScope.runCurrent()
+        coVerify(exactly = 1) { spyService.restartVpnWithNewAppConfig("ipProto: 3") }
+        coVerify(exactly = 0) { spyService.restartVpnWithNewAppConfig("ipProto: 0") }
     }
 }

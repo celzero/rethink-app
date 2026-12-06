@@ -155,6 +155,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -1202,12 +1203,14 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         return isAccessibilityServiceFunctional
     }
 
-    private val vpnRestartTrigger: MutableStateFlow<String> = MutableStateFlow("startVpn")
+    @VisibleForTesting internal val vpnRestartTrigger: MutableStateFlow<String?> = MutableStateFlow(null)
     @OptIn(FlowPreview::class)
-    private fun observeVpnRestartRequests() {
+    @VisibleForTesting
+    internal fun observeVpnRestartRequests() {
         vpnScope.launch {
             Logger.i(LOG_TAG_VPN, "start restart manager flow")
             vpnRestartTrigger
+                .filterNotNull()
                 .debounce(3000.milliseconds)
                 .collect { reason ->
                     Logger.v(LOG_TAG_VPN, "RESTART; new restart request: $reason")
@@ -1325,8 +1328,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     // have app, ip, domain rules. See RefreshDatabase#refresh
                     rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO) {
                         restartVpn(this, opts, why = "startVpn")
-                        // this should always happen after vpn enabled is set to true, as this will
-                        // call restart-vpn and there is a check for vpn enabled state
+                        // Start collecting debounced restart requests only after initial cold-start
+                        // restartVpn completes (vpnRestartTrigger starts null, so "startVpn" is not replayed).
                         observeVpnRestartRequests()
                         // call this *after* a new vpn is created #512
                         uiCtx("observers") { observeChanges() }
@@ -2112,7 +2115,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             Logger.i(LOG_TAG_VPN, "stop vpn adapter")
         }
 
-    private suspend fun restartVpnWithNewAppConfig(reason: String) {
+    @VisibleForTesting
+    internal suspend fun restartVpnWithNewAppConfig(reason: String) {
         val ctx = this
         val bridge = this
         withContext(serializer) {
