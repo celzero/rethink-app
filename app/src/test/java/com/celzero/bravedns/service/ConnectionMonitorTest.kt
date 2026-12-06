@@ -360,6 +360,7 @@ class ConnectionMonitorTest {
         hasValidated: Boolean = false,
         hasWifi: Boolean = false,
         hasCellular: Boolean = false,
+        hasEthernet: Boolean = false,
         hasVpn: Boolean = false,
         transportInfo: TransportInfo? = null
     ): NetworkCapabilities {
@@ -370,11 +371,40 @@ class ConnectionMonitorTest {
         every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns true
         every { cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns hasWifi
         every { cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) } returns hasCellular
+        every { cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } returns hasEthernet
         every { cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } returns hasVpn
         if (NetworkCapabilities::class.java.methods.any { it.name == "getTransportInfo" }) {
             every { cap.transportInfo } returns transportInfo
         }
         return cap
+    }
+
+    private fun newHandler(): ConnectionMonitor.NetworkRequestHandler {
+        return ConnectionMonitor.NetworkRequestHandler(
+            cm,
+            networkListener,
+            ConnectionMonitor.IpsAndUrlToProbe(emptyList(), emptyList(), emptyList(), emptyList()),
+            {},
+            scope,
+            dispatcher as CoroutineDispatcher
+        )
+    }
+
+    private fun mockLinkProperties(mtu: Int): LinkProperties {
+        val lp = mockk<LinkProperties>(relaxed = true)
+        every { lp.mtu } returns mtu
+        return lp
+    }
+
+    private fun mockLinkPropertiesWithDefaultRoute4(): LinkProperties {
+        val lp = mockk<LinkProperties>(relaxed = true)
+        val route = mockk<android.net.RouteInfo>(relaxed = true)
+        val prefix = mockk<android.net.IpPrefix>(relaxed = true)
+        every { prefix.address } returns java.net.InetAddress.getByName("0.0.0.0")
+        every { route.isDefaultRoute } returns true
+        every { route.destination } returns prefix
+        every { lp.routes } returns listOf(route)
+        return lp
     }
 
     private fun invokeShouldPerform(monitor: ConnectionMonitor, event: String): Boolean {
@@ -680,11 +710,13 @@ class ConnectionMonitorTest {
 
         val monitor = newMonitor()
         assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
 
         monitor.onVpnStop()
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { networkListener.onNetworkChange(any()) }
+        verify(atLeast = 1) { cm.unregisterNetworkCallback(callbackSlot.captured) }
     }
 
     @Test
@@ -1148,5 +1180,325 @@ class ConnectionMonitorTest {
 
         assertFalse(linkMethod.invoke(handler, setOf(prop1), setOf(prop1Copy), cont) as Boolean)
         assertTrue(linkMethod.invoke(handler, setOf(prop1), setOf(prop2), cont) as Boolean)
+    }
+
+    @Test
+    fun `isNetworkCellular returns false when network or capabilities are null`() {
+        val handler = newHandler()
+        assertFalse(handler.isNetworkCellular(null))
+
+        val nw = mockNetwork(2001L)
+        every { cm.getNetworkCapabilities(nw) } returns null
+        assertFalse(handler.isNetworkCellular(nw))
+    }
+
+    @Test
+    fun `isNetworkCellular returns true only for pure cellular without wifi or ethernet`() {
+        val handler = newHandler()
+
+        val pureCell = mockNetwork(2002L)
+        every { cm.getNetworkCapabilities(pureCell) } returns mockNetworkCapabilities(hasCellular = true)
+        assertTrue(handler.isNetworkCellular(pureCell))
+
+        val cellAndWifi = mockNetwork(2003L)
+        every { cm.getNetworkCapabilities(cellAndWifi) } returns mockNetworkCapabilities(hasCellular = true, hasWifi = true)
+        assertFalse(handler.isNetworkCellular(cellAndWifi))
+
+        val cellAndEthernet = mockNetwork(2004L)
+        every { cm.getNetworkCapabilities(cellAndEthernet) } returns mockNetworkCapabilities(hasCellular = true, hasEthernet = true)
+        assertFalse(handler.isNetworkCellular(cellAndEthernet))
+    }
+
+    @Test
+    fun `minNonZeroMtu preserves invalid sentinel instead of coercing to 1500`() {
+        val handler = newHandler()
+        assertEquals(-1, handler.minNonZeroMtu(null, -1))
+        assertEquals(-1, handler.minNonZeroMtu(0, -1))
+        assertEquals(-1, handler.minNonZeroMtu(-5, -1))
+        assertEquals(1400, handler.minNonZeroMtu(1400, -1))
+        assertEquals(1400, handler.minNonZeroMtu(1400, 1500))
+        assertEquals(1400, handler.minNonZeroMtu(null, 1400))
+        assertEquals(1400, handler.minNonZeroMtu(0, 1400))
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `determineMtu returns MIN_MTU on pre-Q`() {
+        val handler = newHandler()
+        assertEquals(1280, handler.determineMtu(useActiveNetwork = true))
+        assertEquals(1280, handler.determineMtu(useActiveNetwork = false))
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun `determineMtu returns DEFAULT_MTU when all MTUs are invalid or zero`() {
+        val handler = newHandler()
+        every { cm.activeNetwork } returns null
+        assertEquals(1500, handler.determineMtu(useActiveNetwork = true))
+        assertEquals(1500, handler.determineMtu(useActiveNetwork = false))
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun `determineMtu does not clamp single-stack MTU above 1500 to 1500`() {
+        val handler = newHandler()
+        val nw = mockNetwork(3001L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        handler.trackedIpv4Networks.add(
+            ConnectionMonitor.NetworkProperties(nw, cap, mockLinkProperties(1600), "WiFi", null)
+        )
+        assertEquals(1600, handler.determineMtu(useActiveNetwork = false))
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun `determineMtu clamps MTU below MIN_MTU up to 1280`() {
+        val handler = newHandler()
+        val nw = mockNetwork(3002L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        handler.trackedIpv4Networks.add(
+            ConnectionMonitor.NetworkProperties(nw, cap, mockLinkProperties(1000), "WiFi", null)
+        )
+        assertEquals(1280, handler.determineMtu(useActiveNetwork = false))
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun `determineMtu with useActiveNetwork skips VPN active network and falls back to tracked networks`() {
+        val handler = newHandler()
+        val vpnNw = mockNetwork(3003L)
+        every { cm.activeNetwork } returns vpnNw
+        every { cm.getNetworkCapabilities(vpnNw) } returns mockNetworkCapabilities(hasVpn = true)
+        every { cm.getLinkProperties(vpnNw) } returns mockLinkProperties(1400)
+
+        val trackedNw = mockNetwork(3004L)
+        val trackedCap = mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        handler.trackedIpv4Networks.add(
+            ConnectionMonitor.NetworkProperties(trackedNw, trackedCap, mockLinkProperties(1380), "WiFi", null)
+        )
+
+        assertEquals(1380, handler.determineMtu(useActiveNetwork = true))
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun `determineMtu with useActiveNetwork falls back to tracked networks when active non-VPN has zero MTU`() {
+        val handler = newHandler()
+        val activeNw = mockNetwork(3005L)
+        every { cm.activeNetwork } returns activeNw
+        every { cm.getNetworkCapabilities(activeNw) } returns mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        every { cm.getLinkProperties(activeNw) } returns mockLinkProperties(0)
+
+        val trackedNw = mockNetwork(3006L)
+        val trackedCap = mockNetworkCapabilities(hasInternet = true, hasCellular = true)
+        handler.trackedIpv6Networks.add(
+            ConnectionMonitor.NetworkProperties(trackedNw, trackedCap, mockLinkProperties(1420), "Cellular", null)
+        )
+
+        assertEquals(1420, handler.determineMtu(useActiveNetwork = true))
+    }
+
+    @Test
+    fun `createNetworksSet with requireAllNetworks false returns only active non-VPN network`() {
+        val handler = newHandler()
+        val wifiNw = mockNetwork(4001L)
+        val cellNw = mockNetwork(4002L)
+        every { cm.getNetworkCapabilities(wifiNw) } returns mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        every { cm.getLinkProperties(wifiNw) } returns LinkProperties()
+        every { cm.getNetworkCapabilities(cellNw) } returns mockNetworkCapabilities(hasInternet = true, hasCellular = true)
+        every { cm.getLinkProperties(cellNw) } returns LinkProperties()
+
+        val nwSet = setOf(
+            ConnectionMonitor.NetworkAndSsid(wifiNw, "HomeWiFi"),
+            ConnectionMonitor.NetworkAndSsid(cellNw, null)
+        )
+
+        val activeOnly = handler.createNetworksSet(wifiNw, nwSet, requireAllNetworks = false)
+        assertEquals(1, activeOnly.size)
+        assertEquals(wifiNw.networkHandle, activeOnly.first().network.networkHandle)
+
+        val all = handler.createNetworksSet(wifiNw, nwSet, requireAllNetworks = true)
+        assertEquals(2, all.size)
+    }
+
+    @Test
+    fun `createNetworksSet with requireAllNetworks false falls back to networkSet when active is VPN`() {
+        val handler = newHandler()
+        val vpnNw = mockNetwork(4003L)
+        val cellNw = mockNetwork(4004L)
+        every { cm.getNetworkCapabilities(vpnNw) } returns mockNetworkCapabilities(hasVpn = true)
+        every { cm.getLinkProperties(vpnNw) } returns LinkProperties()
+        every { cm.getNetworkCapabilities(cellNw) } returns mockNetworkCapabilities(hasInternet = true, hasCellular = true)
+        every { cm.getLinkProperties(cellNw) } returns LinkProperties()
+
+        val nwSet = setOf(ConnectionMonitor.NetworkAndSsid(cellNw, null))
+        val out = handler.createNetworksSet(vpnNw, nwSet, requireAllNetworks = false)
+        assertEquals(1, out.size)
+        assertEquals(cellNw.networkHandle, out.first().network.networkHandle)
+    }
+
+    @Test
+    fun `processNetworks does not leak background wifi SSID when active network is cellular`() = runTest(scheduler) {
+        val handler = newHandler()
+        val cellNw = mockNetwork(4005L)
+        val wifiNw = mockNetwork(4006L)
+        every { cm.activeNetwork } returns cellNw
+        every { cm.getNetworkCapabilities(cellNw) } returns mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasCellular = true)
+        every { cm.getLinkProperties(cellNw) } returns mockLinkPropertiesWithDefaultRoute4()
+        every { cm.getNetworkCapabilities(wifiNw) } returns mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasWifi = true)
+        every { cm.getLinkProperties(wifiNw) } returns mockLinkPropertiesWithDefaultRoute4()
+
+        val opPrefs = ConnectionMonitor.OpPrefs(
+            msgType = ConnectionMonitor.MSG_ADD_ALL_NETWORKS,
+            networkSet = setOf(
+                ConnectionMonitor.NetworkAndSsid(cellNw, null),
+                ConnectionMonitor.NetworkAndSsid(wifiNw, "BackgroundWiFi")
+            ),
+            testReachability = false,
+            stallOnNoNetwork = true,
+            useAutoConnectivityChecks = false
+        )
+
+        val underlyingSlot = slot<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(underlyingSlot)) } just Runs
+
+        handler.processNetworks(opPrefs, useActiveNetwork = false)
+
+        assertTrue(underlyingSlot.isCaptured)
+        assertTrue(underlyingSlot.captured.isActiveNetworkCellular)
+        assertNull(underlyingSlot.captured.activeSsid)
+    }
+
+    @Test
+    fun `processNetworks falls back to networkSet SSID when active network is VPN`() = runTest(scheduler) {
+        val handler = newHandler()
+        val vpnNw = mockNetwork(4007L)
+        val wifiNw = mockNetwork(4008L)
+        every { cm.activeNetwork } returns vpnNw
+        every { cm.getNetworkCapabilities(vpnNw) } returns mockNetworkCapabilities(hasVpn = true)
+        every { cm.getLinkProperties(vpnNw) } returns LinkProperties()
+        every { cm.getNetworkCapabilities(wifiNw) } returns mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasWifi = true)
+        every { cm.getLinkProperties(wifiNw) } returns mockLinkPropertiesWithDefaultRoute4()
+
+        val opPrefs = ConnectionMonitor.OpPrefs(
+            msgType = ConnectionMonitor.MSG_ADD_ALL_NETWORKS,
+            networkSet = setOf(ConnectionMonitor.NetworkAndSsid(wifiNw, "VpnUnderlyingWiFi")),
+            testReachability = false,
+            stallOnNoNetwork = true,
+            useAutoConnectivityChecks = false
+        )
+
+        val underlyingSlot = slot<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(underlyingSlot)) } just Runs
+
+        handler.processNetworks(opPrefs, useActiveNetwork = false)
+
+        assertTrue(underlyingSlot.isCaptured)
+        assertEquals("VpnUnderlyingWiFi", underlyingSlot.captured.activeSsid)
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `internetValidatedCallback on pre-S ignores onAvailable and onLost when policy is not VALIDATED_NETWORKS`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.SENSITIVE.ordinal
+        val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
+        val countBefore = captured.size
+        assertTrue(countBefore >= 1)
+
+        val nw = mockNetwork(5002L)
+        every { cm.activeNetwork } returns nw
+        every { cm.getNetworkCapabilities(nw) } returns mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+        every { cm.getLinkProperties(nw) } returns LinkProperties()
+
+        val validatedCb = monitor.internetValidatedCallback()
+        validatedCb.onAvailable(nw)
+        validatedCb.onLost(nw)
+        advanceUntilIdle()
+
+        // onAvailable and onLost on internetValidatedCallback must not trigger any additional onNetworkChange calls.
+        assertEquals(countBefore, captured.size)
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `internetValidatedCallback on pre-S processes onAvailable when policy is VALIDATED_NETWORKS`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.RELAXED.ordinal
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
+
+        val nw = mockNetwork(5003L)
+        every { cm.activeNetwork } returns nw
+        every { cm.getNetworkCapabilities(nw) } returns mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+        every { cm.getLinkProperties(nw) } returns LinkProperties()
+
+        monitor.internetValidatedCallback().onAvailable(nw)
+        advanceUntilIdle()
+
+        coVerify(atLeast = 2) { networkListener.onNetworkChange(any()) }
+    }
+
+    @Test
+    fun `onVpnStart returns false on re-entry without calling onNetworkRegistrationFailed`() = runTest(scheduler) {
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        assertFalse(monitor.onVpnStart(context))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { networkListener.onNetworkRegistrationFailed() }
+    }
+
+    @Test
+    fun `onVpnStart rolls back transport callback when internetValidatedCallback registration fails`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.SENSITIVE.ordinal
+        val registeredCallbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
+        var callCount = 0
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>())
+        } answers {
+            callCount++
+            val cb = secondArg<ConnectivityManager.NetworkCallback>()
+            if (callCount == 2) {
+                throw RuntimeException("validated callback failed")
+            }
+            registeredCallbacks.add(cb)
+        }
+
+        val monitor = newMonitor()
+        assertFalse(monitor.onVpnStart(context))
+        coVerify(exactly = 1) { networkListener.onNetworkRegistrationFailed() }
+        verify(exactly = 1) { cm.unregisterNetworkCallback(registeredCallbacks.first()) }
+
+        // Subsequent start should succeed once registration recovers.
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>())
+        } just Runs
+        assertTrue(monitor.onVpnStart(context))
+    }
+
+    @Test
+    fun `onVpnStop resets state synchronously so subsequent onVpnStart succeeds`() = runTest(scheduler) {
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        monitor.onVpnStop()
+        assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
+
+        coVerify(atLeast = 1) { networkListener.onNetworkChange(any()) }
+    }
+
+    @Test
+    fun `onPolicyChanged before onVpnStart is a safe no-op`() = runTest(scheduler) {
+        val monitor = newMonitor()
+        monitor.onPolicyChanged()
+        advanceUntilIdle()
+
+        verify(exactly = 0) { cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>()) }
+        coVerify(exactly = 0) { networkListener.onNetworkRegistrationFailed() }
     }
 }

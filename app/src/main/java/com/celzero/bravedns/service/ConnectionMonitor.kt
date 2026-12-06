@@ -31,10 +31,12 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
@@ -61,9 +63,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.net.Inet4Address
@@ -163,200 +167,138 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         lastConnectivityCheckState = ConnectivityCheckState(time, networkHandles)
     }
 
+    private fun callbackLogTag(isValidatedCallback: Boolean): String {
+        val base = if (isValidatedCallback) "1" else "2"
+        return if (isAtleastS()) "${base}S" else base
+    }
+
+    private fun handleOnCapabilitiesChanged(
+        network: Network,
+        capabilities: NetworkCapabilities,
+        isValidatedCallback: Boolean
+    ) {
+        val coroutineName = if (isValidatedCallback) "cmIntCap" else "cmTransCap"
+        val tag = callbackLogTag(isValidatedCallback)
+        scope.launch(CoroutineName(coroutineName) + serializer) {
+            Logger.d(LOG_TAG_CONNECTION, "onCapabilitiesChanged($tag), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
+            val ssid = getNetworkSSID(network, capabilities)
+            addToNwSet(network, ssid)
+            if (isCaptivePortalTransition(network, capabilities) || shouldPerformConnectivityCheck(EVENT_ON_CAPABILITIES_CHANGED)) {
+                sendNetworkChanges()
+            }
+        }
+    }
+
+    private fun handleOnLinkPropertiesChanged(
+        network: Network,
+        @Suppress("UNUSED_PARAMETER") linkProperties: LinkProperties,
+        isValidatedCallback: Boolean
+    ) {
+        val coroutineName = if (isValidatedCallback) "cmIntLink" else "cmTransLink"
+        val tag = callbackLogTag(isValidatedCallback)
+        scope.launch(CoroutineName(coroutineName) + serializer) {
+            Logger.d(LOG_TAG_CONNECTION, "onLinkPropertiesChanged($tag), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
+            addToNwSet(network)
+            if (shouldPerformConnectivityCheck(EVENT_ON_LINK_PROPERTIES_CHANGED)) {
+                sendNetworkChanges()
+            }
+        }
+    }
+
+    private fun handleOnAvailable(network: Network, isValidatedCallback: Boolean) {
+        val tag = callbackLogTag(isValidatedCallback)
+        if (isValidatedCallback) {
+            val behaviour = getConnectionMonitorBehaviour()
+            if (behaviour != VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS) {
+                // no-op, as we expect the transportCallback to add to network set and send message
+                Logger.d(LOG_TAG_CONNECTION, "onAvailable($tag), aggressive policy, ignoring networks from net-validated callback")
+                return
+            }
+        }
+        val coroutineName = if (isValidatedCallback) "cmIntAvl" else "cmTransAvl"
+        scope.launch(CoroutineName(coroutineName) + serializer) {
+            Logger.d(LOG_TAG_CONNECTION, "onAvailable($tag), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
+            addToNwSet(network)
+            if (shouldPerformConnectivityCheck(EVENT_ON_AVAILABLE)) {
+                sendNetworkChanges()
+            }
+        }
+    }
+
+    private fun handleOnLost(network: Network, isValidatedCallback: Boolean) {
+        val tag = callbackLogTag(isValidatedCallback)
+        if (isValidatedCallback) {
+            val behaviour = getConnectionMonitorBehaviour()
+            if (behaviour != VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS) {
+                // no-op, as we expect the transportCallback to add to network set and send message
+                Logger.d(LOG_TAG_CONNECTION, "onLost($tag), aggressive policy, ignoring networks from net-cap callback")
+                return
+            }
+        }
+        val coroutineName = if (isValidatedCallback) "cmIntLost" else "cmTransLost"
+        scope.launch(CoroutineName(coroutineName) + serializer) {
+            Logger.d(LOG_TAG_CONNECTION, "onLost($tag), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
+            removeFromNwSet(network)
+            if (shouldPerformConnectivityCheck(EVENT_ON_LOST)) {
+                sendNetworkChanges()
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun createNetworkCallbackS(isValidatedCallback: Boolean): ConnectivityManager.NetworkCallback {
+        return object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                handleOnCapabilitiesChanged(network, capabilities, isValidatedCallback)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                handleOnLinkPropertiesChanged(network, linkProperties, isValidatedCallback)
+            }
+
+            override fun onAvailable(network: Network) {
+                handleOnAvailable(network, isValidatedCallback)
+            }
+
+            override fun onLost(network: Network) {
+                handleOnLost(network, isValidatedCallback)
+            }
+        }
+    }
+
+    private fun createNetworkCallbackPreS(isValidatedCallback: Boolean): ConnectivityManager.NetworkCallback {
+        return object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                handleOnCapabilitiesChanged(network, capabilities, isValidatedCallback)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                handleOnLinkPropertiesChanged(network, linkProperties, isValidatedCallback)
+            }
+
+            override fun onAvailable(network: Network) {
+                handleOnAvailable(network, isValidatedCallback)
+            }
+
+            override fun onLost(network: Network) {
+                handleOnLost(network, isValidatedCallback)
+            }
+        }
+    }
+
     private fun createInternetValidatedCallback(): ConnectivityManager.NetworkCallback {
         return if (isAtleastS()) {
-            // Only called on S+ devices
-            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    scope.launch(CoroutineName("cmIntCap") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onCapabilitiesChanged(1S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        val ssid = getNetworkSSID(network, capabilities)
-                        addToNwSet(network, ssid)
-                        if (isCaptivePortalTransition(network, capabilities) || shouldPerformConnectivityCheck(EVENT_ON_CAPABILITIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    scope.launch(CoroutineName("cmIntLink") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLinkPropertiesChanged(1S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LINK_PROPERTIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onAvailable(network: Network) {
-                    val behaviour = getConnectionMonitorBehaviour()
-                    if (behaviour != VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS) {
-                        // no-op, as we expect the transportCallback to add to network set and send message
-                        Logger.d(LOG_TAG_CONNECTION, "onAvailable(1S), aggressive policy, ignoring networks from net-validated callback")
-                        return
-                    }
-                    scope.launch(CoroutineName("cmIntAvl") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onAvailable(1S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_AVAILABLE)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLost(network: Network) {
-                    val behaviour = getConnectionMonitorBehaviour()
-                    if (behaviour != VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS) {
-                        // no-op, as we expect the transportCallback to add to network set and send message
-                        Logger.d(LOG_TAG_CONNECTION, "onLost(1S), aggressive policy, ignoring networks from net-cap callback")
-                        return
-                    }
-                    scope.launch(CoroutineName("cmIntLost") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLost(1S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        removeFromNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LOST)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-            }
+            createNetworkCallbackS(isValidatedCallback = true)
         } else {
-            // Pre-S devices
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    scope.launch(CoroutineName("cmTransCap") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onCapabilitiesChanged(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        val ssid = getNetworkSSID(network, capabilities)
-                        addToNwSet(network, ssid)
-                        if (isCaptivePortalTransition(network, capabilities) || shouldPerformConnectivityCheck(EVENT_ON_CAPABILITIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onAvailable(network: Network) {
-                    scope.launch(CoroutineName("cmTransAvl") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onAvailable(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_AVAILABLE)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLost(network: Network) {
-                    scope.launch(CoroutineName("cmTransLost") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLost(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        removeFromNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LOST)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLinkPropertiesChanged(
-                    network: Network,
-                    linkProperties: LinkProperties
-                ) {
-                    scope.launch(CoroutineName("cmTransLink") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLinkPropertiesChanged(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LINK_PROPERTIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-            }
+            createNetworkCallbackPreS(isValidatedCallback = true)
         }
     }
 
     private fun createTransportCallback(): ConnectivityManager.NetworkCallback {
         return if (isAtleastS()) {
-            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    scope.launch(CoroutineName("cmTransCap") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onCapabilitiesChanged(2S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        val ssid = getNetworkSSID(network, capabilities)
-                        addToNwSet(network, ssid)
-                        if (isCaptivePortalTransition(network, capabilities) || shouldPerformConnectivityCheck(EVENT_ON_CAPABILITIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onAvailable(network: Network) {
-                    scope.launch(CoroutineName("cmTransAvl") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onAvailable(2S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_AVAILABLE)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLost(network: Network) {
-                    scope.launch(CoroutineName("cmTransLost") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLost(2S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        removeFromNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LOST)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    scope.launch(CoroutineName("cmTransLink") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLinkPropertiesChanged(2S), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LINK_PROPERTIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-            }
+            createNetworkCallbackS(isValidatedCallback = false)
         } else {
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    scope.launch(CoroutineName("cmTransCap") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onCapabilitiesChanged(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        val ssid = getNetworkSSID(network, capabilities)
-                        addToNwSet(network, ssid)
-                        if (isCaptivePortalTransition(network, capabilities) || shouldPerformConnectivityCheck(EVENT_ON_CAPABILITIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onAvailable(network: Network) {
-                    scope.launch(CoroutineName("cmTransAvl") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onAvailable(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_AVAILABLE)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLost(network: Network) {
-                    scope.launch(CoroutineName("cmTransLost") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLost(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        removeFromNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LOST)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-
-                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    scope.launch(CoroutineName("cmTransLink") + serializer) {
-                        Logger.d(LOG_TAG_CONNECTION, "onLinkPropertiesChanged(2), ${network.networkHandle}, netId: ${netId(network.networkHandle)}")
-                        addToNwSet(network)
-                        if (shouldPerformConnectivityCheck(EVENT_ON_LINK_PROPERTIES_CHANGED)) {
-                            sendNetworkChanges()
-                        }
-                    }
-                }
-            }
+            createNetworkCallbackPreS(isValidatedCallback = false)
         }
     }
 
@@ -558,6 +500,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     private var diagsMgr: DiagnosticsManager? = null
     private var validatedCallback: ConnectivityManager.NetworkCallback? = null
     private var transportNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var isRunning: Boolean = false
 
     companion object {
         // add active network as underlying vpn network
@@ -670,20 +613,24 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     fun onPolicyChanged() {
         Logger.d(LOG_TAG_CONNECTION, "onPolicyChanged")
         scope.launch(CoroutineName("cmPolicy") + serializer) {
+            if (!::cm.isInitialized) return@launch
             // re-register the network callbacks based on the new policy
-            if (::cm.isInitialized) {
-                // register the network callbacks, can throw exception
-                try {
-                    cm.unregisterNetworkCallback(internetValidatedCallback())
-                } catch (e: Exception) {
-                    Logger.w(LOG_TAG_CONNECTION, "err unregistering internetValidatedCallBack, ${e.message}")
+            try {
+                validatedCallback?.let {
+                    cm.unregisterNetworkCallback(it)
                 }
-                try {
-                    cm.unregisterNetworkCallback(transportCallback())
-                } catch (e: Exception) {
-                    Logger.w(LOG_TAG_CONNECTION, "err unregistering transportCallback, ${e.message}")
-                }
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_CONNECTION, "err unregistering internetValidatedCallBack, ${e.message}")
             }
+            try {
+                transportNetworkCallback?.let {
+                    cm.unregisterNetworkCallback(it)
+                }
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_CONNECTION, "err unregistering transportCallback, ${e.message}")
+            }
+            validatedCallback = null
+            transportNetworkCallback = null
             val success = registerCallbackBasedOnPolicy()
 
             if (!success) {
@@ -697,58 +644,71 @@ class ConnectionMonitor(private val context: Context, private val networkListene
      * the VPN start is completed. Always called from the main thread
      */
     suspend fun onVpnStart(context: Context): Boolean {
-        val isNewVpn = !::cm.isInitialized
-
-        if (!isNewVpn) {
-            Logger.w(LOG_TAG_CONNECTION, "connection monitor is already running")
-            return false
-        }
-
-        channel = Channel(Channel.CONFLATED)
-        cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-
-        val networkBehaviour = getConnectionMonitorBehaviour()
-        Logger.i(LOG_TAG_CONNECTION, "new vpn is created force update the network, policy: $networkBehaviour")
-        val success = registerCallbackBasedOnPolicy()
-
-        if (!success) {
-            networkListener.onNetworkRegistrationFailed()
-            return false
-        }
-
-        if (isAtleastR()) {
-            registerDiags(context)
-        }
-
-        nwHdlJob?.cancel()
-        nwHdlJob = scope.launch(CoroutineName("nwHdl") + serializer) {
-
-            val ips = IpsAndUrlToProbe(
-                persistentState.pingv4Ips.split(",").map { it.trim() }
-                    .filter { it.isNotEmpty() },
-                persistentState.pingv6Ips.split(",").map { it.trim() }
-                    .filter { it.isNotEmpty() },
-                persistentState.pingv4Url.split(",").map { it.trim() }
-                    .filter { it.isNotEmpty() },
-                persistentState.pingv6Url.split(",").map { it.trim() }
-                    .filter { it.isNotEmpty() }
-            )
-
-            val hdl = NetworkRequestHandler(cm, networkListener, ips, ::sendNetworkChanges, scope, serializer)
-            sendNetworkChanges()
-            try {
-                for (m in channel) {
-                    hdl.handleMessage(m)
-                    val duration = getNetworkBehaviourDuration(getConnectionMonitorBehaviour())
-                    delay(duration.milliseconds)
-                }
-            } finally {
-                hdl.cancelPendingRetry()
+        var registrationFailed = false
+        val started = withContext(serializer) {
+            if (isRunning) {
+                Logger.w(LOG_TAG_CONNECTION, "connection monitor is already running")
+                return@withContext false
             }
+
+            if (!::cm.isInitialized) {
+                cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            }
+            if (!::wm.isInitialized) {
+                wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            }
+
+            val networkBehaviour = getConnectionMonitorBehaviour()
+            Logger.i(LOG_TAG_CONNECTION, "new vpn is created force update the network, policy: $networkBehaviour")
+            val success = registerCallbackBasedOnPolicy()
+
+            if (!success) {
+                registrationFailed = true
+                return@withContext false
+            }
+
+            lastConnectivityCheckState = null
+            lastCaptiveState = null
+            channel = Channel(Channel.CONFLATED)
+
+            if (isAtleastR()) {
+                registerDiags(context)
+            }
+
+            nwHdlJob?.cancel()
+            nwHdlJob = scope.launch(CoroutineName("nwHdl") + serializer) {
+                val ips = IpsAndUrlToProbe(
+                    persistentState.pingv4Ips.split(",").map { it.trim() }
+                        .filter { it.isNotEmpty() },
+                    persistentState.pingv6Ips.split(",").map { it.trim() }
+                        .filter { it.isNotEmpty() },
+                    persistentState.pingv4Url.split(",").map { it.trim() }
+                        .filter { it.isNotEmpty() },
+                    persistentState.pingv6Url.split(",").map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                )
+
+                val hdl = NetworkRequestHandler(cm, networkListener, ips, ::sendNetworkChanges, scope, serializer)
+                sendNetworkChanges()
+                try {
+                    for (m in channel) {
+                        hdl.handleMessage(m)
+                        val duration = getNetworkBehaviourDuration(getConnectionMonitorBehaviour())
+                        delay(duration.milliseconds)
+                    }
+                } finally {
+                    hdl.cancelPendingRetry()
+                }
+            }
+
+            isRunning = true
+            true
         }
 
-        return isNewVpn
+        if (registrationFailed) {
+            networkListener.onNetworkRegistrationFailed()
+        }
+        return started
     }
 
     private fun registerCallbackBasedOnPolicy(): Boolean {
@@ -757,18 +717,37 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         return when (behaviour) {
             VpnBuilderPolicy.ConnectionMonitorBehaviour.TRANSPORTS -> {
                 // process the network changes with 2 seconds delay
-                registerNetworkCallback(networkRequestWithTransports, transportCallback())
+                registerNetworkCallback(networkRequestWithTransports, transportCallback()).also { ok ->
+                    if (!ok) transportNetworkCallback = null
+                }
             }
 
             VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS -> {
                 // process the network changes with 1 second delay
-                registerNetworkCallback(networkRequest, internetValidatedCallback())
+                registerNetworkCallback(networkRequest, internetValidatedCallback()).also { ok ->
+                    if (!ok) validatedCallback = null
+                }
             }
 
             VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS_AND_TRANSPORTS -> {
                 // delay the processing of network changes, ie, process the network changes with 5 seconds delay
-                registerNetworkCallback(networkRequestWithTransports, transportCallback()) &&
-                        registerNetworkCallback(networkRequest, internetValidatedCallback())
+                val transportOk = registerNetworkCallback(networkRequestWithTransports, transportCallback())
+                if (!transportOk) {
+                    transportNetworkCallback = null
+                    return false
+                }
+                val validatedOk = registerNetworkCallback(networkRequest, internetValidatedCallback())
+                if (!validatedOk) {
+                    try {
+                        transportNetworkCallback?.let { cm.unregisterNetworkCallback(it) }
+                    } catch (e: Exception) {
+                        Logger.w(LOG_TAG_CONNECTION, "err rolling back transportCallback, ${e.message}")
+                    }
+                    transportNetworkCallback = null
+                    validatedCallback = null
+                    return false
+                }
+                true
             }
         }
     }
@@ -812,7 +791,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
 
     // Always called from the main thread
     suspend fun onVpnStop() {
-        scope.launch(CoroutineName("cmStop") + serializer) {
+        withContext(serializer + NonCancellable) {
             try {
                 // check if connectivity manager is initialized as it is lazy initialized
                 if (::cm.isInitialized) {
@@ -828,9 +807,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                             cm.unregisterNetworkCallback(it)
                         }
                     } catch (_: Exception) { }
-                }
-                if (isAtleastR()) {
-                    unregisterDiags()
+                    if (isAtleastR()) {
+                        unregisterDiags()
+                    }
                 }
                 networkSet.clear()
                 validatedCallback = null
@@ -840,11 +819,12 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 }
                 nwHdlJob?.cancel()
                 nwHdlJob = null
-
+                lastConnectivityCheckState = null
+                lastCaptiveState = null
+                isRunning = false
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_CONNECTION, "err while unregistering; ${e.message}")
             }
-
         }
     }
 
@@ -955,7 +935,8 @@ class ConnectionMonitor(private val context: Context, private val networkListene
      * @property ipsAndUrl An [IpsAndUrlToProbe] object containing IP addresses for reachability checks.
      * @param looper The [Looper] on which this handler will process messages.
      */// Handles the network messages from the callback from the connectivity manager
-    private class NetworkRequestHandler(
+    @VisibleForTesting
+    internal class NetworkRequestHandler(
         val cm: ConnectivityManager,
         val listener: NetworkListener,
         ipsAndUrl: IpsAndUrlToProbe,
@@ -1001,53 +982,52 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             // processed forcefully regardless of the current and new networks.
             when (opPrefs.msgType) {
                 MSG_ADD_ACTIVE_NETWORK -> {
-                    processActiveNetwork(opPrefs)
+                    processNetworks(opPrefs, useActiveNetwork = true)
                 }
 
                 MSG_ADD_ALL_NETWORKS -> {
-                    processAllNetworks(opPrefs)
+                    processNetworks(opPrefs, useActiveNetwork = false)
                 }
             }
         }
 
         /**
-         * tracks the changes in active network. Set the underlying network if the current active
-         * network is different from already assigned one unless the force update is required.
-         *
-         * call only iff useAllAvaialble is false, else the `cm.activeNetwork` will be always
-         * returns vpn network.
+         * Processes network changes for either the active network only (`useActiveNetwork = true`)
+         * or all available networks (`useActiveNetwork = false`).
          */
-        private suspend fun processActiveNetwork(opPrefs: OpPrefs) {
+        @VisibleForTesting
+        internal suspend fun processNetworks(opPrefs: OpPrefs, useActiveNetwork: Boolean) {
             val newActiveNetwork = cm.activeNetwork
             val newActiveNetworkCap = cm.getNetworkCapabilities(newActiveNetwork)
             // set active network's connection status
             val isActiveNetworkMetered = isActiveConnectionMetered()
             val isActiveNetworkCellular = isNetworkCellular(newActiveNetwork)
-            val newNetworks = createNetworksSet(newActiveNetwork, opPrefs.networkSet)
+            val newNetworks = createNetworksSet(newActiveNetwork, opPrefs.networkSet, requireAllNetworks = !useActiveNetwork)
             val isNewNetwork = hasDifference(currentNetworks, newNetworks)
             val vpnRoutes = determineVpnProtos(opPrefs.networkSet)
             val isDnsChanged = hasNwDnsChanged(currentNetworks, newNetworks)
             val isLinkAddressChanged = hasLinkAddrChanged(currentNetworks, newNetworks)
             var activeSsid = newNetworks.firstOrNull { it.network.networkHandle == newActiveNetwork?.networkHandle }?.ssid
-            if (activeSsid == null) {
-                // fetch from newNetworks set
+            if (activeSsid == null && (newActiveNetwork == null || isVPN(newActiveNetwork) == true)) {
+                // fetch from newNetworks set only when active network is unknown or is a VPN
                 activeSsid = newNetworks.firstOrNull { it.ssid != null }?.ssid
             }
             val isCaptiveActive = newActiveNetwork != null && isCaptivePortal(newActiveNetwork)
 
-            Logger.i(LOG_TAG_CONNECTION, "process message active nws, currNws: $newNetworks")
+            val label = if (useActiveNetwork) "active" else "all"
+            Logger.i(LOG_TAG_CONNECTION, "process message $label nws, currNws: $currentNetworks")
             Logger.i(
                 LOG_TAG_CONNECTION,
-                "Connected network: ${newActiveNetwork?.networkHandle} ${
+                "process message $label nws, newNws: $newNetworks\nConnected network: ${newActiveNetwork?.networkHandle} ${
                     networkType(newActiveNetworkCap)
                 }, netid: ${netId(newActiveNetwork?.networkHandle)}, new? $isNewNetwork, test? ${opPrefs.testReachability}," +
-                 "cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-address-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive"
+                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-addr-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive"
             )
 
             currentNetworks = newNetworks
             repopulateTrackedNetworks(opPrefs, currentNetworks)
             // client code must call setUnderlyingNetworks() to invoke linkCapabilities for other uids
-            informListener(true, isActiveNetworkMetered, isActiveNetworkCellular, activeSsid, vpnRoutes, isCaptiveActive)
+            informListener(useActiveNetwork, isActiveNetworkMetered, isActiveNetworkCellular, activeSsid, vpnRoutes, isCaptiveActive)
         }
 
         private suspend fun hasNwDnsChanged(currNws: Set<NetworkProperties>, newNws: Set<NetworkProperties>): Boolean {
@@ -1061,32 +1041,6 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             val currLinkAddresses = currNws.map { it.linkProperties }.mapNotNull { it?.linkAddresses }.flatMap { it }.map { it.address.address.toList() }.toSet()
             val newLinkAddresses = newNws.map { it.linkProperties }.mapNotNull { it?.linkAddresses }.flatMap { it }.map { it.address.address.toList() }.toSet()
             return newLinkAddresses != currLinkAddresses
-        }
-
-        /** Adds all the available network to the underlying network. */
-        private suspend fun processAllNetworks(opPrefs: OpPrefs) {
-            val newActiveNetwork = cm.activeNetwork
-            // set active network's connection status
-            val isActiveNetworkMetered = isActiveConnectionMetered()
-            val newNetworks = createNetworksSet(newActiveNetwork, opPrefs.networkSet)
-            val isNewNetwork = hasDifference(currentNetworks, newNetworks)
-            val vpnRoutes = determineVpnProtos(opPrefs.networkSet)
-            val isActiveNetworkCellular = isNetworkCellular(newActiveNetwork)
-            val isDnsChanged = hasNwDnsChanged(currentNetworks, newNetworks)
-            val isLinkAddressChanged = hasLinkAddrChanged(currentNetworks, newNetworks)
-            var activeSsid = newNetworks.firstOrNull { it.network.networkHandle == newActiveNetwork?.networkHandle }?.ssid
-            if (activeSsid == null) {
-                // fetch from newNetworks set
-                activeSsid = newNetworks.firstOrNull { it.ssid != null }?.ssid
-            }
-            val isCaptiveActive = newActiveNetwork != null && isCaptivePortal(newActiveNetwork)
-
-            Logger.i(LOG_TAG_CONNECTION, "process message all nws, currNws: $newNetworks")
-            Logger.i(LOG_TAG_CONNECTION, "process message all nws, newNws: $newNetworks \nnew? $isNewNetwork, test? ${opPrefs.testReachability}, cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-addr-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive")
-
-            currentNetworks = newNetworks
-            repopulateTrackedNetworks(opPrefs, currentNetworks)
-            informListener(false, isActiveNetworkMetered, isActiveNetworkCellular, activeSsid, vpnRoutes, isCaptiveActive)
         }
 
         /**
@@ -1338,7 +1292,8 @@ class ConnectionMonitor(private val context: Context, private val networkListene
          *                         for MTU determination.
          * @return The calculated MTU value.
          */
-        private suspend fun determineMtu(useActiveNetwork: Boolean): Int {
+        @VisibleForTesting
+        internal fun determineMtu(useActiveNetwork: Boolean): Int {
             var minMtu4: Int = -1
             var minMtu6: Int = -1
             if (!isAtleastQ()) {
@@ -1348,21 +1303,22 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 return MIN_MTU
             }
             if (useActiveNetwork) {
-                cm.activeNetwork?.let {
-                    val lp = cm.getLinkProperties(it)
+                val activeNonVpn = cm.activeNetwork?.takeIf { isVPN(it) == false }
+                if (activeNonVpn != null) {
+                    val lp = cm.getLinkProperties(activeNonVpn)
                     minMtu4 = minNonZeroMtu(lp?.mtu, minMtu4)
                     minMtu6 = minNonZeroMtu(lp?.mtu, minMtu6)
                     Logger.v(LOG_TAG_CONNECTION, "active network mtu: ${lp?.mtu}, minMtu4: $minMtu4, minMtu6: $minMtu6")
                 }
-                    ?: run {
-                        // consider first network in underlying network as active network,
-                        //  in case active network is null
-                        val lp4 = trackedIpv4Networks.firstOrNull()?.linkProperties
-                        val lp6 = trackedIpv6Networks.firstOrNull()?.linkProperties
-                        Logger.v(LOG_TAG_CONNECTION, "tracked network mtu: ${lp4?.mtu}, ${lp6?.mtu}")
-                        minMtu4 = minNonZeroMtu(lp4?.mtu, minMtu4)
-                        minMtu6 = minNonZeroMtu(lp6?.mtu, minMtu6)
-                    }
+                if (minMtu4 <= 0 && minMtu6 <= 0) {
+                    // consider first tracked network as fallback when active network is null,
+                    // is a VPN, or has null/non-positive MTU
+                    val lp4 = trackedIpv4Networks.firstOrNull()?.linkProperties
+                    val lp6 = trackedIpv6Networks.firstOrNull()?.linkProperties
+                    Logger.v(LOG_TAG_CONNECTION, "tracked network mtu: ${lp4?.mtu}, ${lp6?.mtu}")
+                    minMtu4 = minNonZeroMtu(lp4?.mtu, minMtu4)
+                    minMtu6 = minNonZeroMtu(lp6?.mtu, minMtu6)
+                }
             } else {
                 // parse through all the networks and get the minimum mtu
                 trackedIpv4Networks.forEach {
@@ -1376,13 +1332,15 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     Logger.v(LOG_TAG_CONNECTION, "tracked network6 mtu: ${c?.mtu}, using $minMtu6")
                 }
             }
-            // If both are -1, return MIN_MTU explicitly
+            // If both are invalid (<= 0), return DEFAULT_MTU explicitly
             if (minMtu4 <= 0 && minMtu6 <= 0) {
-                Logger.i(LOG_TAG_CONNECTION, "Both MTUs are invalid, using MIN_MTU: $DEFAULT_MTU")
+                Logger.i(LOG_TAG_CONNECTION, "Both MTUs are invalid, using DEFAULT_MTU: $DEFAULT_MTU")
                 return DEFAULT_MTU
             }
             // set mtu to MIN_MTU (1280) if mtu4/mtu6 are less than MIN_MTU
-            val mtu = max(min(minMtu4.takeIf { it > 0 } ?: DEFAULT_MTU, minMtu6.takeIf { it > 0 } ?: DEFAULT_MTU), MIN_MTU)
+            val v4 = minMtu4.takeIf { it > 0 } ?: Int.MAX_VALUE
+            val v6 = minMtu6.takeIf { it > 0 } ?: Int.MAX_VALUE
+            val mtu = max(min(v4, v6), MIN_MTU)
             Logger.i(LOG_TAG_CONNECTION, "mtu4: $minMtu4, mtu6: $minMtu6; final mtu: $mtu")
             return mtu
         }
@@ -1393,32 +1351,22 @@ class ConnectionMonitor(private val context: Context, private val networkListene
          * This function is used to determine the smallest valid MTU when comparing two potential
          * MTU values. An MTU can be null if the LinkProperties object is null, or it can be 0 if
          * the value is not set (see LinkProperties#getMtu()). This function handles these cases
-         * by preferring a non-null, positive MTU.
+         * by preferring a non-null, positive MTU while preserving invalid/non-positive sentinels.
          *
-         * @param m1 The first MTU value. Can be null or 0.
+         * @param m1 The first MTU value. Can be null or <= 0.
          * @param m2 The second MTU value.
          * @return The minimum of the two MTUs, considering only positive values. If `m1` is valid
          *         (not null and > 0) and `m2` is not positive, `m1` is returned. If `m1` is not
          *         valid, `m2` is returned. Otherwise, the minimum of `m1` and `m2` is returned.
          */
-        private suspend fun minNonZeroMtu(m1: Int?, m2: Int): Int {
-            // treat 0 mtu as 1500 as default mtu is 1500 (android-def) and android will send 0 in
-            // case of default
-            // developer.android.com/reference/android/net/LinkProperties#getMtu()
-            val mtu1 = if (m1 == 0) 1500 else m1
-            val mtu2 = if (m2 == 0) 1500 else m2
-            return if (mtu1 != null && mtu1 > 0) {
-                // mtu can be null when lp is null
-                // mtu can be 0 when the value is not set, see:LinkProperties#getMtu()
-                if (mtu2 <= 0) mtu1 else min(mtu1, mtu2)
+        @VisibleForTesting
+        internal fun minNonZeroMtu(m1: Int?, m2: Int): Int {
+            // mtu can be null when lp is null
+            // mtu can be 0 when the value is not set, see: LinkProperties#getMtu()
+            return if (m1 != null && m1 > 0) {
+                if (m2 <= 0) m1 else min(m1, m2)
             } else {
-                if (mtu2 <= 0) {
-                    // both m1 and m2 are invalid, return DEFAULT_MTU
-                    DEFAULT_MTU
-                } else {
-                    // m1 is invalid, return m2
-                    mtu2
-                }
+                m2
             }
         }
 
@@ -1439,21 +1387,21 @@ class ConnectionMonitor(private val context: Context, private val networkListene
          * @param network The network to check.
          * @return True if the active connection is cellular, false otherwise.
          */
-        private suspend fun isNetworkCellular(network: Network?): Boolean {
+        @VisibleForTesting
+        internal fun isNetworkCellular(network: Network?): Boolean {
             if (network == null) {
                 Logger.d(LOG_TAG_CONNECTION, "isNetworkCellular: network is null")
                 return false
             }
 
-            val cap = cm.getNetworkCapabilities(network)
-            val hasCellular = cap?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
-            val hasWifi = cap?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ?: false
-            Logger.v(LOG_TAG_CONNECTION, "isNetworkCellular: netid: ${netId(network.networkHandle)}, hasCellular? $hasCellular, hasWifi? $hasWifi, metered? ${cm.isActiveNetworkMetered}")
-            val isCellular = cap?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-            // when "use all available networks" is enabled, both cellular and wifi can be active.
-            // in this case, `cm` always returns true for TRANSPORT_CELLULAR when both are active.
-            // mark cellular networks as true only if wifi is not active.
-            return isCellular
+            val cap = cm.getNetworkCapabilities(network) ?: return false
+            val hasCellular = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            val hasWifi = cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            val hasEthernet = cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            Logger.v(LOG_TAG_CONNECTION, "isNetworkCellular: netid: ${netId(network.networkHandle)}, hasCellular? $hasCellular, hasWifi? $hasWifi, hasEthernet? $hasEthernet, metered? ${cm.isActiveNetworkMetered}")
+            // when "use all available networks" is enabled, both cellular and wifi/ethernet can be active.
+            // mark cellular networks as true only if wifi and ethernet are not active.
+            return hasCellular && !hasWifi && !hasEthernet
         }
 
         /**
@@ -1786,9 +1734,11 @@ class ConnectionMonitor(private val context: Context, private val networkListene
          * the list must be active network. requireAllNetwork - if true adds all networks to the set
          * else adds active network alone to the set.
          */
-        private suspend fun createNetworksSet(
+        @VisibleForTesting
+        internal fun createNetworksSet(
             activeNetwork: Network?,
-            networkSet: Set<NetworkAndSsid>
+            networkSet: Set<NetworkAndSsid>,
+            requireAllNetworks: Boolean = true
         ): LinkedHashSet<NetworkProperties> {
             val newNetworks: LinkedHashSet<NetworkProperties> = linkedSetOf()
             activeNetwork?.let {
@@ -1805,6 +1755,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     }
                 // test for internet capability iff opPrefs.testReachability is false
                 if (/*hasInternet(it) == true &&*/ activeProp != null && isVPN(it) == false) {
+                    if (!requireAllNetworks) {
+                        return linkedSetOf(activeProp)
+                    }
                     newNetworks.add(activeProp)
                 }
             }
