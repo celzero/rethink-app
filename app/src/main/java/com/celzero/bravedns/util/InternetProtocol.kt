@@ -23,17 +23,20 @@ enum class InternetProtocol(val id: Int) {
     IPv46(2),
     ALWAYSv46(3);
 
-    fun isIPv6(): Boolean {
-        return this == IPv6
-    }
+    /** Returns true if this protocol is IPv4-only. */
+    fun isIPv4(): Boolean = this == IPv4
 
-    fun isIPv4(): Boolean {
-        return this == IPv4
-    }
+    /** Returns true if this protocol is IPv6-only. */
+    fun isIPv6(): Boolean = this == IPv6
 
-    fun isIPv46(): Boolean {
-        return this == IPv46
-    }
+    /** Returns true for Auto mode (dynamic routes & optional reachability checks). */
+    fun isAuto(): Boolean = this == IPv46
+
+    /** Returns true for forced dual-stack (static IPv4 & IPv6 routes, no reachability checks). */
+    fun isAlwaysV46(): Boolean = this == ALWAYSv46
+
+    /** Returns true for any dual-stack mode (Auto or forced ALWAYSv46). */
+    fun isDualStack(): Boolean = this == IPv46 || this == ALWAYSv46
 
     companion object {
         fun getInternetProtocol(id: Int): InternetProtocol {
@@ -63,6 +66,8 @@ enum class InternetProtocol(val id: Int) {
         fun isAlwaysV46(id: Int): Boolean {
             return id == ALWAYSv46.id
         }
+
+        fun isDualStack(id: Int): Boolean = id == IPv46.id || id == ALWAYSv46.id
     }
 
     // preferred network engine id (go-module)

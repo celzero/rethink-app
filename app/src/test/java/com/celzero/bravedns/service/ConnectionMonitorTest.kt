@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -575,15 +576,99 @@ class ConnectionMonitorTest {
         every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
         every { persistentState.connectivityChecks } returns true
         val protocol = InternetProtocol.getInternetProtocol(persistentState.internetProtocolType)
-        assertTrue(protocol.isIPv46())
+        assertTrue(protocol.isAuto())
+        assertTrue(protocol.isDualStack())
+        assertFalse(protocol.isAlwaysV46())
     }
 
     @Test
     fun `internet protocol IPv6 only disables dual stack logic`() = runTest(scheduler) {
         every { persistentState.internetProtocolType } returns InternetProtocol.IPv6.id
         val protocol = InternetProtocol.getInternetProtocol(persistentState.internetProtocolType)
-        assertFalse(protocol.isIPv46())
+        assertFalse(protocol.isAuto())
+        assertFalse(protocol.isDualStack())
+        assertFalse(protocol.isAlwaysV46())
         assertTrue(protocol.isIPv6())
+    }
+
+    @Test
+    fun `sendNetworkChanges enables testReachability for Auto IPv46 with connectivityChecks`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns true
+
+        val monitor = newMonitor()
+        val testChannel = Channel<ConnectionMonitor.OpPrefs>(Channel.UNLIMITED)
+        setField(monitor, "channel", testChannel)
+
+        monitor.onUserPreferenceChanged()
+        advanceUntilIdle()
+
+        val prefs = testChannel.tryReceive().getOrThrow()
+        assertTrue(prefs.testReachability)
+    }
+
+    @Test
+    fun `sendNetworkChanges disables testReachability for ALWAYSv46 even with connectivityChecks`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.ALWAYSv46.id
+        every { persistentState.connectivityChecks } returns true
+
+        val monitor = newMonitor()
+        val testChannel = Channel<ConnectionMonitor.OpPrefs>(Channel.UNLIMITED)
+        setField(monitor, "channel", testChannel)
+
+        monitor.onUserPreferenceChanged()
+        advanceUntilIdle()
+
+        val prefs = testChannel.tryReceive().getOrThrow()
+        assertFalse(prefs.testReachability)
+    }
+
+    @Test
+    fun `sendNetworkChanges disables testReachability for IPv4 with connectivityChecks`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns true
+
+        val monitor = newMonitor()
+        val testChannel = Channel<ConnectionMonitor.OpPrefs>(Channel.UNLIMITED)
+        setField(monitor, "channel", testChannel)
+
+        monitor.onUserPreferenceChanged()
+        advanceUntilIdle()
+
+        val prefs = testChannel.tryReceive().getOrThrow()
+        assertFalse(prefs.testReachability)
+    }
+
+    @Test
+    fun `sendNetworkChanges disables testReachability for IPv6 with connectivityChecks`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv6.id
+        every { persistentState.connectivityChecks } returns true
+
+        val monitor = newMonitor()
+        val testChannel = Channel<ConnectionMonitor.OpPrefs>(Channel.UNLIMITED)
+        setField(monitor, "channel", testChannel)
+
+        monitor.onUserPreferenceChanged()
+        advanceUntilIdle()
+
+        val prefs = testChannel.tryReceive().getOrThrow()
+        assertFalse(prefs.testReachability)
+    }
+
+    @Test
+    fun `sendNetworkChanges disables testReachability for Auto IPv46 when connectivityChecks is false`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns false
+
+        val monitor = newMonitor()
+        val testChannel = Channel<ConnectionMonitor.OpPrefs>(Channel.UNLIMITED)
+        setField(monitor, "channel", testChannel)
+
+        monitor.onUserPreferenceChanged()
+        advanceUntilIdle()
+
+        val prefs = testChannel.tryReceive().getOrThrow()
+        assertFalse(prefs.testReachability)
     }
 
     @Test

@@ -374,8 +374,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     override fun bind4(who: String, addrPort: String, fid: Long) = go2kt(bind4Dispatcher) {
         var v4Net = underlyingNetworks?.ipv4Net
-        val isAuto = InternetProtocol.isAuto(persistentState.internetProtocolType)
-        if (ROUTE4IN6 && isAuto && v4Net.isNullOrEmpty()) {
+        val isDualStack = InternetProtocol.isDualStack(persistentState.internetProtocolType)
+        if (ROUTE4IN6 && isDualStack && v4Net.isNullOrEmpty()) {
             v4Net = underlyingNetworks?.ipv6Net
         }
 
@@ -2287,7 +2287,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             // ipv6-only network but ipv4 traffic
             hasIpv6 && !hasIpv4 && selectedProto.isIPv4() -> AppConfig.ProtoTranslationMode.PTMODEFORCE64
             // auto / dual-stack mode but network has only one: force translation as needed
-            (selectedProto.isIPv46() || selectedProto == InternetProtocol.ALWAYSv46) && (!hasIpv4 || !hasIpv6) ->
+            selectedProto.isDualStack() && (!hasIpv4 || !hasIpv6) ->
                 AppConfig.ProtoTranslationMode.PTMODEFORCE
             else -> AppConfig.ProtoTranslationMode.PTMODEAUTO
         }
@@ -2863,7 +2863,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     private fun hasRouteChangedInAutoMode(out: NetworkChanges): Boolean {
         // no need to check for routes if the app is not set in auto mode
-        if (!appConfig.getInternetProtocol().isIPv46()) {
+        if (!appConfig.getInternetProtocol().isAuto()) {
             return false
         }
         return out.routesChanged

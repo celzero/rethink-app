@@ -828,9 +828,10 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     }
 
     private suspend fun sendNetworkChanges() {
-        val dualStack =
-            InternetProtocol.getInternetProtocol(persistentState.internetProtocolType).isIPv46()
-        val testReachability = dualStack && persistentState.connectivityChecks
+        // Only Auto (IPv46) probes reachability to toggle routes dynamically;
+        // ALWAYSv46 statically routes both IPv4 & IPv6 and hides connectivity checks in UI.
+        val isAuto = InternetProtocol.isAuto(persistentState.internetProtocolType)
+        val testReachability = isAuto && persistentState.connectivityChecks
         val stallOnNoNetwork = persistentState.stallOnNoNetwork
         val useAutoConnectivityChecks = persistentState.performAutoNetworkConnectivityChecks
         val msg =
