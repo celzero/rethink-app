@@ -1222,6 +1222,24 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
+    suspend fun removeOrbotAndHttpProxies() {
+        if (!tunnel.isConnected) {
+            Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove orbot and http proxies")
+            return
+        }
+        for (id in listOf(ProxyManager.ID_ORBOT_BASE, ProxyManager.ID_HTTP_BASE)) {
+            try {
+                getProxies()?.removeProxy(id)
+                // the proxy is no longer in the tunnel, do not re-add it
+                GlobalProxyHandler.untrack(id)
+                logEvent(Severity.LOW, "remove proxy", "removed proxy with id: $id")
+                Logger.i(LOG_TAG_VPN, "$TAG removed proxy with id: $id")
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_VPN, "$TAG err removing proxy($id): ${e.message}", e)
+            }
+        }
+    }
+
     suspend fun getProxyStatusById(id: String): Pair<Int?, String> {
         return try {
             if (id == Backend.RpnWin || id.startsWith(Backend.RpnWin)) {

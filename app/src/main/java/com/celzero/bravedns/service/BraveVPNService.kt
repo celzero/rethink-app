@@ -148,9 +148,11 @@ import inet.ipaddr.IPAddressString
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -386,7 +388,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         Logger.vv(LOG_TAG_VPN, "bind6: who: $who, addrPort: $addrPort, fid: $fid")
     }
 
-    private suspend fun bindAny(
+    @VisibleForTesting
+    internal suspend fun bindAny(
         who: String,
         addrPort: String,
         fid: Long,
@@ -405,6 +408,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             return
         }
 
+        if (fid < 0) {
+            Logger.w(LOG_TAG_VPN, "invalid fd to bind, who: $who, fd: $fid, addr: $addrPort")
+            return
+        }
+
         this.protect(fid.toInt())
 
         if (nws.isEmpty()) {
@@ -416,28 +424,20 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         try {
             // split the addrPort to get the IP address and convert it to InetAddress
             val dest = IpRulesManager.splitHostPort(addrPort)
-            val destIp = IPAddressString(dest.first).address
+            val destIp = if (dest.first.isNotEmpty()) IPAddressString(dest.first).address else null
             val destPort = dest.second.toIntOrNull()
-            val destAddr = destIp.toInetAddress()
-
-            // in case of zero, bind only for wg connections, wireguard tries to bind to
-            // network with zero addresses
-            // TODO: in case of wg, bind to the network depending on the call from go, wg ips
-            // will always be zero.
-            /*if (
-                (destIp.isZero && who.startsWith(ID_WG_BASE)) ||
-                destIp.isZero ||
-                destIp.isLoopback
-            ) {
-                logd("bind: zero ip: $destIp, who: $who, addr: $addrPort")
-                return
-            }*/
-
-            pfd = ParcelFileDescriptor.adoptFd(fid.toInt())
+            val destAddr = destIp?.toInetAddress()
 
             // check if the destination port is DNS port, if so bind to the network where the dns
             // belongs to, else bind to the available network
-            val net = if (KnownPorts.isDns(destPort)) curnet?.dnsServers?.get(destAddr) else null
+            val net = if (destAddr != null && KnownPorts.isDns(destPort)) curnet?.dnsServers?.get(destAddr) else null
+            if (net == null && curnet?.useActive == true) {
+                logd("bind: use active network is true, who: $who, addr: $addrPort, fd: $fid")
+                return
+            }
+
+            pfd = ParcelFileDescriptor.adoptFd(fid.toInt())
+
             if (net != null) {
                 val ok = bindToNw(net, pfd, fid, addrPort)
                 if (!ok) {
@@ -445,14 +445,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 } else {
                     logd("bind: dns, who: $who, addr: $addrPort, fd: $fid, handle: ${net.networkHandle}, netid:${netid(net.networkHandle)}, ok: true")
                 }
-                return
-            }
-
-            // who is not used, but kept for future use
-            // binding to the underlying network is not working.
-            // no need to bind if use active network is true
-            if (curnet?.useActive == true) {
-                logd("bind: use active network is true, who: $who, addr: $addrPort, fd: $fid")
                 return
             }
 
@@ -1603,13 +1595,18 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
     }
 
-    private fun registerAccessibilityServiceState() {
-        accessibilityListener =
-            AccessibilityManager.AccessibilityStateChangeListener { b ->
-                if (!b) {
+    @VisibleForTesting
+    internal fun registerAccessibilityServiceState() {
+        unregisterAccessibilityServiceState()
+        if (!this::accessibilityManager.isInitialized) return
+        val listener =
+            AccessibilityManager.AccessibilityStateChangeListener { enabled ->
+                if (!enabled) {
                     handleAccessibilityFailure()
                 }
             }
+        accessibilityListener = listener
+        accessibilityManager.addAccessibilityStateChangeListener(listener)
 
         // Reset the heart beat time for the accessibility check.
         // On accessibility failure the value will be stored for next 5 mins.
@@ -1618,10 +1615,16 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         accessibilityHearbeatTimestamp = INIT_TIME_MS
     }
 
-    private fun unregisterAccessibilityServiceState() {
+    @VisibleForTesting
+    internal fun unregisterAccessibilityServiceState() {
+        if (!this::accessibilityManager.isInitialized) {
+            accessibilityListener = null
+            return
+        }
         accessibilityListener?.let {
             accessibilityManager.removeAccessibilityStateChangeListener(it)
         }
+        accessibilityListener = null
     }
 
     @VisibleForTesting
@@ -2066,15 +2069,20 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         val reason = "ipProto: ${persistentState.internetProtocolType}"
         requestVpnRestart(reason)
         setTunMode()
+        withContext(serializer) { handleIpProtocolMismatch(underlyingNetworks) }
     }
 
-    private suspend fun handleProxyChange() {
+    @VisibleForTesting
+    internal suspend fun handleProxyChange() {
         val tunProxyMode = appConfig.getTunProxyMode()
         val proxy = AppConfig.ProxyProvider.getProxyProvider(appConfig.getProxyProvider())
         Logger.i(LOG_TAG_VPN, "handle proxy change, proxy: $proxy, mode: $tunProxyMode")
         when (proxy) {
             AppConfig.ProxyProvider.NONE -> {
-                // no-op
+                val reason = "proxyNone: $tunProxyMode"
+                requestVpnRestart(reason)
+                vpnAdapter?.removeOrbotAndHttpProxies()
+                vpnAdapter?.setCustomProxy(tunProxyMode)
             }
 
             AppConfig.ProxyProvider.TCP -> {
@@ -3158,9 +3166,25 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
      * (IPv46) and "IPv4 & IPv6" (ALWAYSv46) adjust to whatever is reachable, so they
      * never count as a mismatch.
      */
-    private fun isIpProtocolMismatch(networks: ConnectionMonitor.UnderlyingNetworks): Boolean {
-        val hasV4 = networks.ipv4Net.isNotEmpty()
-        val hasV6 = networks.ipv6Net.isNotEmpty()
+    @VisibleForTesting
+    internal fun isIpProtocolMismatch(networks: ConnectionMonitor.UnderlyingNetworks): Boolean {
+        val hasV4: Boolean
+        val hasV6: Boolean
+        if (networks.useActive) {
+            val activeNetwork = if (this::cm.isInitialized) cm.activeNetwork else null
+            if (activeNetwork == null) {
+                val firstNet = networks.ipv4Net.firstOrNull()?.network
+                    ?: networks.ipv6Net.firstOrNull()?.network
+                hasV4 = firstNet != null && networks.ipv4Net.any { isNetworkSame(it.network, firstNet) }
+                hasV6 = firstNet != null && networks.ipv6Net.any { isNetworkSame(it.network, firstNet) }
+            } else {
+                hasV4 = networks.ipv4Net.any { isNetworkSame(it.network, activeNetwork) }
+                hasV6 = networks.ipv6Net.any { isNetworkSame(it.network, activeNetwork) }
+            }
+        } else {
+            hasV4 = networks.ipv4Net.isNotEmpty()
+            hasV6 = networks.ipv6Net.isNotEmpty()
+        }
         if (!hasV4 && !hasV6) return false
         return when (InternetProtocol.getInternetProtocol(persistentState.internetProtocolType)) {
             InternetProtocol.IPv4 -> !hasV4 && hasV6
@@ -3174,7 +3198,14 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
      * network recovers or the user switches modes. Uses [compareAndSet] so that the
      * back-to-back network-change callbacks never duplicate or flood the notification.
      */
-    private fun handleIpProtocolMismatch(networks: ConnectionMonitor.UnderlyingNetworks) {
+    @VisibleForTesting
+    internal fun handleIpProtocolMismatch(networks: ConnectionMonitor.UnderlyingNetworks?) {
+        if (networks == null) {
+            if (ipMismatchNotifShown.compareAndSet(true, false)) {
+                cancelIpMismatchNotification()
+            }
+            return
+        }
         if (isIpProtocolMismatch(networks)) {
             if (ipMismatchNotifShown.compareAndSet(false, true)) {
                 Logger.i(
@@ -3193,7 +3224,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         ui {
             // NOTIF_CHANNEL_ID_FIREWALL_ALERTS, make sure it exists on this path too.
             if (isAtleastO()) {
-                val name: CharSequence = getString(R.string.notif_channel_vpn_failure)
+                val name: CharSequence = getString(R.string.notif_channel_firewall_alerts)
                 val channel = NotificationChannel(
                     NOTIF_CHANNEL_ID_FIREWALL_ALERTS, name, NotificationManager.IMPORTANCE_HIGH
                 )
@@ -3215,7 +3246,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
             val content = getString(R.string.ip_mismatch_notification_content)
             val builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
-                .setSmallIcon(R.drawable.ic_notification_icon)
+                .setSmallIcon(smallIconOrFallback())
                 .setContentTitle(getString(R.string.ip_mismatch_notification_title))
                 .setContentText(content)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(content))
@@ -3262,7 +3293,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         try {
             unregisterAccessibilityServiceState()
             unregisterUserPresentReceiver()
-        } catch (e: IllegalArgumentException) {
+        } catch (e: Exception) {
             Logger.w(LOG_TAG_VPN, "Unregister receiver error: ${e.message}")
         }
         persistentState.setVpnEnabled(false)
@@ -3285,7 +3316,23 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         persistentState.sharedPreferences.unregisterOnSharedPreferenceChangeListener(this)
 
         // onVpnStart is also called from the main thread (ui)
-        io("cmVpnStop") { connectionMonitor.onVpnStop() }
+        // Run teardown on a detached scope so vpnScope.cancel("vpnDestroy") cannot abort it
+        CoroutineScope(SupervisorJob() + serializer).launch(CoroutineName("vpnDestroyTeardown")) {
+            try {
+                connectionMonitor.onVpnStop()
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "err cmVpnStop: ${e.message}")
+            }
+            try {
+                stopVpnAdapter()
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "err stopVpnAdapter: ${e.message}")
+            }
+        }
+        try {
+            notificationManager.cancel(IP_MISMATCH_NOTIFICATION_ID)
+        } catch (_: Exception) {}
+        ipMismatchNotifShown.set(false)
         networkLifecycleObserver.stop()
         GlobalProxyHandler.stop()
         wgProxyPingController.stopAll()
