@@ -29,6 +29,7 @@ import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.OrbotHelper
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -42,6 +43,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -54,6 +56,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +69,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -199,7 +204,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
 
             service.handleIPProtoChanges()
 
-            assertEquals("ipProto: ${proto.id}", service.vpnRestartTrigger.value)
+            assertEquals("ipProto: ${proto.id}", service.vpnRestartTrigger.value?.reason)
             verify(exactly = idx + 1) { mockMonitor.onUserPreferenceChanged() }
             verify(exactly = idx + 1) { vpnAdapter.setTunMode(any()) }
         }
@@ -286,7 +291,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         setField(spyService, "vpnScope", testScope)
         coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
 
-        spyService.vpnRestartTrigger.value = "nwConnect;"
+        spyService.requestVpnRestart("nwConnect;")
         spyService.observeVpnRestartRequests()
         testScope.runCurrent()
 
@@ -313,12 +318,12 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         spyService.observeVpnRestartRequests()
         testScope.runCurrent()
 
-        spyService.vpnRestartTrigger.value = "ipProto: 0"
+        spyService.requestVpnRestart("ipProto: 0")
         testScope.runCurrent()
         testScope.advanceTimeBy(1_500)
         testScope.runCurrent()
 
-        spyService.vpnRestartTrigger.value = "ipProto: 3"
+        spyService.requestVpnRestart("ipProto: 3")
         testScope.runCurrent()
         testScope.advanceTimeBy(2_999)
         testScope.runCurrent()
@@ -328,5 +333,154 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         testScope.runCurrent()
         coVerify(exactly = 1) { spyService.restartVpnWithNewAppConfig("ipProto: 3") }
         coVerify(exactly = 0) { spyService.restartVpnWithNewAppConfig("ipProto: 0") }
+    }
+
+    // --- Track 8D Part 1 Tests ---
+
+    @Test
+    fun `observeVpnRestartRequests triggers twice for consecutive identical reasons separated by debounce window`() {
+        val scheduler = TestCoroutineScheduler()
+        val testScope = TestScope(StandardTestDispatcher(scheduler))
+        injectedTestScope = testScope
+
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        setField(spyService, "vpnScope", testScope)
+        coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
+
+        spyService.observeVpnRestartRequests()
+        testScope.runCurrent()
+
+        spyService.requestVpnRestart("dnsProxy: 1")
+        testScope.runCurrent()
+        testScope.advanceTimeBy(3_001)
+        testScope.runCurrent()
+
+        spyService.requestVpnRestart("dnsProxy: 1")
+        testScope.runCurrent()
+        testScope.advanceTimeBy(3_001)
+        testScope.runCurrent()
+
+        coVerify(exactly = 2) { spyService.restartVpnWithNewAppConfig("dnsProxy: 1") }
+    }
+
+    @Test
+    fun `maybeNetworkStall emits once per 10s bucket and emits again in next bucket`() = runTest {
+        mockkObject(TunFlowManager)
+        try {
+            every { TunFlowManager.getLastRxTrafficTime() } returns 0L
+            ShadowSystemClock.advanceBy(40_000, TimeUnit.MILLISECONDS)
+
+            service.maybeNetworkStall()
+            val firstReq = service.vpnRestartTrigger.value
+            assertEquals(1L, firstReq?.seq)
+
+            // Same 10s bucket: should not emit a new RestartRequest
+            service.maybeNetworkStall()
+            assertEquals(1L, service.vpnRestartTrigger.value?.seq)
+
+            // Advance into next 10s bucket: should emit a new RestartRequest
+            ShadowSystemClock.advanceBy(10_000, TimeUnit.MILLISECONDS)
+            service.maybeNetworkStall()
+            val secondReq = service.vpnRestartTrigger.value
+            assertEquals(2L, secondReq?.seq)
+        } finally {
+            unmockkObject(TunFlowManager)
+        }
+    }
+
+    // --- Track 8D Part 2 Tests ---
+
+    @Test
+    fun `startOrUpdateVpnOnStartCommand awaits rdb refresh before restartVpn and connectionMonitor onVpnStart`() = runTest {
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        val mockMonitor = mockk<ConnectionMonitor>(relaxed = true)
+        val mockLifecycleObserver = mockk<NetworkLifecycleObserver>(relaxed = true)
+        every { mockLifecycleObserver.start() } returns true
+        setField(spyService, "connectionMonitor", mockMonitor)
+        setField(spyService, "networkLifecycleObserver", mockLifecycleObserver)
+
+        mockkObject(GlobalProxyHandler)
+        try {
+            every { GlobalProxyHandler.start(any()) } just Runs
+            every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
+            coEvery { spyService["observeChanges"]() } returns Unit
+            coEvery { spyService.restartVpn(any(), any(), any()) } just Runs
+            every { spyService.observeVpnRestartRequests() } just Runs
+
+            val refreshCallbackSlot = slot<suspend () -> Unit>()
+            coEvery { rdb.refresh(any(), capture(refreshCallbackSlot)) } just Runs
+
+            val job = launch { spyService.startOrUpdateVpnOnStartCommand() }
+            runCurrent()
+
+            assertTrue(refreshCallbackSlot.isCaptured)
+            coVerify(exactly = 0) { spyService.restartVpn(any(), any(), any()) }
+            coVerify(exactly = 0) { mockMonitor.onVpnStart(any()) }
+
+            refreshCallbackSlot.captured.invoke()
+            job.join()
+
+            coVerifyOrder {
+                rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO, any())
+                spyService.restartVpn(any(), any(), "startVpn")
+                spyService.observeVpnRestartRequests()
+                mockMonitor.onVpnStart(any())
+            }
+            assertTrue(spyService.isVpnInitialized)
+        } finally {
+            unmockkObject(GlobalProxyHandler)
+        }
+    }
+
+    @Test
+    fun `concurrent startOrUpdateVpnOnStartCommand runs cold start once and second caller updates tun`() = runTest {
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        val mockMonitor = mockk<ConnectionMonitor>(relaxed = true)
+        val mockLifecycleObserver = mockk<NetworkLifecycleObserver>(relaxed = true)
+        every { mockLifecycleObserver.start() } returns true
+        setField(spyService, "connectionMonitor", mockMonitor)
+        setField(spyService, "networkLifecycleObserver", mockLifecycleObserver)
+
+        mockkObject(GlobalProxyHandler)
+        try {
+            every { GlobalProxyHandler.start(any()) } just Runs
+            every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
+            coEvery { spyService["observeChanges"]() } returns Unit
+            coEvery { spyService.restartVpn(any(), any(), any()) } just Runs
+            coEvery { spyService.updateTun(any()) } just Runs
+            every { spyService.observeVpnRestartRequests() } just Runs
+            every { spyService.signalStopService(any(), any()) } just Runs
+
+            val refreshCallbackSlot = slot<suspend () -> Unit>()
+            coEvery { rdb.refresh(any(), capture(refreshCallbackSlot)) } just Runs
+
+            val job1 = launch { spyService.startOrUpdateVpnOnStartCommand() }
+            val job2 = launch { spyService.startOrUpdateVpnOnStartCommand() }
+            runCurrent()
+
+            coVerify(exactly = 1) { rdb.refresh(any(), any()) }
+            coVerify(exactly = 0) { spyService.restartVpn(any(), any(), any()) }
+            coVerify(exactly = 0) { spyService.updateTun(any()) }
+
+            refreshCallbackSlot.captured.invoke()
+            job1.join()
+            job2.join()
+
+            coVerify(exactly = 1) { rdb.refresh(any(), any()) }
+            coVerify(exactly = 1) { spyService.restartVpn(any(), any(), "startVpn") }
+            verify(exactly = 1) { spyService.observeVpnRestartRequests() }
+            coVerify(exactly = 1) { mockMonitor.onVpnStart(any()) }
+            coVerify(exactly = 1) { spyService.updateTun(any()) }
+            coVerifyOrder {
+                spyService.restartVpn(any(), any(), "startVpn")
+                spyService.updateTun(any())
+            }
+            verify(exactly = 0) { spyService.signalStopService(any(), any()) }
+        } finally {
+            unmockkObject(GlobalProxyHandler)
+        }
     }
 }
