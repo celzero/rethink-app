@@ -91,6 +91,7 @@ import com.celzero.bravedns.iab.PurchaseConflictNotifier
 import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.PillSeverity
@@ -263,6 +264,21 @@ fun RpnServersScreen(navController: NavController) {
 
     val vpnState by VpnController.connectionStatus.observeAsState()
     val ackInfo by InAppBillingHandler.ackFailureFlow.collectAsStateWithLifecycle()
+    val subscriptionState by InAppBillingHandler.getSubscriptionStateFlow().collectAsStateWithLifecycle()
+
+    LaunchedEffect(subscriptionState) {
+        if (!subscriptionState.hasValidSubscription &&
+            subscriptionState !is SubscriptionStateMachineV2.SubscriptionState.Uninitialized &&
+            subscriptionState !is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated &&
+            subscriptionState !is SubscriptionStateMachineV2.SubscriptionState.PurchasePending &&
+            subscriptionState !is SubscriptionStateMachineV2.SubscriptionState.ServerAckPending
+        ) {
+            navController.navigate("rpn/checkout") {
+                popUpTo(RPN_SERVERS_ROUTE) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     val serverApiError by InAppBillingHandler.serverApiErrorLiveData.observeAsState()
     LaunchedEffect(serverApiError) {
@@ -733,16 +749,14 @@ fun RpnServersScreen(navController: NavController) {
                             onClick = { vm.refresh() },
                         ),
                     )
-                    if (RethinkDnsApplication.DEBUG) {
-                        add(
-                            ToolTileSpec(
-                                icon = Icons.Filled.Hub,
-                                title = "Remote service",
-                                subtitle = "Debug SOCKS5 / HTTP listener",
-                                onClick = { navController.navigate("proxy/rpn-remote-service") },
-                            ),
-                        )
-                    }
+                    add(
+                        ToolTileSpec(
+                            icon = Icons.Filled.Hub,
+                            title = "Remote service",
+                            subtitle = "SOCKS5 / HTTP listener",
+                            onClick = { navController.navigate("proxy/rpn-remote-service") },
+                        ),
+                    )
                 }
             }
 
@@ -1150,6 +1164,7 @@ fun RpnServersScreen(navController: NavController) {
                 onValueChange = { draft = draft.copy(query = it) },
                 label = { Text(stringResource(R.string.lbl_search)) },
                 singleLine = true,
+                colors = TvSurfaceStyles.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(TvSpacing.CardGap))
@@ -2252,9 +2267,15 @@ private suspend fun loadServersUi(
     countryRepo: CountryConfigRepository,
     onPhase: (ServersState) -> Unit,
 ): ServersState = withContext(Dispatchers.IO) {
-    val rpnActive = RpnProxyManager.isRpnActive()
+    if (!RpnProxyManager.hasValidSubscription()) {
+        return@withContext ServersState.StoppedEmpty
+    }
     var hasTunnel = VpnController.hasTunnel()
     var registered = ensureWinRegisteredForUi()
+    if (!RpnProxyManager.hasValidSubscription()) {
+        return@withContext ServersState.StoppedEmpty
+    }
+    val rpnActive = RpnProxyManager.isRpnActive()
 
     var servers = if (retryFetch) {
         runCatching { RpnProxyManager.updateWinProxy() }
@@ -2277,10 +2298,17 @@ private suspend fun loadServersUi(
         return@withContext ServersState.NoTunnel
     }
 
+    if (!registered) {
+        return@withContext ServersState.FetchError
+    }
+
     onPhase(ServersState.Registering)
     val deadline = System.currentTimeMillis() + REGISTRATION_TIMEOUT_MS
     while (System.currentTimeMillis() < deadline) {
         delay(REGISTRATION_POLL_MS)
+        if (!RpnProxyManager.hasValidSubscription()) {
+            return@withContext ServersState.StoppedEmpty
+        }
         hasTunnel = VpnController.hasTunnel()
         if (!hasTunnel) return@withContext ServersState.NoTunnel
         registered = runCatching { VpnController.isWinRegistered() }.getOrDefault(false)

@@ -330,13 +330,11 @@ fun RpnSettingsScreen(navController: NavController) {
                 support = "Choose apps that bypass RPN and connect directly.",
                 onClick = { navController.navigate("proxy/rpn-bypass") },
             )
-            if (com.celzero.bravedns.RethinkDnsApplication.DEBUG) {
-                RpnActionRow(
-                    label = "Remote service",
-                    support = "Debug remote control service over RPN.",
-                    onClick = { navController.navigate("proxy/rpn-remote-service") },
-                )
-            }
+            RpnActionRow(
+                label = "Remote service",
+                support = "Share Rethink+ over Wi-Fi as a SOCKS5 or HTTP proxy.",
+                onClick = { navController.navigate("proxy/rpn-remote-service") },
+            )
 
             SettingSectionHeader(stringResource(R.string.auto_exclude_cc_row_title))
             RpnActionRow(

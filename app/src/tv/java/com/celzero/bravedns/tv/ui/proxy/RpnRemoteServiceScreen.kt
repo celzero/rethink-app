@@ -42,8 +42,11 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.R
+import com.celzero.bravedns.database.RemoteServiceLogRepository
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServiceStartResult
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
@@ -53,8 +56,11 @@ import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.common.TvSheetDialog
 import com.celzero.bravedns.tv.ui.common.TvStatusDot
+import com.celzero.bravedns.tv.ui.common.collectAsImmutableState
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import kotlinx.coroutines.Dispatchers
@@ -68,96 +74,164 @@ import org.koin.compose.koinInject
 private const val STATUS_POLL_MS = 1_500L
 
 /**
- * Debug-only TV port of `RpnRemoteServiceBottomSheet`: runs a SOCKS5 or
- * HTTP listener bridged to the RPN WIN proxy so another device on the
- * LAN can proxy through this one. The entry card and this screen are
- * gated on the same [com.celzero.bravedns.RethinkDnsApplication.DEBUG]
- * flag the backend checks (`startRemoteService` is a no-op outside
- * debug builds).
+ * TV port of `RpnRemoteServiceBottomSheet`: runs SOCKS5, HTTP, or both
+ * listeners bridged to the RPN WIN proxy so another device on the same
+ * Wi-Fi network can proxy through this device.
  *
- * Lives in `tv/` (not `tvBilling`): it needs no billing classes and is
- * useful on every TV variant in debug builds.
+ * Lives in `tv/` (not `tvBilling`): it needs no billing classes.
  */
+private enum class RemoteServiceMode(
+    val types: List<GoVpnAdapter.RemoteServiceType>,
+    val labelRes: Int,
+    val captionRes: Int,
+) {
+    SOCKS5(
+        types = listOf(GoVpnAdapter.RemoteServiceType.SOCKS5),
+        labelRes = R.string.lbl_socks5,
+        captionRes = R.string.rpn_remote_service_caption_socks5,
+    ),
+    HTTP(
+        types = listOf(GoVpnAdapter.RemoteServiceType.HTTP),
+        labelRes = R.string.lbl_http,
+        captionRes = R.string.rpn_remote_service_caption_http,
+    ),
+    BOTH(
+        types = listOf(GoVpnAdapter.RemoteServiceType.SOCKS5, GoVpnAdapter.RemoteServiceType.HTTP),
+        labelRes = R.string.rpn_remote_service_mode_both,
+        captionRes = R.string.rpn_remote_service_caption_both,
+    ),
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RpnRemoteServiceScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val persistentState = koinInject<PersistentState>()
+    val remoteServiceLogRepository = koinInject<RemoteServiceLogRepository>()
+    val activeLogCount by remoteServiceLogRepository.activeCount().collectAsImmutableState(0)
 
-    var mode by remember { mutableStateOf(GoVpnAdapter.RemoteServiceType.SOCKS5) }
-    var runningType by remember { mutableStateOf<GoVpnAdapter.RemoteServiceType?>(null) }
-    var runningStatus by remember { mutableStateOf<Int?>(null) }
-    var runningInfo by remember { mutableStateOf<GoVpnAdapter.RemoteServiceInfo?>(null) }
+    var mode by remember { mutableStateOf(RemoteServiceMode.SOCKS5) }
+    var running by remember { mutableStateOf<Map<GoVpnAdapter.RemoteServiceType, Int?>>(emptyMap()) }
+    var addresses by remember {
+        mutableStateOf<Map<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>>(emptyMap())
+    }
+    var failed by remember { mutableStateOf<Set<GoVpnAdapter.RemoteServiceType>>(emptySet()) }
     var hasTunnel by remember { mutableStateOf(false) }
+    var isRpnActive by remember { mutableStateOf(true) }
     var transitioning by remember { mutableStateOf(false) }
     var lanIp by remember { mutableStateOf("") }
-    var failedType by remember { mutableStateOf<GoVpnAdapter.RemoteServiceType?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
 
-    fun anyRunning(): Boolean = runningType != null
+    fun anyRunning(): Boolean = running.isNotEmpty()
 
-    // probe(): tunnel, active service status, LAN IP. Runs on entry and after
-    // settings or start/stop transitions.
+    // probe(): tunnel, RPN state, active service statuses, Wi-Fi LAN IP. Runs on entry
+    // and after settings or start/stop transitions.
     LaunchedEffect(Unit, reloadKey) {
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val tunnel = VpnController.hasTunnel()
-                var activeType: GoVpnAdapter.RemoteServiceType? = null
-                var activeStatus: Int? = null
+                val rpn = RpnProxyManager.isRpnActive()
+                val live = linkedMapOf<GoVpnAdapter.RemoteServiceType, Int?>()
                 for (type in GoVpnAdapter.RemoteServiceType.entries) {
                     val status = VpnController.remoteServiceStatus(type)
                     if (status != null && !GoVpnAdapter.isRemoteServiceStopped(status)) {
-                        activeType = type
-                        activeStatus = status
-                        break
+                        live[type] = status
                     }
                 }
-                val info = activeType?.let { VpnController.remoteServiceInfo(it) }
-                Triple(tunnel, activeType to activeStatus, info)
+                val infos = live.keys.mapNotNull { type ->
+                    VpnController.remoteServiceInfo(type)?.let { type to it }
+                }.toMap()
+                val ip = VpnController.getRemoteServiceLanIp().orEmpty()
+                listOf(tunnel, rpn, live, infos, ip)
             }.getOrNull()
         }
         if (result != null) {
-            hasTunnel = result.first
-            runningType = result.second.first
-            runningStatus = result.second.second
-            runningInfo = result.third
-            result.second.first?.let { mode = it }
-            lanIp = Utilities.getLanIpv4().orEmpty()
+            hasTunnel = result[0] as Boolean
+            isRpnActive = result[1] as Boolean
+            @Suppress("UNCHECKED_CAST")
+            val live = result[2] as Map<GoVpnAdapter.RemoteServiceType, Int?>
+            @Suppress("UNCHECKED_CAST")
+            val infos = result[3] as Map<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>
+            running = live
+            addresses = infos
+            when {
+                live.containsKey(GoVpnAdapter.RemoteServiceType.SOCKS5) &&
+                    live.containsKey(GoVpnAdapter.RemoteServiceType.HTTP) -> mode = RemoteServiceMode.BOTH
+                live.containsKey(GoVpnAdapter.RemoteServiceType.HTTP) -> mode = RemoteServiceMode.HTTP
+                live.containsKey(GoVpnAdapter.RemoteServiceType.SOCKS5) -> mode = RemoteServiceMode.SOCKS5
+            }
+            failed = emptySet()
+            lanIp = result[4] as String
         }
     }
 
-    // pollStatus(): a null or stopped/ended status is cleared (and stopped
-    // on the backend); when nothing runs and the tunnel is gone, reset.
-    LaunchedEffect(runningType) {
-        val activeType = runningType ?: return@LaunchedEffect
+    // pollStatus(): a null/stopped status or lost Wi-Fi clears running state;
+    // when nothing runs and prerequisites are missing, reset.
+    LaunchedEffect(running.keys.toSet()) {
+        if (running.isEmpty()) return@LaunchedEffect
         while (isActive) {
             delay(STATUS_POLL_MS)
-            val status = withContext(Dispatchers.IO) {
-                runCatching { VpnController.remoteServiceStatus(activeType) }.getOrNull()
+            val keys = running.keys.toList()
+            if (keys.isEmpty()) return@LaunchedEffect
+            val polled = withContext(Dispatchers.IO) {
+                runCatching {
+                    val ip = VpnController.getRemoteServiceLanIp().orEmpty()
+                    val states = keys.associateWith { type ->
+                        VpnController.remoteServiceStatus(type) to VpnController.remoteServiceInfo(type)
+                    }
+                    ip to states
+                }.getOrNull()
+            } ?: continue
+            val (currentIp, states) = polled
+            lanIp = currentIp
+            if (currentIp.isEmpty()) {
+                withContext(Dispatchers.IO) {
+                    runCatching { VpnController.stopAllRemoteServices() }
+                }
+                running = emptyMap()
+                addresses = emptyMap()
+                failed = emptySet()
+                hasTunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
+                isRpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
+                return@LaunchedEffect
             }
-            if (status == null || GoVpnAdapter.isRemoteServiceStopped(status)) {
-                if (GoVpnAdapter.isRemoteServiceStopped(status)) {
-                    withContext(Dispatchers.IO) {
-                        runCatching { VpnController.stopRemoteService(activeType) }
+            val nextRunning = running.toMutableMap()
+            val nextAddresses = addresses.toMutableMap()
+            for ((type, pair) in states) {
+                val (status, info) = pair
+                if (status == null || GoVpnAdapter.isRemoteServiceStopped(status)) {
+                    if (GoVpnAdapter.isRemoteServiceStopped(status)) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { VpnController.stopRemoteService(type) }
+                        }
+                    }
+                    nextRunning.remove(type)
+                    nextAddresses.remove(type)
+                } else {
+                    nextRunning[type] = status
+                    if (info != null) {
+                        nextAddresses[type] = info
                     }
                 }
-                runningType = null
-                runningStatus = null
-                runningInfo = null
+            }
+            running = nextRunning
+            addresses = nextAddresses
+            if (nextRunning.isEmpty()) {
                 hasTunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
-                if (!hasTunnel) {
-                    failedType = null
+                isRpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
+                if (!hasTunnel || !isRpnActive) {
+                    failed = emptySet()
                 }
                 return@LaunchedEffect
             }
-            runningStatus = status
         }
     }
 
-    fun configFor(selectedMode: GoVpnAdapter.RemoteServiceType = mode): RemoteServiceConfig? {
-        val isSocks5 = selectedMode == GoVpnAdapter.RemoteServiceType.SOCKS5
+    fun configFor(type: GoVpnAdapter.RemoteServiceType): RemoteServiceConfig? {
+        val isSocks5 = type == GoVpnAdapter.RemoteServiceType.SOCKS5
         val config = RemoteServiceConfig(
             port = if (isSocks5) persistentState.remoteSvcSocks5Port else persistentState.remoteSvcHttpPort,
             userName = (if (isSocks5) persistentState.remoteSvcSocks5User else persistentState.remoteSvcHttpUser).trim(),
@@ -166,34 +240,127 @@ fun RpnRemoteServiceScreen(navController: NavController) {
         return if (config.isValid) config else null
     }
 
-    fun startService(target: GoVpnAdapter.RemoteServiceType = mode) {
-        if (transitioning || !hasTunnel) return
-        val config = configFor(target)
-        if (config == null) {
-            tvToast(context, context.getString(R.string.rpn_remote_service_start_failure))
-            return
+    fun validateConfigsFor(
+        targetMode: RemoteServiceMode,
+    ): Map<GoVpnAdapter.RemoteServiceType, RemoteServiceConfig>? {
+        val resolved = linkedMapOf<GoVpnAdapter.RemoteServiceType, RemoteServiceConfig>()
+        for (type in targetMode.types) {
+            val config = configFor(type)
+            if (config == null) {
+                tvToast(context, context.getString(R.string.rpn_remote_service_failed))
+                return null
+            }
+            resolved[type] = config
         }
+        if (targetMode == RemoteServiceMode.BOTH) {
+            val socks = resolved.getValue(GoVpnAdapter.RemoteServiceType.SOCKS5)
+            val http = resolved.getValue(GoVpnAdapter.RemoteServiceType.HTTP)
+            if (RemoteServiceConfig.hasPortConflict(socks.port, http.port)) {
+                tvToast(context, context.getString(R.string.rpn_remote_service_error_same_port))
+                return null
+            }
+        }
+        return resolved
+    }
+
+    fun applyAbortResult(res: RemoteServiceStartResult) {
+        running = emptyMap()
+        addresses = emptyMap()
+        failed = emptySet()
+        when (res) {
+            RemoteServiceStartResult.NoTunnel -> {
+                hasTunnel = false
+                tvToast(context, context.getString(R.string.settings_socks5_vpn_disabled_error))
+            }
+            RemoteServiceStartResult.RpnInactive -> {
+                isRpnActive = false
+                tvToast(context, context.getString(R.string.rpn_remote_service_no_rpn))
+            }
+            RemoteServiceStartResult.NoWifi -> {
+                lanIp = ""
+                tvToast(context, context.getString(R.string.rpn_remote_service_no_wifi))
+            }
+            is RemoteServiceStartResult.Started,
+            RemoteServiceStartResult.Failed -> Unit
+        }
+    }
+
+    fun launchStart(
+        targetMode: RemoteServiceMode,
+        configs: Map<GoVpnAdapter.RemoteServiceType, RemoteServiceConfig>,
+        stopFirst: Boolean,
+    ) {
         transitioning = true
-        failedType = null
+        if (stopFirst) {
+            running = emptyMap()
+            addresses = emptyMap()
+            failed = emptySet()
+            mode = targetMode
+        } else {
+            failed = emptySet()
+        }
         scope.launch {
-            val info = withContext(Dispatchers.IO) {
-                runCatching { VpnController.startRemoteService(target, config) }.getOrNull()
+            if (stopFirst) {
+                withContext(Dispatchers.IO) {
+                    runCatching { VpnController.stopAllRemoteServices() }
+                }
+            }
+            val started = linkedMapOf<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>()
+            val failedTypes = linkedSetOf<GoVpnAdapter.RemoteServiceType>()
+            var abortResult: RemoteServiceStartResult? = null
+            var verifiedLan = ""
+            for (type in targetMode.types) {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { VpnController.startRemoteService(type, configs.getValue(type)) }
+                        .getOrDefault(RemoteServiceStartResult.Failed)
+                }
+                when (res) {
+                    is RemoteServiceStartResult.Started -> {
+                        started[type] = res.info
+                        verifiedLan = res.lanIp
+                    }
+                    RemoteServiceStartResult.Failed -> failedTypes.add(type)
+                    RemoteServiceStartResult.NoTunnel,
+                    RemoteServiceStartResult.RpnInactive,
+                    RemoteServiceStartResult.NoWifi -> {
+                        abortResult = res
+                        break
+                    }
+                }
+            }
+            if (abortResult != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching { VpnController.stopAllRemoteServices() }
+                }
             }
             transitioning = false
-            if (info != null) {
-                runningType = target
-                runningStatus = null
-                runningInfo = info
-                failedType = null
+            if (abortResult != null) {
+                applyAbortResult(abortResult)
             } else {
-                runningType = null
-                runningStatus = null
-                runningInfo = null
-                failedType = target
-                tvToast(context, context.getString(R.string.rpn_remote_service_start_failure))
+                hasTunnel = true
+                isRpnActive = true
+                if (verifiedLan.isNotEmpty()) {
+                    lanIp = verifiedLan
+                }
+                running = started.keys.associateWith { null }
+                addresses = started
+                failed = failedTypes
+                if (failedTypes.isNotEmpty()) {
+                    tvToast(context, context.getString(R.string.rpn_remote_service_failed))
+                }
             }
             reloadKey++
         }
+    }
+
+    fun startService(targetMode: RemoteServiceMode = mode) {
+        if (transitioning || !hasTunnel || !isRpnActive) return
+        if (lanIp.isBlank()) {
+            tvToast(context, context.getString(R.string.rpn_remote_service_no_wifi))
+            return
+        }
+        val configs = validateConfigsFor(targetMode) ?: return
+        launchStart(targetMode, configs, stopFirst = false)
     }
 
     fun stopAll() {
@@ -204,60 +371,37 @@ fun RpnRemoteServiceScreen(navController: NavController) {
                 runCatching { VpnController.stopAllRemoteServices() }
             }
             transitioning = false
-            runningType = null
-            runningStatus = null
-            runningInfo = null
-            failedType = null
+            running = emptyMap()
+            addresses = emptyMap()
+            failed = emptySet()
             reloadKey++
         }
     }
 
-    fun onModeClicked(next: GoVpnAdapter.RemoteServiceType) {
-        if (transitioning || !hasTunnel || next == mode) return
+    fun onModeClicked(next: RemoteServiceMode) {
+        if (transitioning || !hasTunnel || !isRpnActive || next == mode) return
         if (anyRunning()) {
-            // validate the new type's config before stopping a running service
-            val config = configFor(next)
-            if (config == null) {
-                tvToast(context, context.getString(R.string.rpn_remote_service_start_failure))
-                return
-            }
-            mode = next
-            transitioning = true
-            runningType = null
-            runningStatus = null
-            runningInfo = null
-            failedType = null
-            scope.launch {
-                val info = withContext(Dispatchers.IO) {
-                    runCatching { VpnController.stopAllRemoteServices() }
-                    runCatching { VpnController.startRemoteService(next, config) }.getOrNull()
-                }
-                transitioning = false
-                if (info != null) {
-                    runningType = next
-                    runningStatus = null
-                    runningInfo = info
-                    failedType = null
-                } else {
-                    failedType = next
-                    tvToast(context, context.getString(R.string.rpn_remote_service_start_failure))
-                }
-                reloadKey++
-            }
+            // validate the new mode's configs before stopping running services
+            val configs = validateConfigsFor(next) ?: return
+            launchStart(next, configs, stopFirst = true)
         } else {
             mode = next
         }
     }
 
     val heroTitle = when {
-        !hasTunnel -> stringResource(R.string.rpn_remote_service_no_tunnel)
+        !hasTunnel -> stringResource(R.string.settings_socks5_vpn_disabled_error)
+        !isRpnActive -> stringResource(R.string.rpn_remote_service_no_rpn)
         transitioning -> stringResource(R.string.rpn_remote_service_hero_starting)
         anyRunning() -> stringResource(R.string.rpn_remote_service_hero_listening)
+        lanIp.isBlank() -> stringResource(R.string.rpn_remote_service_no_wifi)
         else -> stringResource(R.string.rpn_remote_service_hero_stopped)
     }
     val heroHint = when {
-        !hasTunnel -> stringResource(R.string.rpn_remote_service_hero_stopped_hint)
+        !hasTunnel -> stringResource(R.string.rpn_remote_service_no_tunnel_hint)
+        !isRpnActive -> stringResource(R.string.rpn_remote_service_no_rpn_hint)
         transitioning || anyRunning() -> stringResource(R.string.rpn_remote_service_hero_listening_hint)
+        lanIp.isBlank() -> stringResource(R.string.rpn_remote_service_no_wifi_hint)
         else -> stringResource(R.string.rpn_remote_service_hero_stopped_hint)
     }
 
@@ -277,9 +421,9 @@ fun RpnRemoteServiceScreen(navController: NavController) {
             ) {
                 TvStatusDot(
                     color = when {
-                        !hasTunnel -> MaterialTheme.colorScheme.onSurfaceVariant
-                        anyRunning() && failedType == null -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.error
+                        !hasTunnel || !isRpnActive || lanIp.isBlank() -> MaterialTheme.colorScheme.error
+                        anyRunning() && failed.isEmpty() -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
                 Column {
@@ -294,24 +438,29 @@ fun RpnRemoteServiceScreen(navController: NavController) {
 
             SettingSectionHeader(stringResource(R.string.rpn_remote_service_section_proxy_type))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
-                GoVpnAdapter.RemoteServiceType.entries.forEach { m ->
+                RemoteServiceMode.entries.forEach { m ->
                     TvSelectableChip(
-                        label = modeLabel(context, m),
+                        label = stringResource(m.labelRes),
                         selected = mode == m,
-                        enabled = hasTunnel && !transitioning,
+                        enabled = hasTunnel && isRpnActive && !transitioning,
                         onClick = { onModeClicked(m) },
                     )
                 }
             }
+            Text(
+                text = stringResource(mode.captionRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-            // Settings row: locked while the service runs or there is no
-            // tunnel, mirroring the phone sheet.
-            val settingsLocked = !hasTunnel || transitioning || anyRunning()
+            // Settings row: locked while the service runs or prerequisites are
+            // missing, mirroring the phone sheet.
+            val settingsLocked = !hasTunnel || !isRpnActive || transitioning || anyRunning()
             val settingsSummary = if (settingsLocked) {
-                if (!hasTunnel) {
-                    stringResource(R.string.rpn_remote_service_no_tunnel)
-                } else {
-                    stringResource(R.string.rpn_remote_service_settings_locked_hint)
+                when {
+                    !hasTunnel -> stringResource(R.string.settings_socks5_vpn_disabled_error)
+                    !isRpnActive -> stringResource(R.string.rpn_remote_service_no_rpn)
+                    else -> stringResource(R.string.rpn_remote_service_settings_locked_hint)
                 }
             } else {
                 settingsSummaryText(context, persistentState, mode)
@@ -324,36 +473,58 @@ fun RpnRemoteServiceScreen(navController: NavController) {
                 onCheckedChange = {},
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (!settingsLocked) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasTunnel && isRpnActive) {
+                    TvButton(
+                        text = if (anyRunning()) {
+                            stringResource(R.string.always_on_dialog_positive)
+                        } else {
+                            stringResource(R.string.rpn_remote_service_start)
+                        },
+                        onClick = { if (anyRunning()) stopAll() else startService() },
+                        enabled = !transitioning && (anyRunning() || lanIp.isNotBlank()),
+                        destructive = anyRunning(),
+                    )
+                }
+                if (!settingsLocked) {
+                    TvButton(
+                        text = "Edit settings",
+                        onClick = { showSettings = true },
+                    )
+                }
                 TvButton(
-                    text = "Edit settings",
-                    onClick = { showSettings = true },
-                )
-            }
-
-            if (hasTunnel) {
-                TvButton(
-                    text = if (anyRunning()) {
-                        stringResource(R.string.rpn_remote_service_stop)
+                    text = if (activeLogCount > 0) {
+                        "${stringResource(R.string.lbl_logs)} ($activeLogCount)"
                     } else {
-                        stringResource(R.string.rpn_remote_service_start)
+                        stringResource(R.string.lbl_logs)
                     },
-                    onClick = { if (anyRunning()) stopAll() else startService() },
-                    enabled = !transitioning,
-                    destructive = anyRunning(),
+                    onClick = { navController.navigate("proxy/rpn-remote-service/logs") },
+                    containerColor = TvColors.SurfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+                TvButton(
+                    text = stringResource(R.string.rpn_remote_service_info_action),
+                    onClick = { showInfo = true },
+                    containerColor = TvColors.SurfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 )
             }
 
             SettingSectionHeader("Endpoint")
-            val displayedType = runningType ?: failedType
-            if (displayedType != null) {
-                val isFailed = failedType == displayedType
-                val status = if (runningType == displayedType) runningStatus else null
-                val info = if (runningType == displayedType) runningInfo else null
+            val displayedTypes = GoVpnAdapter.RemoteServiceType.entries.filter {
+                running.containsKey(it) || it in failed
+            }
+            displayedTypes.forEach { displayedType ->
+                val isFailed = displayedType in failed
+                val status = if (displayedType in running) running[displayedType] else null
+                val info = if (displayedType in running) addresses[displayedType] else null
                 val url = displayUrl(displayedType, info, lanIp)
                 val statusText = when {
                     isFailed -> stringResource(R.string.rpn_remote_service_failed)
-                    status == GoVpnAdapter.SVC_OK -> stringResource(R.string.rpn_remote_service_connected)
+                    status == GoVpnAdapter.SVC_OK -> stringResource(R.string.dns_connected)
                     status == GoVpnAdapter.SVC_NOT_OK -> stringResource(R.string.rpn_remote_service_not_ok)
                     else -> stringResource(R.string.rpn_remote_service_waiting)
                 }
@@ -378,12 +549,7 @@ fun RpnRemoteServiceScreen(navController: NavController) {
                             tvToast(
                                 context,
                                 context.getString(
-                                    when {
-                                        copied && displayedType == GoVpnAdapter.RemoteServiceType.SOCKS5 ->
-                                            R.string.rpn_remote_service_copied_socks5
-                                        copied -> R.string.rpn_remote_service_copied_http
-                                        else -> R.string.copy_failed_toast
-                                    },
+                                    if (copied) R.string.copied_clipboard else R.string.copy_failed_toast,
                                 ),
                             )
                         }
@@ -399,12 +565,26 @@ fun RpnRemoteServiceScreen(navController: NavController) {
         RemoteServiceSettingsDialog(
             context = context,
             persistentState = persistentState,
-            initialType = mode,
+            initialType = mode.types.first(),
             onDismiss = {
                 showSettings = false
                 reloadKey++
             },
         )
+    }
+
+    if (showInfo) {
+        TvSheetDialog(
+            title = stringResource(R.string.rpn_remote_service_info_title),
+            onDismiss = { showInfo = false },
+            dismissLabel = stringResource(R.string.lbl_dismiss),
+        ) {
+            Text(
+                text = stringResource(R.string.rpn_remote_service_info_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -449,7 +629,7 @@ private fun EndpointCard(
                 style = MaterialTheme.typography.bodySmall,
             )
             TvButton(
-                text = stringResource(R.string.rpn_remote_service_copy_desc),
+                text = stringResource(R.string.dns_info_neutral),
                 onClick = onCopy,
             )
         }
@@ -498,50 +678,49 @@ private fun RemoteServiceSettingsDialog(
         )
     }
 
-    fun validate(): Boolean {
-        val active = selected
-        val activeConfig = draft(active)
-        val portText = if (active == GoVpnAdapter.RemoteServiceType.SOCKS5) socksPort else httpPort
-        if (RemoteServiceConfig.parsePort(portText.trim()) == null) {
+    fun validateType(type: GoVpnAdapter.RemoteServiceType): Boolean {
+        val portInput = if (type == GoVpnAdapter.RemoteServiceType.SOCKS5) socksPort else httpPort
+        if (RemoteServiceConfig.parsePort(portInput.trim()) == null) {
             error = context.getString(
-                if (portText.trim().toIntOrNull() == null) {
+                if (portInput.trim().toIntOrNull() == null) {
                     R.string.settings_http_proxy_error_text2
                 } else {
                     R.string.settings_http_proxy_error_text1
                 },
             )
+            selected = type
             return false
         }
-        if (!activeConfig.isAuthComplete) {
-            error = context.getString(R.string.rpn_remote_service_error_credentials)
-            return false
-        }
-        val authEnabled = if (active == GoVpnAdapter.RemoteServiceType.SOCKS5) {
+        val config = draft(type)
+        val authEnabled = if (type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
             socksAuthEnabled
         } else {
             httpAuthEnabled
         }
-        if (authEnabled && (activeConfig.userName.isBlank() || activeConfig.password.isBlank())) {
+        if (!config.isAuthComplete ||
+            (authEnabled && (config.userName.isBlank() || config.password.isBlank()))
+        ) {
             error = context.getString(R.string.rpn_remote_service_error_credentials)
+            selected = type
             return false
         }
+        return true
+    }
+
+    fun validate(): Boolean {
+        val active = selected
         val other = if (active == GoVpnAdapter.RemoteServiceType.SOCKS5) {
             GoVpnAdapter.RemoteServiceType.HTTP
         } else {
             GoVpnAdapter.RemoteServiceType.SOCKS5
         }
-        val otherConfig = draft(other)
-        val otherAuthEnabled = if (other == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-            socksAuthEnabled
-        } else {
-            httpAuthEnabled
+        if (!validateType(active) || !validateType(other)) {
+            return false
         }
-        if (!otherConfig.isValid ||
-            (otherAuthEnabled &&
-                (otherConfig.userName.isBlank() || otherConfig.password.isBlank()))
-        ) {
-            error = context.getString(R.string.rpn_remote_service_error_credentials)
-            selected = other
+        val socksConfig = draft(GoVpnAdapter.RemoteServiceType.SOCKS5)
+        val httpConfig = draft(GoVpnAdapter.RemoteServiceType.HTTP)
+        if (RemoteServiceConfig.hasPortConflict(socksConfig.port, httpConfig.port)) {
+            error = context.getString(R.string.rpn_remote_service_error_same_port)
             return false
         }
         return true
@@ -632,6 +811,7 @@ private fun RemoteServiceSettingsDialog(
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
             ),
             isError = error != null,
+            colors = TvSurfaceStyles.outlinedTextFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
         if (authEnabled) {
@@ -644,6 +824,7 @@ private fun RemoteServiceSettingsDialog(
                 label = { Text(stringResource(R.string.settings_dns_proxy_dialog_username)) },
                 singleLine = true,
                 isError = error != null,
+                colors = TvSurfaceStyles.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             androidx.compose.material3.OutlinedTextField(
@@ -656,6 +837,7 @@ private fun RemoteServiceSettingsDialog(
                 singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 isError = error != null,
+                colors = TvSurfaceStyles.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -686,17 +868,10 @@ private fun RemoteServiceSettingsDialog(
 
 private fun portText(port: Int): String = if (port == RemoteServiceConfig.AUTO_PORT) "" else port.toString()
 
-private fun modeLabel(context: Context, mode: GoVpnAdapter.RemoteServiceType): String = context.getString(
-    when (mode) {
-        GoVpnAdapter.RemoteServiceType.SOCKS5 -> R.string.rpn_remote_service_mode_socks5
-        GoVpnAdapter.RemoteServiceType.HTTP -> R.string.rpn_remote_service_mode_http
-    },
-)
-
 private fun settingsSummaryText(
     context: Context,
     persistentState: PersistentState,
-    mode: GoVpnAdapter.RemoteServiceType,
+    mode: RemoteServiceMode,
 ): String {
     fun portSummary(port: Int): String = if (port == RemoteServiceConfig.AUTO_PORT) {
         context.getString(
@@ -711,26 +886,45 @@ private fun settingsSummaryText(
             port.toString(),
         )
     }
-    val isSocks5 = mode == GoVpnAdapter.RemoteServiceType.SOCKS5
-    val port = if (isSocks5) persistentState.remoteSvcSocks5Port else persistentState.remoteSvcHttpPort
-    val user = if (isSocks5) persistentState.remoteSvcSocks5User else persistentState.remoteSvcHttpUser
-    val pass = if (isSocks5) persistentState.remoteSvcSocks5Password else persistentState.remoteSvcHttpPassword
-    val portPart = portSummary(port)
-    val authPart = if (user.isNotBlank() && pass.isNotBlank()) {
-        context.getString(R.string.socks5_auth_user, user)
-    } else {
-        context.getString(R.string.socks5_auth_none)
+    fun typeSummary(type: GoVpnAdapter.RemoteServiceType): String {
+        val isSocks5 = type == GoVpnAdapter.RemoteServiceType.SOCKS5
+        val port = if (isSocks5) persistentState.remoteSvcSocks5Port else persistentState.remoteSvcHttpPort
+        val user = if (isSocks5) persistentState.remoteSvcSocks5User else persistentState.remoteSvcHttpUser
+        val pass = if (isSocks5) persistentState.remoteSvcSocks5Password else persistentState.remoteSvcHttpPassword
+        val portPart = portSummary(port)
+        val authPart = if (user.isNotBlank() && pass.isNotBlank()) {
+            context.getString(R.string.socks5_auth_user, user)
+        } else {
+            context.getString(R.string.socks5_auth_none)
+        }
+        return context.getString(R.string.two_argument_dot, portPart, authPart)
     }
-    return context.getString(R.string.two_argument_dot, portPart, authPart)
+    return when (mode) {
+        RemoteServiceMode.SOCKS5 -> typeSummary(GoVpnAdapter.RemoteServiceType.SOCKS5)
+        RemoteServiceMode.HTTP -> typeSummary(GoVpnAdapter.RemoteServiceType.HTTP)
+        RemoteServiceMode.BOTH -> {
+            val socksSummary = context.getString(
+                R.string.two_argument_colon,
+                context.getString(R.string.lbl_socks5),
+                portSummary(persistentState.remoteSvcSocks5Port),
+            )
+            val httpSummary = context.getString(
+                R.string.two_argument_colon,
+                context.getString(R.string.lbl_http),
+                portSummary(persistentState.remoteSvcHttpPort),
+            )
+            context.getString(R.string.two_argument_dot, socksSummary, httpSummary)
+        }
+    }
 }
 
-/** Phone parity: prefer the LAN IP; fall back to concrete local bind or loopback. */
+/** Returns scheme://<wifi-ip>:<port> when Wi-Fi is active; empty otherwise. */
 private fun displayUrl(
     type: GoVpnAdapter.RemoteServiceType,
     info: GoVpnAdapter.RemoteServiceInfo?,
     lanIp: String,
 ): String {
-    if (info == null || info.port.isEmpty()) return ""
+    if (info == null || info.port.isEmpty() || lanIp.isBlank()) return ""
     val scheme = if (type == GoVpnAdapter.RemoteServiceType.SOCKS5) "socks5" else "http"
     return RemoteServiceConfig.displayUrl(scheme, info.addr, info.port, lanIp)
 }

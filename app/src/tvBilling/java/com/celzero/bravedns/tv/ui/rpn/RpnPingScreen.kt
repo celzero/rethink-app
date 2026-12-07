@@ -221,6 +221,7 @@ fun RpnPingScreen() {
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
                         imeAction = androidx.compose.ui.text.input.ImeAction.Done,
                     ),
+                    colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {

@@ -10,11 +10,14 @@
 package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -42,7 +46,6 @@ import com.celzero.bravedns.iab.AckFailureInfo
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
-import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -138,22 +141,42 @@ internal fun RpnActionRow(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = TvSpacing.ContentHorizontal),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(TvSizes.LeadingIcon),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            when {
+                                !enabled -> TvColors.DisabledContainer
+                                destructive -> TvColors.ErrorContainer
+                                else -> TvColors.SurfaceContainerHighest
+                            },
+                            TvShapes.Medium,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = when {
+                            !enabled -> TvColors.DisabledContent
+                            destructive -> TvColors.OnErrorContainer
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(TvSizes.LeadingIcon),
+                    )
+                }
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -173,6 +196,7 @@ internal fun RpnActionRow(
                 Text(
                     text = trailing,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -185,28 +209,27 @@ internal fun RpnActionRow(
 @Composable
 internal fun RpnStatusChip(text: String, kind: RpnStatusKind) {
     val container = when (kind) {
-        RpnStatusKind.GOOD -> TvColors.Success
-        RpnStatusKind.BAD -> MaterialTheme.colorScheme.error
-        RpnStatusKind.DIM -> MaterialTheme.colorScheme.surfaceVariant
+        RpnStatusKind.GOOD -> TvColors.SuccessContainer
+        RpnStatusKind.BAD -> TvColors.ErrorContainer
+        RpnStatusKind.DIM -> TvColors.SurfaceContainerHighest
     }
     val content = when (kind) {
-        RpnStatusKind.GOOD -> TvColors.OnSuccess
-        RpnStatusKind.BAD -> MaterialTheme.colorScheme.onError
+        RpnStatusKind.GOOD -> TvColors.OnSuccessContainer
+        RpnStatusKind.BAD -> TvColors.OnErrorContainer
         RpnStatusKind.DIM -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
-        colors = androidx.tv.material3.SurfaceDefaults.colors(
-            containerColor = container,
-            contentColor = content,
-        ),
+    Box(
+        modifier = Modifier
+            .background(container, TvShapes.Pill)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
+        Text(
+            text = text,
+            color = content,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -231,12 +254,12 @@ internal fun TvMessageDialog(
 ) {
     Dialog(onDismissRequest = { if (!spinner) onDismiss() }) {
         androidx.tv.material3.Surface(
-            shape = TvShapes.Medium,
+            shape = TvShapes.ExtraLarge,
             colors = androidx.tv.material3.SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = TvColors.SurfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-            border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
+            border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 48.dp),
@@ -263,7 +286,7 @@ internal fun TvMessageDialog(
                     if (spinner || icon != null) Spacer(Modifier.width(TvSpacing.CardGap))
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                     )
                 }
                 Text(
@@ -305,22 +328,23 @@ private fun TvDialogButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
         colors = when {
             destructive -> TvSurfaceStyles.destructiveButtonColors()
             subtle -> TvSurfaceStyles.secondaryButtonColors()
             else -> TvSurfaceStyles.primaryButtonColors()
         },
         border = if (subtle) {
-            TvSurfaceStyles.interactiveBorder(shape = TvShapes.ExtraSmall)
+            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill)
         } else {
-            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.ExtraSmall)
+            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill)
         },
     ) {
-        Box(modifier = Modifier.padding(horizontal = TvSpacing.ContentHorizontal, vertical = 10.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }

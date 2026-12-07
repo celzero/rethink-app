@@ -39,7 +39,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -305,7 +304,7 @@ fun RpnSupportScreen() {
                 minLines = 3,
                 maxLines = 6,
                 placeholder = { Text("What went wrong?") },
-                colors = OutlinedTextFieldDefaults.colors(),
+                colors = TvSurfaceStyles.outlinedTextFieldColors(),
                 shape = TvShapes.Small,
             )
 

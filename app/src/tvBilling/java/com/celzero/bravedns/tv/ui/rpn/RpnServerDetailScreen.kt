@@ -592,6 +592,7 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                 onValueChange = { ssidInput = it },
                 label = { Text("SSIDs (JSON list, e.g. [\"home\",\"office\"])") },
                 singleLine = false,
+                colors = TvSurfaceStyles.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(

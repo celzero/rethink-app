@@ -173,7 +173,6 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
         val result: BillingResult = txError ?: return@LaunchedEffect
         InAppBillingHandler.transactionErrorLiveData.value = null
         purchaseInFlight = false
-        vm.onTransactionError()
         val response = BillingResponse(result.responseCode)
         if (response.isUserCancelled) {
             Logger.d(LOG_IAB, "$TAG: user cancelled purchase")
@@ -181,6 +180,7 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
         } else {
             dialog = CheckoutDialog.TransactionError(friendlyBillingMessage(context, response.rawCode))
         }
+        vm.onTransactionError(result.responseCode)
     }
 
     val serverError by InAppBillingHandler.serverApiErrorLiveData.observeAsState()
@@ -233,6 +233,7 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
 
     LaunchedEffect(Unit) {
         InAppBillingHandler.itemAlreadyOwnedFlow.collect {
+            purchaseInFlight = false
             dialog = null
             tvToast(context, context.getString(R.string.item_already_owned_restoring))
         }
@@ -256,7 +257,11 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
             is SubscriptionUiState.AcknowledgementFailed,
             -> {
                 purchaseInFlight = false
-                dialog = null
+                if (dialog !is CheckoutDialog.TransactionError &&
+                    dialog !is CheckoutDialog.ServerError
+                ) {
+                    dialog = null
+                }
             }
             is SubscriptionUiState.Processing -> {
                 purchaseInFlight = true

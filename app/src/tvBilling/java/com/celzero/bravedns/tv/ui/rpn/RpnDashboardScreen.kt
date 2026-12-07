@@ -302,15 +302,13 @@ fun RpnDashboardScreen(navController: NavController) {
                         accentContainer = TvColors.SecondaryContainer,
                         onClick = { navController.navigate("proxy/rpn-bypass") },
                     )
-                    if (com.celzero.bravedns.RethinkDnsApplication.DEBUG) {
-                        TvCompactShortcutCard(
-                            icon = Icons.Filled.Hub,
-                            title = "Remote service",
-                            accent = TvColors.Tertiary,
-                            accentContainer = TvColors.TertiaryContainer,
-                            onClick = { navController.navigate("proxy/rpn-remote-service") },
-                        )
-                    }
+                    TvCompactShortcutCard(
+                        icon = Icons.Filled.Hub,
+                        title = "Remote service",
+                        accent = TvColors.Tertiary,
+                        accentContainer = TvColors.TertiaryContainer,
+                        onClick = { navController.navigate("proxy/rpn-remote-service") },
+                    )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.QueryStats,
                         title = "Stats",
