@@ -911,9 +911,12 @@
     <string name="logs_card_pager_desc" translatable="true">Swipe to switch between activity, top apps, and traffic history</string>
     <string name="logs_card_disabled_logs_hint" translatable="true">Enable logs to see your recent activity</string>
 
-    <!-- traffic spline page of the home-screen logs card -->
-    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide upload (TX) on top and download (RX) on bottom over the last 24 hours. Each wave uses an independent logarithmic scale showing P25–P75 band, P50 median, and P99 bursts. Tap a point to inspect a 10-minute window.</string>
-    <string name="logs_card_traffic_chart_summary_desc" translatable="true">Upload %1$s: P25 %2$s, P50 %3$s, P75 %4$s, P99 %5$s. Download %6$s: P25 %7$s, P50 %8$s, P75 %9$s, P99 %10$s.</string>
+    <string name="logs_card_traffic_legend_range" translatable="true">min–avg</string>
+    <string name="logs_card_traffic_stat_min" translatable="true">min</string>
+    <string name="logs_card_traffic_stat_avg" translatable="true">avg</string>
+    <string name="logs_card_traffic_stat_max" translatable="true">max</string>
+    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide upload (TX) on top and download (RX) on bottom over the last 24 hours. Each wave uses an independent logarithmic scale showing min–avg band, avg rate, and max bursts. Tap a point to inspect a 10-minute window.</string>
+    <string name="logs_card_traffic_chart_summary_desc" translatable="true">Upload %1$s: min %2$s, avg %3$s, max %4$s. Download %5$s: min %6$s, avg %7$s, max %8$s.</string>
 
     <string name="hsf_vpn_dialog_header" translatable="true">Local VPN Permission</string>
     <string name="hsf_vpn_dialog_message" translatable="true">Rethink uses a local on-device VPN tunnel to encrypt DNS, monitor connections, and enforce firewall rules. No traffic leaves your device unless you configure a proxy.</string>
@@ -2946,7 +2949,7 @@
     <string name="tour_step_firewall_desc" translatable="false">Control which apps can access the internet. Allow, restrict, or block network access for individual apps.</string>
 
     <!-- Step 4: Proxy Card -->
-    <string name="tour_step_proxy_title" translatable="false">Proxy &amp; Routing</string>
+    <string name="tour_step_proxy_title" translatable="true">Proxy &amp; Routing</string>
     <string name="tour_step_proxy_desc" translatable="false">Route your traffic through a WireGuard, SOCKS5, or HTTP proxy. Combine proxies with DNS and firewall rules for flexible network control.</string>
 
     <!-- Step 5: Logs Card -->
@@ -2964,7 +2967,7 @@
     </plurals>
 
     <!-- Rethink+ step -->
-    <string name="tour_step_rpn_desc" translatable="false">Go beyond a regular VPN with RPN. Chain countries, relay servers, and private networks to build your own path to the internet with more privacy, flexibility, and control.</string>
+    <string name="tour_step_rpn_desc" translatable="true">Go beyond a regular VPN with RPN. Chain countries, relay servers, and private networks to build your own path to the internet with more privacy, flexibility, and control.</string>
     <!-- Label shown in the golden badge strip inside the tooltip card -->
     <string name="tour_premium_badge_label" translatable="false">Premium Feature</string>
 
@@ -3050,37 +3053,56 @@
     <string name="qs_relay_automation_dialog_title" translatable="true">Automation warning</string>
     <string name="qs_relay_automation_dialog_message" translatable="true">Since all other active locations will be relayed through Auto, its automation will be applied to all other locations. Do you want to proceed?</string>
 
-    <!-- DEBUG-only: connect a laptop to the on-device proxy (Server Selection) -->
-    <string name="qs_remote_service_label" translatable="false">Laptop</string>
-    <string name="rpn_remote_service_title" translatable="false">Connect any device</string>
-    <string name="rpn_remote_service_subtitle" translatable="false">Proxy through the Rethink tunnel on this phone</string>
-    <string name="rpn_remote_service_section_proxy_type" translatable="false">Proxy type</string>
-    <string name="rpn_remote_service_mode_socks5" translatable="false">SOCKS5</string>
-    <string name="rpn_remote_service_mode_http" translatable="false">HTTP</string>
-    <string name="rpn_remote_service_caption_socks5" translatable="false">Works with most apps, browsers and curl</string>
-    <string name="rpn_remote_service_caption_http" translatable="false">Plain HTTP proxy for browsers and curl</string>
-    <string name="rpn_remote_service_hero_stopped" translatable="false">Service stopped</string>
-    <string name="rpn_remote_service_hero_stopped_hint" translatable="false">Pick a proxy type, then start</string>
-    <string name="rpn_remote_service_hero_starting" translatable="false">Starting…</string>
-    <string name="rpn_remote_service_hero_stopping" translatable="false">Stopping…</string>
-    <string name="rpn_remote_service_hero_listening" translatable="false">Listening</string>
-    <string name="rpn_remote_service_hero_listening_hint" translatable="false">Connect from a device on the same Wi-Fi</string>
-    <string name="rpn_remote_service_start" translatable="false">Start service</string>
-    <string name="rpn_remote_service_stop" translatable="false">Stop</string>
-    <string name="rpn_remote_service_waiting" translatable="false">Waiting for connection…</string>
-    <string name="rpn_remote_service_connected" translatable="false">Connected</string>
-    <string name="rpn_remote_service_not_ok" translatable="false">Not reachable</string>
-    <string name="rpn_remote_service_failed" translatable="false">Failed to start</string>
-    <string name="rpn_remote_service_no_tunnel" translatable="false">Start Rethink first</string>
-    <string name="rpn_remote_service_start_failure" translatable="false">Failed to start service</string>
-    <string name="rpn_remote_service_copied_socks5" translatable="false">SOCKS5 proxy copied</string>
-    <string name="rpn_remote_service_copied_http" translatable="false">HTTP proxy copied</string>
-    <string name="rpn_remote_service_copy_desc" translatable="false">Copy proxy address</string>
-    <string name="rpn_remote_service_no_addr" translatable="false">Could not determine address</string>
+    <string name="qs_remote_service_label" translatable="true">Laptop</string>
+    <string name="rpn_remote_service_title" translatable="true">Connect any device</string>
+    <string name="rpn_remote_service_subtitle" translatable="true">Proxy through the Rethink tunnel on this phone</string>
+    <string name="rpn_remote_service_section_proxy_type" translatable="true">Proxy type</string>
+    <string name="rpn_remote_service_mode_both" translatable="true">Both</string>
+    <string name="rpn_remote_service_caption_socks5" translatable="true">Works with most apps, browsers and curl</string>
+    <string name="rpn_remote_service_caption_http" translatable="true">Plain HTTP proxy for browsers and curl</string>
+    <string name="rpn_remote_service_caption_both" translatable="true">Run the SOCKS5 and HTTP proxies together</string>
+    <string name="rpn_remote_service_hero_stopped" translatable="true">Service stopped</string>
+    <string name="rpn_remote_service_hero_stopped_hint" translatable="true">Pick SOCKS5 or HTTP, tap Start service, then enter the shown address on your other device.</string>
+    <string name="rpn_remote_service_hero_starting" translatable="true">Starting…</string>
+    <string name="rpn_remote_service_hero_stopping" translatable="true">Stopping…</string>
+    <string name="rpn_remote_service_hero_listening" translatable="true">Listening</string>
+    <string name="rpn_remote_service_hero_listening_hint" translatable="true">Enter the address below in your other device\'s browser, app, or system proxy settings on this Wi-Fi.</string>
+    <string name="rpn_remote_service_start" translatable="true">Start service</string>
+    <string name="rpn_remote_service_waiting" translatable="true">Waiting for connection…</string>
+    <string name="rpn_remote_service_not_ok" translatable="true">Not reachable</string>
+    <string name="rpn_remote_service_failed" translatable="true">Failed to start</string>
+    <string name="rpn_remote_service_no_tunnel_hint" translatable="true">Start Rethink VPN and join Wi-Fi, then start a proxy here to share it with other devices.</string>
+    <string name="rpn_remote_service_no_rpn" translatable="true">Enable Rethink+ first</string>
+    <string name="rpn_remote_service_no_rpn_hint" translatable="true">Turn on Rethink+ first, then start a proxy here to share it over Wi-Fi.</string>
+    <string name="rpn_remote_service_no_wifi" translatable="true">Connect to Wi-Fi</string>
+    <string name="rpn_remote_service_no_wifi_hint" translatable="true">Join Wi-Fi, start the proxy here, then enter its address in your other device\'s proxy settings.</string>
+    <string name="rpn_remote_service_info_action" translatable="true">How it works &amp; setup guide</string>
+    <string name="rpn_remote_service_info_title" translatable="true">How remote proxy works</string>
+    <string name="rpn_remote_service_info_body" translatable="true">Share this device\'s Rethink+ tunnel with a laptop, desktop, or another device on the same Wi-Fi.\n\nWhat works\n• SOCKS5: Routes TCP and UDP traffic for most apps, browsers, and CLI tools.\n• HTTP: Routes HTTP and HTTPS (CONNECT) web traffic for browsers and HTTP-only tools.\n• Both: Runs separate SOCKS5 and HTTP listeners side by side on different ports.\n\nRequirements\n• Rethink VPN and Rethink+ must stay active.\n• Both devices must be on the same Wi-Fi network (router client/AP isolation must allow local connections). The service stops automatically if Wi-Fi drops.\n\nHow to connect\n1. Pick SOCKS5, HTTP, or Both (configure an optional port or username/password in Settings before starting).\n2. Tap Start service and copy the shown Wi-Fi proxy address.\n3. On your other device, enter that IP and port (and credentials if set) in system Wi-Fi proxy, browser, or app proxy settings.</string>
+    <string name="rpn_remote_service_no_addr" translatable="true">Could not determine address</string>
     <string name="rpn_remote_service_hint_socks5" translatable="false">curl --proxy %1$s https://example.com</string>
     <string name="rpn_remote_service_hint_http" translatable="false">curl -x %1$s https://example.com</string>
-    <string name="rpn_remote_service_settings_locked_hint" translatable="false">Stop the service to change settings</string>
-    <string name="rpn_remote_service_error_credentials" translatable="false">Enter both username and password, or leave both empty</string>
+    <string name="rpn_remote_service_settings_locked_hint" translatable="true">Stop the service to change settings</string>
+    <string name="rpn_remote_service_error_same_port" translatable="true">SOCKS5 and HTTP cannot use the same port</string>
+    <string name="rpn_remote_service_error_credentials" translatable="true">Enter both username and password, or leave both empty</string>
+    <string name="rpn_remote_service_notif_running_title" translatable="true">Remote service running</string>
+    <string name="rpn_remote_service_notif_stopped_title" translatable="true">Remote service stopped</string>
+    <string name="rpn_remote_service_notif_stopped_wifi" translatable="true">Wi-Fi is no longer active. Reconnect to Wi-Fi to start the remote service again.</string>
+    <string name="rpn_remote_service_logs_subtitle" translatable="true">Inspect remote device connections</string>
+    <string name="rpn_remote_service_logs_active_subtitle" translatable="true">%1$d active · Tap to inspect</string>
+    <string name="rpn_remote_service_logs_screen_title" translatable="true">Remote service logs</string>
+    <string name="rpn_remote_service_logs_search_hint" translatable="true">Search IP, host, proxy, or id</string>
+    <string name="rpn_remote_service_logs_empty" translatable="true">No remote service logs</string>
+    <string name="rpn_remote_service_logs_empty_desc" translatable="true">Connections routed through the local SOCKS5 or HTTP service will appear here.</string>
+    <string name="rpn_remote_service_logs_disabled_hint" translatable="true">Connection logging is disabled in Settings. Enable logs to record remote service connections.</string>
+    <string name="rpn_remote_service_logs_clear_title" translatable="true">Clear remote service logs?</string>
+    <string name="rpn_remote_service_logs_clear_desc" translatable="true">This deletes all saved remote service connection entries.</string>
+    <string name="rpn_remote_service_logs_status_closed" translatable="true">Closed</string>
+    <string name="rpn_remote_service_logs_active_badge" translatable="true">%1$d connected</string>
+    <string name="rpn_remote_service_logs_client_fmt" translatable="true">From %1$s</string>
+    <string name="rpn_remote_service_logs_unknown_target" translatable="true">Unknown destination</string>
+    <string name="rpn_remote_service_logs_unknown_client" translatable="true">Unknown client</string>
+    <string name="rpn_remote_service_logs_detail_title" translatable="true">Connection details</string>
 
 
     <!-- RPN bypass apps -->
@@ -3181,7 +3203,6 @@
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">Inspect individual RPN-routed connections.</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
 
-    <!-- Welcome / Onboarding -->
     <string name="welcome_grant_and_start" translatable="true">Grant &amp; Start</string>
     <string name="welcome_perm_local_net_desc" translatable="true">Needed on Android 16+ for private routing</string>
 </resources>
