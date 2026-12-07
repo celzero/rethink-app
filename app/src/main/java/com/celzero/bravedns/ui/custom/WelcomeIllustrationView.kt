@@ -29,6 +29,8 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.provider.Settings
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
@@ -36,6 +38,8 @@ import android.view.animation.LinearInterpolator
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import com.celzero.bravedns.R
+import com.celzero.bravedns.util.Utilities
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -109,13 +113,13 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    private val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val monoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
     }
-    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
@@ -127,6 +131,15 @@ class WelcomeIllustrationView @JvmOverloads constructor(
     private val pathMeasure = PathMeasure()
     private val pathPos = FloatArray(2)
     private val dashEffect = DashPathEffect(floatArrayOf(dp(5f), dp(5f)), 0f)
+
+    private var dnsHeaderLabel = ""
+    private var dnsListsBadge = ""
+    private var dnsRows: List<DnsDemoRow> = emptyList()
+    private var firewallRows: List<FirewallDemoRow> = emptyList()
+    private var nodeDeviceLabel = ""
+    private var nodeEntryLabel = ""
+    private var nodeExitLabel = ""
+    private var nodeWebLabel = ""
 
     init {
         resolveThemePalette()
@@ -151,6 +164,58 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         if (isLightSurface && ColorUtils.calculateLuminance(warningColor) > 0.30) {
             warningColor = ColorUtils.blendARGB(warningColor, 0xFF7A4100.toInt(), 0.48f)
         }
+
+        val locale = Locale.getDefault()
+        val blockedBadge = context.getString(R.string.lbl_blocked).uppercase(locale)
+        val allowedBadge = context.getString(R.string.lbl_allowed).uppercase(locale)
+        val isolatedBadge =
+            context.getString(R.string.fapps_firewall_filter_isolate).uppercase(locale)
+
+        dnsHeaderLabel = context.getString(R.string.dc_doh)
+        dnsListsBadge =
+            context.getString(R.string.rsv_blocklist_count_text, "190+").uppercase(locale)
+        dnsRows = listOf(
+            DnsDemoRow("ads.tracker.net", blockedBadge, negativeColor),
+            DnsDemoRow("telemetry.sdk.io", blockedBadge, negativeColor),
+            DnsDemoRow("api.signal.org", allowedBadge, positiveColor)
+        )
+        firewallRows = listOf(
+            FirewallDemoRow(
+                name = context.getString(R.string.category_name_installed),
+                detail = context.getString(
+                    R.string.two_argument_dot,
+                    context.getString(R.string.logs_card_apps_legend_wifi),
+                    context.getString(R.string.logs_card_apps_legend_mobile)
+                ),
+                badge = allowedBadge,
+                color = positiveColor,
+                allowed = true
+            ),
+            FirewallDemoRow(
+                name = context.getString(R.string.category_name_sys_apps),
+                detail = context.getString(R.string.firewall_rule_foreground),
+                badge = blockedBadge,
+                color = negativeColor,
+                allowed = false
+            ),
+            FirewallDemoRow(
+                name = context.getString(R.string.category_name_non_app_sys),
+                detail = context.getString(
+                    R.string.two_argument_dot,
+                    context.getString(R.string.ada_app_metered),
+                    context.getString(R.string.ada_app_unmetered)
+                ),
+                badge = isolatedBadge,
+                color = warningColor,
+                allowed = false
+            )
+        )
+        nodeDeviceLabel =
+            if (Utilities.isAlphaBuild()) context.getString(R.string.app_name_alpha)
+            else context.getString(R.string.app_name)
+        nodeEntryLabel = context.getString(R.string.cd_dns_crypt_relay_heading)
+        nodeExitLabel = context.getString(R.string.settings_proxy_header)
+        nodeWebLabel = context.getString(R.string.lbl_network)
     }
 
     override fun onAttachedToWindow() {
@@ -346,19 +411,29 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         fillPaint.color = ColorUtils.setAlphaComponent(accentColor, (dotPulse * 255).toInt())
         canvas.drawCircle(left + dp(20f), headerY, dp(4f), fillPaint)
 
-        textPaint.color = onSurfaceColor
-        textPaint.textSize = sp(12f)
-        textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("DNS-over-HTTPS", left + dp(32f), headerY + dp(4f), textPaint)
-
+        val maxPillW = cardW * 0.42f
         // Live badge on top-right of card
-        drawPillTag(
+        val headerPillLeft = drawPillTag(
             canvas,
             right = left + cardW - dp(14f),
             centerY = headerY,
-            label = "190+ LISTS",
+            label = dnsListsBadge,
             color = accentColor,
-            bgAlpha = if (isLightSurface) 24 else 32
+            bgAlpha = if (isLightSurface) 24 else 32,
+            maxPillWidth = maxPillW
+        )
+
+        val headerTextX = left + dp(32f)
+        textPaint.color = onSurfaceColor
+        textPaint.textSize = sp(12f)
+        textPaint.textAlign = Paint.Align.LEFT
+        drawClampedText(
+            canvas,
+            dnsHeaderLabel,
+            headerTextX,
+            headerY + dp(4f),
+            textPaint,
+            headerPillLeft - headerTextX - dp(8f)
         )
 
         // Hairline divider
@@ -368,17 +443,12 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         canvas.drawLine(left + dp(16f), divY, left + cardW - dp(16f), divY, strokePaint)
 
         // Three crisp live query rows
-        val rows = listOf(
-            Triple("ads.tracker.net", "BLOCKED", negativeColor),
-            Triple("telemetry.sdk.io", "BLOCKED", negativeColor),
-            Triple("api.signal.org", "ENCRYPTED", positiveColor)
-        )
         val rowPadY = dp(8f)
         val availableH = cardH - dp(44f) - rowPadY * 2f
         val rowH = availableH / 3f
 
-        for (i in rows.indices) {
-            val (domain, status, color) = rows[i]
+        for (i in dnsRows.indices) {
+            val (domain, status, color) = dnsRows[i]
             val rowTop = divY + rowPadY + i * rowH
             val rowMidY = rowTop + rowH * 0.5f
 
@@ -397,21 +467,30 @@ class WelcomeIllustrationView @JvmOverloads constructor(
             fillPaint.color = color
             canvas.drawCircle(left + dp(22f), rowMidY, dp(3.5f), fillPaint)
 
-            // Domain name in monospace
-            monoPaint.color = onSurfaceColor
-            monoPaint.textSize = sp(12f)
-            monoPaint.textAlign = Paint.Align.LEFT
-            val textBaseline = rowMidY - (monoPaint.descent() + monoPaint.ascent()) * 0.5f
-            canvas.drawText(domain, left + dp(34f), textBaseline, monoPaint)
-
             // Action badge pill on right
-            drawPillTag(
+            val pillLeft = drawPillTag(
                 canvas,
                 right = left + cardW - dp(16f),
                 centerY = rowMidY,
                 label = status,
                 color = color,
-                bgAlpha = if (isLightSurface) 28 else 38
+                bgAlpha = if (isLightSurface) 28 else 38,
+                maxPillWidth = maxPillW
+            )
+
+            // Domain name in monospace
+            val domainX = left + dp(34f)
+            monoPaint.color = onSurfaceColor
+            monoPaint.textSize = sp(12f)
+            monoPaint.textAlign = Paint.Align.LEFT
+            val textBaseline = rowMidY - (monoPaint.descent() + monoPaint.ascent()) * 0.5f
+            drawClampedText(
+                canvas,
+                domain,
+                domainX,
+                textBaseline,
+                monoPaint,
+                pillLeft - domainX - dp(8f)
             )
         }
     }
@@ -432,18 +511,13 @@ class WelcomeIllustrationView @JvmOverloads constructor(
 
         drawShowcaseSurface(canvas, left, top, left + cardW, top + cardH, radius)
 
-        val rowItems = listOf(
-            FirewallDemoRow("Browser", "Wi-Fi & Mobile", "ALLOWED", positiveColor, allowed = true),
-            FirewallDemoRow("Social Feed", "Background blocked", "BLOCKED", negativeColor, allowed = false),
-            FirewallDemoRow("Analytics", "Metered & Unmetered", "ISOLATED", warningColor, allowed = false)
-        )
-
         val innerPad = dp(14f)
         val rowGap = dp(8f)
         val rowH = (cardH - innerPad * 2f - rowGap * 2f) / 3f
+        val maxPillW = cardW * 0.38f
 
-        for (i in rowItems.indices) {
-            val (name, detail, badge, color, allowed) = rowItems[i]
+        for (i in firewallRows.indices) {
+            val (name, detail, badge, color, allowed) = firewallRows[i]
             val rTop = top + innerPad + i * (rowH + rowGap)
             val rBottom = rTop + rowH
             val rMidY = (rTop + rBottom) * 0.5f
@@ -487,26 +561,28 @@ class WelcomeIllustrationView @JvmOverloads constructor(
                 canvas.drawCircle(icx, icy, dp(2.2f), fillPaint)
             }
 
-            // App title + subtitle
-            val textX = iconLeft + iconSize + dp(12f)
-            textPaint.color = onSurfaceColor
-            textPaint.textSize = sp(13f)
-            textPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(name, textX, rMidY - dp(2f), textPaint)
-
-            textPaint.color = onSurfaceVariantColor
-            textPaint.textSize = sp(10.5f)
-            canvas.drawText(detail, textX, rMidY + dp(11f), textPaint)
-
             // Status pill on right
-            drawPillTag(
+            val pillLeft = drawPillTag(
                 canvas,
                 right = left + cardW - innerPad - dp(10f),
                 centerY = rMidY,
                 label = badge,
                 color = color,
-                bgAlpha = if (isLightSurface) 26 else 36
+                bgAlpha = if (isLightSurface) 26 else 36,
+                maxPillWidth = maxPillW
             )
+
+            // App title + subtitle clamped before pill
+            val textX = iconLeft + iconSize + dp(12f)
+            val availTextW = pillLeft - textX - dp(8f)
+            textPaint.color = onSurfaceColor
+            textPaint.textSize = sp(13f)
+            textPaint.textAlign = Paint.Align.LEFT
+            drawClampedText(canvas, name, textX, rMidY - dp(2f), textPaint, availTextW)
+
+            textPaint.color = onSurfaceVariantColor
+            textPaint.textSize = sp(10.5f)
+            drawClampedText(canvas, detail, textX, rMidY + dp(11f), textPaint, availTextW)
         }
     }
 
@@ -584,13 +660,21 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         }
 
         // Hop Nodes + crisp captions
-        drawRouteNode(canvas, x0, nodeY, "Device", false)
-        drawRouteNode(canvas, x1, relayY, "Entry", true)
-        drawRouteNode(canvas, x2, relayY, "Exit", true)
-        drawRouteNode(canvas, x3, nodeY, "Web", false)
+        val maxNodeLabelW = w * 0.24f
+        drawRouteNode(canvas, x0, nodeY, nodeDeviceLabel, false, maxNodeLabelW)
+        drawRouteNode(canvas, x1, relayY, nodeEntryLabel, true, maxNodeLabelW)
+        drawRouteNode(canvas, x2, relayY, nodeExitLabel, true, maxNodeLabelW)
+        drawRouteNode(canvas, x3, nodeY, nodeWebLabel, false, maxNodeLabelW)
     }
 
-    private fun drawRouteNode(canvas: Canvas, x: Float, y: Float, label: String, isRelay: Boolean) {
+    private fun drawRouteNode(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        label: String,
+        isRelay: Boolean,
+        maxLabelWidth: Float
+    ) {
         val outerR = dp(if (isRelay) 13f else 10f)
         val innerR = dp(if (isRelay) 6.5f else 4.5f)
 
@@ -610,7 +694,7 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         textPaint.color = onSurfaceColor
         textPaint.textSize = sp(11f)
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(label, x, y + outerR + dp(16f), textPaint)
+        drawClampedText(canvas, label, x, y + outerR + dp(16f), textPaint, maxLabelWidth)
     }
 
     // -------------------------------------------------------------------------
@@ -708,12 +792,21 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         centerY: Float,
         label: String,
         color: Int,
-        bgAlpha: Int
-    ) {
+        bgAlpha: Int,
+        maxPillWidth: Float
+    ): Float {
         badgePaint.textSize = sp(9.5f)
-        val textW = badgePaint.measureText(label)
+        val padX = dp(16f)
+        val maxTextW = (maxPillWidth - padX).coerceAtLeast(dp(24f))
+        val displayLabel = TextUtils.ellipsize(
+            label,
+            badgePaint,
+            maxTextW,
+            TextUtils.TruncateAt.END
+        ).toString()
+        val textW = badgePaint.measureText(displayLabel)
         val pillH = dp(22f)
-        val pillW = textW + dp(16f)
+        val pillW = textW + padX
         val left = right - pillW
         val top = centerY - pillH * 0.5f
 
@@ -723,7 +816,25 @@ class WelcomeIllustrationView @JvmOverloads constructor(
 
         badgePaint.color = color
         val baseline = centerY - (badgePaint.descent() + badgePaint.ascent()) * 0.5f
-        canvas.drawText(label, left + pillW * 0.5f, baseline, badgePaint)
+        canvas.drawText(displayLabel, left + pillW * 0.5f, baseline, badgePaint)
+        return left
+    }
+
+    private fun drawClampedText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        paint: TextPaint,
+        maxWidth: Float
+    ) {
+        if (maxWidth <= 0f) return
+        val display = if (paint.measureText(text) <= maxWidth) {
+            text
+        } else {
+            TextUtils.ellipsize(text, paint, maxWidth, TextUtils.TruncateAt.END).toString()
+        }
+        canvas.drawText(display, x, y, paint)
     }
 
     private fun resolveAttrColor(attrRes: Int, fallback: Int): Int {
@@ -742,6 +853,12 @@ class WelcomeIllustrationView @JvmOverloads constructor(
     private fun dp(value: Float): Float = value * density
     private fun sp(value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+
+    private data class DnsDemoRow(
+        val domain: String,
+        val status: String,
+        val color: Int
+    )
 
     private data class FirewallDemoRow(
         val name: String,

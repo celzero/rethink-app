@@ -22,7 +22,6 @@
             android:layout_height="0dp"
             android:layout_weight="0.55" />
 
-        <!-- Flagship Rethink+ / RPN Hero Card with Authentic bg_plus_hero_gradient -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_welcome_rpn"
             style="@style/RethinkPlus.HeroCard"
@@ -42,7 +41,6 @@
                 android:paddingEnd="20dp"
                 android:paddingBottom="18dp">
 
-                <!-- Header Row: Rethink+ Icon + RPN Status Pill -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -64,11 +62,14 @@
                     <LinearLayout
                         android:id="@+id/chip_rpn_status"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
+                        android:layout_height="wrap_content"
                         android:gravity="center_vertical"
+                        android:minHeight="28dp"
                         android:orientation="horizontal"
                         android:paddingStart="11dp"
-                        android:paddingEnd="11dp">
+                        android:paddingTop="4dp"
+                        android:paddingEnd="11dp"
+                        android:paddingBottom="4dp">
 
                         <View
                             android:id="@+id/dot_rpn_status"
@@ -87,14 +88,13 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Animated Multi-Hop Route Visualization -->
                 <com.celzero.bravedns.ui.custom.WelcomeIllustrationView
                     android:id="@+id/illustration_s4"
                     android:layout_width="match_parent"
                     android:layout_height="128dp"
-                    android:layout_marginTop="8dp" />
+                    android:layout_marginTop="8dp"
+                    android:importantForAccessibility="no" />
 
-                <!-- Crisp 1-line Card Caption -->
                 <androidx.appcompat.widget.AppCompatTextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -113,7 +113,6 @@
             android:layout_height="0dp"
             android:layout_weight="0.45" />
 
-        <!-- Editorial Copy Block -->
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tv_title"
             android:layout_width="match_parent"
@@ -138,16 +137,18 @@
             android:textColor="?attr/primaryLightColorText"
             android:textSize="15sp" />
 
-        <!-- Minimal BYO Proxy Strip -->
         <androidx.appcompat.widget.AppCompatTextView
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="22dp"
             android:background="@drawable/bg_welcome_pill"
             android:fontFamily="sans-serif-medium"
             android:gravity="center"
+            android:minHeight="34dp"
             android:paddingStart="14dp"
+            android:paddingTop="7dp"
             android:paddingEnd="14dp"
+            android:paddingBottom="7dp"
             android:text="@string/fs_configure_proxy_desc"
             android:textColor="?attr/primaryLightColorText"
             android:textSize="12sp" />

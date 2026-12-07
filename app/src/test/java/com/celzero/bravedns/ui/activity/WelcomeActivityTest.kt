@@ -29,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -74,6 +75,7 @@ class WelcomeActivityTest {
         mockPersistentState = Mockito.mock(PersistentState::class.java)
         Mockito.`when`(mockPersistentState.firstTimeLaunch).thenReturn(true)
         Mockito.`when`(mockPersistentState.theme).thenReturn(0)
+        Mockito.`when`(mockPersistentState.shouldRequestNotificationPermission).thenReturn(true)
 
         ShadowVpnService.setPrepareResult(Intent("android.net.VpnService"))
 
@@ -164,6 +166,20 @@ class WelcomeActivityTest {
     }
 
     @Test
+    fun testResolveSkipAction_JumpsToFinalSlideBeforeEndAndExitsOnFinalSlide() {
+        for (pos in 0..3) {
+            assertEquals(
+                WelcomeActivity.SkipAction.JUMP_TO_FINAL_SLIDE,
+                WelcomeActivity.resolveSkipAction(position = pos, slideCount = 5)
+            )
+        }
+        assertEquals(
+            WelcomeActivity.SkipAction.LAUNCH_HOME_SCREEN,
+            WelcomeActivity.resolveSkipAction(position = 4, slideCount = 5)
+        )
+    }
+
+    @Test
     fun testIsReadyToAutoStart_RequiresVpnAndLocalNetworkAndNoAlwaysOnConflict() {
         assertTrue(
             WelcomeActivity.isReadyToAutoStart(
@@ -196,10 +212,185 @@ class WelcomeActivityTest {
     }
 
     @Test
+    fun testResolveNextOnboardingStep_EnforcesExactPermissionOrder() {
+        // 1. Always-on conflict takes highest priority
+        assertEquals(
+            WelcomeActivity.OnboardingActionStep.SHOW_ALWAYS_ON_CONFLICT,
+            WelcomeActivity.resolveNextOnboardingStep(
+                otherVpnAlwaysOn = true,
+                localNetworkGranted = false,
+                vpnGranted = false,
+                needsNotificationPrompt = true,
+                needsInstalledAppsPrompt = true
+            )
+        )
+
+        // 2. API 37+ Local Network permission comes before VPN prepare
+        assertEquals(
+            WelcomeActivity.OnboardingActionStep.REQUEST_LOCAL_NETWORK,
+            WelcomeActivity.resolveNextOnboardingStep(
+                otherVpnAlwaysOn = false,
+                localNetworkGranted = false,
+                vpnGranted = false,
+                needsNotificationPrompt = true,
+                needsInstalledAppsPrompt = true
+            )
+        )
+
+        // 3. VPN consent comes after Local Network
+        assertEquals(
+            WelcomeActivity.OnboardingActionStep.REQUEST_VPN_CONSENT,
+            WelcomeActivity.resolveNextOnboardingStep(
+                otherVpnAlwaysOn = false,
+                localNetworkGranted = true,
+                vpnGranted = false,
+                needsNotificationPrompt = true,
+                needsInstalledAppsPrompt = true
+            )
+        )
+
+        // 4. Notification permission follows VPN consent
+        assertEquals(
+            WelcomeActivity.OnboardingActionStep.REQUEST_NOTIFICATIONS,
+            WelcomeActivity.resolveNextOnboardingStep(
+                otherVpnAlwaysOn = false,
+                localNetworkGranted = true,
+                vpnGranted = true,
+                needsNotificationPrompt = true,
+                needsInstalledAppsPrompt = true
+            )
+        )
+
+        // 5. OEM GET_INSTALLED_APPS comes after Notification prompt (whether granted or denied)
+        assertEquals(
+            WelcomeActivity.OnboardingActionStep.REQUEST_INSTALLED_APPS,
+            WelcomeActivity.resolveNextOnboardingStep(
+                otherVpnAlwaysOn = false,
+                localNetworkGranted = true,
+                vpnGranted = true,
+                needsNotificationPrompt = false,
+                needsInstalledAppsPrompt = true
+            )
+        )
+
+        // 6. Launch HomeScreenActivity with auto-start once all prompts resolve
+        assertEquals(
+            WelcomeActivity.OnboardingActionStep.LAUNCH_AND_START_VPN,
+            WelcomeActivity.resolveNextOnboardingStep(
+                otherVpnAlwaysOn = false,
+                localNetworkGranted = true,
+                vpnGranted = true,
+                needsNotificationPrompt = false,
+                needsInstalledAppsPrompt = false
+            )
+        )
+    }
+
+    @Test
+    fun testShouldPromptNotifications_RespectsSdkGrantSessionAndPreferenceFlags() {
+        // Fresh install on API 33+: ungranted, not yet prompted in session, pref enabled -> prompt
+        assertTrue(
+            WelcomeActivity.shouldPromptNotifications(
+                isAtLeastT = true,
+                notificationGranted = false,
+                alreadyPromptedInOnboarding = false,
+                shouldRequestPref = true
+            )
+        )
+
+        // Pre-API 33 (Android 12L and below): never prompt runtime POST_NOTIFICATIONS
+        assertFalse(
+            WelcomeActivity.shouldPromptNotifications(
+                isAtLeastT = false,
+                notificationGranted = false,
+                alreadyPromptedInOnboarding = false,
+                shouldRequestPref = true
+            )
+        )
+
+        // Already granted: do not prompt
+        assertFalse(
+            WelcomeActivity.shouldPromptNotifications(
+                isAtLeastT = true,
+                notificationGranted = true,
+                alreadyPromptedInOnboarding = false,
+                shouldRequestPref = true
+            )
+        )
+
+        // Already prompted during this onboarding session (prevents infinite loops on denial)
+        assertFalse(
+            WelcomeActivity.shouldPromptNotifications(
+                isAtLeastT = true,
+                notificationGranted = false,
+                alreadyPromptedInOnboarding = true,
+                shouldRequestPref = true
+            )
+        )
+
+        // Previously rejected via card or settings (shouldRequestNotificationPermission = false)
+        assertFalse(
+            WelcomeActivity.shouldPromptNotifications(
+                isAtLeastT = true,
+                notificationGranted = false,
+                alreadyPromptedInOnboarding = false,
+                shouldRequestPref = false
+            )
+        )
+    }
+
+    @Test
+    fun testShouldPromptInstalledApps_RespectsOemGrantAndSessionFlags() {
+        // Affected Chinese OEM ROM, ungranted, not yet prompted -> prompt
+        assertTrue(
+            WelcomeActivity.shouldPromptInstalledApps(
+                oemSupported = true,
+                permissionGranted = false,
+                alreadyPromptedInOnboarding = false
+            )
+        )
+
+        // Standard AOSP / Pixel / Samsung ROM -> never prompt
+        assertFalse(
+            WelcomeActivity.shouldPromptInstalledApps(
+                oemSupported = false,
+                permissionGranted = false,
+                alreadyPromptedInOnboarding = false
+            )
+        )
+
+        // Already granted on OEM ROM -> do not prompt
+        assertFalse(
+            WelcomeActivity.shouldPromptInstalledApps(
+                oemSupported = true,
+                permissionGranted = true,
+                alreadyPromptedInOnboarding = false
+            )
+        )
+
+        // Already prompted once in onboarding -> do not re-prompt on denial
+        assertFalse(
+            WelcomeActivity.shouldPromptInstalledApps(
+                oemSupported = true,
+                permissionGranted = false,
+                alreadyPromptedInOnboarding = true
+            )
+        )
+    }
+
+    @Test
+    fun testShouldShowOptionalSection_OnlyVisibleWhenOemInstalledAppsCardApplies() {
+        // Notifications moved to the primary section alongside VPN, so Optional is hidden on non-OEM ROMs
+        assertFalse(WelcomeActivity.shouldShowOptionalSection(showInstalledApps = false))
+        assertTrue(WelcomeActivity.shouldShowOptionalSection(showInstalledApps = true))
+    }
+
+    @Test
     fun testShouldShowComingSoonForRpn_FlavorAndAlphaRules() {
         assertFalse(WelcomeActivity.shouldShowComingSoonForRpn(isFdroid = false, isAlpha = false))
         assertTrue(WelcomeActivity.shouldShowComingSoonForRpn(isFdroid = true, isAlpha = false))
         assertTrue(WelcomeActivity.shouldShowComingSoonForRpn(isFdroid = false, isAlpha = true))
+        assertTrue(WelcomeActivity.shouldShowComingSoonForRpn(isFdroid = true, isAlpha = true))
     }
 
     @Test
@@ -242,6 +433,22 @@ class WelcomeActivityTest {
         assertEquals("application/octet-stream", forwarded.type)
         assertEquals("custom_value", forwarded.getStringExtra("custom_key"))
         assertTrue((forwarded.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+
+        // Also verify encrypted .rbka URI forwarding with autoStartVpn = true
+        val encryptedUri = Uri.parse("content://downloads/public_downloads/rethink.rbka")
+        val encryptedIncoming = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(encryptedUri, "application/octet-stream")
+        }
+        val forwardedAutoStart = WelcomeActivity.buildHomeScreenIntent(
+            packageName = "com.celzero.bravedns",
+            sourceIntent = encryptedIncoming,
+            targetClass = HomeScreenActivity::class.java,
+            autoStartVpn = true
+        )
+        assertEquals(encryptedUri, forwardedAutoStart.data)
+        assertTrue(
+            forwardedAutoStart.getBooleanExtra(HomeScreenActivity.EXTRA_AUTO_START_VPN, false)
+        )
     }
 
     @Test
@@ -281,11 +488,20 @@ class WelcomeActivityTest {
     }
 
     @Test
-    fun testSkipButton_LaunchesHomeScreenWithoutAutoStart() {
+    fun testSkipButton_JumpsToFinalSlideFromStartAndLaunchesHomeScreenFromFinalSlide() {
         val activity = buildAndStartActivity() ?: return
+        val viewPager = activity.findViewById<ViewPager2>(R.id.view_pager)
         val btnSkip = activity.findViewById<Button>(R.id.btn_skip)
+
+        assertEquals(0, viewPager.currentItem)
         btnSkip.performClick()
 
+        assertFalse(activity.isFinishing)
+        assertEquals(4, viewPager.currentItem)
+        Mockito.verify(mockPersistentState, Mockito.never()).firstTimeLaunch = false
+        assertNull(Shadows.shadowOf(activity).nextStartedActivity)
+
+        btnSkip.performClick()
         Mockito.verify(mockPersistentState, Mockito.times(1)).firstTimeLaunch = false
         val nextIntent = Shadows.shadowOf(activity).nextStartedActivity
         assertNotNull(nextIntent)

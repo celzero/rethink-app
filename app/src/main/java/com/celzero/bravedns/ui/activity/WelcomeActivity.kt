@@ -26,6 +26,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
@@ -37,6 +38,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -61,6 +63,7 @@ import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleast37
+import com.celzero.bravedns.util.Utilities.isAtleastO
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.isAtleastT
 import com.celzero.bravedns.util.Utilities.isOtherVpnHasAlwaysOn
@@ -86,16 +89,20 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
     private var slide5View: View? = null
     private var pendingAutoStartAfterGrant: Boolean = false
     private var openedSettingsForInstalledAppsPerm: Boolean = false
+    private var notifPromptedInOnboarding: Boolean = false
+    private var installedAppsPromptedInOnboarding: Boolean = false
+    private var localNetPromptedInOnboarding: Boolean = false
 
     private val vpnPrepareLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             refreshPermissionCardsUi()
             updateNavigationControls(b.viewPager.currentItem)
-            if (result.resultCode == RESULT_OK && pendingAutoStartAfterGrant) {
-                pendingAutoStartAfterGrant = false
-                if (isReadyToAutoStartVpn()) {
-                    launchHomeScreen(autoStartVpn = true)
-                }
+            if (
+                result.resultCode == RESULT_OK &&
+                    isVpnPermissionGranted() &&
+                    pendingAutoStartAfterGrant
+            ) {
+                continueAutoStartFlow()
             } else {
                 pendingAutoStartAfterGrant = false
             }
@@ -103,53 +110,72 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notifPromptedInOnboarding = true
             persistentState.shouldRequestNotificationPermission = granted
             Logger.i(LOG_TAG_UI, "Welcome notification permission granted? $granted")
             refreshPermissionCardsUi()
+            if (pendingAutoStartAfterGrant) {
+                continueAutoStartFlow()
+            }
         }
 
     private val localNetworkPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            localNetPromptedInOnboarding = true
             Logger.i(LOG_TAG_UI, "Welcome local network permission granted? $granted")
             refreshPermissionCardsUi()
             updateNavigationControls(b.viewPager.currentItem)
             if (granted && pendingAutoStartAfterGrant) {
-                requestVpnConsent(autoStartAfterGrant = true)
-            } else if (!granted) {
+                continueAutoStartFlow()
+            } else {
                 pendingAutoStartAfterGrant = false
             }
         }
 
     private val installedAppsPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            installedAppsPromptedInOnboarding = true
             if (granted) {
                 refreshInstalledAppsDatabase()
-            } else {
-                showInstalledAppsSettingsDialog()
             }
             refreshPermissionCardsUi()
+            if (pendingAutoStartAfterGrant) {
+                continueAutoStartFlow()
+            } else if (!granted) {
+                showInstalledAppsSettingsDialog(continueAutoStartOnClose = false)
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val resolvedTheme = Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme)
-        setTheme(resolvedTheme)
         theme.applyStyle(resolvedTheme, true)
         super.onCreate(savedInstanceState)
+
+        savedInstanceState?.let {
+            pendingAutoStartAfterGrant = it.getBoolean(KEY_PENDING_AUTO_START, false)
+            openedSettingsForInstalledAppsPerm =
+                it.getBoolean(KEY_OPENED_SETTINGS_INSTALLED_APPS, false)
+            notifPromptedInOnboarding = it.getBoolean(KEY_NOTIF_PROMPTED, false)
+            installedAppsPromptedInOnboarding = it.getBoolean(KEY_INSTALLED_APPS_PROMPTED, false)
+            localNetPromptedInOnboarding = it.getBoolean(KEY_LOCAL_NET_PROMPTED, false)
+        }
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
         if (isAtleastQ()) {
             val isLight = Themes.isActivityLightTheme(isDarkThemeOn(), persistentState.theme)
-            val controller = WindowInsetsControllerCompat(window, window.decorView)
-            controller.isAppearanceLightStatusBars = isLight
-            controller.isAppearanceLightNavigationBars = isLight
+            WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars =
+                isLight
             window.isNavigationBarContrastEnforced = false
         }
 
-        ViewCompat.setOnApplyWindowInsetsListener(b.welcomeRoot) { _, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            b.topBar.updatePadding(top = systemBars.top + dpToPx(12))
-            b.bottomBar.updatePadding(bottom = systemBars.bottom + dpToPx(20))
+        ViewCompat.setOnApplyWindowInsetsListener(b.welcomeRoot) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.updatePadding(left = bars.left, right = bars.right)
+            b.topBar.updatePadding(top = bars.top + dpToPx(12))
+            b.bottomBar.updatePadding(bottom = bars.bottom + dpToPx(20))
             insets
         }
         ViewCompat.requestApplyInsets(b.welcomeRoot)
@@ -178,7 +204,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             }
         )
 
-        b.btnSkip.setOnClickListener { launchHomeScreen() }
+        b.btnSkip.setOnClickListener { handleSkipAction() }
         b.btnNext.setOnClickListener {
             val currentItem = b.viewPager.currentItem
             if (currentItem + 1 < layouts.size) {
@@ -203,8 +229,19 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         )
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_PENDING_AUTO_START, pendingAutoStartAfterGrant)
+        outState.putBoolean(KEY_OPENED_SETTINGS_INSTALLED_APPS, openedSettingsForInstalledAppsPerm)
+        outState.putBoolean(KEY_NOTIF_PROMPTED, notifPromptedInOnboarding)
+        outState.putBoolean(KEY_INSTALLED_APPS_PROMPTED, installedAppsPromptedInOnboarding)
+        outState.putBoolean(KEY_LOCAL_NET_PROMPTED, localNetPromptedInOnboarding)
+    }
+
     override fun onResume() {
         super.onResume()
+        val resumeAutoStartFromSettings =
+            openedSettingsForInstalledAppsPerm && pendingAutoStartAfterGrant
         if (openedSettingsForInstalledAppsPerm) {
             openedSettingsForInstalledAppsPerm = false
             if (InstalledAppsPermission.isPermissionGranted(this)) {
@@ -213,27 +250,67 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         }
         refreshPermissionCardsUi()
         if (::dots.isInitialized) {
+            updateDots(b.viewPager.currentItem)
             updateNavigationControls(b.viewPager.currentItem)
+        }
+        if (resumeAutoStartFromSettings) {
+            continueAutoStartFlow()
+        }
+    }
+
+    private fun handleSkipAction() {
+        when (resolveSkipAction(b.viewPager.currentItem, layouts.size)) {
+            SkipAction.JUMP_TO_FINAL_SLIDE -> {
+                b.viewPager.setCurrentItem(layouts.lastIndex, false)
+            }
+            SkipAction.LAUNCH_HOME_SCREEN -> {
+                launchHomeScreen(autoStartVpn = false)
+            }
         }
     }
 
     private fun handleFinalSlidePrimaryAction() {
-        if (isReadyToAutoStartVpn()) {
-            launchHomeScreen(autoStartVpn = true)
-            return
-        }
+        pendingAutoStartAfterGrant = true
+        continueAutoStartFlow()
+    }
 
-        if (isOtherVpnHasAlwaysOn(this)) {
-            showAlwaysOnVpnConflictDialog()
-            return
-        }
+    private fun continueAutoStartFlow() {
+        if (!pendingAutoStartAfterGrant) return
 
-        if (isAtleast37() && !hasLocalNetworkPermission()) {
-            requestLocalNetworkPermission(autoStartAfterGrant = true)
-            return
-        }
+        val step = resolveNextOnboardingStep(
+            otherVpnAlwaysOn = isOtherVpnHasAlwaysOn(this),
+            localNetworkGranted = hasLocalNetworkPermission(),
+            vpnGranted = isVpnPermissionGranted(),
+            needsNotificationPrompt = shouldPromptNotificationsInAutoStart(),
+            needsInstalledAppsPrompt = shouldPromptInstalledAppsInAutoStart()
+        )
 
-        requestVpnConsent(autoStartAfterGrant = true)
+        when (step) {
+            OnboardingActionStep.SHOW_ALWAYS_ON_CONFLICT -> {
+                pendingAutoStartAfterGrant = false
+                showAlwaysOnVpnConflictDialog()
+            }
+            OnboardingActionStep.REQUEST_LOCAL_NETWORK -> {
+                if (isAtleast37()) {
+                    requestLocalNetworkPermission(autoStartAfterGrant = true)
+                } else {
+                    pendingAutoStartAfterGrant = false
+                }
+            }
+            OnboardingActionStep.REQUEST_VPN_CONSENT -> {
+                requestVpnConsent(autoStartAfterGrant = true)
+            }
+            OnboardingActionStep.REQUEST_NOTIFICATIONS -> {
+                requestNotificationPermission(autoStartAfterGrant = true)
+            }
+            OnboardingActionStep.REQUEST_INSTALLED_APPS -> {
+                requestInstalledAppsPermission(autoStartAfterGrant = true)
+            }
+            OnboardingActionStep.LAUNCH_AND_START_VPN -> {
+                pendingAutoStartAfterGrant = false
+                launchHomeScreen(autoStartVpn = true)
+            }
+        }
     }
 
     private fun requestVpnConsent(autoStartAfterGrant: Boolean) {
@@ -266,8 +343,9 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         if (prepareVpnIntent == null) {
             refreshPermissionCardsUi()
             updateNavigationControls(b.viewPager.currentItem)
-            if (autoStartAfterGrant && isReadyToAutoStartVpn()) {
-                launchHomeScreen(autoStartVpn = true)
+            if (autoStartAfterGrant) {
+                pendingAutoStartAfterGrant = true
+                continueAutoStartFlow()
             }
             return
         }
@@ -290,12 +368,29 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
     }
 
     @SuppressLint("InlinedApi")
-    private fun requestNotificationPermission() {
-        if (!isAtleastT()) return
-        if (hasNotificationPermission()) {
-            refreshPermissionCardsUi()
+    private fun requestNotificationPermission(autoStartAfterGrant: Boolean) {
+        if (!isAtleastT()) {
+            if (autoStartAfterGrant) continueAutoStartFlow()
             return
         }
+        if (hasNotificationPermission()) {
+            refreshPermissionCardsUi()
+            if (autoStartAfterGrant) continueAutoStartFlow()
+            return
+        }
+        if (
+            !autoStartAfterGrant &&
+                notifPromptedInOnboarding &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+        ) {
+            openNotificationSettings()
+            return
+        }
+        notifPromptedInOnboarding = true
+        pendingAutoStartAfterGrant = autoStartAfterGrant
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
@@ -303,21 +398,41 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
     private fun requestLocalNetworkPermission(autoStartAfterGrant: Boolean) {
         if (hasLocalNetworkPermission()) {
             refreshPermissionCardsUi()
+            updateNavigationControls(b.viewPager.currentItem)
             if (autoStartAfterGrant) {
-                requestVpnConsent(autoStartAfterGrant = true)
+                pendingAutoStartAfterGrant = true
+                continueAutoStartFlow()
             }
             return
         }
+        if (
+            localNetPromptedInOnboarding &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    this,
+                    Manifest.permission.ACCESS_LOCAL_NETWORK
+                )
+        ) {
+            pendingAutoStartAfterGrant = false
+            showLocalNetworkSettingsDialog()
+            return
+        }
+        localNetPromptedInOnboarding = true
         pendingAutoStartAfterGrant = autoStartAfterGrant
         localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
 
-    private fun requestInstalledAppsPermission() {
-        if (!InstalledAppsPermission.isOemPermissionSupported(this)) return
-        if (InstalledAppsPermission.isPermissionGranted(this)) {
-            refreshPermissionCardsUi()
+    private fun requestInstalledAppsPermission(autoStartAfterGrant: Boolean) {
+        if (!InstalledAppsPermission.isOemPermissionSupported(this)) {
+            if (autoStartAfterGrant) continueAutoStartFlow()
             return
         }
+        if (InstalledAppsPermission.isPermissionGranted(this)) {
+            refreshPermissionCardsUi()
+            if (autoStartAfterGrant) continueAutoStartFlow()
+            return
+        }
+        installedAppsPromptedInOnboarding = true
+        pendingAutoStartAfterGrant = autoStartAfterGrant
         when (InstalledAppsPermission.resolveGrantAction(this)) {
             InstalledAppsPermission.GrantAction.REQUEST_RUNTIME_PERMISSION -> {
                 installedAppsPermissionLauncher.launch(
@@ -325,7 +440,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
                 )
             }
             InstalledAppsPermission.GrantAction.OPEN_SETTINGS_DIALOG -> {
-                showInstalledAppsSettingsDialog()
+                showInstalledAppsSettingsDialog(continueAutoStartOnClose = autoStartAfterGrant)
             }
         }
     }
@@ -344,7 +459,40 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         UIUtils.capDialogWidth(dialog)
     }
 
-    private fun showInstalledAppsSettingsDialog() {
+    private fun showLocalNetworkSettingsDialog() {
+        if (isFinishing || isDestroyed) return
+        val appName =
+            if (Utilities.isAlphaBuild()) getString(R.string.app_name_alpha)
+            else getString(R.string.app_name)
+        val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        builder.setTitle(R.string.hsf_local_network_permission_dialog_heading)
+        builder.setMessage(getString(R.string.hsf_local_network_permission_dialog_message, appName))
+        builder.setPositiveButton(R.string.lbl_proceed) { _, _ ->
+            UIUtils.openAppInfo(this)
+        }
+        builder.setNegativeButton(R.string.lbl_dismiss, null)
+        val dialog = builder.create()
+        dialog.show()
+        UIUtils.capDialogWidth(dialog)
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            if (isAtleastO()) {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+                startActivity(intent)
+            } else {
+                UIUtils.openAppInfo(this)
+            }
+        } catch (e: ActivityNotFoundException) {
+            Logger.w(LOG_TAG_UI, "err opening notification settings: ${e.message}", e)
+            UIUtils.openAppInfo(this)
+        }
+    }
+
+    private fun showInstalledAppsSettingsDialog(continueAutoStartOnClose: Boolean) {
         if (isFinishing || isDestroyed) return
         val appName =
             if (Utilities.isAlphaBuild()) getString(R.string.app_name_alpha)
@@ -354,9 +502,19 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         builder.setMessage(getString(R.string.fapps_installed_apps_perm_dialog_msg, appName))
         builder.setPositiveButton(R.string.always_on_dialog_positive_btn) { _, _ ->
             openedSettingsForInstalledAppsPerm = true
+            pendingAutoStartAfterGrant = continueAutoStartOnClose
             UIUtils.openAppInfo(this)
         }
-        builder.setNegativeButton(R.string.lbl_dismiss, null)
+        builder.setNegativeButton(R.string.lbl_dismiss) { _, _ ->
+            if (continueAutoStartOnClose && pendingAutoStartAfterGrant) {
+                continueAutoStartFlow()
+            }
+        }
+        builder.setOnCancelListener {
+            if (continueAutoStartOnClose && pendingAutoStartAfterGrant) {
+                continueAutoStartFlow()
+            }
+        }
         val dialog = builder.create()
         dialog.show()
         UIUtils.capDialogWidth(dialog)
@@ -367,6 +525,23 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         lifecycleScope.launch(Dispatchers.IO) {
             refreshDb.refresh(RefreshDatabase.ACTION_REFRESH_FORCE)
         }
+    }
+
+    private fun shouldPromptNotificationsInAutoStart(): Boolean {
+        return shouldPromptNotifications(
+            isAtLeastT = isAtleastT(),
+            notificationGranted = hasNotificationPermission(),
+            alreadyPromptedInOnboarding = notifPromptedInOnboarding,
+            shouldRequestPref = persistentState.shouldRequestNotificationPermission
+        )
+    }
+
+    private fun shouldPromptInstalledAppsInAutoStart(): Boolean {
+        return shouldPromptInstalledApps(
+            oemSupported = InstalledAppsPermission.isOemPermissionSupported(this),
+            permissionGranted = InstalledAppsPermission.isPermissionGranted(this),
+            alreadyPromptedInOnboarding = installedAppsPromptedInOnboarding
+        )
     }
 
     private fun isVpnPermissionGranted(): Boolean {
@@ -501,7 +676,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             notifCard?.visibility = View.VISIBLE
             val notifClickListener = View.OnClickListener {
                 if (!hasNotificationPermission()) {
-                    requestNotificationPermission()
+                    requestNotificationPermission(autoStartAfterGrant = false)
                 }
             }
             notifCard?.setOnClickListener(notifClickListener)
@@ -517,7 +692,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             appsCard?.visibility = View.VISIBLE
             val appsClickListener = View.OnClickListener {
                 if (!InstalledAppsPermission.isPermissionGranted(this)) {
-                    requestInstalledAppsPermission()
+                    requestInstalledAppsPermission(autoStartAfterGrant = false)
                 }
             }
             appsCard?.setOnClickListener(appsClickListener)
@@ -528,7 +703,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
 
         root.findViewById<TextView>(R.id.tv_section_optional)?.apply {
             text = getString(R.string.lbl_optional).trim('(', ')', '（', '）')
-            visibility = if (showNotif || showInstalledApps) View.VISIBLE else View.GONE
+            visibility = if (shouldShowOptionalSection(showInstalledApps)) View.VISIBLE else View.GONE
         }
 
         refreshPermissionCardsUi()
@@ -745,12 +920,32 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         override fun getItemViewType(position: Int): Int = layouts[position]
     }
 
+    internal enum class OnboardingActionStep {
+        SHOW_ALWAYS_ON_CONFLICT,
+        REQUEST_LOCAL_NETWORK,
+        REQUEST_VPN_CONSENT,
+        REQUEST_NOTIFICATIONS,
+        REQUEST_INSTALLED_APPS,
+        LAUNCH_AND_START_VPN
+    }
+
+    internal enum class SkipAction {
+        JUMP_TO_FINAL_SLIDE,
+        LAUNCH_HOME_SCREEN
+    }
+
     internal data class NavigationControlState(
         val nextTextRes: Int,
         val skipVisibility: Int
     )
 
     companion object {
+        private const val KEY_PENDING_AUTO_START = "pending_auto_start_after_grant"
+        private const val KEY_OPENED_SETTINGS_INSTALLED_APPS = "opened_settings_installed_apps"
+        private const val KEY_NOTIF_PROMPTED = "notif_prompted_in_onboarding"
+        private const val KEY_INSTALLED_APPS_PROMPTED = "installed_apps_prompted_in_onboarding"
+        private const val KEY_LOCAL_NET_PROMPTED = "local_net_prompted_in_onboarding"
+
         internal val SLIDE_LAYOUTS: IntArray = intArrayOf(
             R.layout.welcome_slide1,
             R.layout.welcome_slide2,
@@ -758,6 +953,34 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             R.layout.welcome_slide4,
             R.layout.welcome_slide5
         )
+
+        internal fun resolveNextOnboardingStep(
+            otherVpnAlwaysOn: Boolean,
+            localNetworkGranted: Boolean,
+            vpnGranted: Boolean,
+            needsNotificationPrompt: Boolean,
+            needsInstalledAppsPrompt: Boolean
+        ): OnboardingActionStep {
+            return when {
+                otherVpnAlwaysOn -> OnboardingActionStep.SHOW_ALWAYS_ON_CONFLICT
+                !localNetworkGranted -> OnboardingActionStep.REQUEST_LOCAL_NETWORK
+                !vpnGranted -> OnboardingActionStep.REQUEST_VPN_CONSENT
+                needsNotificationPrompt -> OnboardingActionStep.REQUEST_NOTIFICATIONS
+                needsInstalledAppsPrompt -> OnboardingActionStep.REQUEST_INSTALLED_APPS
+                else -> OnboardingActionStep.LAUNCH_AND_START_VPN
+            }
+        }
+
+        internal fun resolveSkipAction(
+            position: Int,
+            slideCount: Int
+        ): SkipAction {
+            return if (position < slideCount - 1) {
+                SkipAction.JUMP_TO_FINAL_SLIDE
+            } else {
+                SkipAction.LAUNCH_HOME_SCREEN
+            }
+        }
 
         internal fun resolveNavigationState(
             position: Int,
@@ -790,6 +1013,30 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             otherVpnAlwaysOn: Boolean
         ): Boolean {
             return vpnGranted && localNetworkGranted && !otherVpnAlwaysOn
+        }
+
+        internal fun shouldPromptNotifications(
+            isAtLeastT: Boolean,
+            notificationGranted: Boolean,
+            alreadyPromptedInOnboarding: Boolean,
+            shouldRequestPref: Boolean
+        ): Boolean {
+            return isAtLeastT &&
+                !notificationGranted &&
+                !alreadyPromptedInOnboarding &&
+                shouldRequestPref
+        }
+
+        internal fun shouldPromptInstalledApps(
+            oemSupported: Boolean,
+            permissionGranted: Boolean,
+            alreadyPromptedInOnboarding: Boolean
+        ): Boolean {
+            return oemSupported && !permissionGranted && !alreadyPromptedInOnboarding
+        }
+
+        internal fun shouldShowOptionalSection(showInstalledApps: Boolean): Boolean {
+            return showInstalledApps
         }
 
         internal fun shouldShowComingSoonForRpn(

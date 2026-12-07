@@ -22,12 +22,12 @@
             android:layout_height="0dp"
             android:layout_weight="0.25" />
 
-        <!-- Compact Pulsing Setup Shield Header -->
         <com.celzero.bravedns.ui.custom.WelcomeIllustrationView
             android:id="@+id/illustration_s5"
             android:layout_width="84dp"
             android:layout_height="84dp"
-            android:layout_gravity="center_horizontal" />
+            android:layout_gravity="center_horizontal"
+            android:importantForAccessibility="no" />
 
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tv_title"
@@ -54,7 +54,6 @@
             android:textColor="?attr/primaryLightColorText"
             android:textSize="14.5sp" />
 
-        <!-- SECTION 1: REQUIRED -->
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tv_section_required"
             style="@style/RethinkPlus.SectionLabel"
@@ -64,7 +63,6 @@
             android:layout_marginTop="24dp"
             android:text="@string/lbl_action_required" />
 
-        <!-- Local VPN Tunnel Card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_perm_vpn"
             style="@style/RethinkPlus.ContentCard"
@@ -130,12 +128,15 @@
                     android:id="@+id/btn_perm_vpn"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="wrap_content"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="76dp"
+                    android:minHeight="38dp"
                     android:paddingStart="14dp"
+                    android:paddingTop="8dp"
                     android:paddingEnd="14dp"
+                    android:paddingBottom="8dp"
                     android:text="@string/allow"
                     android:textSize="13sp"
                     app:cornerRadius="12dp"
@@ -144,7 +145,6 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Local Network Access Card (API 37+ only) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_perm_local_net"
             style="@style/RethinkPlus.ContentCard"
@@ -212,12 +212,15 @@
                     android:id="@+id/btn_perm_local_net"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="wrap_content"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="76dp"
+                    android:minHeight="38dp"
                     android:paddingStart="14dp"
+                    android:paddingTop="8dp"
                     android:paddingEnd="14dp"
+                    android:paddingBottom="8dp"
                     android:text="@string/allow"
                     android:textSize="13sp"
                     app:cornerRadius="12dp"
@@ -226,24 +229,12 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- SECTION 2: OPTIONAL -->
-        <androidx.appcompat.widget.AppCompatTextView
-            android:id="@+id/tv_section_optional"
-            style="@style/RethinkPlus.SectionLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:layout_marginTop="20dp"
-            android:text="@string/lbl_optional"
-            android:textColor="?attr/primaryLightColorText" />
-
-        <!-- Notifications Card (API 33+) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_perm_notif"
             style="@style/RethinkPlus.ContentCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:clickable="true"
             android:focusable="true"
             app:cardCornerRadius="18dp"
@@ -303,12 +294,15 @@
                     android:id="@+id/btn_perm_notif"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="wrap_content"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="76dp"
+                    android:minHeight="38dp"
                     android:paddingStart="14dp"
+                    android:paddingTop="8dp"
                     android:paddingEnd="14dp"
+                    android:paddingBottom="8dp"
                     android:text="@string/allow"
                     android:textSize="13sp"
                     app:cornerRadius="12dp"
@@ -317,13 +311,22 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Installed Apps Permission Card (Chinese OEM ROMs only) -->
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/tv_section_optional"
+            style="@style/RethinkPlus.SectionLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="20dp"
+            android:text="@string/lbl_optional"
+            android:textColor="?attr/primaryLightColorText" />
+
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_perm_installed_apps"
             style="@style/RethinkPlus.ContentCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:clickable="true"
             android:focusable="true"
             android:visibility="gone"
@@ -385,12 +388,15 @@
                     android:id="@+id/btn_perm_apps"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="wrap_content"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="76dp"
+                    android:minHeight="38dp"
                     android:paddingStart="14dp"
+                    android:paddingTop="8dp"
                     android:paddingEnd="14dp"
+                    android:paddingBottom="8dp"
                     android:text="@string/allow"
                     android:textSize="13sp"
                     app:cornerRadius="12dp"
@@ -399,7 +405,6 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Quiet Inline Location Transparency Footnote -->
         <LinearLayout
             android:id="@+id/card_location_note"
             android:layout_width="match_parent"

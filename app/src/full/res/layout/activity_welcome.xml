@@ -6,7 +6,6 @@
     android:layout_height="match_parent"
     android:background="?attr/background">
 
-    <!-- Top Segmented Progress Bar + Skip Action -->
     <LinearLayout
         android:id="@+id/top_bar"
         android:layout_width="0dp"
@@ -45,7 +44,6 @@
             android:textSize="14sp" />
     </LinearLayout>
 
-    <!-- Full-bleed responsive ViewPager2 -->
     <androidx.viewpager2.widget.ViewPager2
         android:id="@+id/view_pager"
         android:layout_width="0dp"
@@ -58,7 +56,6 @@
         app:layout_constraintTop_toBottomOf="@+id/top_bar"
         app:layout_constraintWidth_max="560dp" />
 
-    <!-- Bottom Primary CTA Bar -->
     <LinearLayout
         android:id="@+id/bottom_bar"
         android:layout_width="0dp"
@@ -77,10 +74,13 @@
             android:id="@+id/btn_next"
             style="@style/Widget.Material3.Button"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
+            android:minHeight="54dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="12dp"
             android:text="@string/next"
             android:textColor="?attr/colorOnPrimary"
             android:textSize="15.5sp"
