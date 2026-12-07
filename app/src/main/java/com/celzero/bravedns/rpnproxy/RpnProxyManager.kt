@@ -15,9 +15,6 @@
  */
 package com.celzero.bravedns.rpnproxy
 
-import com.celzero.bravedns.util.Logger
-import com.celzero.bravedns.util.Logger.LOG_IAB
-import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import android.content.Context
 import com.android.billingclient.api.BillingClient
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
@@ -33,18 +30,6 @@ import com.celzero.bravedns.iab.BillingBackendClient
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.PurchaseDetail
 import com.celzero.bravedns.iab.QueryEntitlementResult
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.DnsMode.Companion.setFromCsv
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.DnsMode.Companion.tunTypesFromSet
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.activateRpn
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.deactivateRpn
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.ensureAutoServerExists
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.fetchAndConstructWinLocations
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.load
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.registerProxy
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.serverRemovedEvent
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.stopProxy
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.syncWinServers
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.updateWinConfigState
 import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.EncryptionException
 import com.celzero.bravedns.service.PersistentState
@@ -52,6 +37,9 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.RPN_PROXY_FOLDER_NAME
+import com.celzero.bravedns.util.Logger
+import com.celzero.bravedns.util.Logger.LOG_IAB
+import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.UIUtils.getRelativeTimeSpan
 import com.celzero.bravedns.util.Utilities
@@ -63,6 +51,7 @@ import com.celzero.firestack.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -71,7 +60,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -83,10 +71,10 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.time.Duration.Companion.milliseconds
+
 object RpnProxyManager : KoinComponent {
     private val applicationContext: Context by inject()
 
@@ -2139,6 +2127,20 @@ object RpnProxyManager : KoinComponent {
             } else {
                 try {
                     val updatedPurchase = InAppBillingHandler.queryEntitlementFromServer(accountId, deviceId, purchase)
+                    if (updatedPurchase.expiryTime == 0L &&
+                        updatedPurchase.payload.isEmpty() &&
+                        purchase.purchaseToken.isNotEmpty()
+                    ) {
+                        Logger.w(
+                            LOG_TAG_PROXY,
+                            "$TAG; processRpnPurchase: server confirmed purchase expired for token=${purchase.purchaseToken.take(8)}; aborting RPN activation"
+                        )
+                        if (!subscriptionStateMachine.hasValidSubscription()) {
+                            deactivateRpn("expired")
+                            runCatching { VpnController.unregisterWin() }
+                        }
+                        return false
+                    }
                     val serverPayloadValid = isPayloadUsable(updatedPurchase.payload)
 
                     if (serverPayloadValid) {
@@ -2199,6 +2201,25 @@ object RpnProxyManager : KoinComponent {
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_PROXY, "$TAG; processRpnPurchase: machine payload sync failed (non-fatal): ${e.message}")
             }
+        }
+
+        if (!subscriptionStateMachine.hasValidSubscription()) {
+            Logger.w(
+                LOG_TAG_PROXY,
+                "$TAG; processRpnPurchase: subscription no longer valid for ${purchase.productId}; skipping RPN activation"
+            )
+            deactivateRpn("subscription invalid")
+            return false
+        }
+
+        val hasUsableEntitlement = isPayloadUsable(effectivePurchase.payload) ||
+            (getWinEntitlement()?.isNotEmpty() == true)
+        if (!hasUsableEntitlement) {
+            Logger.w(
+                LOG_TAG_PROXY,
+                "$TAG; processRpnPurchase: no usable entitlement payload or stored file for ${purchase.productId}; deferring RPN activation"
+            )
+            return false
         }
 
         // This is the single point that writes the entitlement file and sets rpnState.

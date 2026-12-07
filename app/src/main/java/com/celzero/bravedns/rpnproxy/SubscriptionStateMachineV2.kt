@@ -28,7 +28,6 @@ import com.celzero.bravedns.iab.InAppBillingHandler.REVOKE_WINDOW_ONE_TIME_2YRS_
 import com.celzero.bravedns.iab.InAppBillingHandler.REVOKE_WINDOW_ONE_TIME_5YRS_DAYS
 import com.celzero.bravedns.iab.InAppBillingHandler.REVOKE_WINDOW_SUBS_MONTHLY_DAYS
 import com.celzero.bravedns.iab.PurchaseDetail
-import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2.Companion.LOCAL_CANCEL_REVOKE_GUARD_MS
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
@@ -115,6 +114,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
      * Used to detect and recover stuck purchase flows.
      */
     @Volatile private var purchaseInitiatedAtMs: Long = 0L
+
+    // Tracked in-process so stale Play caches cannot resurrect expired tokens.
+    private val serverExpiredTokens: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     companion object {
         private const val TAG = "SubscriptionStateMachineV2"
@@ -1266,11 +1269,140 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         if (purchaseToken.isNullOrBlank()) {
             processEventSafely(SubscriptionEvent.SubscriptionExpired)
         } else {
-            processTerminalEventForToken(
-                purchaseToken,
-                SubscriptionEvent.SubscriptionExpired,
-                SubscriptionState.Expired
+            serverExpiredTokens.add(purchaseToken)
+            expireTokenOrRestoreSurviving(purchaseToken)
+        }
+    }
+
+    private suspend fun expireTokenOrRestoreSurviving(purchaseToken: String) {
+        var activationTarget: PurchaseDetail? = null
+        withStateLock {
+            val machineData = stateMachine.getCurrentData()
+            val currentStatus = machineData?.subscriptionStatus
+                ?: subscriptionDb.getCurrentSubscription()
+            val targetStatus = if (currentStatus == null) {
+                subscriptionDb.getByPurchaseToken(purchaseToken)
+            } else {
+                null
+            }
+            val statusToProcess = currentStatus ?: targetStatus
+
+            when {
+                statusToProcess == null -> {
+                    stateMachine.processEvent(SubscriptionEvent.SubscriptionExpired)
+                }
+                statusToProcess.purchaseToken != purchaseToken -> {
+                    updateTerminalPurchaseRow(purchaseToken, SubscriptionState.Expired)
+                }
+                else -> {
+                    val surviving = findSurvivingValidSubscription(
+                        excludedId = statusToProcess.id,
+                        excludedToken = purchaseToken
+                    )
+                    if (surviving == null) {
+                        if (machineData == null) {
+                            stateMachine.updateData(
+                                SubscriptionData(
+                                    statusToProcess,
+                                    createPurchaseDetailFromSubscription(statusToProcess)
+                                )
+                            )
+                        }
+                        stateMachine.processEvent(SubscriptionEvent.SubscriptionExpired)
+                    } else {
+                        val expiredCopy = copySubscriptionStatus(statusToProcess)
+                        val prevStatus = expiredCopy.status
+                        if (prevStatus != SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id) {
+                            val now = System.currentTimeMillis()
+                            expiredCopy.status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+                            expiredCopy.lastUpdatedTs = now
+                            if (expiredCopy.billingExpiry !in 1..now ||
+                                expiredCopy.billingExpiry == Long.MAX_VALUE
+                            ) {
+                                expiredCopy.billingExpiry = now
+                                expiredCopy.accountExpiry = now
+                            }
+                            val updateId = subscriptionDb.upsert(expiredCopy)
+                            if (updateId <= 0L) {
+                                throw IllegalStateException(
+                                    "Unable to persist expiration for token ${purchaseToken.take(8)}"
+                                )
+                            }
+                            dbSyncService.recordHistoryOnly(
+                                subscriptionId = expiredCopy.id,
+                                fromStatusId = prevStatus,
+                                toStatusId = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id,
+                                reason = "Subscription expired; falling back to surviving valid purchase"
+                            )
+                        }
+                        val survivingPd = purchaseDetailWithPersistedState(
+                            createPurchaseDetailFromSubscription(surviving),
+                            surviving
+                        )
+                        val targetState = when (surviving.status) {
+                            SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id -> SubscriptionState.Cancelled
+                            SubscriptionStatus.SubscriptionState.STATE_GRACE.id -> SubscriptionState.Grace
+                            SubscriptionStatus.SubscriptionState.STATE_ON_HOLD.id -> SubscriptionState.OnHold
+                            SubscriptionStatus.SubscriptionState.STATE_PAUSED.id -> SubscriptionState.Paused
+                            else -> SubscriptionState.Active
+                        }
+                        Logger.i(
+                            LOG_IAB,
+                            "$TAG: expireTokenOrRestoreSurviving: expired token=${purchaseToken.take(8)}, " +
+                                "re-pointing machine to surviving row id=${surviving.id}, " +
+                                "productId=${surviving.productId}, token=${surviving.purchaseToken.take(8)} (${targetState.name})"
+                        )
+                        stateMachine.updateData(SubscriptionData(surviving, survivingPd))
+                        if (stateMachine.getCurrentState() != targetState) {
+                            stateMachine.directTransitionTo(targetState)
+                        }
+                        activationTarget = survivingPd
+                    }
+                }
+            }
+        }
+        activationTarget?.let { pd ->
+            scope.launch {
+                try {
+                    RpnProxyManager.activateRpn(pd)
+                } catch (e: Exception) {
+                    Logger.e(LOG_IAB, "$TAG: expireTokenOrRestoreSurviving: RPN activate error: ${e.message}", e)
+                }
+            }
+        }
+    }
+
+    private suspend fun findSurvivingValidSubscription(
+        excludedId: Int?,
+        excludedToken: String?
+    ): SubscriptionStatus? {
+        return try {
+            val validStatuses = listOf(
+                SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+                SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,
+                SubscriptionStatus.SubscriptionState.STATE_GRACE.id,
+                SubscriptionStatus.SubscriptionState.STATE_ON_HOLD.id,
+                SubscriptionStatus.SubscriptionState.STATE_PAUSED.id
             )
+            val now = System.currentTimeMillis()
+            subscriptionDb.getSubscriptionsByStates(validStatuses)
+                .filter { row ->
+                    (excludedId == null || excludedId <= 0 || row.id != excludedId) &&
+                        (excludedToken.isNullOrBlank() || row.purchaseToken != excludedToken) &&
+                        (row.purchaseToken.isNotBlank() || row.productId.isNotBlank()) &&
+                        (row.billingExpiry <= 0L ||
+                            row.billingExpiry == Long.MAX_VALUE ||
+                            row.billingExpiry > now)
+                }
+                .sortedWith(
+                    compareByDescending<SubscriptionStatus> { !isInAppProduct(it.productId) }
+                        .thenByDescending { it.billingExpiry }
+                        .thenByDescending { it.lastUpdatedTs }
+                )
+                .firstOrNull()
+        } catch (e: Exception) {
+            Logger.e(LOG_IAB, "$TAG: findSurvivingValidSubscription: ${e.message}", e)
+            null
         }
     }
 
@@ -1392,11 +1524,30 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         existingDeviceId     = ""
                     ) ?: return@mapNotNull null
 
-                    val targetState = deriveStateFromPlay(detail, purchase)
-                    Logger.d(LOG_IAB, "$TAG: reconcile token=${purchase.purchaseToken.take(8)}, playExpiry=$playExpiry, targetState=${targetState.name}, currentState=${currentMachineState.name}")
-
                     val isInApp = detail.productType == BillingClient.ProductType.INAPP ||
                         isInAppProduct(detail.productId)
+
+                    val existingDbRow = if (currentData?.subscriptionStatus?.purchaseToken == detail.purchaseToken) {
+                        currentData.subscriptionStatus
+                    } else {
+                        try { subscriptionDb.getByPurchaseToken(detail.purchaseToken) } catch (_: Exception) { null }
+                    }
+                    val isStaleAlreadyExpiredSubs = !isInApp &&
+                        RpnProxyManager.extractWsObject(detail.payload) == null &&
+                        (detail.purchaseToken in serverExpiredTokens ||
+                            (existingDbRow?.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id &&
+                                existingDbRow.purchaseTime > 0L &&
+                                existingDbRow.purchaseTime == detail.purchaseTimeMillis))
+                    val targetState = if (isStaleAlreadyExpiredSubs) {
+                        Logger.w(
+                            LOG_IAB,
+                            "$TAG: reconcile: refusing to resurrect already-expired SUBS token=${detail.purchaseToken.take(8)} from stale Play cache"
+                        )
+                        SubscriptionState.Expired
+                    } else {
+                        deriveStateFromPlay(detail, purchase)
+                    }
+                    Logger.d(LOG_IAB, "$TAG: reconcile token=${purchase.purchaseToken.take(8)}, playExpiry=$playExpiry, targetState=${targetState.name}, currentState=${currentMachineState.name}")
 
                     val dbStatusIsCancelled = currentData?.subscriptionStatus?.status ==
                             SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id
@@ -1482,8 +1633,14 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         if (actions.isEmpty()) return
 
         // Elect the "best" action to drive the state machine data.
-        // Priority: 1. SUBS, 2. Latest Expiry.
+        // Priority: 1. Non-terminal (Active/Cancelled/Pending) over terminal (Expired/Revoked),
+        //           2. SUBS over INAPP,
+        //           3. Latest Expiry.
         val bestAction = actions.sortedWith(compareByDescending<ReconcileAction> {
+            !it.nonCurrentDatalessTerminal &&
+                it.event !is SubscriptionEvent.SubscriptionExpired &&
+                it.event !is SubscriptionEvent.SubscriptionRevoked
+        }.thenByDescending {
             it.detail.productType == BillingClient.ProductType.SUBS
         }.thenByDescending {
             it.detail.expiryTime
@@ -2865,6 +3022,53 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                 throw IllegalStateException("Purchase token ${purchaseDetail.purchaseToken.take(8)} is revoked")
             }
 
+            val alreadyExpiredSubs = !isInAppProduct(purchaseDetail.productId) &&
+                RpnProxyManager.extractWsObject(purchaseDetail.payload) == null &&
+                (purchaseDetail.purchaseToken in serverExpiredTokens ||
+                    (existingByToken?.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id &&
+                        existingByToken.purchaseTime > 0L &&
+                        existingByToken.purchaseTime == purchaseDetail.purchaseTimeMillis) ||
+                    (machineStatus?.let {
+                        it.purchaseToken == purchaseDetail.purchaseToken &&
+                            it.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id &&
+                            it.purchaseTime > 0L &&
+                            it.purchaseTime == purchaseDetail.purchaseTimeMillis
+                    } == true))
+
+            if (alreadyExpiredSubs) {
+                Logger.w(
+                    LOG_IAB,
+                    "$TAG: handlePaymentSuccessful: refusing same-token reactivation of expired SUBS " +
+                        "(token=${purchaseDetail.purchaseToken.take(8)})"
+                )
+                if (updateMachineData && !hasValidSubscription()) {
+                    val expiredRow = if (
+                        machineStatus?.purchaseToken == purchaseDetail.purchaseToken &&
+                        machineStatus.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+                    ) {
+                        machineStatus
+                    } else {
+                        existingByToken?.let(::copySubscriptionStatus)
+                    }
+                    if (expiredRow != null) {
+                        stateMachine.updateData(
+                            SubscriptionData(
+                                expiredRow,
+                                purchaseDetailWithPersistedState(purchaseDetail, expiredRow)
+                            )
+                        )
+                    }
+                    stateMachine.directTransitionTo(SubscriptionState.Expired)
+                    scope.launch {
+                        try { RpnProxyManager.deactivateRpn("expired") }
+                        catch (e: Exception) {
+                            Logger.e(LOG_IAB, "$TAG: handlePaymentSuccessful: expire enforcement failed: ${e.message}", e)
+                        }
+                    }
+                }
+                throw IllegalStateException("Purchase token ${purchaseDetail.purchaseToken.take(8)} is expired")
+            }
+
             if (existingByToken == null) {
                 // new purchase token: restart the monthly forced-reconcile window
                 persistentState.lastForcedReconcileTimestamp = System.currentTimeMillis()
@@ -3408,8 +3612,13 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
             val prevStatus = sub.status
             if (sub.status != SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id) {
+                val now = System.currentTimeMillis()
                 sub.status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
-                sub.lastUpdatedTs = System.currentTimeMillis()
+                sub.lastUpdatedTs = now
+                if (sub.billingExpiry !in 1..now || sub.billingExpiry == Long.MAX_VALUE) {
+                    sub.billingExpiry = now
+                    sub.accountExpiry = now
+                }
             }
             stateMachine.updateData(
                 SubscriptionData(sub, data?.purchaseDetail?.let { purchaseDetailWithPersistedState(it, sub) })

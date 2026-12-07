@@ -127,4 +127,19 @@ class RpnPurchaseAckServerResponseTest {
         assertTrue(result is RpnPurchaseAckServerResponse.Err)
         assertFalse((result as RpnPurchaseAckServerResponse.Err).payload.isPurchaseCancelled)
     }
+
+    @Test
+    fun `entitlement expired error marks isEntitlementExpired unless linkedPurchaseId present`() {
+        val expiredErr = RpnPurchaseAckServerResponse.from(
+            """{"error":"entitlement expired","status":"expired","sku":"onetime.tier"}""",
+            400
+        ) as RpnPurchaseAckServerResponse.Err
+        assertTrue(expiredErr.payload.isEntitlementExpired)
+
+        val linkedErr = RpnPurchaseAckServerResponse.from(
+            """{"error":"entitlement expired","status":"expired","linkedPurchaseId":"tok-older"}""",
+            400
+        ) as RpnPurchaseAckServerResponse.Err
+        assertFalse(linkedErr.payload.isEntitlementExpired)
+    }
 }

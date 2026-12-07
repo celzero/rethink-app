@@ -428,19 +428,31 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
     private var extendObserverJob: Job? = null
 
     /**
-     * Called by the Fragment when a billing transaction error fires while in extend mode.
-     * The state machine stays in [SubscriptionStateMachineV2.SubscriptionState.Active]
-     * (no PurchaseFailed transition exists from Active), so [observeSubscriptionState] never
-     * sees an Error state and cannot clean up the extend-mode flow flags itself.
-     * This method must be called explicitly from the Fragment's transactionErrorLiveData
-     * observer so [purchaseFlowActive] and [extendObserverJob] are always reset on failure.
+     * Called by the checkout UI when a billing transaction error or user cancellation fires.
+     * Resets in-flight purchase flags and restores the plan list so the user is never left
+     * stuck in [SubscriptionUiState.Processing] or torn out of the plan picker by a transient
+     * Play sheet error.
      */
-    fun onTransactionError() {
-        if (purchaseFlowActive) {
-            Logger.d(LOG_IAB, "$TAG: onTransactionError: clearing purchaseFlowActive (extendMode=$extendMode)")
-            purchaseFlowActive = false
-            extendObserverJob?.cancel()
-            extendObserverJob = null
+    fun onTransactionError(responseCode: Int = BillingResponseCode.ERROR) {
+        Logger.d(
+            LOG_IAB,
+            "$TAG: onTransactionError: code=$responseCode, active=$purchaseFlowActive, extendMode=$extendMode"
+        )
+        resetPurchaseFlow()
+        stopPendingPurchasePolling()
+        val isFatalPlayServicesError =
+            responseCode == BillingResponseCode.SERVICE_UNAVAILABLE ||
+                responseCode == BillingResponseCode.BILLING_UNAVAILABLE ||
+                responseCode == BillingResponseCode.FEATURE_NOT_SUPPORTED
+        val currentUi = _uiState.value
+        if (currentUi is SubscriptionUiState.Processing ||
+            currentUi is SubscriptionUiState.PendingPurchase ||
+            (currentUi is SubscriptionUiState.Error && !isFatalPlayServicesError && allProducts.isNotEmpty())
+        ) {
+            val subState = InAppBillingHandler.getSubscriptionState()
+            showPaymentScreenOrFetchProducts(
+                isResubscribe = subState.isExpired || subState.isCancelled
+            )
         }
     }
 
@@ -486,7 +498,16 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
             is SubscriptionStateMachineV2.SubscriptionState.Cancelled,
             is SubscriptionStateMachineV2.SubscriptionState.Revoked,
             is SubscriptionStateMachineV2.SubscriptionState.Expired -> onSubscriptionEnded()
-            is SubscriptionStateMachineV2.SubscriptionState.Initial,
+            is SubscriptionStateMachineV2.SubscriptionState.Initial -> {
+                // Restore plan picker immediately if an abandoned purchase returned to Initial.
+                if (_uiState.value is SubscriptionUiState.Processing) {
+                    Logger.d(LOG_IAB, "$TAG: Initial state after abandoned purchase flow, restoring Ready")
+                    resetPurchaseFlow()
+                    showPaymentScreenOrFetchProducts(isResubscribe = false)
+                } else {
+                    Logger.d(LOG_IAB, "$TAG: Ignoring transient init state ${state.name}")
+                }
+            }
             is SubscriptionStateMachineV2.SubscriptionState.Uninitialized -> {
                 // Transient init states, ignore to avoid premature navigation.
                 // The state machine always passes through these during startup.
@@ -805,6 +826,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
     fun reverifyAfterFailure() {
         Logger.i(LOG_IAB, "$TAG: reverifyAfterFailure: clearing unresolved + re-querying Play")
         _lastUnresolved.value = null
+        InAppBillingHandler.setAckFailureState(null)
         purchaseFlowActive = false
         extendObserverJob?.cancel()
         extendObserverJob = null
@@ -815,7 +837,21 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
             )
         )
         viewModelScope.launch(Dispatchers.IO) {
-            InAppBillingHandler.fetchPurchases(listOf(ProductType.SUBS, ProductType.INAPP))
+            InAppBillingHandler.refreshPurchasesAwait(
+                listOf(ProductType.SUBS, ProductType.INAPP),
+                timeoutMs = POLLING_TIMEOUT_MS
+            )
+            withContext(Dispatchers.Main) {
+                if (_uiState.value !is SubscriptionUiState.PendingPurchase) return@withContext
+                if (!extendMode && InAppBillingHandler.hasValidSubscription()) {
+                    setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
+                } else {
+                    val subState = InAppBillingHandler.getSubscriptionState()
+                    showPaymentScreenOrFetchProducts(
+                        isResubscribe = subState.isExpired || subState.isCancelled
+                    )
+                }
+            }
         }
     }
 

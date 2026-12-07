@@ -2220,6 +2220,36 @@ class InAppBillingHandlerTest : KoinTest {
         assertTrue("real expiry expected", expiry in 1 until Long.MAX_VALUE)
     }
 
+    @Test
+    fun `queryEntitlementFromServer notifies stateMachine subscriptionExpired on expired result`() = runTest {
+        val purchase = makePurchaseDetail("prd-1", payload = "old-payload", expiryTime = 1000L)
+        coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
+            QueryEntitlementResult.Expired(purchase)
+
+        val result = InAppBillingHandler.queryEntitlementFromServer("acc-1", "did-1", purchase)
+
+        assertEquals(0L, result.expiryTime)
+        assertEquals("", result.payload)
+        coVerify(exactly = 1) { mockStateMachine.subscriptionExpired(purchase.purchaseToken) }
+    }
+
+    @Test
+    fun `purchasesUpdatedListener queries Play when already owned has null purchase list`() = runTest {
+        val alreadyOwnedResult = BillingResult.newBuilder()
+            .setResponseCode(BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED)
+            .build()
+        every { mockBillingClient.isReady } returns true
+
+        val listener = getPrivateField<com.android.billingclient.api.PurchasesUpdatedListener>(
+            InAppBillingHandler, "purchasesUpdatedListener"
+        )
+        listener.onPurchasesUpdated(alreadyOwnedResult, null)
+
+        verify(timeout = 5000, atLeast = 1) {
+            mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+        }
+    }
+
     /** Invokes the private, non-suspend calculateExpiryTimeInline via reflection. */
     private fun callPrivateCalculateExpiryTimeInline(
         purchase: Purchase,

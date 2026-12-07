@@ -20,7 +20,6 @@ import com.celzero.bravedns.util.Logger.LOG_IAB
 import com.android.billingclient.api.BillingClient.ProductType
 import com.android.billingclient.api.Purchase
 import com.celzero.bravedns.database.SubscriptionStatus
-import com.celzero.bravedns.iab.OneTimePurchaseProcessor.Companion.ACK_RETRY_DELAYS_MS
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -193,6 +192,13 @@ internal class OneTimePurchaseProcessor(
         }
 
         val validatedDetail = validatePayloadAndFetchIfRequired(orderHistoryDetail)
+        if (orderHistoryDetail.expiryTime > 0L &&
+            validatedDetail.expiryTime == 0L &&
+            validatedDetail.payload.isEmpty()
+        ) {
+            logd(mname, "INAPP purchase confirmed expired on server for token=${purchase.purchaseToken.take(8)}; returning null")
+            return null
+        }
         val enriched = preservePlanAndExpiry(validatedDetail, orderHistoryDetail)
         Logger.i(LOG_IAB, "$TAG $mname: final detail: planId=${enriched.planId}, title=${enriched.productTitle}, " +
             "expiry=${enriched.expiryTime}, token=${enriched.purchaseToken.take(8)}")

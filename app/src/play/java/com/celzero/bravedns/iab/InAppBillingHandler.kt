@@ -44,23 +44,6 @@ import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.database.SubscriptionStatus
-import com.celzero.bravedns.iab.InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
-import com.celzero.bravedns.iab.InAppBillingHandler.ONE_TIME_PRODUCT_5YRS
-import com.celzero.bravedns.iab.InAppBillingHandler.UNACK_ESCALATION_THRESHOLD
-import com.celzero.bravedns.iab.InAppBillingHandler.cancelPlaySubscription
-import com.celzero.bravedns.iab.InAppBillingHandler.getObfuscatedDeviceId
-import com.celzero.bravedns.iab.InAppBillingHandler.getRemainingDaysForInApp
-import com.celzero.bravedns.iab.InAppBillingHandler.getRemainingDaysForInAppSuspend
-import com.celzero.bravedns.iab.InAppBillingHandler.handleConflict409
-import com.celzero.bravedns.iab.InAppBillingHandler.handlePurchase
-import com.celzero.bravedns.iab.InAppBillingHandler.purchasesLiveData
-import com.celzero.bravedns.iab.InAppBillingHandler.queryProductDetails
-import com.celzero.bravedns.iab.InAppBillingHandler.queryUtils
-import com.celzero.bravedns.iab.InAppBillingHandler.registerDevice
-import com.celzero.bravedns.iab.InAppBillingHandler.revokeSubscription
-import com.celzero.bravedns.iab.InAppBillingHandler.serverApiErrorLiveData
-import com.celzero.bravedns.iab.InAppBillingHandler.startStateObserver
-import com.celzero.bravedns.iab.InAppBillingHandler.updateUIForState
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.getEntitlementDetails
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.getExpiryFromPayload
@@ -785,12 +768,17 @@ object InAppBillingHandler : KoinComponent {
                             // silent no-op feedback.
                             _itemAlreadyOwnedFlow.tryEmit(Unit)
                             logPurchaseFunnelEvent("item_already_owned")
-                            purchasesList?.forEach { purchase ->
-                                try {
-                                    val purchaseDetail = createPurchaseDetailFromPurchase(purchase) ?: return@forEach
-                                    subscriptionStateMachine.restoreSubscription(purchaseDetail)
-                                } catch (e: Exception) {
-                                    loge(mname, "err restoring purchase: ${e.message}", e)
+                            if (purchasesList.isNullOrEmpty()) {
+                                log(mname, "item already owned with empty purchase list; querying Play to restore")
+                                fetchPurchases(listOf(ProductType.SUBS, ProductType.INAPP))
+                            } else {
+                                purchasesList.forEach { purchase ->
+                                    try {
+                                        val purchaseDetail = createPurchaseDetailFromPurchase(purchase) ?: return@forEach
+                                        subscriptionStateMachine.restoreSubscription(purchaseDetail)
+                                    } catch (e: Exception) {
+                                        loge(mname, "err restoring purchase: ${e.message}", e)
+                                    }
                                 }
                             }
                         }
@@ -1395,7 +1383,7 @@ object InAppBillingHandler : KoinComponent {
                             updatedDetail.expiryTime != Long.MAX_VALUE && updatedDetail.expiryTime <= now
                         val confirmedFuture = tunnelExpiry > now || serverBillingExpiryFuture
                         val shouldPreserve = confirmedFuture ||
-                            (requireConfirmedExpiry && !serverBillingExpiryPast) || !billingKnownExpired
+                            (!serverBillingExpiryPast && (requireConfirmedExpiry || !billingKnownExpired))
                         if (confirmedFuture) confirmedValidRowIds.add(sub.id)
                         if (shouldPreserve) {
                             preserve(sub)
@@ -3753,9 +3741,17 @@ object InAppBillingHandler : KoinComponent {
                 result.purchase
             }
             is QueryEntitlementResult.Expired -> {
-                // Server has authoritatively confirmed the subscription is expired.
-                // treat this as an expired entitlement rather than re-storing the old one.
+                // Server has authoritatively confirmed the subscription/entitlement is expired.
+                // Transition the local state machine for this token so RPN stops retrying
+                // registration and the UI reflects the expired state immediately.
                 loge(mname, "queryEntitlement server confirmed subscription expired for token=${pt.take(8)}; expiring local purchase")
+                try {
+                    subscriptionStateMachine.subscriptionExpired(pt)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    loge(mname, "err expiring purchase token=${pt.take(8)} on state machine: ${e.message}", e)
+                }
                 result.purchase.copy(expiryTime = 0L, payload = "")
             }
             is QueryEntitlementResult.Transient -> {

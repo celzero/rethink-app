@@ -24,7 +24,6 @@ import com.celzero.bravedns.customdownloader.IBillingServerApi
 import com.celzero.bravedns.customdownloader.IBillingServerApiTest
 import com.celzero.bravedns.customdownloader.RetrofitManager
 import com.celzero.bravedns.customdownloader.SafeResponseConverterFactory
-import com.celzero.bravedns.iab.BillingBackendClient.Companion.DB_SESSION_UNCONSTRAINED
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
@@ -1060,7 +1059,10 @@ class BillingBackendClient(
                 }
                 is RpnPurchaseAckServerResponse.Err -> {
                     Logger.e(LOG_IAB, "$TAG $mname [${handle.envLabel}]: server business error, ${result.payload}")
-                    if (result.payload.isSubscriptionExpired || result.payload.isPurchaseCancelled) {
+                    if (result.payload.isSubscriptionExpired ||
+                        result.payload.isPurchaseCancelled ||
+                        result.payload.isEntitlementExpired
+                    ) {
                         // Server definitively confirmed the purchase is no longer valid —
                         // callers must NOT preserve the old purchase or entitlement.
                         Logger.w(LOG_IAB, "$TAG $mname [${handle.envLabel}]: purchase definitively expired/cancelled on server " +

@@ -52,7 +52,6 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -2061,6 +2060,29 @@ class RpnProxyManagerTest : KoinTest {
         coVerify(exactly = 0) { InAppBillingHandler.resolveDidForServerCalls(any(), any(), any()) }
         coVerify(exactly = 0) { VpnController.registerAndFetchWinConfig(any(), any(), any()) }
         verify(exactly = 1) { InAppBillingHandler.postDeviceNotRegisteredError(any(), any()) }
+    }
+
+    @Test
+    fun `processRpnPurchase server confirmed expired deactivates RPN and skips DB fallback`() = runTest {
+        val purchase = makePurchaseDetail("standard.tier", purchaseToken = "tok-exp", payload = "")
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = 0L
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+            developerPayload = "{\"ws\":{\"sessiontoken\":\"stale-db-token\"}}"
+        }
+        val zeroedExpired = purchase.copy(expiryTime = 0L, payload = "")
+
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.ENABLED.id
+        every { mockStateMachine.hasValidSubscription() } returns false
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc", any(), false) } returns "did-1"
+        coEvery { InAppBillingHandler.queryEntitlementFromServer("acc", "did-1", any()) } returns zeroedExpired
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub)
+
+        assertFalse(result)
+        verify(exactly = 1) { mockPersistentState.rpnState = RpnProxyManager.RpnState.DISABLED.id }
+        coVerify { VpnController.unregisterWin() }
+        coVerify(exactly = 0) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
     }
 
     // =========================================================================

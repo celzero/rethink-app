@@ -45,7 +45,6 @@ import com.celzero.bravedns.iab.PurchaseDetail
 import com.celzero.bravedns.iab.PurchaseConflictNotifier
 import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.ui.activity.CustomerSupportActivity
-import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.bottomsheet.DeviceAuthErrorBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.DeviceNotRegisteredBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.PurchaseConflictBottomSheet
@@ -365,7 +364,7 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
             InAppBillingHandler.transactionErrorLiveData.value = null
             purchaseInFlight = false
             cancelProcessingTimeout()
-            viewModel.onTransactionError()
+            viewModel.onTransactionError(billingResult.responseCode)
 
             val response = com.celzero.bravedns.iab.BillingResponse(billingResult.responseCode)
             when {
@@ -390,6 +389,8 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 InAppBillingHandler.itemAlreadyOwnedFlow.collect {
                     Logger.d(Logger.LOG_IAB, "$TAG: item already owned, restoring")
+                    purchaseInFlight = false
+                    cancelProcessingTimeout()
                     dismissProcessingBottomSheet()
                     showTransactionError(getString(R.string.item_already_owned_restoring))
                 }

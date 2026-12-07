@@ -261,6 +261,14 @@ data class ResponseErr(
             (error.equals("purchase cancelled", ignoreCase = true) ||
                 state?.startsWith("CANCELLED", ignoreCase = true) == true)
 
+    /** True when the server confirmed expiry and no [linkedPurchaseId] supersedes it. */
+    val isEntitlementExpired: Boolean
+        get() = linkedPurchaseId.isNullOrBlank() &&
+            (status.equals("expired", ignoreCase = true) ||
+                state.equals("EXPIRED", ignoreCase = true) ||
+                error.equals("entitlement expired", ignoreCase = true) ||
+                error.equals("purchase expired", ignoreCase = true))
+
     override fun toString(): String =
         "PlayErr(http=$httpCode, error='$error', state=$state, status=$status, sku=$sku, ray=$ray)"
 }

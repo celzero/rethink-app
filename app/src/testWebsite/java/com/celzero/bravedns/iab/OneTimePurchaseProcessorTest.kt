@@ -212,6 +212,34 @@ class OneTimePurchaseProcessorTest {
         assertEquals(listOf(storedAccountId), orderHistoryCids)
     }
 
+    @Test
+    fun `server confirmed expired entitlement expires token instead of preserving local plan expiry`() = runBlocking {
+        val now = System.currentTimeMillis()
+        val token = "token-server-expired-inapp"
+        val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        val processor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            storedDetail = storedDetail(
+                token = token,
+                accountId = "cid-1",
+                planId = "proxy-yearly-2",
+                expiryTime = now + 365L * 24 * 60 * 60 * 1000L,
+                purchaseTime = now - 600_000L
+            ),
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            validatePayload = { it.copy(expiryTime = 0L, payload = "") }
+        )
+        val ackedPurchase = mockPurchase(token, "cid-1", now - 600_000L).also {
+            every { it.isAcknowledged } returns true
+        }
+
+        processor.process(ackedPurchase, shouldEscalateToServer = false)
+
+        coVerify(exactly = 1) { machine.subscriptionExpired(token) }
+        coVerify(exactly = 0) { machine.paymentSuccessful(any()) }
+    }
+
     private fun processor(
         cachedPlanId: String,
         storedDetail: PurchaseDetail? = null,
@@ -220,7 +248,8 @@ class OneTimePurchaseProcessorTest {
         machine: SubscriptionStateMachineV2 = mockk(relaxed = true),
         acknowledgePurchase: suspend (String, String, String, String) -> Pair<Boolean, String> =
             { _, _, _, _ -> false to "" },
-        mintDeviceId: suspend (String) -> String = { "did-purchase" }
+        mintDeviceId: suspend (String) -> String = { "did-purchase" },
+        validatePayload: suspend (PurchaseDetail) -> PurchaseDetail = { it }
     ): OneTimePurchaseProcessor {
         if (storedDetails == null) {
             coEvery { machine.getPersistedInAppPurchaseDetail(any()) } returns storedDetail
@@ -251,7 +280,7 @@ class OneTimePurchaseProcessorTest {
             mintDeviceId = mintDeviceId,
             fetchRecentOneTimeOrder = fetchOrder,
             reconcileCidDid = {},
-            validatePayloadAndFetchIfRequired = { it }
+            validatePayloadAndFetchIfRequired = validatePayload
         )
     }
 

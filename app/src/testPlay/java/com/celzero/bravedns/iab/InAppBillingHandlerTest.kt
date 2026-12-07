@@ -922,6 +922,7 @@ class InAppBillingHandlerTest : KoinTest {
 
         assertEquals(0L, result.expiryTime)
         assertEquals("", result.payload)
+        coVerify(exactly = 1) { mockStateMachine.subscriptionExpired(purchase.purchaseToken) }
     }
 
     @Test
@@ -1785,6 +1786,41 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify(exactly = 0) { mockStateMachine.refreshReconciledInAppPurchase(any(), any(), any()) }
     }
 
+    @Test
+    fun `Play omitted row with future local estimate expires when server Success reports past expiry`() = runTest {
+        val now = System.currentTimeMillis()
+        val row = SubscriptionStatus().apply {
+            id = 107
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-past-server-expiry"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = now + 86_400_000L
+            developerPayload = "old-payload"
+        }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { RpnProxyManager.getExpiryFromPayload(any()) } returns now - 100L
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), row.purchaseToken) } answers {
+            QueryEntitlementResult.Success(thirdArg<PurchaseDetail>().copy(
+                payload = "old-payload",
+                expiryTime = now - 100L
+            ))
+        }
+
+        handleOneTimePlaySnapshot()
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf("tok-play"),
+                emptySet(),
+                mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row)),
+                emptySet()
+            )
+        }
+        coVerify(exactly = 0) { mockStateMachine.refreshReconciledInAppPurchase(any(), any(), any()) }
+    }
+
     private suspend fun handleOneTimePlaySnapshot() {
         val playPurchase = mockMockPurchase(InAppBillingHandler.ONE_TIME_PRODUCT_2YRS, token = "tok-play")
         every { playPurchase.purchaseTime } returns System.currentTimeMillis()
@@ -1878,6 +1914,23 @@ class InAppBillingHandlerTest : KoinTest {
         listener.onPurchasesUpdated(alreadyOwnedResult, listOf(purchase))
 
         coVerify(timeout = 5000) { mockStateMachine.restoreSubscription(any()) }
+    }
+
+    @Test
+    fun `purchasesUpdatedListener queries Play when already owned has null purchase list`() = runTest {
+        val alreadyOwnedResult = BillingResult.newBuilder()
+            .setResponseCode(BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED)
+            .build()
+        every { mockBillingClient.isReady } returns true
+
+        val listener = getPrivateField<com.android.billingclient.api.PurchasesUpdatedListener>(
+            InAppBillingHandler, "purchasesUpdatedListener"
+        )
+        listener.onPurchasesUpdated(alreadyOwnedResult, null)
+
+        verify(timeout = 5000, atLeast = 1) {
+            mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+        }
     }
 
     // =========================================================================
