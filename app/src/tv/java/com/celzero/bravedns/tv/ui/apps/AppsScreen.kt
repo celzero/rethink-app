@@ -15,6 +15,7 @@ import android.graphics.drawable.Drawable
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,10 +39,12 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,12 +169,13 @@ fun AppsScreen(navController: NavController? = null) {
 private fun AppCard(row: AppRow, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Large),
         colors = TvSurfaceStyles.rowColors(),
-        border = TvSurfaceStyles.interactiveBorder(),
+        scale = TvSurfaceStyles.expressiveScale(),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Large),
         modifier = Modifier
             .fillMaxWidth()
-            .height(112.dp),
+            .height(114.dp),
     ) {
         Row(
             modifier = Modifier
@@ -185,6 +189,7 @@ private fun AppCard(row: AppRow, onClick: () -> Unit) {
                 Text(
                     text = row.appName.ifBlank { row.packageName },
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -215,12 +220,14 @@ internal fun StatusPill(
     Box(
         modifier = Modifier
             .background(container, TvShapes.Pill)
-            .padding(horizontal = 10.dp, vertical = 2.dp),
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(
             text = label,
             color = content,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -237,13 +244,13 @@ internal fun pillFor(
     connectionStatus: FirewallManager.ConnectionStatus,
 ): StatusPillStyle = when (firewallStatus) {
     FirewallManager.FirewallStatus.BYPASS_UNIVERSAL ->
-        StatusPillStyle("Bypass", TvColors.WarningContainer, TvColors.OnWarningContainer)
+        StatusPillStyle("Bypass universal", TvColors.WarningContainer, TvColors.OnWarningContainer)
     FirewallManager.FirewallStatus.BYPASS_DNS_FIREWALL ->
-        StatusPillStyle("Bypass+", TvColors.SecondaryContainer, TvColors.OnSecondaryContainer)
+        StatusPillStyle("Bypass DNS & FW", TvColors.SecondaryContainer, TvColors.OnSecondaryContainer)
     FirewallManager.FirewallStatus.EXCLUDE ->
-        StatusPillStyle("Exclude", TvColors.SurfaceContainerHighest, TvColors.OnSurfaceVariant)
+        StatusPillStyle("Excluded", TvColors.SurfaceContainerHighest, TvColors.OnSurfaceVariant)
     FirewallManager.FirewallStatus.ISOLATE ->
-        StatusPillStyle("Isolate", TvColors.TertiaryContainer, TvColors.OnTertiaryContainer)
+        StatusPillStyle("Isolated", TvColors.TertiaryContainer, TvColors.OnTertiaryContainer)
     FirewallManager.FirewallStatus.NONE -> when (connectionStatus) {
         FirewallManager.ConnectionStatus.ALLOW ->
             StatusPillStyle("Allow", TvColors.SuccessContainer, TvColors.OnSuccessContainer)
@@ -286,7 +293,9 @@ internal fun AppIcon(packageName: String, size: Int) {
     Box(
         modifier = Modifier
             .size(sizeDp)
-            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall),
+            .clip(TvShapes.Medium)
+            .background(TvColors.SurfaceContainerHighest, TvShapes.Medium)
+            .border(1.dp, TvColors.BorderVariant, TvShapes.Medium),
         contentAlignment = Alignment.Center,
     ) {
         val bmp = imageBitmap

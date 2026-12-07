@@ -10,6 +10,7 @@
 package com.celzero.bravedns.tv.ui.rules
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,6 +137,8 @@ private fun IpRuleCard(
         onClick = onSelect,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        scale = TvSurfaceStyles.expressiveScale(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -178,33 +181,32 @@ private fun IpRuleCard(
 
 @Composable
 private fun IpStatusPill(status: IpRulesManager.IpRuleStatus) {
-    // Status accent expressed through theme roles: success = good,
-    // error = bad, secondary = bypass, on-surface-variant = neutral.
     val (label, container, content) = when (status) {
         IpRulesManager.IpRuleStatus.NONE -> Triple(
             "None",
+            TvColors.SurfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surface,
         )
         IpRulesManager.IpRuleStatus.BLOCK -> Triple(
             "Block",
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.onError,
+            TvColors.ErrorContainer,
+            TvColors.OnErrorContainer,
         )
         IpRulesManager.IpRuleStatus.TRUST -> Triple(
             "Trust",
-            TvColors.Success,
-            TvColors.OnSuccess,
+            TvColors.SuccessContainer,
+            TvColors.OnSuccessContainer,
         )
         IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL -> Triple(
             "Bypass",
-            MaterialTheme.colorScheme.secondary,
-            MaterialTheme.colorScheme.onSecondary,
+            TvColors.SecondaryContainer,
+            TvColors.OnSecondaryContainer,
         )
     }
     Box(
         modifier = Modifier
             .background(container, TvShapes.Pill)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(

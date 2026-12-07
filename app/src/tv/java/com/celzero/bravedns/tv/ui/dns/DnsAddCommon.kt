@@ -17,20 +17,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.Constants
-import androidx.compose.material3.Text as M3Text
 import java.net.URI
 import java.util.Locale
 import java.util.regex.Pattern
@@ -39,6 +36,7 @@ import java.util.regex.Pattern
  * Shared form building blocks for the TV DNS add screens
  * (DoH / DoT / DNSCrypt / DNS Proxy / ODoH).
  */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun FormField(
     label: String,
@@ -47,24 +45,26 @@ internal fun FormField(
     hint: String,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        M3Text(
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
             text = label,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { M3Text(hint, style = MaterialTheme.typography.bodyMedium) },
+            placeholder = {
+                Text(
+                    text = hint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
             singleLine = true,
+            shape = TvShapes.Medium,
             keyboardOptions = keyboardOptions,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                cursorColor = MaterialTheme.colorScheme.primary,
-                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
+            colors = TvSurfaceStyles.outlinedTextFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -83,9 +83,10 @@ internal fun SegmentedChoice(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        M3Text(
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
             text = label,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {

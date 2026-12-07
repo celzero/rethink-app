@@ -23,11 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -42,7 +42,6 @@ import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet.BlockFree
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.Utilities.isAtleastR
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -61,7 +60,7 @@ import org.koin.compose.koinInject
 fun DnsBypassScreen() {
     val persistentState = koinInject<PersistentState>()
     val eventLogger = koinInject<EventLogger>()
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
 
     var currentMode by remember {
         mutableStateOf(BlockFreeDnsMode.fromMode(persistentState.blockFreeDnsMode))
@@ -95,7 +94,7 @@ fun DnsBypassScreen() {
                     enabled = splitDnsEnabled,
                     onClick = {
                         currentMode = mode
-                        ioScope.launch {
+                        scope.launch(Dispatchers.IO) {
                             persistentState.blockFreeDnsMode = mode.mode
                             eventLogger.log(
                                 EventType.UI_SETTING_CHANGED,
@@ -140,24 +139,8 @@ private fun ModeRow(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            contentColor = if (selected) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
+        colors = TvSurfaceStyles.selectableRowColors(selected = selected),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp),

@@ -175,6 +175,9 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // One among AppConfig.BraveMode enum; 2's default, which is BraveMode.DNS_FIREWAL
     var braveMode by intPref("brave_mode").withDefault<Int>(AppConfig.BraveMode.DNS_FIREWALL.mode)
 
+    // Default duration (in minutes) when pausing protection directly from Home
+    var pauseDurationMinutes by intPref("pause_duration_minutes").withDefault<Int>(15)
+
     // enable / disable logging dns and tcp/udp connections to db
     var logsEnabled by booleanPref("local_logs").withDefault<Boolean>(true)
 

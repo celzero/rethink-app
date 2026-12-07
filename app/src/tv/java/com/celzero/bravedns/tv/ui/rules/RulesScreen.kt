@@ -10,6 +10,7 @@
 package com.celzero.bravedns.tv.ui.rules
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,8 +22,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +51,7 @@ import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.Constants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -219,7 +223,8 @@ private fun RulesSegmentedTabs(active: RulesTab, onSelect: (RulesTab) -> Unit) {
     Row(
         modifier = Modifier
             .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
-            .padding(4.dp),
+            .border(1.dp, TvColors.BorderVariant, TvShapes.Pill)
+            .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -244,6 +249,13 @@ private fun RulesSearchField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
+        shape = TvShapes.Pill,
+        leadingIcon = {
+            M3Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+            )
+        },
         placeholder = {
             Text(
                 text = placeholder,
@@ -251,11 +263,7 @@ private fun RulesSearchField(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-            cursorColor = MaterialTheme.colorScheme.primary,
-        ),
+        colors = TvSurfaceStyles.outlinedTextFieldColors(),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         modifier = modifier,
     )

@@ -9,6 +9,7 @@
  */
 package com.celzero.bravedns.tv.ui.stats
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.Pager
@@ -38,6 +40,7 @@ import com.celzero.bravedns.database.ConnectionTracker
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -133,14 +136,16 @@ enum class StatsDetailKind(
 private val ConnTimeFmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
 
 /** Tag-style reminder that Back exits the drill-down (same family as RulesScreen's scope tag). */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun BackHintBanner() {
-    Surface(
+    androidx.tv.material3.Surface(
         shape = TvShapes.Pill,
         colors = SurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = TvColors.SurfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
         modifier = Modifier.padding(bottom = TvSpacing.RowGap),
     ) {
         Text(
@@ -151,64 +156,68 @@ private fun BackHintBanner() {
     }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ConnRow(c: ConnectionTracker) {
     val blocked = c.isBlocked
     Surface(
         onClick = { /* center-click has no side effect; rows exist for focus/highlight */ },
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.rowColors(
-            container = if (blocked) {
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.18f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            },
+            container = TvColors.SurfaceContainer,
             content = MaterialTheme.colorScheme.onSurface,
         ),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = ConnTimeFmt.format(Date(c.timeStamp)),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.width(132.dp),
+                )
+                Spacer(Modifier.width(TvSpacing.RowGap))
+                Box(
+                    modifier = Modifier
+                        .background(
+                            if (blocked) TvColors.ErrorContainer else TvColors.SuccessContainer,
+                            TvShapes.Pill,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (blocked) "BLOCKED" else "ALLOWED",
+                        color = if (blocked) TvColors.OnErrorContainer else TvColors.OnSuccessContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.width(TvSpacing.GroupGap))
+                Text(
+                    text = c.appName.ifBlank { "uid ${c.uid}" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            val ipPort = "${c.ipAddress}:${c.port}"
+            val dns = c.dnsQuery?.takeIf { it.isNotBlank() }
             Text(
-                text = ConnTimeFmt.format(Date(c.timeStamp)),
+                text = if (dns != null) "$dns → $ipPort" else ipPort,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.width(130.dp),
-            )
-            Spacer(Modifier.width(TvSpacing.RowGap))
-            Text(
-                text = if (blocked) "BLOCKED" else "ALLOWED",
-                color = if (blocked) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.width(72.dp),
-            )
-            Spacer(Modifier.width(TvSpacing.RowGap))
-            Text(
-                text = c.appName.ifBlank { "uid ${c.uid}" },
-                style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
             )
-        }
-        val ipPort = "${c.ipAddress}:${c.port}"
-        val dns = c.dnsQuery?.takeIf { it.isNotBlank() }
-        Text(
-            text = if (dns != null) "$dns → $ipPort" else ipPort,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         }
     }
 }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,7 +34,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ProxyEndpoint
@@ -43,7 +41,9 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.Constants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -194,13 +194,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
     }
     val subtitle = if (enabled) "Currently routing through this proxy." else "Configured but not active."
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-        cursorColor = MaterialTheme.colorScheme.primary,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.border,
-    )
+    val fieldColors = TvSurfaceStyles.outlinedTextFieldColors()
 
     TvScreenScaffold(
         title = title,
@@ -243,6 +237,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                 },
                 label = { Text("Host or IP") },
                 singleLine = true,
+                shape = TvShapes.Medium,
                 colors = fieldColors,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
@@ -255,6 +250,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                 onValueChange = { v -> port = v.filter { it.isDigit() }.take(5) },
                 label = { Text("Port") },
                 singleLine = true,
+                shape = TvShapes.Medium,
                 colors = fieldColors,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
@@ -267,6 +263,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                 onValueChange = { user = it },
                 label = { Text("Username (optional)") },
                 singleLine = true,
+                shape = TvShapes.Medium,
                 colors = fieldColors,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
@@ -276,6 +273,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                 onValueChange = { pass = it },
                 label = { Text("Password (optional)") },
                 singleLine = true,
+                shape = TvShapes.Medium,
                 colors = fieldColors,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(

@@ -9,6 +9,8 @@
  */
 package com.celzero.bravedns.tv.ui.common
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -20,23 +22,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.tv.material3.Border
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.launch
 
 /**
- * Dialog with a free-form content slot: the TV equivalent of the phone
- * bottom sheets that host toggles, chips or text fields (plain alerts
- * use [com.celzero.bravedns.tv.ui.rpn.TvMessageDialog] on billed builds
- * or [RulesConfirmDialog] here). Focus lands on the first focusable in
- * [content]; the action row is rendered below it.
+ * Material You / M3 Expressive sheet dialog (`ExtraLarge` 32.dp corners on
+ * `SurfaceContainerHigh` with physics spring scale/fade entrance).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -49,17 +56,39 @@ fun TvSheetDialog(
     dismissLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val scaleAnim = remember { Animatable(if (reducedMotion) 1f else 0.94f) }
+    val alphaAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            scaleAnim.snapTo(1f)
+            alphaAnim.snapTo(1f)
+        } else {
+            launch { scaleAnim.animateTo(1f, TvMotion.expressive()) }
+            launch { alphaAnim.animateTo(1f, TvMotion.quick()) }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         androidx.tv.material3.Surface(
-            shape = TvShapes.Medium,
+            shape = TvShapes.ExtraLarge,
             colors = SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = TvColors.SurfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-            border = com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles.cardBorder(TvShapes.Medium),
+            border = Border(
+                border = BorderStroke(1.dp, TvColors.Border),
+                shape = TvShapes.ExtraLarge,
+            ),
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 48.dp),
+                .padding(horizontal = 48.dp)
+                .graphicsLayer {
+                    scaleX = scaleAnim.value
+                    scaleY = scaleAnim.value
+                    alpha = alphaAnim.value
+                },
         ) {
             Column(
                 modifier = Modifier
@@ -67,7 +96,7 @@ fun TvSheetDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
             ) {
-                Text(text = title, style = MaterialTheme.typography.titleLarge)
+                Text(text = title, style = MaterialTheme.typography.headlineSmall)
                 content()
                 if (onConfirm != null && confirmLabel != null || dismissLabel != null) {
                     Spacer(Modifier.height(4.dp))
@@ -82,8 +111,8 @@ fun TvSheetDialog(
                             TvButton(
                                 text = dismissLabel,
                                 onClick = onDismiss,
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                containerColor = TvColors.SurfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }

@@ -14,15 +14,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.ShaderBrush
 
 /**
- * Low-contrast tonal transitions for hero and backdrop surfaces.
+ * Atmospheric Material You tonal washes for hero and backdrop surfaces.
  *
- * Uses [ShaderBrush] so diagonal corner-to-corner washes scale with the
- * actual measured [Size] of the hero container (Compose caches the shader
- * across frames unless [Size] changes).
+ * Uses [ShaderBrush] so diagonal and radial washes scale cleanly with the
+ * actual measured [Size] of the container (Compose caches the shader across
+ * frames unless [Size] changes).
  */
 object TvGradients {
     private val heroBrush: Brush = object : ShaderBrush() {
@@ -34,38 +35,47 @@ object TvGradients {
     }
 
     private val heroAccentBrush: Brush = object : ShaderBrush() {
-        override fun createShader(size: Size): Shader = LinearGradientShader(
-            from = Offset(size.width.coerceAtLeast(1f), 0f),
-            to = Offset(0f, size.height.coerceAtLeast(1f)),
-            colors = listOf(TvColors.HeroAccentStart, Color.Transparent),
-        )
+        override fun createShader(size: Size): Shader {
+            val w = size.width.coerceAtLeast(1f)
+            val h = size.height.coerceAtLeast(1f)
+            return RadialGradientShader(
+                center = Offset(w * 0.88f, h * 0.14f),
+                radius = (maxOf(w, h) * 0.72f).coerceAtLeast(1f),
+                colors = listOf(TvColors.HeroAccentStart, Color.Transparent),
+            )
+        }
     }
 
-    private val slateAccentBrush: Brush = object : ShaderBrush() {
-        override fun createShader(size: Size): Shader = LinearGradientShader(
-            from = Offset(0f, size.height.coerceAtLeast(1f)),
-            to = Offset(size.width.coerceAtLeast(1f), 0f),
-            colors = listOf(TvColors.TealAccentStart, Color.Transparent),
-        )
+    private val seafoamAccentBrush: Brush = object : ShaderBrush() {
+        override fun createShader(size: Size): Shader {
+            val w = size.width.coerceAtLeast(1f)
+            val h = size.height.coerceAtLeast(1f)
+            return RadialGradientShader(
+                center = Offset(w * 0.12f, h * 0.92f),
+                radius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f),
+                colors = listOf(TvColors.TealAccentStart, Color.Transparent),
+            )
+        }
     }
 
     private val headerBrush: Brush = Brush.verticalGradient(
         colorStops = arrayOf(
-            0f to TvColors.HeroGradientStart.copy(alpha = 0.42f),
-            0.45f to TvColors.Background.copy(alpha = 0f),
+            0f to TvColors.HeroGradientStart.copy(alpha = 0.50f),
+            0.38f to TvColors.SurfaceContainerLow.copy(alpha = 0.18f),
+            0.75f to Color.Transparent,
             1f to Color.Transparent,
         ),
     )
 
-    /** Diagonal iris-to-graphite wash for hero panels. */
+    /** Diagonal sapphire-to-abyssal wash for hero panels. */
     fun hero(): Brush = heroBrush
 
-    /** Top-right iris bloom fading across the hero diagonal. */
+    /** Top-right aurora-sky radial bloom across the hero panel. */
     fun heroAccent(): Brush = heroAccentBrush
 
-    /** Bottom-left cool-slate counterweight wash fading across the hero diagonal. */
-    fun tealAccent(): Brush = slateAccentBrush
+    /** Bottom-left seafoam counterweight bloom across the hero panel. */
+    fun tealAccent(): Brush = seafoamAccentBrush
 
-    /** Gentle top ambient wash behind the main content pane. */
+    /** Gentle living-room ambient canopy wash behind the main content pane. */
     fun header(): Brush = headerBrush
 }

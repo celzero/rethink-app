@@ -1,35 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  rethink-tv fork: `tv` flavor manifest.
-
-  This file mirrors `app/src/full/AndroidManifest.xml` because the `tv`
-  flavor inherits the entire `app/src/full/java` source set (see
-  `sourceSets.tv` in `app/build.gradle.kts`). Every activity / receiver /
-  service that upstream's Kotlin code references must be declared, or
-  startActivity / PackageManager calls from the inherited classes will
-  crash at runtime with ActivityNotFoundException / NameNotFoundException.
-
-  rethink-tv additions on top of full's manifest:
-
-  1. <uses-feature android:name="android.software.leanback" required=false />
-     and <uses-feature android:name="android.hardware.touchscreen"
-     required=false /> — the standard Android TV declarations so the
-     Play Store / Android TV launcher recognise this APK as a TV app.
-
-  2. <activity com.celzero.bravedns.tv.ui.TvHomeActivity ...> with
-     LEANBACK_LAUNCHER + LAUNCHER intent filters — the TV-specific
-     launcher entry. LAUNCHER is included so the activity is also
-     reachable from the standard launcher if this APK happens to be
-     installed on a phone (e.g. when QA-ing on hardware that's not
-     a TV box).
-
-  Drift management: when `upstream/main` modifies
-  `app/src/full/AndroidManifest.xml`, `scripts/sync-upstream.sh` flags
-  the divergence so a maintainer can mirror the change here. The bulk
-  of this file is therefore intentionally a verbatim copy of full's
-  manifest at fork time — the diff between this file and full's is
-  the actual rethink-tv contribution surface.
--->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -37,7 +6,6 @@
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- rethink-tv: Android TV declarations. -->
     <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
@@ -52,12 +20,6 @@
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
 
-        <!--
-          rethink-tv: TV launcher Activity. Declared as the LEANBACK
-          entry point so the Android TV launcher row picks it up. Also
-          declared as a plain LAUNCHER target so QA on non-TV hardware
-          can reach it from the standard app drawer.
-        -->
         <activity
             android:name="com.celzero.bravedns.tv.ui.TvHomeActivity"
             android:exported="true"
@@ -99,7 +61,6 @@
                 <data android:host="*" />
             </intent-filter>
         </activity>
-        <!-- Alias for AppLockActivity -->
         <activity-alias
             android:name=".ui.activity.LauncherAliasAppLock"
             android:enabled="false"
@@ -113,7 +74,6 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Alias for HomeScreenActivity -->
         <activity-alias
             android:name=".ui.LauncherAliasHome"
             android:enabled="false"
@@ -189,16 +149,6 @@
         <activity
             android:name=".ui.activity.TcpProxyMainActivity"
             android:finishOnTaskLaunch="true" />
-        <!--
-          rethink-tv: mirrored from full's manifest. The tv flavor
-          compiles all of main (which owns full's java), so any
-          reachable startActivity() for these activities — e.g.
-          OrbotBottomSheet → WgIncludeAppsActivity — must find them
-          declared or it crashes with ActivityNotFoundException. The
-          TV UX itself uses the Compose screens (WgIncludeAppsScreen /
-          RpnBypassAppsScreen); these View-based activities are a
-          safety net for inherited code paths only.
-        -->
         <activity
             android:name=".ui.activity.WgIncludeAppsActivity"
             android:finishOnTaskLaunch="true" />
@@ -273,6 +223,8 @@
             android:launchMode="standard"/>
         <activity android:name=".ui.activity.RpnConfigDetailActivity"
                     android:finishOnTaskLaunch="true" />
+        <activity android:name=".ui.activity.RemoteServiceLogsActivity"
+            android:finishOnTaskLaunch="true" />
 
         <receiver
             android:name=".receiver.BraveAutoStartReceiver"

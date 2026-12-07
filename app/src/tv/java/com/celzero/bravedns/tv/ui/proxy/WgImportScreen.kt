@@ -54,7 +54,6 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.StringReader
-import androidx.compose.material3.Text as M3Text
 
 /**
  * WireGuard tunnel import screen.
@@ -69,7 +68,7 @@ import androidx.compose.material3.Text as M3Text
  *    blob (Interface + Peer sections). Compose's
  *    `OutlinedTextField` handles this — Bluetooth keyboards on TV
  *    can paste with the standard shortcut, and remote-clipboard
- *    apps (e.g. Google TV's app launcher) inject text the same way.
+ *    apps inject text the same way.
  *  * Optional name field — defaults to upstream's `${WG}{id}`.
  *
  * SAF flow:
@@ -149,32 +148,42 @@ fun WgImportScreen(navController: NavController? = null) {
 
             // Name + body fields.
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                M3Text(
+                Text(
                     text = "Tunnel name (optional)",
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 OutlinedTextField(
                     value = tunnelName,
                     onValueChange = { tunnelName = it },
-                    placeholder = { M3Text("e.g. mullvad-us-nyc") },
+                    placeholder = {
+                        Text(
+                            text = "e.g. mullvad-us-nyc",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
                     singleLine = true,
+                    colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                M3Text(
+                Text(
                     text = "Tunnel configuration",
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 OutlinedTextField(
                     value = configText,
                     onValueChange = { configText = it },
                     placeholder = {
-                        M3Text(
-                            "[Interface]\nPrivateKey = …\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = …\nEndpoint = host:port\nAllowedIPs = 0.0.0.0/0",
+                        Text(
+                            text = "[Interface]\nPrivateKey = …\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = …\nEndpoint = host:port\nAllowedIPs = 0.0.0.0/0",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     },
+                    colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 220.dp, max = 360.dp),
@@ -182,7 +191,7 @@ fun WgImportScreen(navController: NavController? = null) {
             }
 
             error?.let { msg ->
-                M3Text(
+                Text(
                     text = msg,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,

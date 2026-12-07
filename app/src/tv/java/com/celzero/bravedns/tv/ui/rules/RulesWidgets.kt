@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
@@ -50,6 +49,7 @@ internal sealed interface PendingRuleDelete {
     data class IpRule(val row: IpRuleRow) : PendingRuleDelete
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun RuleFormField(
     label: String,
@@ -62,18 +62,27 @@ internal fun RuleFormField(
 ) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        M3Text(
+        Text(
             text = label,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { M3Text(hint, style = MaterialTheme.typography.bodyMedium) },
+            placeholder = {
+                Text(
+                    text = hint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
             singleLine = true,
             keyboardOptions = keyboardOptions,
+            colors = TvSurfaceStyles.outlinedTextFieldColors(),
+            shape = TvShapes.Medium,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
@@ -89,17 +98,20 @@ internal fun RuleSegmentedChoice(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        M3Text(
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
             text = label,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
             options.forEachIndexed { index, option ->
+                val isSelected = index == selectedIndex
                 Surface(
                     onClick = { onSelect(index) },
                     shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                    colors = TvSurfaceStyles.railItemColors(selected = index == selectedIndex),
+                    colors = TvSurfaceStyles.railItemColors(selected = isSelected),
+                    border = TvSurfaceStyles.railItemBorder(selected = isSelected),
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text(
@@ -184,7 +196,7 @@ internal fun RulesConfirmDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(TvColors.Scrim.copy(alpha = 0.72f))
+            .background(TvColors.Scrim.copy(alpha = 0.76f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -193,19 +205,20 @@ internal fun RulesConfirmDialog(
             .padding(32.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            shape = TvShapes.Medium,
+        androidx.tv.material3.Surface(
+            shape = TvShapes.ExtraLarge,
             colors = SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = TvColors.SurfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-            modifier = Modifier.fillMaxWidth(0.5f),
+            border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
+            modifier = Modifier.fillMaxWidth(0.52f),
         ) {
             Column(
                 modifier = Modifier.padding(28.dp),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
             ) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium)
+                Text(text = title, style = MaterialTheme.typography.headlineSmall)
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,

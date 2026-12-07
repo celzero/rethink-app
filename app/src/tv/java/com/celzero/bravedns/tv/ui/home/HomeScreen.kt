@@ -17,6 +17,10 @@ import android.net.VpnService
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,12 +43,12 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +68,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.MutableLiveData
 import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
@@ -79,6 +84,7 @@ import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.DnsLog
 import com.celzero.bravedns.database.DnsLogDAO
 import com.celzero.bravedns.database.DnsLogRepository
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.PauseTimer
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
@@ -99,12 +105,17 @@ import com.celzero.bravedns.tv.ui.common.WelcomeBanner
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.common.rememberOnboardingState
 import com.celzero.bravedns.tv.ui.nav.TvDestination
+import com.celzero.bravedns.tv.ui.nav.TvPaidRoutes
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvGradients
+import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSizes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.tv.ui.theme.tvStaggeredEntrance
+import com.celzero.bravedns.util.SnackbarHelper.capitalizeWords
+import com.celzero.bravedns.util.Utilities
 import org.koin.compose.koinInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -115,21 +126,16 @@ import java.util.concurrent.TimeUnit
 private const val HOUR_MILLIS = 60L * 60L * 1000L
 private const val DAY_MILLIS = 24L * HOUR_MILLIS
 private const val REFRESH_INTERVAL_MILLIS = 60_000L
-private const val PAUSE_ROUTE = "settings/pause"
 private const val FOCUS_REQUEST_ATTEMPTS = 20
 private const val FOCUS_REQUEST_RETRY_MS = 50L
 
 /**
- * Selectable look-back window for the network-activity panel.
+ * Fixed 30-minute look-back window for the network-activity panel.
  * [segments] is the number of wave buckets the window is sliced
  * into; the bucket size is [windowMs] / [segments].
  */
-private enum class TimeRange(val label: String, val windowMs: Long, val segments: Int) {
-    M15("15 minutes", 15L * 60L * 1000L, 6),
+internal enum class TimeRange(val label: String, val windowMs: Long, val segments: Int) {
     M30("30 minutes", 30L * 60L * 1000L, 10),
-    H1("1 hour", HOUR_MILLIS, 12),
-    H6("6 hours", 6 * HOUR_MILLIS, 12),
-    H24("24 hours", DAY_MILLIS, 12),
 }
 
 /**
@@ -274,12 +280,44 @@ fun HomeScreen(navController: NavController? = null) {
         initial = null as String?,
     ) { endpoint -> endpoint?.proxyName }
 
-    // Load WireGuard mappings off the UI thread whenever tunnel state shifts.
-    val wgNames by produceState(initialValue = emptyList(), connectionStatus) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                WireguardManager.getAllMappings().filter { it.isActive }.map { it.name }
-            }.getOrDefault(emptyList())
+    val backStackEntry = navController?.currentBackStackEntryAsState()?.value
+    val rpnSupported = remember { TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour() }
+    var proxySnapshot by remember { mutableStateOf(ProxyRuntimeSnapshot()) }
+
+    LaunchedEffect(isOn, isPaused, backStackEntry, connectedProxyName) {
+        while (true) {
+            proxySnapshot = withContext(Dispatchers.IO) {
+                runCatching {
+                    val wgActive = if (appConfig.isWireGuardEnabled()) {
+                        WireguardManager.getActiveConfigs().map { cfg ->
+                            cfg.getName().ifBlank { "WG #${cfg.getId()}" }
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    val rpnActive = rpnSupported && RpnProxyManager.isRpnActive()
+                    val rpnSub = rpnSupported && RpnProxyManager.hasValidSubscription()
+                    val rpnLocations = if (rpnActive) {
+                        runCatching {
+                            RpnProxyManager.getSelectedCCs()
+                                .map { it.city.capitalizeWords().ifBlank { it.cc.uppercase() } }
+                                .filter { it.isNotBlank() }
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    ProxyRuntimeSnapshot(
+                        rpnActive = rpnActive,
+                        rpnSubscribed = rpnSub,
+                        rpnLocations = rpnLocations,
+                        wgNames = wgActive,
+                        socks5Active = appConfig.isCustomSocks5Enabled(),
+                        httpActive = appConfig.isCustomHttpProxyEnabled(),
+                        orbotActive = appConfig.isOrbotProxyEnabled(),
+                    )
+                }.getOrDefault(ProxyRuntimeSnapshot())
+            }
+            delay(5_000)
         }
     }
 
@@ -288,9 +326,7 @@ fun HomeScreen(navController: NavController? = null) {
     var blockedCount by remember { mutableStateOf<Long?>(null) }
     var slots by remember { mutableStateOf<List<ActivitySlot>?>(null) }
     var events by remember { mutableStateOf<List<HomeEvent>?>(null) }
-    // Selected look-back window for the activity panel; deliberately
-    // not persisted — the dashboard always opens on "last 30 minutes".
-    var timeRange by remember { mutableStateOf(TimeRange.M30) }
+    val timeRange = TimeRange.M30
 
     val vpnConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -347,6 +383,14 @@ fun HomeScreen(navController: NavController? = null) {
 
     val dnsActive = isOn && !isPaused && mode.isDnsActive()
     val firewallActive = isOn && !isPaused && mode.isFirewallActive()
+    val proxyStatus = remember(isOn, isPaused, proxySnapshot, connectedProxyName) {
+        resolveHomeProxyStatus(
+            isOn = isOn,
+            isPaused = isPaused,
+            snapshot = proxySnapshot,
+            legacyProxyName = connectedProxyName,
+        )
+    }
     val protectionState = when {
         !isOn -> ProtectionState.OFF
         isPaused -> ProtectionState.PAUSED
@@ -369,78 +413,183 @@ fun HomeScreen(navController: NavController? = null) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.titleMedium,
         )
-        Text(text = headline(protectionState), style = MaterialTheme.typography.displaySmall)
+        AnimatedContent(
+            targetState = protectionState,
+            transitionSpec = { fadeIn(TvMotion.quick()) togetherWith fadeOut(TvMotion.quick()) },
+            label = "homeHeadline",
+        ) { state ->
+            Text(text = headline(state), style = MaterialTheme.typography.displaySmall)
+        }
 
         WelcomeBanner(onboarding)
-        ProtectionHero(
-            isOn = isOn,
-            isPaused = isPaused,
-            pauseRemainingMs = pauseRemainingMs,
-            protectionState = protectionState,
-            mode = mode,
-            connectedDns = connectedDns,
-            dnsActive = dnsActive,
-            dnsStatusId = dnsStatusId,
-            dnsP50 = dnsP50,
-            blocklistCount = dnsBlocklistCount,
-            firewallActive = firewallActive,
-            proxyName = connectedProxyName,
-            wgNames = wgNames,
-            onToggle = {
-                onToggleVpnClicked(
-                    isOn = isOn,
-                    context = context,
-                    onNeedsConsent = { consentIntent ->
-                        try {
-                            vpnConsentLauncher.launch(consentIntent)
-                        } catch (_: ActivityNotFoundException) {
-                            // OEM stripped the VPN-consent UI from
-                            // their TV image. Tell the user instead
-                            // of silently failing.
-                            Toast.makeText(
-                                context,
-                                "This device can't show the VPN consent screen. " +
-                                    "Sideloading a stock VpnDialogs APK usually fixes it.",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                    },
-                )
-            },
-            onPauseSelected = { navController?.navigate(PAUSE_ROUTE) },
-            onResume = {
-                PauseTimer.stop()
-                VpnController.resumeApp()
-            },
-        )
+        Box(modifier = Modifier.tvStaggeredEntrance(0)) {
+            ProtectionHero(
+                isOn = isOn,
+                isPaused = isPaused,
+                pauseRemainingMs = pauseRemainingMs,
+                protectionState = protectionState,
+                mode = mode,
+                connectedDns = connectedDns,
+                dnsActive = dnsActive,
+                dnsStatusId = dnsStatusId,
+                dnsP50 = dnsP50,
+                blocklistCount = dnsBlocklistCount,
+                firewallActive = firewallActive,
+                proxyStatus = proxyStatus,
+                onToggle = {
+                    onToggleVpnClicked(
+                        isOn = isOn,
+                        context = context,
+                        onNeedsConsent = { consentIntent ->
+                            try {
+                                vpnConsentLauncher.launch(consentIntent)
+                            } catch (_: ActivityNotFoundException) {
+                                // OEM stripped the VPN-consent UI from
+                                // their TV image. Tell the user instead
+                                // of silently failing.
+                                Toast.makeText(
+                                    context,
+                                    "This device can't show the VPN consent screen. " +
+                                        "Sideloading a stock VpnDialogs APK usually fixes it.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    )
+                },
+                onPauseDirect = {
+                    val minutes = persistentState.pauseDurationMinutes.coerceIn(1, 240)
+                    VpnController.pauseApp()
+                    PauseTimer.start(TimeUnit.MINUTES.toMillis(minutes.toLong()))
+                },
+                onAdjustPauseMs = { deltaMs ->
+                    if (deltaMs > 0L) {
+                        PauseTimer.addDuration(deltaMs)
+                    } else if (pauseRemainingMs > PauseTimer.PAUSE_VPN_EXTRA_MILLIS) {
+                        PauseTimer.subtractDuration(-deltaMs)
+                    }
+                },
+                onResume = {
+                    PauseTimer.stop()
+                    VpnController.resumeApp()
+                },
+            )
+        }
 
-        ShortcutsSection(onNavigate = { dest -> navController?.navigate(dest.route) })
+        Box(modifier = Modifier.tvStaggeredEntrance(1)) {
+            ShortcutsSection(onNavigate = { dest -> navController?.navigate(dest.route) })
+        }
 
-        NetworkActivitySection(
-            usage = usage,
-            blockedCount = blockedCount,
-            slots = slots,
-            timeRange = timeRange,
-            onCycleRange = {
-                timeRange = TimeRange.entries[(timeRange.ordinal + 1) % TimeRange.entries.size]
-            },
-            onOpenLogs = { navController?.navigate(TvDestination.Logs.route) },
-        )
+        Box(modifier = Modifier.tvStaggeredEntrance(2)) {
+            NetworkActivitySection(
+                usage = usage,
+                blockedCount = blockedCount,
+                slots = slots,
+                timeRange = timeRange,
+                onOpenLogs = { navController?.navigate(TvDestination.Logs.route) },
+            )
+        }
 
-        RecentActivitySection(
-            events = events,
-            onViewAll = { navController?.navigate(TvDestination.Logs.route) },
+        Column(
+            modifier = Modifier.tvStaggeredEntrance(3),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.SectionGap),
+        ) {
+            RecentActivitySection(
+                events = events,
+                onViewAll = { navController?.navigate(TvDestination.Logs.route) },
+            )
+        }
+    }
+}
+
+internal data class ProxyRuntimeSnapshot(
+    val rpnActive: Boolean = false,
+    val rpnSubscribed: Boolean = false,
+    val rpnLocations: List<String> = emptyList(),
+    val wgNames: List<String> = emptyList(),
+    val socks5Active: Boolean = false,
+    val httpActive: Boolean = false,
+    val orbotActive: Boolean = false,
+)
+
+internal data class HomeProxyStatus(
+    val value: String,
+    val detail: String?,
+    val dotColor: Color,
+)
+
+internal fun resolveHomeProxyStatus(
+    isOn: Boolean,
+    isPaused: Boolean,
+    snapshot: ProxyRuntimeSnapshot,
+    legacyProxyName: String? = null,
+): HomeProxyStatus {
+    val activeLabels = buildList {
+        if (snapshot.rpnActive) {
+            if (snapshot.rpnLocations.isNotEmpty()) {
+                val shown = snapshot.rpnLocations.take(2).joinToString(", ")
+                val extra = if (snapshot.rpnLocations.size > 2) {
+                    " +${snapshot.rpnLocations.size - 2}"
+                } else {
+                    ""
+                }
+                add("RPN ($shown$extra)")
+            } else {
+                add("RPN")
+            }
+        }
+        if (snapshot.wgNames.isNotEmpty()) {
+            add(snapshot.wgNames.joinToString(", "))
+        }
+        if (snapshot.socks5Active) add("SOCKS5")
+        if (snapshot.httpActive) add("HTTP")
+        if (snapshot.orbotActive) add("Orbot")
+        if (isEmpty() && !legacyProxyName.isNullOrBlank()) {
+            add(legacyProxyName)
+        }
+    }
+
+    if (!isOn) {
+        return HomeProxyStatus(
+            value = "Standby",
+            detail = null,
+            dotColor = TvColors.DisabledContent,
         )
     }
+    if (isPaused) {
+        return HomeProxyStatus(
+            value = if (activeLabels.isNotEmpty()) "Paused" else "Standby",
+            detail = activeLabels.joinToString(" · ").ifBlank { null },
+            dotColor = if (activeLabels.isNotEmpty()) TvColors.Warning else TvColors.DisabledContent,
+        )
+    }
+    if (activeLabels.isNotEmpty()) {
+        val primaryTunnel = snapshot.rpnActive || snapshot.wgNames.isNotEmpty()
+        return HomeProxyStatus(
+            value = "Connected",
+            detail = activeLabels.joinToString(" · "),
+            dotColor = if (primaryTunnel) TvColors.Success else TvColors.Info,
+        )
+    }
+    if (snapshot.rpnSubscribed) {
+        return HomeProxyStatus(
+            value = "Stopped",
+            detail = "RPN",
+            dotColor = TvColors.DisabledContent,
+        )
+    }
+    return HomeProxyStatus(
+        value = "Standby",
+        detail = null,
+        dotColor = TvColors.DisabledContent,
+    )
 }
 
 /**
  * The dashboard's expressive hero: the asymmetric [TvShapes.Hero]
  * panel layered with the indigo/teal gradient washes, carrying the
  * animated status pill, the state line, mode/DNS context, the
- * state-colored start/stop CTA, and the three status modules (WG
- * names fold into the Proxy module's detail). The toggle keeps its
- * focus-parking behavior — it is the first thing the user reaches.
+ * state-colored start/stop CTA, and the three status modules.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -456,10 +605,10 @@ private fun ProtectionHero(
     dnsP50: Long?,
     blocklistCount: Int,
     firewallActive: Boolean,
-    proxyName: String?,
-    wgNames: List<String>,
+    proxyStatus: HomeProxyStatus,
     onToggle: () -> Unit,
-    onPauseSelected: () -> Unit,
+    onPauseDirect: () -> Unit,
+    onAdjustPauseMs: (Long) -> Unit,
     onResume: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -470,9 +619,6 @@ private fun ProtectionHero(
             delay(FOCUS_REQUEST_RETRY_MS)
         }
     }
-    // Proxy endpoint rows can persist in the DB while the tunnel is
-    // down — gate on isOn so a selected-but-idle proxy reads Standby.
-    val proxyOn = isOn && !isPaused && (proxyName != null || wgNames.isNotEmpty())
     Surface(
         shape = TvShapes.Hero,
         colors = SurfaceDefaults.colors(
@@ -545,6 +691,7 @@ private fun ProtectionHero(
                     ) {
                         TvButton(
                             text = if (isOn) "Stop protection" else "Start protection",
+                            leadingIcon = if (isOn) Icons.Filled.PowerSettingsNew else Icons.Filled.Shield,
                             onClick = onToggle,
                             containerColor = if (isOn) TvColors.SurfaceContainerHighest else TvColors.Primary,
                             contentColor = if (isOn) TvColors.OnSurface else TvColors.OnPrimary,
@@ -567,7 +714,7 @@ private fun ProtectionHero(
                                 } else {
                                     Icons.Filled.Pause
                                 },
-                                onClick = if (isPaused) onResume else onPauseSelected,
+                                onClick = if (isPaused) onResume else onPauseDirect,
                                 containerColor = if (isPaused) {
                                     TvColors.WarningContainer
                                 } else {
@@ -592,13 +739,25 @@ private fun ProtectionHero(
                                     .copy(fontWeight = FontWeight.SemiBold),
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                             )
+                            if (isPaused) {
+                                PauseAdjustPill(
+                                    label = "−1m",
+                                    enabled = pauseRemainingMs > PauseTimer.PAUSE_VPN_EXTRA_MILLIS,
+                                    onClick = { onAdjustPauseMs(-PauseTimer.PAUSE_VPN_EXTRA_MILLIS) },
+                                )
+                                PauseAdjustPill(
+                                    label = "+1m",
+                                    enabled = true,
+                                    onClick = { onAdjustPauseMs(PauseTimer.PAUSE_VPN_EXTRA_MILLIS) },
+                                )
+                            }
                         }
                     }
                 }
                 // Right rail of semantic status modules.
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap + 2.dp),
-                    modifier = Modifier.width(200.dp),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+                    modifier = Modifier.width(244.dp),
                 ) {
                     // DNS status word mirrors the phone hero:
                     // starting / connected / no internet / dns error / failing.
@@ -635,19 +794,9 @@ private fun ProtectionHero(
                     )
                     TvStatusModule(
                         label = "Proxy",
-                        value = if (proxyOn) "Connected" else "Standby",
-                        dotColor = when {
-                            isOn && wgNames.isNotEmpty() -> TvColors.Success
-                            proxyOn -> TvColors.Info
-                            else -> TvColors.DisabledContent
-                        },
-                        detail = if (isOn) {
-                            (wgNames + listOfNotNull(proxyName))
-                                .joinToString(", ")
-                                .ifBlank { null }
-                        } else {
-                            null
-                        },
+                        value = proxyStatus.value,
+                        dotColor = proxyStatus.dotColor,
+                        detail = proxyStatus.detail,
                     )
                 }
             }
@@ -655,22 +804,44 @@ private fun ProtectionHero(
     }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+internal fun PauseAdjustPill(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        colors = TvSurfaceStyles.rowColors(
+            container = TvColors.SurfaceContainer,
+            content = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+    }
+}
+
 /**
- * The visual centerpiece: a focusable [TvShapes.Panel] carrying the
- * selected-window stat line, the three-wave flowing activity
- * composition, its legend, and window-relative time labels. OK on the
- * panel opens Logs; the compact range pill at the end of the header
- * row cycles the look-back window (second focus stop, after the
- * panel).
+ * The visual centerpiece: a single-focusable [TvShapes.Panel] carrying the
+ * 30-minute stat line, the three-wave flowing activity composition, its
+ * legend, and window-relative time labels. OK on the panel opens Logs.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun NetworkActivitySection(
+internal fun NetworkActivitySection(
     usage: DataUsageSummary?,
     blockedCount: Long?,
     slots: List<ActivitySlot>?,
     timeRange: TimeRange,
-    onCycleRange: () -> Unit,
     onOpenLogs: () -> Unit,
 ) {
     Surface(
@@ -696,21 +867,15 @@ private fun NetworkActivitySection(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                // Visually subordinate range selector; a separate
-                // focus stop reached after the panel itself.
-                Surface(
-                    onClick = onCycleRange,
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                    colors = TvSurfaceStyles.rowColors(
-                        container = TvColors.SurfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                Box(
+                    modifier = Modifier
+                        .background(TvColors.SurfaceContainerHigh, TvShapes.Pill)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "Last ${timeRange.label} ▾",
+                        text = "Last ${timeRange.label}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     )
                 }
             }
@@ -799,12 +964,12 @@ private fun formatPauseCountdown(remainingMs: Long): String {
 }
 
 /**
- * Four shortcut cards into the control surfaces. One coherent neutral
- * card system; only the icon chips carry the module accent.
+ * Four shortcut cards into the control surfaces. Unified icon container
+ * across all four modules so visual weight stays balanced.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ShortcutsSection(onNavigate: (TvDestination) -> Unit) {
+internal fun ShortcutsSection(onNavigate: (TvDestination) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.HeaderGap)) {
         TvSectionHeader(text = "Shortcuts")
         Row(
@@ -814,15 +979,15 @@ private fun ShortcutsSection(onNavigate: (TvDestination) -> Unit) {
             TvQuickActionCard(
                 icon = Icons.Filled.Dns,
                 title = "DNS",
-                accent = TvColors.Primary,
-                accentContainer = TvColors.PrimaryContainer,
+                accent = TvColors.OnSecondaryContainer,
+                accentContainer = TvColors.SecondaryContainer,
                 onClick = { onNavigate(TvDestination.Dns) },
                 modifier = Modifier.weight(1f),
             )
             TvQuickActionCard(
                 icon = Icons.Filled.Shield,
                 title = "Firewall",
-                accent = TvColors.Tertiary,
+                accent = TvColors.OnTertiaryContainer,
                 accentContainer = TvColors.TertiaryContainer,
                 onClick = { onNavigate(TvDestination.Firewall) },
                 modifier = Modifier.weight(1f),
@@ -830,16 +995,16 @@ private fun ShortcutsSection(onNavigate: (TvDestination) -> Unit) {
             TvQuickActionCard(
                 icon = Icons.Filled.Hub,
                 title = "Proxy",
-                accent = TvColors.Secondary,
-                accentContainer = TvColors.SecondaryContainer,
+                accent = TvColors.OnPrimaryContainer,
+                accentContainer = TvColors.PrimaryContainer,
                 onClick = { onNavigate(TvDestination.Proxy) },
                 modifier = Modifier.weight(1f),
             )
             TvQuickActionCard(
                 icon = Icons.Filled.Apps,
                 title = "Apps",
-                accent = TvColors.PrimaryBright,
-                accentContainer = TvColors.PrimaryContainer,
+                accent = TvColors.OnSuccessContainer,
+                accentContainer = TvColors.SuccessContainer,
                 onClick = { onNavigate(TvDestination.Apps) },
                 modifier = Modifier.weight(1f),
             )
@@ -886,9 +1051,10 @@ private fun RecentActivitySection(
     ) {
         Column(
             modifier = Modifier.padding(
-                horizontal = TvSpacing.ContentHorizontal + 4.dp,
+                horizontal = TvSpacing.ContentHorizontal,
                 vertical = TvSpacing.ContentVertical,
             ),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
             when {
                 events == null -> Text(

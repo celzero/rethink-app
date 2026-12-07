@@ -10,6 +10,7 @@
 package com.celzero.bravedns.tv.ui.rules
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -135,6 +135,8 @@ private fun DomainRuleCard(
         onClick = onSelect,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        scale = TvSurfaceStyles.expressiveScale(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -175,18 +177,13 @@ internal fun DeleteRuleButton(onDelete: () -> Unit) {
     Surface(
         onClick = onDelete,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            focusedContainerColor = MaterialTheme.colorScheme.error,
-            focusedContentColor = MaterialTheme.colorScheme.onError,
-            pressedContainerColor = MaterialTheme.colorScheme.error,
-            pressedContentColor = MaterialTheme.colorScheme.onError,
-        ),
+        colors = TvSurfaceStyles.destructiveButtonColors(),
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
     ) {
         Text(
             text = "Delete",
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
@@ -210,28 +207,27 @@ internal fun EmptyRulesState(text: String) {
 
 @Composable
 private fun DomainStatusPill(status: DomainRulesManager.Status) {
-    // Status accent expressed through theme roles: success = good,
-    // error = bad, on-surface-variant = neutral.
     val (label, container, content) = when (status) {
         DomainRulesManager.Status.NONE -> Triple(
             "None",
+            TvColors.SurfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surface,
         )
         DomainRulesManager.Status.BLOCK -> Triple(
             "Block",
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.onError,
+            TvColors.ErrorContainer,
+            TvColors.OnErrorContainer,
         )
         DomainRulesManager.Status.TRUST -> Triple(
             "Trust",
-            TvColors.Success,
-            TvColors.OnSuccess,
+            TvColors.SuccessContainer,
+            TvColors.OnSuccessContainer,
         )
     }
     Box(
         modifier = Modifier
             .background(container, TvShapes.Pill)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(
@@ -246,13 +242,15 @@ private fun DomainStatusPill(status: DomainRulesManager.Status) {
 internal fun RuleTag(label: String) {
     Box(
         modifier = Modifier
-            .background(MaterialTheme.colorScheme.tertiary, TvShapes.Pill)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(TvColors.TertiaryContainer, TvShapes.Pill)
+            .border(1.dp, TvColors.OnTertiaryContainer.copy(alpha = 0.22f), TvShapes.Pill)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
         Text(
             text = label,
-            color = MaterialTheme.colorScheme.onTertiary,
+            color = TvColors.OnTertiaryContainer,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

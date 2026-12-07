@@ -27,25 +27,34 @@ import androidx.tv.material3.SurfaceColors
 import androidx.tv.material3.SurfaceDefaults
 
 /**
- * Shared surface styles for "Cryptographic Iris & Pearl".
+ * Shared Material You / M3 Expressive surface styles for the TV dark theme.
  *
- * Every focusable card, row, button, and rail item pulls its colors and
- * borders from here so D-pad focus feedback (elevated `#252336` iris-slate
- * fill + crisp `2.dp` `#EDE9FE` pearl-lavender focus ring + subtle scale)
- * stays unmistakable across 10-foot living-room displays.
+ * Every focusable card, row, button, chip, and rail item pulls its colors,
+ * shape-morphing rules, glows, and borders from here so D-pad focus feedback
+ * (`#1E2F4C` sapphire lift + crisp `2.dp` `#D9F2FF` ice-sky focus ring +
+ * subtle corner morph & scale) stays unmistakable across 10-foot displays.
  */
 object TvSurfaceStyles {
 
-    /** Wrap a raw shape into the clickable-surface shape bundle. */
+    /**
+     * Wrap a resting shape into a Material 3 Expressive morphing clickable-surface
+     * shape bundle (corners subtly expand on focus and tighten on press).
+     */
     @Composable
     fun interactiveShape(
         shape: Shape = TvShapes.Medium,
-    ): ClickableSurfaceShape =
-        ClickableSurfaceDefaults.shape(shape = shape)
+        focusedShape: Shape = TvShapes.morphedFocusShape(shape),
+        pressedShape: Shape = TvShapes.morphedPressShape(shape),
+    ): ClickableSurfaceShape = ClickableSurfaceDefaults.shape(
+        shape = shape,
+        focusedShape = focusedShape,
+        pressedShape = pressedShape,
+        disabledShape = shape,
+    )
 
     /**
-     * Standard interactive card: `#1B1B24` resting card with `#252336`
-     * iris-slate lift on focus and `#2D2654` press feedback.
+     * Standard interactive card: `#141E30` resting card with `#1E2F4C`
+     * midnight-azure lift on focus and `#0E3B54` press feedback.
      */
     @Composable
     fun interactiveColors(
@@ -63,8 +72,8 @@ object TvSurfaceStyles {
     )
 
     /**
-     * Interactive row inside a screen or group: `#1B1B24` at rest,
-     * lifting cleanly to `#252336` with crisp `#F3F2F8` primary ink on focus.
+     * Interactive row inside a screen or group: `#141E30` at rest,
+     * lifting cleanly to `#1E2F4C` with crisp `#EDF3FC` primary ink on focus.
      */
     @Composable
     fun rowColors(
@@ -82,8 +91,29 @@ object TvSurfaceStyles {
     )
 
     /**
+     * Toggleable settings/firewall row: subtly tints active (`checked = true`)
+     * rows with Material You tonal containment while lifting cleanly on focus.
+     */
+    @Composable
+    fun checkedRowColors(checked: Boolean): ClickableSurfaceColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = if (checked) {
+                TvColors.PrimaryContainer.copy(alpha = 0.42f)
+            } else {
+                TvColors.SurfaceContainer
+            },
+            contentColor = TvColors.OnSurface,
+            focusedContainerColor = TvColors.SurfaceFocused,
+            focusedContentColor = TvColors.OnSurface,
+            pressedContainerColor = TvColors.PrimaryContainer,
+            pressedContentColor = TvColors.OnPrimaryContainer,
+            disabledContainerColor = TvColors.DisabledContainer,
+            disabledContentColor = TvColors.DisabledContent,
+        )
+
+    /**
      * Selectable list row (e.g. active resolver, relay, or country row):
-     * selected items rest on `#2D2654` (`PrimaryContainer`) and lift brighter
+     * selected items rest on `#0E3B54` (`PrimaryContainer`) and lift brighter
      * on focus so focused+selected is never indistinguishable from resting+selected.
      */
     @Composable
@@ -100,7 +130,7 @@ object TvSurfaceStyles {
         )
 
     /**
-     * Primary CTA surface colors: `#9D8DF7` at rest → `#B8ACFF` on focus
+     * Primary CTA surface colors: `#6CD2FF` at rest → `#9FE4FF` on focus
      * (never dims into dark `primaryContainer` when focused).
      */
     @Composable
@@ -151,8 +181,8 @@ object TvSurfaceStyles {
 
     /**
      * Permanent nav-rail & pill-chip colors. Unselected rail items sit quietly
-     * on the rail plane; selected items hold `#2D2654` (`PrimaryContainer`);
-     * focus lifts to full `#9D8DF7` (`Primary`) with `#110C29` ink.
+     * on the rail plane; selected items hold `#0E3B54` (`PrimaryContainer`);
+     * focus lifts to full `#6CD2FF` (`Primary`) with `#003549` ink.
      */
     @Composable
     fun railItemColors(selected: Boolean): ClickableSurfaceColors =
@@ -168,13 +198,15 @@ object TvSurfaceStyles {
         )
 
     /**
-     * Standard interactive border: quiet `1.dp` `#2B2B38` hairline at rest,
-     * crisp `2.dp` `#EDE9FE` pearl-lavender ring on D-pad focus.
+     * Standard interactive border matched to M3 Expressive shape morphing:
+     * quiet `1.dp` `#22314A` hairline at rest, crisp `2.dp` `#D9F2FF` ice-sky ring on focus.
      */
     @Composable
     fun interactiveBorder(
         shape: Shape = TvShapes.Medium,
         restingColor: Color = TvColors.BorderVariant,
+        focusedShape: Shape = TvShapes.morphedFocusShape(shape),
+        pressedShape: Shape = TvShapes.morphedPressShape(shape),
     ): ClickableSurfaceBorder = ClickableSurfaceDefaults.border(
         border = Border(
             border = BorderStroke(1.dp, restingColor),
@@ -182,11 +214,11 @@ object TvSurfaceStyles {
         ),
         focusedBorder = Border(
             border = BorderStroke(2.dp, TvColors.FocusRing),
-            shape = shape,
+            shape = focusedShape,
         ),
         pressedBorder = Border(
             border = BorderStroke(2.dp, TvColors.PrimaryBright),
-            shape = shape,
+            shape = pressedShape,
         ),
         disabledBorder = Border(
             border = BorderStroke(1.dp, TvColors.BorderVariant.copy(alpha = 0.35f)),
@@ -196,20 +228,22 @@ object TvSurfaceStyles {
 
     /**
      * Border for primary / destructive filled CTAs: clean borderless fill at
-     * rest, crisp `2.dp` `#FFFFFF` ring on focus.
+     * rest, crisp `2.dp` `#FFFFFF` ring on focus matching morphed shape.
      */
     @Composable
     fun primaryButtonBorder(
         shape: Shape = TvShapes.Medium,
+        focusedShape: Shape = TvShapes.morphedFocusShape(shape),
+        pressedShape: Shape = TvShapes.morphedPressShape(shape),
     ): ClickableSurfaceBorder = ClickableSurfaceDefaults.border(
         border = Border.None,
         focusedBorder = Border(
             border = BorderStroke(2.dp, TvColors.PrimaryFocusRing),
-            shape = shape,
+            shape = focusedShape,
         ),
         pressedBorder = Border(
             border = BorderStroke(2.dp, TvColors.PrimaryFocusRing),
-            shape = shape,
+            shape = pressedShape,
         ),
     )
 
@@ -221,7 +255,7 @@ object TvSurfaceStyles {
         ClickableSurfaceDefaults.border(
             border = if (selected) {
                 Border(
-                    border = BorderStroke(1.dp, TvColors.Border),
+                    border = BorderStroke(1.dp, TvColors.Primary.copy(alpha = 0.45f)),
                     shape = TvShapes.Pill,
                 )
             } else {
@@ -237,14 +271,14 @@ object TvSurfaceStyles {
             ),
         )
 
-    /** Subtle `1.025f` focus scale with gentle `0.985f` press-in. */
+    /** Subtle `1.028f` focus scale with tactile `0.982f` press-in. */
     fun expressiveScale(): ClickableSurfaceScale = ClickableSurfaceDefaults.scale(
         scale = TvSizes.FocusScaleDown,
         focusedScale = TvSizes.FocusScaleUp,
         pressedScale = TvSizes.PressedScale,
     )
 
-    /** Restrained iris focus halo supporting the crisp pearl-lavender border. */
+    /** Restrained aurora-sky focus halo supporting the crisp ice-sky border. */
     @Composable
     fun expressiveGlow(): ClickableSurfaceGlow {
         val focusGlow = Glow(
@@ -269,5 +303,34 @@ object TvSurfaceStyles {
     fun cardBorder(shape: Shape = TvShapes.Medium): Border = Border(
         border = BorderStroke(1.dp, TvColors.BorderVariant),
         shape = shape,
+    )
+
+    /** Dark-palette defaults for TV [OutlinedTextField]s. */
+    @Composable
+    fun outlinedTextFieldColors() = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+        focusedTextColor = TvColors.OnSurface,
+        unfocusedTextColor = TvColors.OnSurface,
+        disabledTextColor = TvColors.DisabledContent,
+        errorTextColor = TvColors.OnSurface,
+        focusedContainerColor = TvColors.SurfaceContainerLow,
+        unfocusedContainerColor = TvColors.SurfaceContainerLowest,
+        disabledContainerColor = TvColors.DisabledContainer,
+        errorContainerColor = TvColors.SurfaceContainerLow,
+        cursorColor = TvColors.Primary,
+        errorCursorColor = TvColors.Error,
+        focusedBorderColor = TvColors.Primary,
+        unfocusedBorderColor = TvColors.Border,
+        disabledBorderColor = TvColors.BorderVariant.copy(alpha = 0.45f),
+        errorBorderColor = TvColors.Error,
+        focusedLabelColor = TvColors.PrimaryBright,
+        unfocusedLabelColor = TvColors.OnSurfaceVariant,
+        disabledLabelColor = TvColors.DisabledContent,
+        errorLabelColor = TvColors.Error,
+        focusedPlaceholderColor = TvColors.OnSurfaceVariant.copy(alpha = 0.75f),
+        unfocusedPlaceholderColor = TvColors.OnSurfaceVariant.copy(alpha = 0.68f),
+        disabledPlaceholderColor = TvColors.DisabledContent,
+        focusedLeadingIconColor = TvColors.Primary,
+        unfocusedLeadingIconColor = TvColors.OnSurfaceVariant,
+        disabledLeadingIconColor = TvColors.DisabledContent,
     )
 }

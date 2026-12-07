@@ -9,6 +9,8 @@
  */
 package com.celzero.bravedns.tv.ui.proxy
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,22 +19,39 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Http
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.celzero.bravedns.data.AppConfig
@@ -40,8 +59,12 @@ import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.TvStatusDot
 import com.celzero.bravedns.tv.ui.nav.TvPaidRoutes
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
+import com.celzero.bravedns.tv.ui.theme.TvSizes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.SnackbarHelper.capitalizeWords
@@ -117,6 +140,9 @@ fun ProxyScreen(navController: NavController) {
                 if (rpnVisible) {
                     SettingSectionHeader("RPN")
                     ProxyStatusCard(
+                        icon = Icons.Filled.Public,
+                        accent = TvColors.OnPrimaryContainer,
+                        accentContainer = TvColors.PrimaryContainer,
                         label = "RPN",
                         value = rpnStatus,
                         onClick = { navController.navigate("rpn") },
@@ -125,6 +151,9 @@ fun ProxyScreen(navController: NavController) {
 
                 SettingSectionHeader("WireGuard")
                 ProxyStatusCard(
+                    icon = Icons.Filled.VpnKey,
+                    accent = TvColors.OnSecondaryContainer,
+                    accentContainer = TvColors.SecondaryContainer,
                     label = "WireGuard",
                     value = proxyDetails.wgSummary,
                     onClick = { navController.navigate("wg/list") },
@@ -132,16 +161,25 @@ fun ProxyScreen(navController: NavController) {
 
                 SettingSectionHeader("Other proxies")
                 ProxyStatusCard(
+                    icon = Icons.Filled.Lan,
+                    accent = TvColors.OnTertiaryContainer,
+                    accentContainer = TvColors.TertiaryContainer,
                     label = "SOCKS5",
                     value = proxyDetails.socks5,
                     onClick = { navController.navigate("proxy/socks5") },
                 )
                 ProxyStatusCard(
+                    icon = Icons.Filled.Http,
+                    accent = TvColors.OnTertiaryContainer,
+                    accentContainer = TvColors.TertiaryContainer,
                     label = "HTTP",
                     value = proxyDetails.http,
                     onClick = { navController.navigate("proxy/http") },
                 )
                 ProxyStatusCard(
+                    icon = Icons.Filled.Shield,
+                    accent = MaterialTheme.colorScheme.onSurfaceVariant,
+                    accentContainer = TvColors.SurfaceContainerHighest,
                     label = "Orbot",
                     value = if (proxyDetails.orbot) "Active" else null,
                     onClick = null,
@@ -207,28 +245,77 @@ private suspend fun rpnStatusValue(): String {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ProxyStatusCard(label: String, value: String?, onClick: (() -> Unit)?) {
+private fun ProxyStatusCard(
+    icon: ImageVector,
+    accent: Color,
+    accentContainer: Color,
+    label: String,
+    value: String?,
+    onClick: (() -> Unit)?,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val chevronOffset by animateDpAsState(
+        targetValue = if (focused) 3.dp else 0.dp,
+        animationSpec = TvMotion.quick(),
+        label = "proxyCardChevron",
+    )
+    val isActive = remember(value) {
+        value != null && (value.startsWith("Active") || value.contains(" active"))
+    }
     val content: @Composable () -> Unit = {
         Row(
-            modifier = Modifier.padding(horizontal = TvSpacing.ContentHorizontal, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = TvSpacing.ContentHorizontal, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(TvSizes.LeadingIconBadge)
+                    .background(accentContainer, TvShapes.Medium),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(TvSizes.LeadingIcon),
+                )
+            }
+            Spacer(Modifier.width(TvSpacing.IconTextGap))
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.width(110.dp),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(120.dp),
             )
+            TvStatusDot(
+                color = if (isActive) TvColors.Success else TvColors.DisabledContent,
+            )
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = value ?: "Not configured",
-                color = if (value != null) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                color = when {
+                    isActive -> MaterialTheme.colorScheme.onSurface
+                    value != null -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (onClick != null) {
+                Spacer(Modifier.width(TvSpacing.RowGap))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .offset { IntOffset(chevronOffset.roundToPx(), 0) },
+                )
+            }
         }
     }
     if (onClick != null) {
@@ -236,16 +323,20 @@ private fun ProxyStatusCard(label: String, value: String?, onClick: (() -> Unit)
             onClick = onClick,
             shape = TvSurfaceStyles.interactiveShape(),
             colors = TvSurfaceStyles.rowColors(),
+            scale = TvSurfaceStyles.expressiveScale(),
             border = TvSurfaceStyles.interactiveBorder(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused },
         ) { content() }
     } else {
-        Surface(
-            shape = TvShapes.Small,
+        androidx.tv.material3.Surface(
+            shape = TvShapes.Medium,
             colors = androidx.tv.material3.SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                containerColor = TvColors.SurfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-            border = TvSurfaceStyles.cardBorder(TvShapes.Small),
+            border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
             modifier = Modifier.fillMaxWidth(),
         ) { content() }
     }

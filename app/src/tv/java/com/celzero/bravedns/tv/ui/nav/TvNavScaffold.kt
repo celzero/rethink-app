@@ -9,7 +9,9 @@
  */
 package com.celzero.bravedns.tv.ui.nav
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
@@ -44,28 +49,23 @@ import androidx.navigation.compose.rememberNavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.tv.ui.common.Surface
-import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
-import com.celzero.bravedns.tv.ui.theme.TvShapes
-import com.celzero.bravedns.tv.ui.theme.TvSizes
-import com.celzero.bravedns.tv.ui.theme.TvSpacing
-import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import androidx.tv.material3.Text
-import kotlinx.coroutines.delay
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.apps.AppDetailScreen
 import com.celzero.bravedns.tv.ui.apps.AppsScreen
 import com.celzero.bravedns.tv.ui.apps.RpnBypassAppsScreen
+import com.celzero.bravedns.tv.ui.common.Surface
+import com.celzero.bravedns.tv.ui.common.TvStatusDot
+import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.console.ConsoleLogScreen
 import com.celzero.bravedns.tv.ui.dns.DnsScreen
-import com.celzero.bravedns.tv.ui.dns.DnscryptRelaysScreen
-import com.celzero.bravedns.tv.ui.dns.RdnsEditScreen
-import com.celzero.bravedns.tv.ui.dns.RdnsAdvancedBlocklistScreen
 import com.celzero.bravedns.tv.ui.dns.DnscryptAddScreen
+import com.celzero.bravedns.tv.ui.dns.DnscryptRelaysScreen
 import com.celzero.bravedns.tv.ui.dns.DohAddScreen
 import com.celzero.bravedns.tv.ui.dns.DotAddScreen
 import com.celzero.bravedns.tv.ui.dns.OdohAddScreen
 import com.celzero.bravedns.tv.ui.dns.ProxyAddScreen
+import com.celzero.bravedns.tv.ui.dns.RdnsAdvancedBlocklistScreen
 import com.celzero.bravedns.tv.ui.dns.RdnsPlusBlocklistScreen
 import com.celzero.bravedns.tv.ui.firewall.FirewallScreen
 import com.celzero.bravedns.tv.ui.home.HomeScreen
@@ -73,6 +73,7 @@ import com.celzero.bravedns.tv.ui.logs.LogsScreen
 import com.celzero.bravedns.tv.ui.proxy.ProxyEditorKind
 import com.celzero.bravedns.tv.ui.proxy.ProxyEditorScreen
 import com.celzero.bravedns.tv.ui.proxy.ProxyScreen
+import com.celzero.bravedns.tv.ui.proxy.RpnRemoteServiceLogsScreen
 import com.celzero.bravedns.tv.ui.proxy.RpnRemoteServiceScreen
 import com.celzero.bravedns.tv.ui.proxy.WgDetailScreen
 import com.celzero.bravedns.tv.ui.proxy.WgEditorScreen
@@ -83,7 +84,6 @@ import com.celzero.bravedns.tv.ui.rules.AddDomainRuleScreen
 import com.celzero.bravedns.tv.ui.rules.AddIpRuleScreen
 import com.celzero.bravedns.tv.ui.rules.AppPickerScreen
 import com.celzero.bravedns.tv.ui.rules.RulesScreen
-import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.tv.ui.settings.AntiCensorshipScreen
 import com.celzero.bravedns.tv.ui.settings.BlockFreeDnsScreen
 import com.celzero.bravedns.tv.ui.settings.DnsBypassScreen
@@ -94,36 +94,28 @@ import com.celzero.bravedns.tv.ui.stats.StatsDetailKind
 import com.celzero.bravedns.tv.ui.stats.StatsDetailScreen
 import com.celzero.bravedns.tv.ui.stats.StatsScreen
 import com.celzero.bravedns.tv.ui.theme.RethinkTvTheme
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvGradients
+import com.celzero.bravedns.tv.ui.theme.TvMotion
+import com.celzero.bravedns.tv.ui.theme.TvShapes
+import com.celzero.bravedns.tv.ui.theme.TvSizes
+import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.tv.ui.theme.rememberReducedMotion
+import com.celzero.bravedns.util.Constants
+import kotlinx.coroutines.delay
 
 /**
  * Root Compose entry-point for the TV launcher.
  *
- * Hosts the TV-material [NavigationDrawer] on the left and a
- * Navigation-Compose [NavHost] on the right. The drawer is the
- * permanent ten-foot navigation rail — collapsed it shows just icons,
- * expanded it shows icon + label, the standard Android TV pattern.
- *
- * Why an Activity-internal NavHost (vs. multiple Activities)?
- *
- *  * Keeps the TV-flavor [`AndroidManifest.xml`][app/src/tv/AndroidManifest.xml]
- *    diff against `app/src/full/AndroidManifest.xml` minimal — we only
- *    need the one [com.celzero.bravedns.tv.ui.TvHomeActivity] entry.
- *  * Lets us re-enter detail screens with the D-pad BACK key the same
- *    way users expect, without juggling activity-level taskAffinity /
- *    launchMode combinations.
- *  * Lets every screen share the same Koin scope and the same
- *    underlying upstream singletons without a re-bind dance.
- *
- * @param pendingRoute optional Compose route to navigate to once the
- *   nav host is ready (set from the hosting Activity's intent extras,
- *   e.g. the billing-error trampoline's `EXTRA_RPN_ROUTE`).
- * @param onRouteConsumed invoked after [pendingRoute] has been
- *   navigated so the host can clear it.
+ * Hosts the permanent Material You ten-foot navigation rail on the left
+ * and a physics-animated Navigation-Compose [NavHost] on the right.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}) {
     RethinkTvTheme {
+        val reducedMotion = rememberReducedMotion()
         Surface(modifier = Modifier.fillMaxSize()) {
             val navController = rememberNavController()
             val backStackEntry by navController.currentBackStackEntryAsState()
@@ -135,27 +127,8 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                 onRouteConsumed()
             }
 
-            // The paid RPN rail entry materializes only when the
-            // billing-capable init provider installed the rpn sub-graph (see
-            // TvPaidRoutes); evaluated once — the provider runs before
-            // the first composition frame.
             val destinations = remember { visibleTvDestinations() }
 
-            // A FocusRequester per top-level rail destination. When
-            // the user descends into a sub-screen (e.g. proxy → wg/0)
-            // the OS focus engine snaps focus to the topologically
-            // first focusable in the tree, which is *not* the rail
-            // item that matches the new route. Result: the rail's
-            // "focused" highlight lands on the wrong icon (typically
-            // the second item, DNS) while the correct icon is shown
-            // "selected". We compensate by re-anchoring focus on the
-            // parent rail item on every route change so the rail's
-            // focused & selected highlight stay in lock-step with the
-            // visible route. The user can still press D-pad RIGHT to
-            // enter the screen content — same as the existing
-            // top-level destination UX — so this preserves the
-            // ten-foot rail navigation pattern. Home is exempt: it
-            // parks focus on its own start/stop CTA on every entry.
             val railFocusRequesters = remember {
                 TvDestination.entries.associateWith { FocusRequester() }
             }
@@ -170,11 +143,6 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                 if (currentRoute == null || prev == null || currentRoute == prev) {
                     return@LaunchedEffect
                 }
-                // Never steal D-pad focus back to the left rail when drilling
-                // into a sub-screen (wg/*, dns/*, rpn/*, settings/*, apps/*);
-                // only re-anchor rail focus when returning to a top-level tab
-                // from a sub-screen or deep-link (excluding Home, which focuses
-                // its own Start/Stop CTA).
                 if (currentRoute !in topLevelRoutes) {
                     return@LaunchedEffect
                 }
@@ -204,15 +172,19 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                     }
                 },
             ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = TvSpacing.RowGap),
-                        contentAlignment = Alignment.TopStart,
-                    ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = TvSpacing.RowGap),
+                    contentAlignment = Alignment.TopStart,
+                ) {
                     NavHost(
                         navController = navController,
                         startDestination = TvDestination.Home.route,
+                        enterTransition = { TvMotion.navEnter(reducedMotion) },
+                        exitTransition = { TvMotion.navExit(reducedMotion) },
+                        popEnterTransition = { TvMotion.navPopEnter(reducedMotion) },
+                        popExitTransition = { TvMotion.navPopExit(reducedMotion) },
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         composable(TvDestination.Home.route) { HomeScreen(navController) }
@@ -273,23 +245,6 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                             ProxyAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
                         }
                         composable("dns/dnscrypt/relays") { DnscryptRelaysScreen(navController) }
-                        composable(
-                            route = "dns/rdns/edit?name={name}&url={url}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("name") {
-                                    type = androidx.navigation.NavType.StringType
-                                },
-                                androidx.navigation.navArgument("url") {
-                                    type = androidx.navigation.NavType.StringType
-                                },
-                            ),
-                        ) { entry ->
-                            RdnsEditScreen(
-                                name = entry.arguments?.getString("name").orEmpty(),
-                                url = entry.arguments?.getString("url").orEmpty(),
-                                navController = navController,
-                            )
-                        }
                         composable("dns/rdns-plus") { RdnsPlusBlocklistScreen(navController) }
                         composable("dns/rdns-plus/advanced") {
                             RdnsAdvancedBlocklistScreen(navController)
@@ -362,6 +317,7 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                         composable("proxy/http") { ProxyEditorScreen(kind = ProxyEditorKind.HTTP) }
                         composable("proxy/rpn-bypass") { RpnBypassAppsScreen() }
                         composable("proxy/rpn-remote-service") { RpnRemoteServiceScreen(navController) }
+                        composable("proxy/rpn-remote-service/logs") { RpnRemoteServiceLogsScreen() }
                         composable(
                             route = "wg/edit?id={id}",
                             arguments = listOf(
@@ -415,10 +371,6 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
                         composable("settings/block-free-dns") { BlockFreeDnsScreen() }
                         composable("settings/console-log") { ConsoleLogScreen() }
 
-                        // Paid RPN sub-graph (rpn/hub → checkout / servers /
-                        // dashboard / manage). Registered only when the
-                        // billing-capable init provider installed a builder; the
-                        // matching rail entry is filtered out otherwise.
                         TvPaidRoutes.rpnGraphBuilder?.invoke(this, navController)
                     }
                 }
@@ -428,14 +380,7 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
 }
 
 /**
- * Permanent left nav rail.
- *
- * We previously used [androidx.tv.material3.NavigationDrawer], but in
- * tv-material 1.0.0 its content slot mis-measures on a 1920×1080
- * surface — the NavHost renders zero-sized and every destination
- * appears blank. A hand-rolled [Row] with a fixed-width rail + a
- * weighted content [Box] sidesteps that entirely and gives us full
- * control over focus traversal.
+ * Permanent Material You left navigation rail with live tunnel status header.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -446,6 +391,12 @@ private fun NavRailContent(
     onSelect: (TvDestination) -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val connectionStatus by rememberAsImmutableState(
+        liveData = VpnController.connectionStatus,
+        initial = null,
+    ) { it }
+    val tunnelOn = remember(connectionStatus) { VpnController.hasTunnel() }
+
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -457,8 +408,10 @@ private fun NavRailContent(
                 .fillMaxHeight()
                 .background(TvColors.Surface)
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = TvSpacing.ScreenVertical / 2, horizontal = TvSpacing.RowGap),
+                .padding(vertical = 14.dp, horizontal = 10.dp),
         ) {
+            NavRailBrandHeader(tunnelOn = tunnelOn)
+            Spacer(Modifier.height(10.dp))
             destinations.forEach { dest ->
                 val perItemFocus = railFocusRequesters[dest]
                 val itemModifier = when {
@@ -472,11 +425,9 @@ private fun NavRailContent(
                     onClick = { onSelect(dest) },
                     modifier = itemModifier,
                 )
-                Spacer(Modifier.height(TvSpacing.RowGap / 2))
+                Spacer(Modifier.height(4.dp))
             }
         }
-        // Subtle 1.dp #2B2B38 border separating the #13131A rail plane from
-        // the #0B0B0F content canvas.
         Box(
             modifier = Modifier
                 .width(1.dp)
@@ -490,6 +441,59 @@ private fun NavRailContent(
         ) {
             content()
         }
+    }
+}
+
+/** Non-focusable brand and live tunnel-status header at the top of the rail. */
+@Composable
+private fun NavRailBrandHeader(tunnelOn: Boolean) {
+    val pillBg by animateColorAsState(
+        targetValue = if (tunnelOn) TvColors.SuccessContainer.copy(alpha = 0.55f) else TvColors.SurfaceContainer,
+        animationSpec = TvMotion.quick(),
+        label = "railBrandBg",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(pillBg, TvShapes.Large)
+            .border(
+                width = 1.dp,
+                color = if (tunnelOn) TvColors.Success.copy(alpha = 0.36f) else TvColors.BorderVariant,
+                shape = TvShapes.Large,
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .background(TvColors.PrimaryContainer, TvShapes.Small),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Shield,
+                contentDescription = null,
+                tint = TvColors.PrimaryBright,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Rethink",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = TvColors.OnSurface,
+                maxLines = 1,
+            )
+            Text(
+                text = if (tunnelOn) "Active" else "Standby",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (tunnelOn) TvColors.Success else TvColors.OnSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        TvStatusDot(color = if (tunnelOn) TvColors.Success else TvColors.DisabledContent)
     }
 }
 
@@ -516,16 +520,18 @@ private fun NavRailItem(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxSize(),
         ) {
-            Spacer(Modifier.width(TvSpacing.ContentHorizontal))
+            Spacer(Modifier.width(18.dp))
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = stringResource(labelRes),
                 modifier = Modifier.size(TvSizes.RailIcon),
             )
-            Spacer(Modifier.width(TvSpacing.HeaderGap + 4.dp))
+            Spacer(Modifier.width(14.dp))
             Text(
                 text = stringResource(labelRes),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

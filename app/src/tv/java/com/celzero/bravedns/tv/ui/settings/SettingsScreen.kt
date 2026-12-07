@@ -11,6 +11,7 @@ package com.celzero.bravedns.tv.ui.settings
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
@@ -59,10 +62,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -88,7 +94,6 @@ import com.celzero.bravedns.tv.ui.common.SettingToggleRow
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
-import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.common.TvSheetDialog
 import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
 import com.celzero.bravedns.tv.ui.theme.TvColors
@@ -167,16 +172,22 @@ fun SettingsScreen(navController: NavController? = null) {
     // Logs, Updates & Diagnostics (Misc) state
     var logsEnabled by remember { mutableStateOf(persistentState.logsEnabled) }
     var logLifespan by remember { mutableLongStateOf(persistentState.logLifespan) }
+    var logLevel by remember { mutableIntStateOf(persistentState.goLoggerLevel.toInt()) }
+    var pauseDurationMinutes by remember { mutableIntStateOf(persistentState.pauseDurationMinutes) }
     var downloadIpInfo by remember { mutableStateOf(persistentState.downloadIpInfo) }
     var checkForAppUpdate by remember { mutableStateOf(persistentState.checkForAppUpdate) }
     var firebaseReporting by remember { mutableStateOf(persistentState.firebaseErrorReportingEnabled) }
+    val logSerial = remember { Dispatchers.IO.limitedParallelism(1) }
 
     // Dialog states
+    var showProtectionModeDialog by remember { mutableStateOf(false) }
+    var showPauseDurationDialog by remember { mutableStateOf(false) }
     var showIpDialog by remember { mutableStateOf(false) }
     var showVpnPolicyDialog by remember { mutableStateOf(false) }
     var showRinrWarningDialog by remember { mutableStateOf(false) }
     var showRestoreTunnelDialog by remember { mutableStateOf(false) }
     var showLogLifespanDialog by remember { mutableStateOf(false) }
+    var showLogLevelDialog by remember { mutableStateOf(false) }
     var pendingLockdownChecks by remember { mutableStateOf<List<LockdownCheckItem>?>(null) }
 
     fun syncFromPersistentState() {
@@ -197,6 +208,8 @@ fun SettingsScreen(navController: NavController? = null) {
         autoStartBoot = persistentState.prefAutoStartBootUp
         logsEnabled = persistentState.logsEnabled
         logLifespan = persistentState.logLifespan
+        logLevel = persistentState.goLoggerLevel.toInt()
+        pauseDurationMinutes = persistentState.pauseDurationMinutes
         downloadIpInfo = persistentState.downloadIpInfo
         checkForAppUpdate = persistentState.checkForAppUpdate
         firebaseReporting = persistentState.firebaseErrorReportingEnabled
@@ -205,6 +218,9 @@ fun SettingsScreen(navController: NavController? = null) {
 
     LaunchedEffect(backStackEntry) {
         if (backStackEntry != null) {
+            currentMode = AppConfig.BraveMode.getMode(persistentState.braveMode)
+            pauseDurationMinutes = persistentState.pauseDurationMinutes
+            logLevel = persistentState.goLoggerLevel.toInt()
             reloadVersion++
         }
     }
@@ -226,14 +242,18 @@ fun SettingsScreen(navController: NavController? = null) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            ProtectionModeSection(
-                currentMode = currentMode,
-                onSelectMode = { mode ->
-                    currentMode = mode
-                    scope.launch(Dispatchers.IO) {
-                        appConfig.changeBraveMode(mode.mode)
-                    }
-                },
+            SettingSectionHeader("General")
+            SettingNavRow(
+                title = "Protection mode",
+                description = protectionModeSummary(currentMode),
+                leadingIcon = Icons.Filled.Shield,
+                onClick = { showProtectionModeDialog = true },
+            )
+            SettingNavRow(
+                title = "Pause duration",
+                description = pauseDurationSummary(pauseDurationMinutes),
+                leadingIcon = Icons.Filled.Pause,
+                onClick = { showPauseDurationDialog = true },
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
@@ -469,6 +489,12 @@ fun SettingsScreen(navController: NavController? = null) {
                 leadingIcon = Icons.Filled.History,
                 onClick = { showLogLifespanDialog = true },
             )
+            SettingNavRow(
+                title = "Log level",
+                description = logLevelSummary(context, logLevel),
+                leadingIcon = Icons.Filled.Tune,
+                onClick = { showLogLevelDialog = true },
+            )
             SettingToggleRow(
                 title = stringResource(R.string.download_ip_info_title),
                 description = stringResource(
@@ -549,12 +575,6 @@ fun SettingsScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.GroupGap))
             SettingSectionHeader("Advanced")
             SettingNavRow(
-                title = "Pause protection",
-                description = "Snooze DNS and firewall rules for a set duration without bringing the tunnel down.",
-                leadingIcon = Icons.Filled.Pause,
-                onClick = { navController?.navigate("settings/pause") },
-            )
-            SettingNavRow(
                 title = "Anti-censorship",
                 description = "Pick the dial-strategy + retry behaviour used to bypass DPI on hostile networks.",
                 leadingIcon = Icons.Filled.Shield,
@@ -567,15 +587,40 @@ fun SettingsScreen(navController: NavController? = null) {
                 onClick = { navController?.navigate("settings/console-log") },
             )
 
-            LogLevelSection(
-                persistentState = persistentState,
-                eventLogger = eventLogger,
-                scope = scope,
-                reloadVersion = reloadVersion,
-            )
-
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (showProtectionModeDialog) {
+        ProtectionModeDialog(
+            currentMode = currentMode,
+            onSelect = { selected ->
+                showProtectionModeDialog = false
+                if (currentMode == selected) return@ProtectionModeDialog
+                currentMode = selected
+                scope.launch(Dispatchers.IO) {
+                    appConfig.changeBraveMode(selected.mode)
+                    logEvent("protection mode changed", "Protection mode changed to: ${selected.name}")
+                }
+            },
+            onDismiss = { showProtectionModeDialog = false },
+        )
+    }
+
+    if (showPauseDurationDialog) {
+        PauseDurationDialog(
+            currentMinutes = pauseDurationMinutes,
+            onSelect = { minutes ->
+                showPauseDurationDialog = false
+                if (pauseDurationMinutes == minutes) return@PauseDurationDialog
+                pauseDurationMinutes = minutes
+                scope.launch(Dispatchers.IO) {
+                    persistentState.pauseDurationMinutes = minutes
+                    logEvent("pause duration changed", "Default pause duration set to $minutes min")
+                }
+            },
+            onDismiss = { showPauseDurationDialog = false },
+        )
     }
 
     if (showIpDialog) {
@@ -688,6 +733,29 @@ fun SettingsScreen(navController: NavController? = null) {
         )
     }
 
+    if (showLogLevelDialog) {
+        LogLevelDialog(
+            currentLevel = logLevel,
+            onSelect = { level ->
+                showLogLevelDialog = false
+                if (level == logLevel) return@LogLevelDialog
+                logLevel = level
+                scope.launch(logSerial) {
+                    persistentState.goLoggerLevel = level.toLong()
+                    Logger.uiLogLevel = level.toLong()
+                    Logger.updateConfigLevel(level.toLong())
+                    GoVpnAdapter.setLogLevel(
+                        level,
+                        Logger.uiLogLevel.toInt(),
+                        persistentState.includeFileTrace,
+                    )
+                    logEvent("app log level set to $level", "User changed app log level to $level")
+                }
+            },
+            onDismiss = { showLogLevelDialog = false },
+        )
+    }
+
     pendingLockdownChecks?.let { checks ->
         LockdownCompatibilityDialog(
             checks = checks,
@@ -725,40 +793,63 @@ private fun SettingNavRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val chevronOffset by animateDpAsState(
+        targetValue = if (focused) 3.dp else 0.dp,
+        animationSpec = com.celzero.bravedns.tv.ui.theme.TvMotion.quick(),
+        label = "settingNavChevron",
+    )
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        scale = TvSurfaceStyles.expressiveScale(),
         border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 4.dp)
+            .onFocusChanged { focused = it.isFocused },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = TvSpacing.ContentHorizontal, vertical = TvSpacing.ContentVertical),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(TvSizes.LeadingIcon),
-                )
-                Spacer(Modifier.width(TvSpacing.IconTextGap))
-            } else if (leadingIconRes != null) {
-                Icon(
-                    painter = painterResource(leadingIconRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(TvSizes.LeadingIcon),
-                )
+            if (leadingIcon != null || leadingIconRes != null) {
+                Box(
+                    modifier = Modifier
+                        .size(TvSizes.LeadingIconBadge)
+                        .background(
+                            if (enabled) TvColors.SurfaceContainerHighest else TvColors.DisabledContainer,
+                            TvShapes.Medium,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (leadingIcon != null) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = null,
+                            tint = if (enabled) MaterialTheme.colorScheme.primary else TvColors.DisabledContent,
+                            modifier = Modifier.size(TvSizes.LeadingIcon),
+                        )
+                    } else if (leadingIconRes != null) {
+                        Icon(
+                            painter = painterResource(leadingIconRes),
+                            contentDescription = null,
+                            tint = if (enabled) MaterialTheme.colorScheme.primary else TvColors.DisabledContent,
+                            modifier = Modifier.size(TvSizes.LeadingIcon),
+                        )
+                    }
+                }
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
             }
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -767,39 +858,14 @@ private fun SettingNavRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun ProtectionModeSection(
-    currentMode: AppConfig.BraveMode,
-    onSelectMode: (AppConfig.BraveMode) -> Unit,
-) {
-    SettingSectionHeader("Protection mode")
-    Text(
-        text = "DNS blocks ad / tracker hostnames. Firewall blocks per-app network access. " +
-            "DNS + Firewall does both.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        AppConfig.BraveMode.entries.forEach { mode ->
-            val label = when (mode) {
-                AppConfig.BraveMode.DNS -> "DNS"
-                AppConfig.BraveMode.FIREWALL -> "Firewall"
-                AppConfig.BraveMode.DNS_FIREWALL -> "DNS + Firewall"
-            }
-            TvSelectableChip(
-                label = label,
-                selected = mode == currentMode,
-                style = MaterialTheme.typography.titleMedium,
-                onClick = { onSelectMode(mode) },
+            Spacer(Modifier.width(TvSpacing.RowGap))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(20.dp)
+                    .offset { IntOffset(chevronOffset.roundToPx(), 0) },
             )
         }
     }
@@ -1028,18 +1094,82 @@ private fun DnsSection(
     )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun LogLevelSection(
-    persistentState: PersistentState,
-    eventLogger: EventLogger,
-    scope: CoroutineScope,
-    reloadVersion: Int,
-) {
-    var logLevel by remember(reloadVersion) { mutableIntStateOf(persistentState.goLoggerLevel.toInt()) }
-    val logSerial = remember { Dispatchers.IO.limitedParallelism(1) }
+// ---- Dialogs & Helpers ----
 
-    val levelLabels = listOf(
+@Composable
+internal fun ProtectionModeDialog(
+    currentMode: AppConfig.BraveMode,
+    onSelect: (AppConfig.BraveMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf(
+        Triple(
+            AppConfig.BraveMode.DNS,
+            "DNS",
+            "Filters ad, tracker, and malware hostnames at the DNS layer while allowing direct app connections.",
+        ),
+        Triple(
+            AppConfig.BraveMode.FIREWALL,
+            "Firewall",
+            "Enforces per-app, IP, and domain firewall rules without overriding system DNS resolution.",
+        ),
+        Triple(
+            AppConfig.BraveMode.DNS_FIREWALL,
+            "DNS + Firewall",
+            "Full protection — filters DNS queries and enforces per-app and custom firewall rules.",
+        ),
+    )
+    TvSheetDialog(
+        title = "Protection mode",
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.lbl_cancel),
+    ) {
+        options.forEach { (mode, title, desc) ->
+            OptionPickerRow(
+                title = title,
+                description = desc,
+                selected = currentMode == mode,
+                onClick = { onSelect(mode) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PauseDurationDialog(
+    currentMinutes: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf(
+        Triple(5, "5 minutes", "Quick snooze for testing a single app or sign-in flow."),
+        Triple(15, "15 minutes (default)", "Standard temporary pause before protection automatically resumes."),
+        Triple(30, "30 minutes", "Extended pause for troubleshooting local network or streaming issues."),
+        Triple(60, "60 minutes", "One-hour snooze; protection resumes automatically when the timer ends."),
+    )
+    TvSheetDialog(
+        title = "Pause duration",
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.lbl_cancel),
+    ) {
+        options.forEach { (minutes, title, desc) ->
+            OptionPickerRow(
+                title = title,
+                description = desc,
+                selected = currentMinutes == minutes,
+                onClick = { onSelect(minutes) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LogLevelDialog(
+    currentLevel: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val levelLabelRes = listOf(
         R.string.settings_gologger_dialog_option_0,
         R.string.settings_gologger_dialog_option_1,
         R.string.settings_gologger_dialog_option_2,
@@ -1049,54 +1179,21 @@ private fun LogLevelSection(
         R.string.settings_gologger_dialog_option_6,
         R.string.settings_gologger_dialog_option_7,
     )
-
-    SettingSectionHeader("Log level")
-    Text(
-        text = "How verbose app and tunnel diagnostics are. Debug or lower is useful for bug reports.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        levelLabels.indices.chunked(4).forEach { rowLevels ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                rowLevels.forEach { level ->
-                    TvSelectableChip(
-                        label = stringResource(levelLabels[level]),
-                        selected = level == logLevel,
-                        onClick = {
-                            if (level == logLevel) return@TvSelectableChip
-                            logLevel = level
-                            scope.launch(logSerial) {
-                                persistentState.goLoggerLevel = level.toLong()
-                                Logger.uiLogLevel = level.toLong()
-                                Logger.updateConfigLevel(level.toLong())
-                                GoVpnAdapter.setLogLevel(
-                                    level,
-                                    Logger.uiLogLevel.toInt(),
-                                    persistentState.includeFileTrace,
-                                )
-                                eventLogger.log(
-                                    EventType.UI_SETTING_CHANGED,
-                                    Severity.LOW,
-                                    "app log level set to $level",
-                                    EventSource.UI,
-                                    true,
-                                    "User changed app log level to $level",
-                                )
-                            }
-                        },
-                    )
-                }
-            }
+    TvSheetDialog(
+        title = "Log level",
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.lbl_cancel),
+    ) {
+        levelLabelRes.forEachIndexed { level, labelRes ->
+            OptionPickerRow(
+                title = stringResource(labelRes),
+                description = logLevelDescription(level),
+                selected = currentLevel == level,
+                onClick = { onSelect(level) },
+            )
         }
     }
 }
-
-// ---- Dialogs & Helpers ----
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -1577,4 +1674,40 @@ private fun vpnPolicySummary(context: Context, policy: Int): String = when (poli
     POLICY_RELAXED -> context.getString(R.string.vpn_policy_relaxed)
     POLICY_FIXED -> context.getString(R.string.vpn_policy_fixed)
     else -> context.getString(R.string.settings_ip_text_ipv46)
+}
+
+internal fun protectionModeSummary(mode: AppConfig.BraveMode): String = when (mode) {
+    AppConfig.BraveMode.DNS -> "DNS — Filters hostnames without blocking per-app connections"
+    AppConfig.BraveMode.FIREWALL -> "Firewall — Enforces per-app and custom connection rules"
+    AppConfig.BraveMode.DNS_FIREWALL -> "DNS + Firewall — Full DNS and per-app connection filtering"
+}
+
+internal fun pauseDurationSummary(minutes: Int): String =
+    "$minutes minutes · Used when pausing protection from Home"
+
+internal fun logLevelDescription(level: Int): String = when (level) {
+    0 -> "Captures packet-level trace output; high volume, use only during active debugging."
+    1 -> "Detailed engine and UI lifecycle events for diagnosing subtle connection issues."
+    2 -> "Recommended when reproducing an issue or preparing a bug report."
+    3 -> "Standard operational milestones without noisy per-request traces."
+    4 -> "Logs recoverable anomalies, timeouts, and degraded network states."
+    5 -> "Logs only tunnel, DNS, proxy, and database errors."
+    6 -> "Logs fatal failures and full stacktraces only."
+    7 -> "Disables diagnostic logging completely."
+    else -> "Standard operational diagnostics."
+}
+
+private fun logLevelSummary(context: Context, level: Int): String {
+    val labelRes = when (level) {
+        0 -> R.string.settings_gologger_dialog_option_0
+        1 -> R.string.settings_gologger_dialog_option_1
+        2 -> R.string.settings_gologger_dialog_option_2
+        3 -> R.string.settings_gologger_dialog_option_3
+        4 -> R.string.settings_gologger_dialog_option_4
+        5 -> R.string.settings_gologger_dialog_option_5
+        6 -> R.string.settings_gologger_dialog_option_6
+        7 -> R.string.settings_gologger_dialog_option_7
+        else -> R.string.settings_gologger_dialog_option_3
+    }
+    return "${context.getString(labelRes)} · ${logLevelDescription(level)}"
 }

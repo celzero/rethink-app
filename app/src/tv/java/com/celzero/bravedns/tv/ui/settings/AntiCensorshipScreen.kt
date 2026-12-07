@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -37,7 +38,6 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.firestack.settings.Settings
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -68,7 +68,7 @@ import org.koin.compose.koinInject
 @Composable
 fun AntiCensorshipScreen() {
     val persistentState = koinInject<PersistentState>()
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
 
     var dialStrategy by remember {
         mutableIntStateOf(persistentState.dialStrategy)
@@ -102,7 +102,7 @@ fun AntiCensorshipScreen() {
                     selected = dialStrategy == opt.mode,
                     onClick = {
                         dialStrategy = opt.mode
-                        ioScope.launch { persistentState.dialStrategy = opt.mode }
+                        scope.launch(Dispatchers.IO) { persistentState.dialStrategy = opt.mode }
                     },
                 )
             }
@@ -123,7 +123,7 @@ fun AntiCensorshipScreen() {
                     selected = retryStrategy == opt.mode,
                     onClick = {
                         retryStrategy = opt.mode
-                        ioScope.launch { persistentState.retryStrategy = opt.mode }
+                        scope.launch(Dispatchers.IO) { persistentState.retryStrategy = opt.mode }
                     },
                 )
             }
@@ -203,7 +203,8 @@ private fun StrategyRow(
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.railItemColors(selected = selected),
+        colors = TvSurfaceStyles.selectableRowColors(selected = selected),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp),

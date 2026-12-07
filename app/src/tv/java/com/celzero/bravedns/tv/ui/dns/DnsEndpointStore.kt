@@ -181,41 +181,21 @@ internal object DnsEndpointStore : KoinComponent {
 
     /**
      * Deletes an inactive custom endpoint through the same [AppConfig] wrappers
-     * the phone adapters call. RDNS rows go through the repository
-     * (there is no AppConfig delete for RDNS). Smart and System rows
-     * are never deletable.
+     * the phone adapters call. RDNS, Smart, and System rows are never deletable
+     * (matching the full phone variant).
      */
     suspend fun delete(tab: DnsTab, key: String): Boolean {
+        val deleteAction: suspend (Int) -> Unit = when (tab) {
+            DnsTab.DOH -> appConfig::deleteDohEndpoint
+            DnsTab.DOT -> appConfig::deleteDoTEndpoint
+            DnsTab.DNSCRYPT -> appConfig::deleteDnscryptEndpoint
+            DnsTab.DNS_PROXY -> appConfig::deleteDnsProxyEndpoint
+            DnsTab.ODOH -> appConfig::deleteODoHEndpoint
+            DnsTab.RDNS, DnsTab.SMART, DnsTab.SYSTEM -> return false
+        }
         val row = rows(tab).firstOrNull { it.key == key } ?: return false
         if (!row.isCustom || row.isSelected) return false
-        val id = row.id
-        return when (tab) {
-            DnsTab.RDNS -> {
-                val rest = key.substringAfter('/')
-                val name = rest.substringBefore('/')
-                val url = rest.substringAfter('/', missingDelimiterValue = "")
-                val ep = rethinkRepository.getGlobalRethinkEndpoints()
-                    .firstOrNull { it.name == name && it.url == url } ?: return false
-                rethinkRepository.delete(ep)
-                true
-            }
-            DnsTab.DOH -> {
-                runCatching { appConfig.deleteDohEndpoint(id) }.isSuccess
-            }
-            DnsTab.DOT -> {
-                runCatching { appConfig.deleteDoTEndpoint(id) }.isSuccess
-            }
-            DnsTab.DNSCRYPT -> {
-                runCatching { appConfig.deleteDnscryptEndpoint(id) }.isSuccess
-            }
-            DnsTab.DNS_PROXY -> {
-                runCatching { appConfig.deleteDnsProxyEndpoint(id) }.isSuccess
-            }
-            DnsTab.ODOH -> {
-                runCatching { appConfig.deleteODoHEndpoint(id) }.isSuccess
-            }
-            DnsTab.SMART, DnsTab.SYSTEM -> false
-        }
+        return runCatching { deleteAction(row.id) }.isSuccess
     }
 
     // -- RDNS SKY / MAX switch (phone parity: RethinkListFragment) --

@@ -20,15 +20,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.Pager
@@ -36,7 +37,6 @@ import androidx.paging.PagingConfig
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -50,7 +50,6 @@ import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.ConsoleLogDAO
 import com.celzero.bravedns.database.ConsoleLogRepository
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -79,7 +78,7 @@ import java.util.Locale
 fun ConsoleLogScreen() {
     val dao = koinInject<ConsoleLogDAO>()
     val repository = koinInject<ConsoleLogRepository>()
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
 
     var minLevel by remember { mutableStateOf(LogLevelFilter.ALL) }
     // Bumping this key recreates the Pager — the Clear button uses
@@ -121,7 +120,7 @@ fun ConsoleLogScreen() {
                 Spacer(Modifier.weight(1f))
                 ClearButton(
                     onClick = {
-                        ioScope.launch {
+                        scope.launch(Dispatchers.IO) {
                             repository.deleteAllLogs()
                             refreshKey += 1
                         }
@@ -151,20 +150,15 @@ private enum class LogLevelFilter(val label: String, val threshold: Int) {
 private fun ClearButton(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            focusedContainerColor = MaterialTheme.colorScheme.error,
-            focusedContentColor = MaterialTheme.colorScheme.onError,
-            pressedContainerColor = MaterialTheme.colorScheme.error,
-            pressedContentColor = MaterialTheme.colorScheme.onError,
-        ),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        colors = TvSurfaceStyles.destructiveButtonColors(),
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Text(
                 text = "Clear log",
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -228,14 +222,16 @@ private fun LogRow(log: ConsoleLog) {
             modifier = Modifier
                 .width(64.dp)
                 .padding(end = 8.dp)
-                .background(levelColor.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
+                .background(levelColor.copy(alpha = 0.16f), TvShapes.ExtraSmall)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center,
         ) {
-        Text(
-            text = levelText,
-            color = levelColor,
-            style = MaterialTheme.typography.labelSmall,
-        )
+            Text(
+                text = levelText,
+                color = levelColor,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+            )
         }
         Text(
             text = log.message,

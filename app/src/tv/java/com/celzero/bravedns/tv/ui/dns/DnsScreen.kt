@@ -10,9 +10,13 @@
 package com.celzero.bravedns.tv.ui.dns
 
 import android.content.Context
-import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Shield
@@ -77,7 +82,7 @@ import com.celzero.bravedns.tv.ui.common.TvStatusDot
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
+import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -258,33 +263,11 @@ fun DnsScreen(navController: NavController? = null) {
                     )
                 }
 
-                if (activeTab == DnsTab.RDNS) {
-                    item(key = "rdns-console", contentType = "rdns_console") {
-                        RdnsConsolePanel(
-                            reloadKey = reloadKey,
-                            blocklistCount = rdnsBlocklistCount,
-                            onSwitchEngine = { toMax ->
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            if (toMax) DnsEndpointStore.switchRdnsToMax()
-                                            else DnsEndpointStore.switchRdnsToSky()
-                                        }
-                                    }
-                                    withContext(Dispatchers.Main) { reloadKey++ }
-                                }
-                            },
-                            onConfigureBlocklists = {
-                                navController?.navigate("dns/rdns-plus")
-                            },
-                        )
-                    }
-                }
-
                 item(key = "section-header-${activeTab.name}", contentType = "header") {
                     TvSectionHeader(
                         text = when (activeTab) {
                             DnsTab.SYSTEM -> stringResource(R.string.network_dns)
+                            DnsTab.RDNS -> "Rethink DNS profiles"
                             else -> "${activeTab.label} resolvers (${rows.size})"
                         },
                     ) {
@@ -300,7 +283,7 @@ fun DnsScreen(navController: NavController? = null) {
                                 )
                             }
                             val addRoute = activeTab.addRoute
-                            if (addRoute != null) {
+                            if (addRoute != null && activeTab != DnsTab.RDNS) {
                                 HeaderUtilityPill(
                                     icon = Icons.Filled.Add,
                                     label = "Add custom",
@@ -319,11 +302,71 @@ fun DnsScreen(navController: NavController? = null) {
                             onDone = { reloadKey++ },
                         )
                     }
+                } else if (activeTab == DnsTab.RDNS) {
+                    if (rows.isEmpty()) {
+                        item(key = "empty-rdns", contentType = "empty") {
+                            Text(
+                                text = "No Rethink DNS profiles found.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp, top = 8.dp),
+                            )
+                        }
+                    } else {
+                        val rdnsPlusLabel = context.getString(R.string.rdns_plus)
+                        val orderedRdns = rows.sortedByDescending { it.name == rdnsPlusLabel }
+                        items(
+                            items = orderedRdns,
+                            key = { row -> "rdns-${row.key}" },
+                            contentType = { "rdns_profile_card" },
+                        ) { row ->
+                            val isPlus = row.name == rdnsPlusLabel
+                            RdnsProfileCard(
+                                row = row,
+                                isPlus = isPlus,
+                                blocklistCount = rdnsBlocklistCount,
+                                onSelect = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = DnsEndpointStore.activate(DnsTab.RDNS, row.key)
+                                        withContext(Dispatchers.Main) {
+                                            if (ok) {
+                                                inlineError = null
+                                                reloadKey++
+                                            } else {
+                                                inlineError =
+                                                    context.getString(R.string.lockdown_check_setting_disabled)
+                                            }
+                                        }
+                                    }
+                                },
+                                onConfigureBlocklists = if (isPlus) {
+                                    { navController?.navigate("dns/rdns-plus") }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
+                    item(key = "rdns-upstream-strip", contentType = "rdns_upstream") {
+                        Spacer(Modifier.height(TvSpacing.RowGap))
+                        RdnsUpstreamStrip(
+                            reloadKey = reloadKey,
+                            onSwitchEngine = { toMax ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            if (toMax) DnsEndpointStore.switchRdnsToMax()
+                                            else DnsEndpointStore.switchRdnsToSky()
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) { reloadKey++ }
+                                }
+                            },
+                        )
+                    }
                 } else if (rows.isEmpty()) {
                     item(key = "empty-${activeTab.name}", contentType = "empty") {
                         Text(
                             text = when (activeTab) {
-                                DnsTab.RDNS -> "No RDNS resolvers found."
                                 DnsTab.SMART -> "No Smart DNS resolvers found."
                                 else -> "No ${activeTab.label} resolvers yet. Select Add custom above to add one."
                             },
@@ -362,21 +405,8 @@ fun DnsScreen(navController: NavController? = null) {
                                                 }
                                             }
                                         },
-                                        onEdit = if (row.isCustom && (activeTab == DnsTab.RDNS || row.id > 0)) {
-                                            {
-                                                if (activeTab == DnsTab.RDNS) {
-                                                    if (row.name == context.getString(R.string.rdns_plus)) {
-                                                        navController?.navigate("dns/rdns-plus")
-                                                    } else {
-                                                        navController?.navigate(
-                                                            "dns/rdns/edit?name=${Uri.encode(row.name)}" +
-                                                                "&url=${Uri.encode(row.url)}",
-                                                        )
-                                                    }
-                                                } else {
-                                                    navController?.navigate("${activeTab.addRoute}?id=${row.id}")
-                                                }
-                                            }
+                                        onEdit = if (row.isCustom && row.id > 0) {
+                                            { navController?.navigate("${activeTab.addRoute}?id=${row.id}") }
                                         } else {
                                             null
                                         },
@@ -517,179 +547,165 @@ private fun DnsProtocolTrack(active: DnsTab, onSelect: (DnsTab) -> Unit) {
     }
 }
 
-/**
- * Tier 3 (RDNS only) — Dedicated RDNS Console pairing the Sky/Max upstream
- * engine selector with the on-server blocklist configurator.
- */
+/** Rethink DNS profile card with blocklist configuration action for Rethink Plus. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun RdnsConsolePanel(
-    reloadKey: Int,
+internal fun RdnsProfileCard(
+    row: DnsRow,
+    isPlus: Boolean,
     blocklistCount: Int,
+    onSelect: () -> Unit,
+    onConfigureBlocklists: (() -> Unit)?,
+) {
+    val description = if (isPlus) {
+        if (blocklistCount > 0) {
+            "$blocklistCount on-server blocklists active · Blocks ads, trackers & malware before they reach your TV"
+        } else {
+            "Customizable on-server ad, tracker & malware blocking across 190+ curated lists"
+        }
+    } else {
+        "Fast, unfiltered encrypted DNS resolution with zero content blocking"
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
+    ) {
+        Surface(
+            onClick = onSelect,
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Large),
+            colors = TvSurfaceStyles.selectableRowColors(selected = row.isSelected),
+            border = TvSurfaceStyles.interactiveBorder(
+                shape = TvShapes.Large,
+                restingColor = if (row.isSelected) TvColors.Border else TvColors.BorderVariant,
+            ),
+            modifier = Modifier.weight(1f),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvStatusDot(
+                    color = if (row.isSelected) TvColors.Success else TvColors.DisabledContent,
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = row.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (row.isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (row.isSelected) {
+                            Spacer(Modifier.width(10.dp))
+                            ActivePill()
+                        }
+                        if (isPlus && blocklistCount > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            TagPill("$blocklistCount lists")
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = description,
+                        color = if (row.isSelected) {
+                            TvColors.OnPrimaryContainer.copy(alpha = 0.85f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (onConfigureBlocklists != null) {
+            TvButton(
+                text = "Configure blocklists",
+                leadingIcon = Icons.Filled.Shield,
+                onClick = onConfigureBlocklists,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            )
+        }
+    }
+}
+
+/** Secondary upstream infrastructure selector (`Sky` vs `Max`). */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RdnsUpstreamStrip(
+    reloadKey: Int,
     onSwitchEngine: (Boolean) -> Unit,
-    onConfigureBlocklists: () -> Unit,
 ) {
     val isMax by produceState(false, reloadKey) {
         value = withContext(Dispatchers.IO) {
             runCatching { DnsEndpointStore.isRdnsMax() }.getOrDefault(false)
         }
     }
-
-    androidx.tv.material3.Surface(
-        shape = TvShapes.Panel,
-        colors = SurfaceDefaults.colors(
-            containerColor = TvColors.SurfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Panel),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(brush = TvGradients.heroAccent(), shape = TvShapes.Panel),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                // Left: Upstream Engine (Sky vs Max)
-                Column(
-                    modifier = Modifier.weight(1.25f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "UPSTREAM ENGINE",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EngineModeCard(
-                            title = "Sky",
-                            subtitle = "Cloudflare edge",
-                            selected = !isMax,
-                            onClick = { if (isMax) onSwitchEngine(false) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        EngineModeCard(
-                            title = "Max",
-                            subtitle = "Global bare-metal",
-                            selected = isMax,
-                            onClick = { if (!isMax) onSwitchEngine(true) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Text(
-                        text = stringResource(
-                            if (isMax) R.string.rethink_max_desc else R.string.rethink_sky_desc,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(86.dp)
-                        .background(TvColors.BorderVariant),
-                )
-
-                // Right: On-server Blocklists
-                Column(
-                    modifier = Modifier.weight(0.95f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "ON-SERVER BLOCKLISTS",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Text(
-                        text = if (blocklistCount > 0) {
-                            "$blocklistCount blocklists active"
-                        } else {
-                            "Curated packs & 190+ lists"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "Simple packs, individual lists, updates, and stamp restore.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TvButton(
-                        text = "Configure blocklists",
-                        leadingIcon = Icons.Filled.Shield,
-                        onClick = onConfigureBlocklists,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    )
-                }
-            }
-        }
-    }
+    RdnsUpstreamStripContent(isMax = isMax, onSwitchEngine = onSwitchEngine)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun EngineModeCard(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+internal fun RdnsUpstreamStripContent(
+    isMax: Boolean,
+    onSwitchEngine: (Boolean) -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
-        colors = TvSurfaceStyles.selectableRowColors(selected = selected),
-        border = TvSurfaceStyles.interactiveBorder(
-            shape = TvShapes.Medium,
-            restingColor = if (selected) TvColors.Border else TvColors.BorderVariant,
+
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Medium,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        modifier = modifier,
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
         ) {
-            TvStatusDot(
-                color = if (selected) TvColors.Success else TvColors.DisabledContent,
-            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = title,
+                    text = "Upstream network",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) {
-                        TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                    text = if (isMax) {
+                        "Max · Global bare-metal servers (${stringResource(R.string.rethink_max_desc)})"
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        "Sky · Cloudflare edge network (${stringResource(R.string.rethink_sky_desc)})"
                     },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvSelectableChip(
+                    label = "Sky",
+                    selected = !isMax,
+                    onClick = { if (isMax) onSwitchEngine(false) },
+                )
+                TvSelectableChip(
+                    label = "Max",
+                    selected = isMax,
+                    onClick = { if (!isMax) onSwitchEngine(true) },
                 )
             }
         }
@@ -773,25 +789,45 @@ private fun CurrentResolverBanner(name: String, type: AppConfig.DnsType) {
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(TvColors.PrimaryContainer, TvShapes.Small),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Dns,
+                    contentDescription = null,
+                    tint = TvColors.OnPrimaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
             TvStatusDot(
                 color = if (name == "—") TvColors.Warning else TvColors.Success,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = "Connected via",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = name,
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            AnimatedContent(
+                targetState = name,
+                transitionSpec = { fadeIn(TvMotion.quick()) togetherWith fadeOut(TvMotion.quick()) },
+                label = "connectedDnsName",
                 modifier = Modifier.weight(1f),
-            )
+            ) { currentName ->
+                Text(
+                    text = currentName,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.width(TvSpacing.CardGap))
             TypePill(type)
         }
@@ -813,12 +849,14 @@ private fun TypePill(type: AppConfig.DnsType) {
     Box(
         modifier = Modifier
             .background(TvColors.PrimaryContainer, TvShapes.Pill)
+            .border(1.dp, TvColors.OnPrimaryContainer.copy(alpha = 0.24f), TvShapes.Pill)
             .padding(horizontal = 14.dp, vertical = 5.dp),
     ) {
         Text(
             text = label,
             color = TvColors.OnPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
         )

@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -568,14 +570,17 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                         value = query,
                         onValueChange = { query = it },
                         label = { Text("Search blocklists") },
+                        leadingIcon = {
+                            M3Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                            )
+                        },
                         singleLine = true,
                         enabled = loadError == null,
+                        shape = TvShapes.Medium,
                         modifier = Modifier.weight(1.3f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                        ),
+                        colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     )
                     TvSelectableChip(
                         label = stringResource(R.string.lbl_all),
@@ -616,14 +621,11 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                         label = { Text("Restore from link or stamp") },
                         singleLine = true,
                         enabled = !restoreLoading && !mutating,
+                        shape = TvShapes.Medium,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { submitRestore() }),
                         modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                        ),
+                        colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     )
                     TvButton(
                         text = if (restoreLoading) "Reading…" else "Restore",

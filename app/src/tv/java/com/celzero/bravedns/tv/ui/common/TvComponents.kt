@@ -10,13 +10,20 @@
 package com.celzero.bravedns.tv.ui.common
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,19 +34,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -48,40 +65,48 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvElevation
 import com.celzero.bravedns.tv.ui.theme.TvGradients
+import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSizes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.tv.ui.theme.rememberReducedMotion
 import kotlin.math.sin
 
 /**
- * Shared widgets for the TV flavor ("Cryptographic Iris & Pearl").
+ * Shared Material You / M3 Expressive widgets for the TV flavor
+ * ("Abyssal Sapphire & Aurora Sky").
  *
  * Screens prefer these primitives over raw tv-material components so
- * surface hierarchy, pearl-lavender / pure-white focus rings, non-dimming
- * CTAs, and semantic telemetry stay consistent app-wide.
+ * surface hierarchy, corner morphing, ice-sky / pure-white focus rings,
+ * non-dimming CTAs, physics motion, and semantic telemetry stay consistent.
  */
 
 /**
- * Filled primary/secondary/destructive action button.
+ * Filled primary/secondary/destructive action button with M3 Expressive
+ * corner morphing and aurora focus glow.
  *
- * Primary buttons step UP in luminance on focus (`#9D8DF7` → `#B8ACFF`)
+ * Primary buttons step UP in luminance on focus (`#6CD2FF` → `#9FE4FF`)
  * and acquire a crisp `2.dp` `#FFFFFF` focus ring so D-pad focus never dims
  * the primary CTA.
  */
@@ -116,14 +141,30 @@ fun TvButton(
         TvColors.PrimaryFocusRing
     }
 
+    val latestOnClick by rememberUpdatedState(onClick)
+    val glowColor = if (destructive) TvColors.Error.copy(alpha = 0.34f) else TvColors.FocusGlowScrim
+    val focusGlow = remember(glowColor) {
+        Glow(elevationColor = glowColor, elevation = TvElevation.FocusGlow)
+    }
+
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = ButtonDefaults.shape(shape = TvShapes.Medium),
+        shape = ButtonDefaults.shape(
+            shape = TvShapes.Medium,
+            focusedShape = TvShapes.MediumFocused,
+            pressedShape = TvShapes.MediumPressed,
+            disabledShape = TvShapes.Medium,
+        ),
         scale = ButtonDefaults.scale(
             scale = TvSizes.FocusScaleDown,
             focusedScale = TvSizes.FocusScaleUp,
             pressedScale = TvSizes.PressedScale,
+        ),
+        glow = ButtonDefaults.glow(
+            glow = Glow.None,
+            focusedGlow = focusGlow,
+            pressedGlow = focusGlow,
         ),
         border = ButtonDefaults.border(
             border = if (isCustomNeutralSurface) {
@@ -133,11 +174,11 @@ fun TvButton(
             },
             focusedBorder = Border(
                 border = BorderStroke(2.dp, focusRingColor),
-                shape = TvShapes.Medium,
+                shape = TvShapes.MediumFocused,
             ),
             pressedBorder = Border(
                 border = BorderStroke(2.dp, focusRingColor),
-                shape = TvShapes.Medium,
+                shape = TvShapes.MediumPressed,
             ),
         ),
         colors = if (destructive) {
@@ -164,13 +205,18 @@ fun TvButton(
             )
         },
         contentPadding = contentPadding,
-        modifier = modifier,
+        modifier = modifier
+            .focusProperties { canFocus = enabled }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(onTap = { latestOnClick() })
+            },
     ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
-                modifier = Modifier.size(TvSizes.LeadingIcon - 6.dp),
+                modifier = Modifier.size(TvSizes.LeadingIcon - 4.dp),
             )
             Spacer(Modifier.width(10.dp))
         }
@@ -179,9 +225,11 @@ fun TvButton(
 }
 
 /**
- * Shared pill selection chip for tabs, filters, and segmented pickers.
- * Selected chips rest on `PrimaryContainer` with a subtle border; D-pad focus
- * lifts to full `Primary` with a `2.dp` pearl-lavender ring.
+ * Material You Filter/Selection pill chip for tabs, filters, and segmented pickers.
+ *
+ * Selected chips rest on `PrimaryContainer` with a tonal outline and smoothly
+ * animate a leading `Check` icon via [TvMotion.quick]; D-pad focus lifts to full
+ * `Primary` with a `2.dp` ice-sky ring.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -208,7 +256,26 @@ fun TvSelectableChip(
         border = TvSurfaceStyles.railItemBorder(selected = selected),
         modifier = modifier,
     ) {
-        Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+        ) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = expandHorizontally(animationSpec = TvMotion.quick()) +
+                    fadeIn(animationSpec = TvMotion.quick()),
+                exit = shrinkHorizontally(animationSpec = TvMotion.quick()) +
+                    fadeOut(animationSpec = TvMotion.quick()),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+            }
             Text(
                 text = label,
                 style = style.copy(
@@ -273,7 +340,7 @@ enum class PillSeverity {
 }
 
 /**
- * Semantic status pill for binary or degraded protection states.
+ * Material You semantic status pill with animated tonal fill, border, and status dot.
  */
 @Composable
 fun TvStatusPill(
@@ -282,23 +349,37 @@ fun TvStatusPill(
     modifier: Modifier = Modifier,
     severity: PillSeverity = PillSeverity.SUCCESS,
 ) {
-    val container = when {
+    val targetContainer = when {
         !active || severity == PillSeverity.NEUTRAL -> TvColors.SurfaceContainerHigh
         severity == PillSeverity.WARNING -> TvColors.WarningContainer
         severity == PillSeverity.ERROR -> TvColors.ErrorContainer
         else -> TvColors.SuccessContainer
     }
-    val content = when {
+    val targetContent = when {
         !active || severity == PillSeverity.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
         severity == PillSeverity.WARNING -> TvColors.OnWarningContainer
         severity == PillSeverity.ERROR -> TvColors.OnErrorContainer
         else -> TvColors.OnSuccessContainer
     }
-    Box(
+    val targetDot = when {
+        !active || severity == PillSeverity.NEUTRAL -> TvColors.DisabledContent
+        severity == PillSeverity.WARNING -> TvColors.Warning
+        severity == PillSeverity.ERROR -> TvColors.Error
+        else -> TvColors.Success
+    }
+    val container by animateColorAsState(targetContainer, TvMotion.quick(), label = "pillBg")
+    val content by animateColorAsState(targetContent, TvMotion.quick(), label = "pillFg")
+    val dotColor by animateColorAsState(targetDot, TvMotion.quick(), label = "pillDot")
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .background(container, TvShapes.Pill)
-            .padding(horizontal = TvSpacing.ContentHorizontal, vertical = 6.dp),
+            .border(1.dp, dotColor.copy(alpha = 0.42f), TvShapes.Pill)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
     ) {
+        TvStatusDot(color = dotColor)
+        Spacer(Modifier.width(8.dp))
         Text(
             text = text,
             color = content,
@@ -308,7 +389,7 @@ fun TvStatusPill(
 }
 
 /**
- * Layered stat tile for dashboards (non-focusable display).
+ * Layered Material You stat tile for dashboards (non-focusable display).
  */
 @Composable
 fun TvStatTile(
@@ -320,12 +401,12 @@ fun TvStatTile(
     valueColor: Color? = null,
 ) {
     Surface(
-        shape = TvShapes.Medium,
+        shape = TvShapes.Large,
         colors = SurfaceDefaults.colors(
             containerColor = TvColors.SurfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Large),
         modifier = modifier,
     ) {
         Column(
@@ -338,14 +419,23 @@ fun TvStatTile(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            .copy(alpha = if (dimmed) 0.5f else 1f),
-                        modifier = Modifier.size(TvSizes.RailIcon + 2.dp),
-                    )
-                    Spacer(Modifier.width(TvSpacing.HeaderGap))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(
+                                TvColors.PrimaryContainer.copy(alpha = if (dimmed) 0.45f else 0.85f),
+                                TvShapes.Small,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = TvColors.Primary.copy(alpha = if (dimmed) 0.5f else 1f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
                 }
                 Text(
                     text = label,
@@ -355,19 +445,27 @@ fun TvStatTile(
                 )
             }
             Spacer(Modifier.height(TvSpacing.HeaderGap + 4.dp))
-            Text(
-                text = value,
-                color = (valueColor ?: MaterialTheme.colorScheme.onSurface)
-                    .copy(alpha = if (dimmed) 0.6f else 1f),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    fadeIn(TvMotion.quick()) togetherWith fadeOut(TvMotion.quick())
+                },
+                label = "statValue",
+            ) { currentValue ->
+                Text(
+                    text = currentValue,
+                    color = (valueColor ?: MaterialTheme.colorScheme.onSurface)
+                        .copy(alpha = if (dimmed) 0.6f else 1f),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
 
 /**
- * Hero panel with subtle iris-to-graphite gradient wash and hairline border.
+ * Hero panel with atmospheric sapphire-to-abyssal gradient wash and hairline border.
  */
 @Composable
 fun TvHeroCard(
@@ -402,7 +500,8 @@ fun TvHeroCard(
 }
 
 /**
- * Uppercase primary-toned section header with optional trailing slot.
+ * Material You uppercase section header with a leading aurora-sky accent bar
+ * and optional trailing action slot.
  */
 @Composable
 fun TvSectionHeader(
@@ -414,8 +513,15 @@ fun TvSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = TvSpacing.GroupGap, bottom = TvSpacing.HeaderGap, start = 4.dp),
+            .padding(top = TvSpacing.GroupGap, bottom = TvSpacing.HeaderGap, start = 2.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(16.dp)
+                .background(MaterialTheme.colorScheme.primary, TvShapes.Pill),
+        )
+        Spacer(Modifier.width(10.dp))
         Text(
             text = text.uppercase(),
             color = MaterialTheme.colorScheme.primary,
@@ -471,22 +577,30 @@ internal fun TvCheckBadge(
     }
 }
 
-/** Small circular semantic-status indicator (active/off/attention). */
+/** Circular semantic-status indicator with subtle outer tonal halo. */
 @Composable
 fun TvStatusDot(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    val animatedColor by animateColorAsState(color, TvMotion.quick(), label = "statusDot")
     Box(
         modifier = modifier
-            .size(10.dp)
-            .background(color, TvShapes.Pill),
-    )
+            .size(12.dp)
+            .background(animatedColor.copy(alpha = 0.24f), TvShapes.Pill),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(animatedColor, TvShapes.Pill),
+        )
+    }
 }
 
 /**
- * Compact label/value row with a semantic dot — the hero's right-hand
- * status modules (DNS / Firewall / Proxy).
+ * Material You tonal telemetry capsule inside the Home Hero's right-hand
+ * status stack (DNS / Firewall / Proxy).
  */
 @Composable
 fun TvStatusModule(
@@ -498,26 +612,33 @@ fun TvStatusModule(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier,
+        modifier = modifier
+            .fillMaxWidth()
+            .background(TvColors.SurfaceContainerLowest.copy(alpha = 0.56f), TvShapes.Small)
+            .border(1.dp, TvColors.BorderVariant.copy(alpha = 0.72f), TvShapes.Small)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         TvStatusDot(color = dotColor)
-        Spacer(Modifier.width(TvSpacing.HeaderGap / 2))
-        Column {
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = label,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium,
                 )
-                Spacer(Modifier.width(TvSpacing.HeaderGap / 2))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = value,
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (!detail.isNullOrBlank()) {
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -531,7 +652,8 @@ fun TvStatusModule(
 }
 
 /**
- * Quick-action card for the Home shortcut row.
+ * Material You quick-action card for the Home shortcut row, with animated
+ * trailing chevron nudge on D-pad focus.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -544,6 +666,13 @@ fun TvQuickActionCard(
     accentContainer: Color = TvColors.SurfaceContainerHighest,
     enabled: Boolean = true,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val chevronOffset by animateDpAsState(
+        targetValue = if (focused) 3.dp else 0.dp,
+        animationSpec = TvMotion.expressive(),
+        label = "quickActionChevron",
+    )
+
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -553,15 +682,17 @@ fun TvQuickActionCard(
             content = MaterialTheme.colorScheme.onSurface,
         ),
         border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Panel),
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .background(
                         if (enabled) accentContainer else TvColors.DisabledContainer,
                         TvShapes.Medium,
@@ -572,7 +703,7 @@ fun TvQuickActionCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (enabled) accent else TvColors.DisabledContent,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             Spacer(Modifier.width(TvSpacing.CardGap))
@@ -583,19 +714,27 @@ fun TvQuickActionCard(
                 } else {
                     TvColors.DisabledContent
                 },
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(18.dp)
+                    .offset { IntOffset(chevronOffset.roundToPx(), 0) },
             )
         }
     }
 }
 
 /**
- * Compact straight-line shortcut button sharing [TvQuickActionCard]'s visual
- * grammar (neutral elevated card with a tinted icon badge), sized for
- * single-row utility strips above primary content on dense TV screens
- * (e.g., RPN Locations and DNS).
+ * Compact straight-line shortcut button sharing [TvQuickActionCard]'s Material You
+ * visual grammar, sized for single-row utility strips above dense TV screens.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -628,11 +767,11 @@ fun TvCompactShortcutCard(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(30.dp)
                     .background(
                         if (enabled) accentContainer else TvColors.DisabledContainer,
                         TvShapes.Small,
@@ -663,7 +802,7 @@ fun TvCompactShortcutCard(
                             if (active) TvColors.SuccessContainer else TvColors.SurfaceContainerHigh,
                             TvShapes.Pill,
                         )
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = badge,
@@ -697,7 +836,7 @@ fun formatLinkSpeedMbps(linkMbps: Int): String {
 }
 
 /**
- * One recent-activity event row (display-only).
+ * One recent-activity event row (display-only) with Material You tonal pill badge.
  */
 @Composable
 fun TvEventRow(
@@ -713,11 +852,12 @@ fun TvEventRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = TvSpacing.RowGap),
+            .background(TvColors.SurfaceContainerLowest.copy(alpha = 0.42f), TvShapes.Small)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(38.dp)
                 .background(kindColor.copy(alpha = 0.16f), TvShapes.Small),
             contentAlignment = Alignment.Center,
         ) {
@@ -731,22 +871,30 @@ fun TvEventRow(
         Spacer(Modifier.width(TvSpacing.CardGap))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = kind,
-                    color = kindColor,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Box(
+                    modifier = Modifier
+                        .background(kindColor.copy(alpha = 0.15f), TvShapes.Pill)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = kind,
+                        color = kindColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 Spacer(Modifier.width(TvSpacing.HeaderGap))
                 Text(
                     text = primary,
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             if (!secondary.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = secondary,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -775,26 +923,35 @@ data class ActivitySlot(
 )
 
 /**
- * High-performance single-canvas network-activity spline visualization.
+ * High-performance single-canvas network-activity spline visualization
+ * with physics-driven amplitude reveal and glowing endpoint markers.
  *
- * Replaces 36 separate `LinearWavyProgressIndicator` layout/draw nodes
- * with one [Modifier.drawWithCache] canvas that caches smooth cubic Bezier
- * stroke and gradient-area [Path]s across Total (`Primary`), Allowed
- * (`Success`), and Blocked (`Warning`) series. Zero layout children and
- * zero per-frame allocations during D-pad scrolling.
+ * Uses [Modifier.drawWithCache] across Total (`Primary`), Allowed (`Success`),
+ * and Blocked (`Warning`) series while respecting [rememberReducedMotion].
  */
 @Composable
 fun TvActivityWave(
     slots: List<ActivitySlot>,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val revealAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(slots, reducedMotion) {
+        if (reducedMotion) {
+            revealAnim.snapTo(1f)
+        } else {
+            revealAnim.animateTo(1f, TvMotion.spatial())
+        }
+    }
+    val reveal = revealAnim.value
+
     val summary = slots.fold(0L to 0L) { acc, slot ->
         acc.first + slot.allowed to acc.second + slot.blocked
     }
     val totalColor = TvColors.Primary
     val allowedColor = TvColors.Success
     val blockedColor = TvColors.Warning
-    val guideColor = TvColors.BorderVariant.copy(alpha = 0.55f)
+    val guideColor = TvColors.BorderVariant.copy(alpha = 0.6f)
 
     Spacer(
         modifier = modifier
@@ -808,8 +965,8 @@ fun TvActivityWave(
                 val w = size.width
                 val h = size.height
                 val strokePx = TvSizes.ActivityWaveStroke.toPx()
-                val padX = strokePx * 2f
-                val topPad = 10.dp.toPx()
+                val padX = strokePx * 2.5f
+                val topPad = 12.dp.toPx()
                 val bottomY = (h - 8.dp.toPx()).coerceAtLeast(topPad + 8f)
                 val usableH = (bottomY - topPad).coerceAtLeast(8f)
                 val usableW = (w - padX * 2f).coerceAtLeast(8f)
@@ -832,13 +989,14 @@ fun TvActivityWave(
                         val t = i.toFloat() / (count - 1).toFloat()
                         val x = padX + t * usableW
                         val v = values.getOrElse(i) { 0L }
-                        val norm = if (allQuiet) {
-                            (0.06f + 0.025f * sin((t * 6.28318f) + idlePhase)) * maxScale
+                        val rawNorm = if (allQuiet) {
+                            (0.06f + 0.028f * sin((t * 6.28318f) + idlePhase)) * maxScale
                         } else if (v <= 0L) {
-                            0.035f * maxScale
+                            0.038f * maxScale
                         } else {
                             ((v.toFloat() / sharedMax.toFloat()).coerceIn(0.06f, 1f)) * maxScale
                         }
+                        val norm = rawNorm * reveal
                         val y = bottomY - norm * usableH
                         pts.add(Offset(x, y))
                     }
@@ -866,17 +1024,17 @@ fun TvActivityWave(
                 val (blockedLine, blockedFill, blockedEnd) = buildSeriesPaths(blocked, 0.62f, 2.8f)
 
                 val totalBrush = Brush.verticalGradient(
-                    colors = listOf(totalColor.copy(alpha = 0.22f), Color.Transparent),
+                    colors = listOf(totalColor.copy(alpha = 0.26f), Color.Transparent),
                     startY = topPad,
                     endY = bottomY,
                 )
                 val allowedBrush = Brush.verticalGradient(
-                    colors = listOf(allowedColor.copy(alpha = 0.16f), Color.Transparent),
+                    colors = listOf(allowedColor.copy(alpha = 0.18f), Color.Transparent),
                     startY = topPad,
                     endY = bottomY,
                 )
                 val blockedBrush = Brush.verticalGradient(
-                    colors = listOf(blockedColor.copy(alpha = 0.18f), Color.Transparent),
+                    colors = listOf(blockedColor.copy(alpha = 0.20f), Color.Transparent),
                     startY = topPad,
                     endY = bottomY,
                 )
@@ -886,9 +1044,9 @@ fun TvActivityWave(
                     join = StrokeJoin.Round,
                 )
                 val dotRadius = strokePx * 1.35f
+                val haloRadius = strokePx * 2.8f
 
                 onDrawBehind {
-                    // Subtle reference grid hairlines for 10-foot readability.
                     for (step in 0..2) {
                         val gy = topPad + (usableH * step / 2f)
                         drawLine(
@@ -907,6 +1065,10 @@ fun TvActivityWave(
                     drawPath(path = allowedLine, color = allowedColor, style = lineStroke)
                     drawPath(path = blockedLine, color = blockedColor, style = lineStroke)
 
+                    drawCircle(color = totalColor.copy(alpha = 0.28f), radius = haloRadius, center = totalEnd)
+                    drawCircle(color = allowedColor.copy(alpha = 0.28f), radius = haloRadius, center = allowedEnd)
+                    drawCircle(color = blockedColor.copy(alpha = 0.28f), radius = haloRadius, center = blockedEnd)
+
                     drawCircle(color = totalColor, radius = dotRadius, center = totalEnd)
                     drawCircle(color = allowedColor, radius = dotRadius, center = allowedEnd)
                     drawCircle(color = blockedColor, radius = dotRadius, center = blockedEnd)
@@ -922,7 +1084,7 @@ fun TvActivityWave(
 fun TvWaveLegend(modifier: Modifier = Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap + 4.dp),
         modifier = modifier,
     ) {
         TvWaveLegendItem(label = "Network", color = TvColors.Primary)
@@ -946,9 +1108,7 @@ private fun TvWaveLegendItem(label: String, color: Color) {
     }
 }
 
-/**
- * Hero state wrapper: cross-fades between protection states.
- */
+/** Animates transitions between protection states. */
 @Composable
 fun AnimatedProtectionState(
     targetState: String,
@@ -958,10 +1118,10 @@ fun AnimatedProtectionState(
     AnimatedContent(
         targetState = targetState,
         transitionSpec = {
-            (fadeIn(animationSpec = tween(180)) + scaleIn(
-                initialScale = 0.96f,
-                animationSpec = tween(180),
-            )) togetherWith fadeOut(animationSpec = tween(120))
+            (fadeIn(animationSpec = TvMotion.quick()) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = TvMotion.expressive(),
+            )) togetherWith fadeOut(animationSpec = TvMotion.quick())
         },
         label = "protectionState",
         modifier = modifier,

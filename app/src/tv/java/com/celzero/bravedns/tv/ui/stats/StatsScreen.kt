@@ -10,7 +10,8 @@
 package com.celzero.bravedns.tv.ui.stats
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,15 +23,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,17 +47,19 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.tv.ui.common.Surface
-import com.celzero.bravedns.tv.ui.common.TvChipRow
-import com.celzero.bravedns.tv.ui.common.TvTabRow
+import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
-import com.celzero.bravedns.tv.ui.theme.TvShapes
-import com.celzero.bravedns.tv.ui.theme.TvSpacing
-import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.data.AppConnection
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.StatsSummaryDao
+import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.TvSectionHeader
+import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvShapes
+import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import org.koin.compose.koinInject
@@ -61,32 +67,10 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
- * Stats destination — summary of who used the tunnel, who got
- * blocked, and where bytes went over a chosen time window.
- *
- * Tabs (one [Pager] each):
- *
- *  * **Top apps** — `StatsSummaryDao.getMostAllowedApps(to)` —
- *    foreground apps sorted by total bytes (down + up).
- *  * **Top domains** — `StatsSummaryDao.getMostContactedDomains(to)`.
- *  * **Top IPs** — `ConnectionTrackerDAO.getMostContactedIps(to)`.
- *  * **Blocked apps** — `StatsSummaryDao.getMostBlockedApps(to)`.
- *  * **Blocked domains** — `StatsSummaryDao.getMostBlockedDomains(to)`.
- *
- * Time-window selector (top of the screen, before the tabs):
- *
- *  * 1 h (default)
- *  * 24 h
- *  * 7 d
- *
- * The window maps to a `to` Long upstream's DAO queries treat as
- * `WHERE … timestamp > :to`. The phone's
- * `SummaryStatisticsViewModel` does exactly the same arithmetic.
- *
- * Rows show app/domain/IP + an aggregate count from
- * [AppConnection.count] (or bytes for the allowed-apps query — the
- * value column is whatever the underlying query optimises for, so
- * we just format the int).
+ * Stats destination — structured network rankings over a selectable look-back
+ * window (`1 hour`, `24 hours`, `7 days`) separated cleanly from the five
+ * ranking categories (`Most Active Apps`, `Most Contacted Domains`,
+ * `Most Contacted IPs`, `Most Blocked Apps`, `Most Blocked Domains`).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -97,7 +81,7 @@ fun StatsScreen(navController: NavController? = null) {
     var window by remember { mutableStateOf(StatsWindow.ONE_HOUR) }
     var tab by remember { mutableStateOf(StatsTab.TOP_APPS) }
     val to = System.currentTimeMillis() - window.millis
-    // Parks D-pad focus on the selected tab after screen entry; the
+    // Parks D-pad focus on the selected category tab after screen entry; the
     // 150 ms delay outruns the nav rail's 80 ms route-change anchor.
     val selectedTabFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -106,18 +90,28 @@ fun StatsScreen(navController: NavController? = null) {
     }
 
     TvScreenScaffold(
-        title = "Stats",
-        subtitle = "${tab.label} · ${window.label} — select a row with more detail to drill down.",
+        title = "Statistics",
+        subtitle = tab.description,
+        compactHeader = true,
+        headerTrailing = {
+            StatsWindowTrack(current = window, onSelect = { window = it })
+        },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            WindowSelector(current = window, onSelect = { window = it })
-            Spacer(Modifier.height(TvSpacing.GroupGap))
-            TabChipRow(
+            StatsCategoryTrack(
                 active = tab,
                 onSelect = { tab = it },
                 selectedFocusRequester = selectedTabFocus,
             )
-            Spacer(Modifier.height(TvSpacing.GroupGap))
+            TvSectionHeader(
+                text = "${tab.sectionTitle} · ${window.summaryLabel}",
+            ) {
+                Text(
+                    text = tab.metricLabel,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
 
             val flow = remember(tab, to) {
                 pagerFlowFor(tab, to, statsDao, connDao)
@@ -146,31 +140,78 @@ private fun pagerFlowFor(
     }.flow
 }
 
+/** Header time-window pill track (`1 hour` · `24 hours` · `7 days`). */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TabChipRow(
+internal fun StatsWindowTrack(current: StatsWindow, onSelect: (StatsWindow) -> Unit) {
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Pill,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatsWindow.entries.forEach { option ->
+                key(option) {
+                    TvSelectableChip(
+                        label = option.chipLabel,
+                        selected = option == current,
+                        onClick = { onSelect(option) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Segmented stats category track. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+internal fun StatsCategoryTrack(
     active: StatsTab,
     onSelect: (StatsTab) -> Unit,
     selectedFocusRequester: FocusRequester?,
 ) {
-    TvTabRow(
-        tabs = StatsTab.entries.toList(),
-        selected = active,
-        label = { it.label },
-        onSelect = onSelect,
-        selectedFocusRequester = selectedFocusRequester,
-    )
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun WindowSelector(current: StatsWindow, onSelect: (StatsWindow) -> Unit) {
-    TvChipRow(
-        options = StatsWindow.entries.toList(),
-        selected = current,
-        label = { it.label },
-        onSelect = onSelect,
-    )
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Pill,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatsTab.entries.forEach { option ->
+                key(option) {
+                    val chipModifier = if (option == active && selectedFocusRequester != null) {
+                        Modifier.focusRequester(selectedFocusRequester)
+                    } else {
+                        Modifier
+                    }
+                    TvSelectableChip(
+                        label = option.chipLabel,
+                        selected = option == active,
+                        onClick = { onSelect(option) },
+                        modifier = chipModifier,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -186,7 +227,7 @@ private fun StatsList(
 
     when {
         isLoading -> CenterLabel("Loading…")
-        isEmpty -> CenterLabel("No data for this window yet.")
+        isEmpty -> CenterLabel("No activity recorded in this time window yet.")
         else -> LazyColumn(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize(),
@@ -232,12 +273,14 @@ private fun keyFor(row: AppConnection): String =
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () -> Unit) {
+internal fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
         colors = TvSurfaceStyles.rowColors(),
-        modifier = Modifier.fillMaxWidth().focusable(),
+        scale = TvSurfaceStyles.expressiveScale(),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -249,6 +292,7 @@ private fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () -
                 Text(
                     text = primaryLabel(tab, row),
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -258,7 +302,7 @@ private fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () -
                     Text(
                         text = secondary,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -268,6 +312,8 @@ private fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () -
             Text(
                 text = trailing(tab, row),
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -276,17 +322,25 @@ private fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () -
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun RankTile(rank: Int) {
+    val (container, content) = when (rank) {
+        1 -> TvColors.PrimaryContainer to TvColors.OnPrimaryContainer
+        2 -> TvColors.SecondaryContainer to TvColors.OnSecondaryContainer
+        3 -> TvColors.TertiaryContainer to TvColors.OnTertiaryContainer
+        else -> TvColors.SurfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Box(
         modifier = Modifier
-            .width(36.dp)
-            .background(MaterialTheme.colorScheme.tertiary, TvShapes.ExtraSmall)
-            .padding(vertical = 4.dp),
+            .width(44.dp)
+            .background(container, TvShapes.Small)
+            .border(1.dp, content.copy(alpha = 0.22f), TvShapes.Small)
+            .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "#$rank",
-            color = MaterialTheme.colorScheme.onTertiary,
+            color = content,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -347,16 +401,50 @@ private fun humanBytes(bytes: Long): String {
     return String.format("%.1f %s", v, units[i])
 }
 
-private enum class StatsWindow(val label: String, val millis: Long) {
-    ONE_HOUR("1 h", 60L * 60L * 1000L),
-    TWENTY_FOUR_HOUR("24 h", 24L * 60L * 60L * 1000L),
-    SEVEN_DAYS("7 d", 7L * 24L * 60L * 60L * 1000L),
+internal enum class StatsWindow(
+    val chipLabel: String,
+    val summaryLabel: String,
+    val millis: Long,
+) {
+    ONE_HOUR("1 hour", "Past 1 hour", 60L * 60L * 1000L),
+    TWENTY_FOUR_HOUR("24 hours", "Past 24 hours", 24L * 60L * 60L * 1000L),
+    SEVEN_DAYS("7 days", "Past 7 days", 7L * 24L * 60L * 60L * 1000L),
 }
 
-private enum class StatsTab(val label: String) {
-    TOP_APPS("Top apps"),
-    TOP_DOMAINS("Top domains"),
-    TOP_IPS("Top IPs"),
-    BLOCKED_APPS("Blocked apps"),
-    BLOCKED_DOMAINS("Blocked domains"),
+internal enum class StatsTab(
+    val chipLabel: String,
+    val sectionTitle: String,
+    val description: String,
+    val metricLabel: String,
+) {
+    TOP_APPS(
+        chipLabel = "Most Active Apps",
+        sectionTitle = "Most active apps",
+        description = "Apps ranked by allowed data volume — select an app to configure its firewall rule.",
+        metricLabel = "Data used",
+    ),
+    TOP_DOMAINS(
+        chipLabel = "Top Domains",
+        sectionTitle = "Most contacted domains",
+        description = "Domains queried most frequently — select a domain to inspect connection details.",
+        metricLabel = "Queries",
+    ),
+    TOP_IPS(
+        chipLabel = "Top IPs",
+        sectionTitle = "Most contacted IP addresses",
+        description = "Destination IP endpoints ranked by connection count.",
+        metricLabel = "Connections",
+    ),
+    BLOCKED_APPS(
+        chipLabel = "Blocked Apps",
+        sectionTitle = "Most blocked apps",
+        description = "Apps with the highest number of blocked connection attempts.",
+        metricLabel = "Blocked",
+    ),
+    BLOCKED_DOMAINS(
+        chipLabel = "Blocked Domains",
+        sectionTitle = "Most blocked domains",
+        description = "Tracker, ad, or restricted domains blocked most frequently.",
+        metricLabel = "Blocked",
+    ),
 }

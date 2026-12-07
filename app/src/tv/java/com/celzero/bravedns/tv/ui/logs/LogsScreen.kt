@@ -10,7 +10,9 @@
 package com.celzero.bravedns.tv.ui.logs
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +35,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,11 +66,13 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -304,20 +311,22 @@ private fun SearchControls(
         )
         Surface(
             onClick = onOpenAppPicker,
-            shape = TvSurfaceStyles.interactiveShape(),
+            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
             colors = TvSurfaceStyles.rowColors(),
+            border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
             modifier = Modifier.width(260.dp),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(
                     text = "App filter",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = selectedAppName,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -334,15 +343,21 @@ private fun SearchField(
     modifier: Modifier = Modifier,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
-    Surface(
-        shape = TvShapes.Small,
-        colors = SurfaceDefaults.colors(
-            containerColor = if (hasFocus) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (hasFocus) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
-        modifier = modifier,
+    val containerColor by animateColorAsState(
+        targetValue = if (hasFocus) TvColors.SurfaceFocused else TvColors.SurfaceContainerLow,
+        animationSpec = TvMotion.quick(),
+        label = "logSearchContainer",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (hasFocus) TvColors.FocusRing else TvColors.BorderVariant,
+        animationSpec = TvMotion.quick(),
+        label = "logSearchBorder",
+    )
+    Box(
+        modifier = modifier
+            .clip(TvShapes.Pill)
+            .background(containerColor, TvShapes.Pill)
+            .border(if (hasFocus) 2.dp else 1.dp, borderColor, TvShapes.Pill),
     ) {
         BasicTextField(
             value = query,
@@ -350,26 +365,37 @@ private fun SearchField(
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                color = if (hasFocus) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface,
             ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = 54.dp)
                 .focusable()
                 .onFocusChanged { hasFocus = it.isFocused }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             decorationBox = { innerTextField ->
-                if (query.isBlank()) {
-                    Text(
-                        text = "Search app, domain, IP, rule…",
-                        color = if (hasFocus) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = if (hasFocus) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
                     )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isBlank()) {
+                            Text(
+                                text = "Search app, domain, IP, rule…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                        innerTextField()
+                    }
                 }
-                innerTextField()
             },
         )
     }
@@ -391,16 +417,17 @@ private fun OverlayBackdrop(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(TvColors.Scrim.copy(alpha = 0.72f))
+            .background(TvColors.Scrim.copy(alpha = 0.76f))
             .padding(32.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            shape = TvShapes.Medium,
+        androidx.tv.material3.Surface(
+            shape = TvShapes.ExtraLarge,
             colors = SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = TvColors.SurfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
+            border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
             modifier = Modifier
                 .fillMaxWidth(cardWidthFraction)
                 .then(
@@ -416,7 +443,7 @@ private fun OverlayBackdrop(
                         if (cardHeightFraction != null) Modifier.fillMaxSize()
                         else Modifier.verticalScroll(rememberScrollState())
                     )
-                    .padding(20.dp),
+                    .padding(24.dp),
                 content = content,
             )
         }
@@ -682,13 +709,13 @@ private fun keyFor(item: Any): Any = when (item) {
 private fun ConnectionRow(c: ConnectionTracker, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
         colors = TvSurfaceStyles.rowColors(),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.ExtraSmall),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BlockChip(blocked = c.isBlocked)
@@ -698,6 +725,7 @@ private fun ConnectionRow(c: ConnectionTracker, onClick: () -> Unit) {
                     text = c.appName.ifBlank { "uid ${c.uid}" } +
                         "  →  " + c.ipAddress + (if (c.port > 0) ":${c.port}" else ""),
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -731,13 +759,13 @@ private fun ConnectionRow(c: ConnectionTracker, onClick: () -> Unit) {
 private fun DnsRow(d: DnsLog, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
         colors = TvSurfaceStyles.rowColors(),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.ExtraSmall),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BlockChip(blocked = d.isBlocked)
@@ -746,6 +774,7 @@ private fun DnsRow(d: DnsLog, onClick: () -> Unit) {
                 Text(
                     text = d.queryStr.ifBlank { "(empty query)" },
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -779,18 +808,20 @@ private fun DnsRow(d: DnsLog, onClick: () -> Unit) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun BlockChip(blocked: Boolean) {
-    val color = if (blocked) MaterialTheme.colorScheme.error else TvColors.Success
-    val onColor = if (blocked) MaterialTheme.colorScheme.onError else TvColors.OnSuccess
+    val container = if (blocked) TvColors.ErrorContainer else TvColors.SuccessContainer
+    val onColor = if (blocked) TvColors.OnErrorContainer else TvColors.OnSuccessContainer
     val label = if (blocked) "BLK" else "OK"
     Box(
         modifier = Modifier
-            .background(color, TvShapes.Pill)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .background(container, TvShapes.Pill)
+            .border(1.dp, onColor.copy(alpha = 0.25f), TvShapes.Pill)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
         Text(
             label,
             color = onColor,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
