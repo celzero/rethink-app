@@ -116,9 +116,17 @@ data class PacResult(val url: String, val host: String, val raw: String) {
 
     val directives: List<PacDirective> = PacDirective.parseAll(raw)
 
-    val isDirect: Boolean get() = directives.isEmpty() || directives.first().isDirect
+    /**
+     * True only when the script explicitly said DIRECT. An empty or unparseable result is not
+     * treated as direct: silently routing around a proxy the user asked for would be worse than
+     * reporting that the script returned nothing usable.
+     */
+    val isDirect: Boolean get() = directives.firstOrNull()?.isDirect == true
 
     val primary: PacDirective? get() = directives.firstOrNull()
+
+    /** True when the script returned text but no entry could be understood. */
+    val isUnusable: Boolean get() = directives.isEmpty() && raw.isNotEmpty()
 
     override fun toString(): String = if (directives.isEmpty()) raw else directives.joinToString("; ")
 }
@@ -133,6 +141,11 @@ data class PacResult(val url: String, val host: String, val raw: String) {
  * val result = script.findProxyForURL("https://example.com/", "example.com")
  * result.primary // SOCKS5 127.0.0.1:9050, or DIRECT
  * ```
+ *
+ * Instances are not thread-safe: the interpreter keeps evaluation state (step and call-depth
+ * counters). Compile one script per caller, or serialize access. Compilation and evaluation also
+ * happen on the calling thread, and [PacEnvironment.system] resolves DNS over the network, so call
+ * from a background thread.
  */
 class PacScript private constructor(
     val source: String,
@@ -140,16 +153,14 @@ class PacScript private constructor(
     private val interpreter: PacInterpreter
 ) {
 
-    /** Evaluates `FindProxyForURL(url, host)`. */
+    /** Evaluates `FindProxyForURL(url, host)`; [host] defaults to the url's host. */
     @Throws(PacRuntimeException::class)
-    fun findProxyForURL(url: String, host: String): PacResult {
+    fun findProxyForURL(url: String, host: String = hostOf(url)): PacResult {
         val raw = interpreter
             .callFunction(findProxyForURL, listOf(PacValue.Str(url), PacValue.Str(host)))
             .toDisplayString()
         return PacResult(url, host, raw.trim())
     }
-
-    fun findProxyForUrl(url: String): PacResult = findProxyForURL(url, hostOf(url))
 
     companion object {
 

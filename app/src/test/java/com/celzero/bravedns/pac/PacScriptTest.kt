@@ -170,7 +170,7 @@ class PacScriptTest {
             function FindProxyForURL(url, host) {
                 var isLocal = isPlainHostName(host) || dnsDomainIs(host, ".lan");
                 var useProxy = !isLocal && (port + 80 > 9000);
-                return useProxy ? "SOCKS5 127.0.0.1:" + port : "DIRECT";
+                return useProxy ? "SOCKS5 127.0.0.1:" + (port + 80) : "DIRECT";
             }
         """.trimIndent()
 
@@ -236,6 +236,35 @@ class PacScriptTest {
             }
         """.trimIndent()
         assertEquals("office", evaluate(script, "https://example.com/").primary?.host)
+    }
+
+    @Test
+    fun `wrapping time and date ranges are inclusive across the boundary`() {
+        val script = """
+            function FindProxyForURL(url, host) {
+                if (timeRange(22, 2, "GMT")) return "PROXY night:8080";
+                return "DIRECT";
+            }
+        """.trimIndent()
+        // the fixed clock is 12:00 GMT, outside 22:00-02:00
+        assertTrue(evaluate(script, "https://example.com/").isDirect)
+
+        val lateNight = PacScript.compile(
+            script,
+            environment(time = FIXED_TIME + 11 * 60 * 60 * 1000L)
+        )
+        assertEquals(
+            "night",
+            lateNight.findProxyForURL("https://example.com/", "example.com").primary?.host
+        )
+
+        val dates = """
+            function FindProxyForURL(url, host) {
+                return dateRange("NOV", "FEB", "GMT") ? "PROXY winter:8080" : "DIRECT";
+            }
+        """.trimIndent()
+        // 2026-12-07 falls inside the wrapped November-February range
+        assertEquals("winter", evaluate(dates, "https://example.com/").primary?.host)
     }
 
     @Test
@@ -340,6 +369,56 @@ class PacScriptTest {
         } catch (e: PacRuntimeException) {
             assertTrue(e.message!!.contains("step limit"))
         }
+    }
+
+    @Test
+    fun `runaway recursion is stopped instead of crashing`() {
+        val script = """
+            function again(n) {
+                return again(n + 1);
+            }
+
+            function FindProxyForURL(url, host) {
+                return again(0);
+            }
+        """.trimIndent()
+        try {
+            evaluate(script, "https://example.com/")
+            fail("expected the call depth limit to trip")
+        } catch (e: PacRuntimeException) {
+            assertTrue(e.message!!.contains("call depth"))
+        }
+    }
+
+    @Test
+    fun `an unparseable result is not treated as direct`() {
+        val result = evaluate(
+            """
+            function FindProxyForURL(url, host) {
+                return "CARRIER PIGEON";
+            }
+            """.trimIndent(),
+            "https://example.com/"
+        )
+        assertFalse(result.isDirect)
+        assertTrue(result.isUnusable)
+        assertNull(result.primary)
+    }
+
+    @Test
+    fun `variables declared in a block are visible function wide`() {
+        val script = """
+            function FindProxyForURL(url, host) {
+                if (true) {
+                    var chosen = "SOCKS5 127.0.0.1:9050";
+                }
+                return chosen;
+            }
+        """.trimIndent()
+        assertEquals(
+            PacDirective(PacDirective.Type.SOCKS5, "127.0.0.1", 9050),
+            evaluate(script, "https://example.com/").primary
+        )
     }
 
     companion object {

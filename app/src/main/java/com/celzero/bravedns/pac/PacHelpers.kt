@@ -140,16 +140,20 @@ internal object PacLibrary {
         })
 
         scope.declare("Math", PacValue.Obj(mutableMapOf<String, PacValue>(
-            "floor" to native("floor") { PacValue.of(kotlin.math.floor(args.number(0))) },
-            "ceil" to native("ceil") { PacValue.of(kotlin.math.ceil(args.number(0))) },
-            "round" to native("round") { PacValue.of(kotlin.math.round(args.number(0))) },
-            "abs" to native("abs") { PacValue.of(kotlin.math.abs(args.number(0))) },
-            "max" to native("max") { PacValue.of(args.maxOfOrNull { it.toNumber() } ?: Double.NaN) },
-            "min" to native("min") { PacValue.of(args.minOfOrNull { it.toNumber() } ?: Double.NaN) },
+            "floor" to native("floor") { args -> PacValue.of(kotlin.math.floor(args.number(0))) },
+            "ceil" to native("ceil") { args -> PacValue.of(kotlin.math.ceil(args.number(0))) },
+            "round" to native("round") { args -> PacValue.of(kotlin.math.round(args.number(0))) },
+            "abs" to native("abs") { args -> PacValue.of(kotlin.math.abs(args.number(0))) },
+            "max" to native("max") { args ->
+                PacValue.of(args.maxOfOrNull { it.toNumber() } ?: Double.NaN)
+            },
+            "min" to native("min") { args ->
+                PacValue.of(args.minOfOrNull { it.toNumber() } ?: Double.NaN)
+            },
             "pow" to native("pow") { args ->
                 PacValue.of(args.number(0).pow(args.number(1)))
             },
-            "sqrt" to native("sqrt") { PacValue.of(kotlin.math.sqrt(args.number(0))) }
+            "sqrt" to native("sqrt") { args -> PacValue.of(kotlin.math.sqrt(args.number(0))) }
         )))
     }
 

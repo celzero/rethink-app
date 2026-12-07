@@ -21,7 +21,10 @@ class PacRuntimeException(message: String, val line: Int = 0) : Exception(
 )
 
 /** Lexical scope used by the interpreter; the global scope holds the PAC helper library. */
-internal class Scope(private val parent: Scope? = null) {
+internal class Scope(
+    private val parent: Scope? = null,
+    private val functionScope: Boolean = false
+) {
 
     private val variables = HashMap<String, PacValue>()
 
@@ -31,6 +34,15 @@ internal class Scope(private val parent: Scope? = null) {
 
     fun declare(name: String, value: PacValue) {
         variables[name] = value
+    }
+
+    /** `var` is function scoped in JavaScript, so it lands in the nearest function scope. */
+    fun declareVar(name: String, value: PacValue) {
+        if (functionScope || parent == null) {
+            variables[name] = value
+        } else {
+            parent.declareVar(name, value)
+        }
     }
 
     fun assign(name: String, value: PacValue): Boolean {
@@ -58,8 +70,9 @@ private class ContinueSignal : RuntimeException(null, null, false, false)
 internal class PacInterpreter(private val environment: PacEnvironment) {
 
     private var steps = 0
+    private var callDepth = 0
 
-    val globalScope: Scope = Scope().also { PacLibrary.install(it, environment) }
+    val globalScope: Scope = Scope(functionScope = true).also { PacLibrary.install(it, environment) }
 
     fun execute(program: List<Stmt>) {
         execStatements(program, globalScope)
@@ -91,7 +104,7 @@ internal class PacInterpreter(private val environment: PacEnvironment) {
             is BlockStmt -> execStatements(statement.statements, Scope(scope))
             is EmptyStmt -> Unit
             is VarStmt -> statement.declarations.forEach { (name, initializer) ->
-                scope.declare(name, initializer?.let { eval(it, scope) } ?: PacValue.Undefined)
+                scope.declareVar(name, initializer?.let { eval(it, scope) } ?: PacValue.Undefined)
             }
 
             is FunctionStmt -> Unit // hoisted by execStatements
@@ -199,15 +212,22 @@ internal class PacInterpreter(private val environment: PacEnvironment) {
         when (callee) {
             is PacValue.Native -> return callee.call(args)
             is PacValue.Func -> {
-                val functionScope = Scope(callee.closure)
-                callee.params.forEachIndexed { index, name ->
-                    functionScope.declare(name, args.getOrNull(index) ?: PacValue.Undefined)
+                if (++callDepth > MAX_CALL_DEPTH) {
+                    throw PacRuntimeException("script exceeded the call depth limit")
                 }
-                return try {
-                    execStatements(callee.body, functionScope)
-                    PacValue.Undefined
-                } catch (e: ReturnSignal) {
-                    e.value
+                try {
+                    val functionScope = Scope(callee.closure, functionScope = true)
+                    callee.params.forEachIndexed { index, name ->
+                        functionScope.declare(name, args.getOrNull(index) ?: PacValue.Undefined)
+                    }
+                    return try {
+                        execStatements(callee.body, functionScope)
+                        PacValue.Undefined
+                    } catch (e: ReturnSignal) {
+                        e.value
+                    }
+                } finally {
+                    callDepth--
                 }
             }
 
@@ -487,11 +507,18 @@ internal class PacInterpreter(private val environment: PacEnvironment) {
                 val pattern = args.getOrNull(0)
                 val replacement = args.getOrNull(1)?.toDisplayString().orEmpty()
                 when (pattern) {
-                    is PacValue.RegExp -> PacValue.Str(
-                        pattern.compiled.replaceFirst(value) { match ->
-                            expandReplacement(replacement, match)
-                        }
-                    )
+                    is PacValue.RegExp -> {
+                        val match = pattern.compiled.find(value)
+                        PacValue.Str(
+                            if (match == null) {
+                                value
+                            } else {
+                                value.substring(0, match.range.first) +
+                                    expandReplacement(replacement, match) +
+                                    value.substring(match.range.last + 1)
+                            }
+                        )
+                    }
 
                     else -> {
                         val needle = pattern?.toDisplayString().orEmpty()
@@ -620,5 +647,7 @@ internal class PacInterpreter(private val environment: PacEnvironment) {
     companion object {
         // roughly a second of interpretation; real PAC files need a few hundred steps
         private const val MAX_STEPS = 2_000_000
+        // guards against runaway recursion crashing the app with a StackOverflowError
+        private const val MAX_CALL_DEPTH = 128
     }
 }

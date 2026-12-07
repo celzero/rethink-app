@@ -133,6 +133,7 @@ internal data class ExprStmt(val expr: Expr, override val line: Int) : Stmt
 internal class PacParser(private val tokens: List<Token>) {
 
     private var position = 0
+    private var depth = 0
 
     fun parseProgram(): List<Stmt> {
         val statements = mutableListOf<Stmt>()
@@ -260,7 +261,12 @@ internal class PacParser(private val tokens: List<Token>) {
             }
 
             peek().type == TokenType.KEYWORD &&
-                peek().text in setOf("var", "let", "const") -> parseVarStatement(consumeSemicolon = false)
+                peek().text in setOf("var", "let", "const") -> {
+                // parseVarStatement leaves the terminating ';' in place
+                val declaration = parseVarStatement(consumeSemicolon = false)
+                expectPunct(";")
+                declaration
+            }
 
             else -> {
                 val expr = parseExpression()
@@ -279,17 +285,24 @@ internal class PacParser(private val tokens: List<Token>) {
     private fun parseExpression(): Expr = parseAssignment()
 
     private fun parseAssignment(): Expr {
-        val left = parseConditional()
-        val token = peek()
-        if (token.type == TokenType.PUNCT && token.text in ASSIGN_OPERATORS) {
-            if (left !is IdentifierExpr && left !is MemberExpr && left !is IndexExpr) {
-                throw PacSyntaxException("invalid assignment target", token.line)
-            }
-            advance()
-            val value = parseAssignment()
-            return AssignExpr(left, token.text, value, token.line)
+        if (++depth > MAX_NESTING) {
+            throw PacSyntaxException("expression nesting is too deep", peek().line)
         }
-        return left
+        try {
+            val left = parseConditional()
+            val token = peek()
+            if (token.type == TokenType.PUNCT && token.text in ASSIGN_OPERATORS) {
+                if (left !is IdentifierExpr && left !is MemberExpr && left !is IndexExpr) {
+                    throw PacSyntaxException("invalid assignment target", token.line)
+                }
+                advance()
+                val value = parseAssignment()
+                return AssignExpr(left, token.text, value, token.line)
+            }
+            return left
+        } finally {
+            depth--
+        }
     }
 
     private fun parseConditional(): Expr {
@@ -307,7 +320,9 @@ internal class PacParser(private val tokens: List<Token>) {
         var left = parseBinary(level + 1)
         while (true) {
             val token = peek()
-            if (token.type != TokenType.PUNCT || token.text !in BINARY_LEVELS[level]) return left
+            val isOperator = token.type == TokenType.PUNCT ||
+                (token.type == TokenType.KEYWORD && token.text == "in")
+            if (!isOperator || token.text !in BINARY_LEVELS[level]) return left
             advance()
             val right = parseBinary(level + 1)
             left = if (token.text == "&&" || token.text == "||") {
@@ -544,6 +559,9 @@ internal class PacParser(private val tokens: List<Token>) {
 
     companion object {
         private val ASSIGN_OPERATORS = setOf("=", "+=", "-=", "*=", "/=", "%=")
+
+        // bounds parser recursion so a pathological script cannot overflow the stack
+        private const val MAX_NESTING = 200
 
         // operator precedence, lowest first; "&&" and "||" collapse to [LogicalExpr] so that
         // they short-circuit
