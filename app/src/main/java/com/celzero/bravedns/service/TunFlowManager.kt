@@ -39,9 +39,6 @@ import com.celzero.bravedns.net.manager.ConnectionTracer
 import com.celzero.bravedns.receiver.NotificationActionReceiver
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
-import com.celzero.bravedns.service.LogActivityAggregator
-import com.celzero.bravedns.service.LogActivityEvent
-import com.celzero.bravedns.service.LogActivitySource
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
 import com.celzero.bravedns.service.ProxyManager.isNotLocalAndRpnProxy
 import com.celzero.bravedns.util.AndroidUidConfig
@@ -749,7 +746,7 @@ object TunFlowManager : KoinComponent {
      * Returns an empty host and `0` for null or blank input. If no valid port is
      * present, the returned port is `0`.
      */
-    private fun parseIpAndPort(endpoint: String?): Pair<String, Int> {
+    internal fun parseIpAndPort(endpoint: String?): Pair<String, Int> {
         if (endpoint.isNullOrBlank()) return "" to 0
 
         val trimmed = endpoint.trim()

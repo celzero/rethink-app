@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/rmt_log_parent"
+    style="@style/RethinkPlus.ContentCard"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="12dp"
+    android:layout_marginTop="4dp"
+    android:layout_marginEnd="12dp"
+    android:layout_marginBottom="4dp"
+    android:clickable="true"
+    android:focusable="true"
+    app:cardCornerRadius="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <View
+            android:id="@+id/rmt_log_status_bar"
+            android:layout_width="4dp"
+            android:layout_height="match_parent"
+            android:background="?attr/accentGood" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmt_log_service_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_plus_status_chip"
+                    android:paddingStart="8dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="2dp"
+                    android:textColor="?attr/primaryTextColor"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    tools:text="SOCKS5" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmt_log_protocol"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:text="TCP" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmt_log_proxy"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="12sp"
+                    tools:text="win-us" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmt_log_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-condensed"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="12sp"
+                    tools:text="14:32:08" />
+
+            </LinearLayout>
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/rmt_log_target"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="2"
+                android:textColor="?attr/primaryTextColor"
+                android:textSize="14sp"
+                tools:text="example.com:443" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/rmt_log_client"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:textColor="?attr/primaryLightColorText"
+                android:textSize="12sp"
+                tools:text="From 192.168.1.42:54321" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/rmt_log_state_dot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/dot_green" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmt_log_state_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="?attr/accentGood"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:text="Connected" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmt_log_summary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="12sp"
+                    tools:text="↓ 12.4 KB  ↑ 3.1 KB · 245 ms" />
+
+            </LinearLayout>
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/rmt_log_message"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="?attr/primaryLightColorText"
+                android:textSize="12sp"
+                android:visibility="gone"
+                tools:text="i/o timeout"
+                tools:visibility="visible" />
+
+        </LinearLayout>
+
+    </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>

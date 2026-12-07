@@ -79,4 +79,57 @@ class LogDatabaseMigrationTest {
         db.close()
         context.deleteDatabase(TEST_DB)
     }
+
+    @Test
+    fun migrate17To18() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase(TEST_DB)
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(TEST_DB)
+            .callback(object : SupportSQLiteOpenHelper.Callback(17) {
+                override fun onCreate(db: SupportSQLiteDatabase) {}
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            })
+            .build()
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val db = helper.writableDatabase
+        assertEquals(17, db.version)
+
+        LogDatabase.MIGRATION_17_18.migrate(db)
+
+        val cursor = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='RemoteServiceLog'")
+        assertTrue("RemoteServiceLog table should exist", cursor.moveToFirst())
+        cursor.close()
+
+        val columnsCursor = db.query("PRAGMA table_info(RemoteServiceLog)")
+        val columns = mutableListOf<String>()
+        while (columnsCursor.moveToNext()) {
+            columns.add(columnsCursor.getString(columnsCursor.getColumnIndexOrThrow("name")))
+        }
+        columnsCursor.close()
+
+        assertTrue(columns.contains("id"))
+        assertTrue(columns.contains("connId"))
+        assertTrue(columns.contains("serviceId"))
+        assertTrue(columns.contains("serviceType"))
+        assertTrue(columns.contains("proxyId"))
+        assertTrue(columns.contains("network"))
+        assertTrue(columns.contains("protocol"))
+        assertTrue(columns.contains("clientIp"))
+        assertTrue(columns.contains("clientPort"))
+        assertTrue(columns.contains("targetHost"))
+        assertTrue(columns.contains("targetPort"))
+        assertTrue(columns.contains("isBlocked"))
+        assertTrue(columns.contains("timeStamp"))
+        assertTrue(columns.contains("downloadBytes"))
+        assertTrue(columns.contains("uploadBytes"))
+        assertTrue(columns.contains("durationMs"))
+        assertTrue(columns.contains("message"))
+        assertTrue(columns.contains("isCompleted"))
+
+        db.close()
+        context.deleteDatabase(TEST_DB)
+    }
 }

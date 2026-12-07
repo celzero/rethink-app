@@ -37,6 +37,7 @@ class RefreshDatabaseTest {
     private val connTrackerRepository = mockk<ConnectionTrackerRepository>(relaxed = true)
     private val dnsLogRepository = mockk<DnsLogRepository>(relaxed = true)
     private val rethinkLogRepository = mockk<RethinkLogRepository>(relaxed = true)
+    private val remoteServiceLogRepository = mockk<RemoteServiceLogRepository>(relaxed = true)
     private val persistentState = mockk<PersistentState>(relaxed = true)
     private val eventLogger = mockk<EventLogger>(relaxed = true)
     private val packageManager = mockk<PackageManager>(relaxed = true)
@@ -92,6 +93,7 @@ class RefreshDatabaseTest {
             connTrackerRepository,
             dnsLogRepository,
             rethinkLogRepository,
+            remoteServiceLogRepository,
             persistentState,
             eventLogger
         )

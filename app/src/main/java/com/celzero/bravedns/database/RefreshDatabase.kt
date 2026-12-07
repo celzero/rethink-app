@@ -78,6 +78,7 @@ internal constructor(
     private val connTrackerRepository: ConnectionTrackerRepository,
     private val dnsLogRepository: DnsLogRepository,
     private val rethinkLogRepository: RethinkLogRepository,
+    private val remoteServiceLogRepository: RemoteServiceLogRepository,
     private val persistentState: PersistentState,
     private val eventLogger: EventLogger
 ) {
@@ -1144,6 +1145,7 @@ internal constructor(
         dnsLogRepository.purgeDnsLogsByDate(date)
         connTrackerRepository.purgeLogsByDate(date)
         rethinkLogRepository.purgeLogsByDate(date)
+        remoteServiceLogRepository.purgeLogsByDate(date)
     }
 
     private suspend fun logEvent(severity: Severity, msg: String, details: String) {

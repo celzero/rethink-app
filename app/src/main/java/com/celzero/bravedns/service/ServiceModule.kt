@@ -30,7 +30,7 @@ object ServiceModule {
         single<TrafficQuantiles> { P2TrafficQuantiles() }
         single { TrafficStatsAggregator(get(), get()) }
         single { NetLogTracker(androidContext(), get(), get(), get(), get(), get(), get()) }
-        single { RefreshDatabase(androidContext(), get(), get(), get(), get(), get()) }
+        single { RefreshDatabase(androidContext(), get(), get(), get(), get(), get(), get()) }
         // SecureIdentityStore: encrypted file-backed store for accountId + deviceId.
         // Registered here (main) so both PipKeyManager (main) and BillingServerRepository
         // (play/website) share the same singleton and never diverge on stored values.

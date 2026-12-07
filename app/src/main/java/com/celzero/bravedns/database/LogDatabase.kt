@@ -42,9 +42,10 @@ import kotlin.concurrent.withLock
         RethinkLog::class,
         IpInfo::class,
         Event::class,
-        TrafficStatsBucket::class
+        TrafficStatsBucket::class,
+        RemoteServiceLog::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -118,6 +119,7 @@ abstract class LogDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_14_15)
                 .addMigrations(MIGRATION_15_16)
                 .addMigrations(MIGRATION_16_17)
+                .addMigrations(MIGRATION_17_18)
 
         private fun createRoomCallback(appContext: Context): Callback =
             object : Callback() {
@@ -591,6 +593,42 @@ abstract class LogDatabase : RoomDatabase() {
                 }
             }
 
+        internal val MIGRATION_17_18: Migration =
+            object : Migration(17, 18) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS RemoteServiceLog (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "connId TEXT NOT NULL, " +
+                            "serviceId TEXT NOT NULL, " +
+                            "serviceType TEXT NOT NULL, " +
+                            "proxyId TEXT NOT NULL, " +
+                            "network TEXT NOT NULL, " +
+                            "protocol INTEGER NOT NULL, " +
+                            "clientIp TEXT NOT NULL, " +
+                            "clientPort INTEGER NOT NULL, " +
+                            "targetHost TEXT NOT NULL, " +
+                            "targetPort INTEGER NOT NULL, " +
+                            "isBlocked INTEGER NOT NULL, " +
+                            "timeStamp INTEGER NOT NULL, " +
+                            "downloadBytes INTEGER NOT NULL, " +
+                            "uploadBytes INTEGER NOT NULL, " +
+                            "durationMs INTEGER NOT NULL, " +
+                            "message TEXT NOT NULL, " +
+                            "isCompleted INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_RemoteServiceLog_connId ON RemoteServiceLog(connId)"
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_RemoteServiceLog_serviceId ON RemoteServiceLog(serviceId)"
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_RemoteServiceLog_timeStamp ON RemoteServiceLog(timeStamp DESC)"
+                    )
+                }
+            }
+
     }
 
     // vacuum must run BEFORE the checkpoint
@@ -615,6 +653,8 @@ abstract class LogDatabase : RoomDatabase() {
 
     abstract fun trafficStatsDAO(): TrafficStatsDAO
 
+    abstract fun remoteServiceLogDAO(): RemoteServiceLogDAO
+
     fun connectionTrackerRepository() = ConnectionTrackerRepository(connectionTrackerDAO())
 
     fun rethinkConnectionLogRepository() = RethinkLogRepository(rethinkConnectionLogDAO())
@@ -624,4 +664,6 @@ abstract class LogDatabase : RoomDatabase() {
     fun ipInfoRepository() = IpInfoRepository(ipInfoDao())
 
     fun trafficStatsRepository() = TrafficStatsRepository(trafficStatsDAO())
+
+    fun remoteServiceLogRepository() = RemoteServiceLogRepository(remoteServiceLogDAO())
 }

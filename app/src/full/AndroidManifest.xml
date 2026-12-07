@@ -37,7 +37,6 @@
                 <data android:host="*" />
             </intent-filter>
         </activity>
-        <!-- Alias for AppLockActivity -->
         <activity-alias
             android:name=".ui.activity.LauncherAliasAppLock"
             android:enabled="true"
@@ -51,7 +50,6 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Alias for HomeScreenActivity -->
         <activity-alias
             android:name=".ui.LauncherAliasHome"
             android:enabled="false"
@@ -207,6 +205,8 @@
             android:launchMode="standard"/>
         <activity android:name=".ui.activity.RpnConfigDetailActivity"
                     android:finishOnTaskLaunch="true" />
+        <activity android:name=".ui.activity.RemoteServiceLogsActivity"
+            android:finishOnTaskLaunch="true" />
 
         <receiver
             android:name=".receiver.BraveAutoStartReceiver"

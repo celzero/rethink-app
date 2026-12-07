@@ -59,6 +59,7 @@ object ViewModelModule {
         viewModel { EntitlementDetailViewModel() }
         viewModel { RethinkBlocklistViewModel(get(), get()) }
         viewModel { SponsorViewModel(androidApplication(), get(), get()) }
+        viewModel { RemoteServiceLogsViewModel(get()) }
     }
 
     val modules = listOf(modelModules)

@@ -15,7 +15,6 @@
  */
 package com.celzero.bravedns.database
 
-import com.celzero.bravedns.sponsor.database.SponsorDao
 import com.celzero.bravedns.sponsor.repository.SponsorRepository
 import com.celzero.bravedns.iab.ServerOrderHistoryRepository
 import org.koin.android.ext.koin.androidContext
@@ -61,6 +60,7 @@ object DatabaseModule {
         single { get<LogDatabase>().ipInfoDao() }
         single { get<LogDatabase>().eventDao() }
         single { get<LogDatabase>().trafficStatsDAO() }
+        single { get<LogDatabase>().remoteServiceLogDAO() }
 
         single { get<ConsoleLogDatabase>().consoleLogDAO() }
         single { get<RpnLogDatabase>().rpnLogDAO() }
@@ -100,6 +100,7 @@ object DatabaseModule {
         single { get<LogDatabase>().dnsLogRepository() }
         single { get<LogDatabase>().ipInfoRepository() }
         single { get<LogDatabase>().trafficStatsRepository() }
+        single { get<LogDatabase>().remoteServiceLogRepository() }
 
         single { get<ConsoleLogDatabase>().consoleLogRepository() }
         single { get<RpnLogDatabase>().rpnLogRepository() }
