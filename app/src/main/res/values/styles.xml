@@ -271,7 +271,7 @@
         <item name="border">?attr/colorOutline</item>
         <item name="homeScreenBtnBackground">?attr/colorSecondaryContainer</item>
         <item name="textViewBackground">@color/textViewBackground</item>
-        <item name="buttonBackground">?attr/colorPrimary</item>
+        <item name="buttonBackground">@color/buttonBackground</item>
         <item name="bottomSheetBackground">?attr/colorSurface</item>
         <item name="cardBackgroundColor">?attr/colorSurfaceContainer</item>
 
@@ -421,7 +421,7 @@
         <item name="primaryTextColor">?attr/colorOnSurface</item>
         <item name="primaryLightColorText">?attr/colorOnSurfaceVariant</item>
         <item name="invertedPrimaryTextColor">?attr/colorOnPrimary</item>
-        <item name="chipTextColor">?attr/colorOnPrimary</item>
+        <item name="chipTextColor">?attr/colorOnSurface</item>
         <item name="secondaryTextColor">?attr/accentGood</item>
         <item name="textColorAccentBad">?attr/colorError</item>
         <item name="homeScreenHeaderTextColor">?attr/colorOnSurface</item>
@@ -557,7 +557,7 @@
         <item name="divider">?attr/colorSurfaceVariant</item>
         <item name="border">?attr/colorOutline</item>
         <item name="textViewBackground">@color/textViewBackgroundBlack</item>
-        <item name="buttonBackground">?attr/colorSecondaryContainer</item>
+        <item name="buttonBackground">@color/buttonBackgroundBlack</item>
         <item name="homeScreenBtnBackground">?attr/colorSecondaryContainer</item>
         <item name="homeScreenHeaderTextColor">?attr/colorOnSurface</item>
         <item name="bottomSheetBackground">?attr/colorSurface</item>
@@ -704,7 +704,7 @@
         <item name="primaryTextColor">?attr/colorOnSurface</item>
         <item name="primaryLightColorText">?attr/colorOnSurfaceVariant</item>
         <item name="invertedPrimaryTextColor">?attr/colorOnPrimary</item>
-        <item name="chipTextColor">?attr/colorOnPrimary</item>
+        <item name="chipTextColor">?attr/colorOnSurface</item>
         <item name="secondaryTextColor">?attr/accentGood</item>
         <item name="textColorAccentBad">?attr/colorError</item>
         <item name="homeScreenHeaderTextColor">?attr/colorOnSurface</item>
@@ -839,7 +839,7 @@
         <item name="divider">?attr/colorSurfaceVariant</item>
         <item name="border">?attr/colorOutline</item>
         <item name="textViewBackground">@color/textViewBackgroundBlackPlus</item>
-        <item name="buttonBackground">?attr/colorSecondaryContainer</item>
+        <item name="buttonBackground">@color/buttonBackgroundBlackPlus</item>
         <item name="homeScreenBtnBackground">?attr/colorSecondaryContainer</item>
         <item name="homeScreenHeaderTextColor">?attr/colorOnSurface</item>
         <item name="bottomSheetBackground">?attr/colorSurface</item>

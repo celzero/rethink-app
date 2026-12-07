@@ -62,14 +62,14 @@
 
     <color name="selectedCardBg">#636363</color>
 
-    <color name="firewallNoRuleToggleBtnTxt">#00796B</color>
-    <color name="firewallNoRuleToggleBtnBg">#80CBC4</color>
-    <color name="firewallBlockToggleBtnTxt">#C51162</color>
-    <color name="firewallBlockToggleBtnBg">#F48FB1</color>
-    <color name="firewallWhiteListToggleBtnTxt">#c67100</color>
-    <color name="firewallWhiteListToggleBtnBg">#ffd149</color>
-    <color name="firewallExcludeToggleBtnTxt">#7b2549</color>
-    <color name="firewallExcludeToggleBtnBg">#ffbcd7</color>
+    <color name="firewallNoRuleToggleBtnTxt">#80CBC4</color>
+    <color name="firewallNoRuleToggleBtnBg">#004D40</color>
+    <color name="firewallBlockToggleBtnTxt">#F48FB1</color>
+    <color name="firewallBlockToggleBtnBg">#6B2A35</color>
+    <color name="firewallWhiteListToggleBtnTxt">#ffd149</color>
+    <color name="firewallWhiteListToggleBtnBg">#7B4A00</color>
+    <color name="firewallExcludeToggleBtnTxt">#ffbcd7</color>
+    <color name="firewallExcludeToggleBtnBg">#4A148C</color>
     <color name="defaultToggleBtnTxt">#FDFDFD</color>
     <color name="defaultToggleBtnBg">#393939</color>
 
@@ -114,8 +114,8 @@
     <color name="borderLight">#77757575</color>
     <color name="textViewBackgroundLight">#1A000000</color>
     <color name="homeScreenBtnBackgroundLight">#E6EEF7</color>
-    <color name="buttonBackgroundLight">#F0005cb2</color>
-    <color name="tabIndicatorLight">#ff4081</color>
+    <color name="buttonBackgroundLight">#005CB2</color>
+    <color name="tabIndicatorLight">#005CB2</color>
     <color name="btmSheetBgColorLight">#ececec</color>
 
     <color name="switchNormalLight">#757575</color>
@@ -127,7 +127,7 @@
     <color name="colorSurfaceContainerLight">#F3F3F3</color>
     <color name="colorSurfaceVariantLight">#EEEEEE</color>
 
-    <color name="chipBackgroundColorLight">#CCC5E1A5</color>
+    <color name="chipBackgroundColorLight">#CCE6EEF7</color>
 
     <color name="chipBgPositiveLight">#1a3da751</color>
     <color name="chipTextPositiveLight">#005000</color>
@@ -152,14 +152,14 @@
 
     <color name="selectedCardBgLight">#c7c7c7</color>
 
-    <color name="firewallNoRuleToggleBtnTxtLight">#C5E1A5</color>
-    <color name="firewallNoRuleToggleBtnBgLight">#33691E</color>
-    <color name="firewallBlockToggleBtnTxtLight">#F48FB1</color>
-    <color name="firewallBlockToggleBtnBgLight">#C51162</color>
-    <color name="firewallWhiteListToggleBtnTxtLight">#ffd149</color>
-    <color name="firewallWhiteListToggleBtnBgLight">#c67100</color>
-    <color name="firewallExcludeToggleBtnTxtLight">#ffbcd7</color>
-    <color name="firewallExcludeToggleBtnBgLight">#7b2549</color>
+    <color name="firewallNoRuleToggleBtnTxtLight">#33691E</color>
+    <color name="firewallNoRuleToggleBtnBgLight">#C5E1A5</color>
+    <color name="firewallBlockToggleBtnTxtLight">#C51162</color>
+    <color name="firewallBlockToggleBtnBgLight">#F48FB1</color>
+    <color name="firewallWhiteListToggleBtnTxtLight">#c67100</color>
+    <color name="firewallWhiteListToggleBtnBgLight">#ffd149</color>
+    <color name="firewallExcludeToggleBtnTxtLight">#7b2549</color>
+    <color name="firewallExcludeToggleBtnBgLight">#ffbcd7</color>
     <color name="defaultToggleBtnTxtLight">#000000</color>
     <color name="defaultToggleBtnBgLight">#fafafa</color>
 
@@ -179,7 +179,7 @@
     <color name="accentBadBlack">#ff4081</color>
     <color name="accentWarningBlack">#CCffd149</color>
 
-    <color name="chipBackgroundColorBlack">#4fc3f7</color>
+    <color name="chipBackgroundColorBlack">#104560</color>
     <color name="borderBlack">#77959595</color>
     <color name="homeScreenBtnBackgroundBlack">#402e2c2c</color>
     <color name="buttonBackgroundBlack">#4fc3f7</color>
@@ -217,12 +217,12 @@
 
     <color name="firewallNoRuleToggleBtnTxtBlack">#C5E1A5</color>
     <color name="firewallNoRuleToggleBtnBgBlack">#33691E</color>
-    <color name="firewallBlockToggleBtnTxtBlack">#C51162</color>
-    <color name="firewallBlockToggleBtnBgBlack">#F48FB1</color>
-    <color name="firewallWhiteListToggleBtnTxtBlack">#c17900</color>
-    <color name="firewallWhiteListToggleBtnBgBlack">#ffd149</color>
+    <color name="firewallBlockToggleBtnTxtBlack">#F48FB1</color>
+    <color name="firewallBlockToggleBtnBgBlack">#6B2A35</color>
+    <color name="firewallWhiteListToggleBtnTxtBlack">#ffd149</color>
+    <color name="firewallWhiteListToggleBtnBgBlack">#7B4A00</color>
     <color name="firewallExcludeToggleBtnTxtBlack">#ffbcd7</color>
-    <color name="firewallExcludeToggleBtnBgBlack">#CCffbcd7</color>
+    <color name="firewallExcludeToggleBtnBgBlack">#4A148C</color>
     <color name="defaultToggleBtnTxtBlack">#FDFDFD</color>
     <color name="defaultToggleBtnBgBlack">#121212</color>
 
@@ -247,7 +247,7 @@
     <color name="textViewBackgroundLightPlus">#1a000000</color>
     <color name="homeScreenBtnBackgroundLightPlus">#daf3f0</color>
     <color name="buttonBackgroundLightPlus">#21a095</color>
-    <color name="tabIndicatorLightPlus">#ff6f6f</color>
+    <color name="tabIndicatorLightPlus">#21a095</color>
     <color name="btmSheetBgColorLightPlus">#e1f7f3</color>
 
     <color name="switchNormalLightPlus">#b3b3b3</color>
@@ -284,14 +284,14 @@
 
     <color name="selectedCardBgLightPlus">#daf3f0</color>
 
-    <color name="firewallNoRuleToggleBtnTxtLightPlus">#C5E1A5</color>
-    <color name="firewallNoRuleToggleBtnBgLightPlus">#33691E</color>
-    <color name="firewallBlockToggleBtnTxtLightPlus">#F48FB1</color>
-    <color name="firewallBlockToggleBtnBgLightPlus">#C51162</color>
-    <color name="firewallWhiteListToggleBtnTxtLightPlus">#ffd149</color>
-    <color name="firewallWhiteListToggleBtnBgLightPlus">#c67100</color>
-    <color name="firewallExcludeToggleBtnTxtLightPlus">#ffbcd7</color>
-    <color name="firewallExcludeToggleBtnBgLightPlus">#7b2549</color>
+    <color name="firewallNoRuleToggleBtnTxtLightPlus">#33691E</color>
+    <color name="firewallNoRuleToggleBtnBgLightPlus">#C5E1A5</color>
+    <color name="firewallBlockToggleBtnTxtLightPlus">#C51162</color>
+    <color name="firewallBlockToggleBtnBgLightPlus">#F48FB1</color>
+    <color name="firewallWhiteListToggleBtnTxtLightPlus">#c67100</color>
+    <color name="firewallWhiteListToggleBtnBgLightPlus">#ffd149</color>
+    <color name="firewallExcludeToggleBtnTxtLightPlus">#7b2549</color>
+    <color name="firewallExcludeToggleBtnBgLightPlus">#ffbcd7</color>
 
     <color name="defaultToggleBtnTxtLightPlus">#000000</color>
     <color name="defaultToggleBtnBgLightPlus">#e6f4f2</color>
@@ -313,7 +313,7 @@
     <color name="accentBadBlackPlus">#FF5A5E</color>
     <color name="accentWarningBlackPlus">#FFB84A</color>
 
-    <color name="chipBackgroundColorBlackPlus">#00A859</color>
+    <color name="chipBackgroundColorBlackPlus">#1C3328</color>
     <color name="borderBlackPlus">#495966</color>
     <color name="buttonBackgroundBlackPlus">#00A859</color>
     <color name="textViewBackgroundBlackPlus">#1C2A34</color>
