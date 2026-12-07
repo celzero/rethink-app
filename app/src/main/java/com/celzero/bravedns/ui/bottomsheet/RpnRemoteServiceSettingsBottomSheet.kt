@@ -34,7 +34,7 @@ import com.google.android.material.textfield.TextInputLayout
 import org.koin.android.ext.android.inject
 
 /**
- * Optional listener settings (port / sign-in) for one debug remote service.
+ * Optional listener settings (port / sign-in) for the remote service.
  * Edits are drafts until Save; dismissing discards them. The result is
  * broadcast on [RESULT_KEY] so the caller can re-render its summary.
  */
@@ -214,9 +214,18 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                 b.rmtssPassword.setText("")
             }
         }
-        b.rmtssPort.doAfterTextChanged { drafts.getValue(selected).portText = it?.toString().orEmpty() }
-        b.rmtssUser.doAfterTextChanged { drafts.getValue(selected).userName = it?.toString().orEmpty() }
-        b.rmtssPassword.doAfterTextChanged { drafts.getValue(selected).password = it?.toString().orEmpty() }
+        b.rmtssPort.doAfterTextChanged {
+            drafts.getValue(selected).portText = it?.toString().orEmpty()
+            b.rmtssPortLayout.error = null
+        }
+        b.rmtssUser.doAfterTextChanged {
+            drafts.getValue(selected).userName = it?.toString().orEmpty()
+            b.rmtssUserLayout.error = null
+        }
+        b.rmtssPassword.doAfterTextChanged {
+            drafts.getValue(selected).password = it?.toString().orEmpty()
+            b.rmtssPasswordLayout.error = null
+        }
         b.rmtssReset.setOnClickListener { resetShown() }
         b.rmtssSave.setOnClickListener { onSave() }
     }
@@ -268,6 +277,16 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
     private fun onSave() {
         if (!validateType(selected)) return
         if (!validateType(otherOf(selected))) return
+        val socksPort = RemoteServiceConfig.parsePort(
+            drafts.getValue(GoVpnAdapter.RemoteServiceType.SOCKS5).portText.trim()
+        ) ?: RemoteServiceConfig.AUTO_PORT
+        val httpPort = RemoteServiceConfig.parsePort(
+            drafts.getValue(GoVpnAdapter.RemoteServiceType.HTTP).portText.trim()
+        ) ?: RemoteServiceConfig.AUTO_PORT
+        if (RemoteServiceConfig.hasPortConflict(socksPort, httpPort)) {
+            fail(selected, R.string.rpn_remote_service_error_same_port, Field.PORT)
+            return
+        }
         drafts.forEach { (type, draft) ->
             val port = RemoteServiceConfig.parsePort(draft.portText.trim()) ?: RemoteServiceConfig.AUTO_PORT
             val user = draft.userName.trim()

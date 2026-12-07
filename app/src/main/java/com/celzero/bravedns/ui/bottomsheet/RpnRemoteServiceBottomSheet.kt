@@ -16,6 +16,7 @@
 package com.celzero.bravedns.ui.bottomsheet
 
 import android.content.DialogInterface
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.os.Bundle
@@ -27,17 +28,22 @@ import android.widget.Toast
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.celzero.bravedns.R
+import com.celzero.bravedns.database.RemoteServiceLogRepository
 import com.celzero.bravedns.databinding.BottomsheetRpnRemoteServiceBinding
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServiceStartResult
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.ui.activity.RemoteServiceLogsActivity
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,14 +60,16 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         get() = checkNotNull(_binding) { "Binding accessed outside of view lifecycle" }
 
     private val persistentState by inject<PersistentState>()
+    private val remoteServiceLogRepository by inject<RemoteServiceLogRepository>()
 
-    private var mode: GoVpnAdapter.RemoteServiceType = GoVpnAdapter.RemoteServiceType.SOCKS5
+    private var mode: Mode = Mode.SOCKS5
 
-    private var runningType: GoVpnAdapter.RemoteServiceType? = null
-    private var runningStatus: Int? = null
-    private var runningInfo: GoVpnAdapter.RemoteServiceInfo? = null
+    private val running = linkedMapOf<GoVpnAdapter.RemoteServiceType, Int?>()
+    private val addresses = mutableMapOf<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>()
+    private val failed = mutableSetOf<GoVpnAdapter.RemoteServiceType>()
 
     private var hasTunnel = true
+    private var isRpnActive = true
     private var isTransitioning = false
     private var isStopping = false
 
@@ -71,7 +79,20 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
 
     private var suppressChipCallback = false
 
-    private var failedType: GoVpnAdapter.RemoteServiceType? = null
+    enum class Mode(val types: List<GoVpnAdapter.RemoteServiceType>, val captionRes: Int) {
+        SOCKS5(
+            listOf(GoVpnAdapter.RemoteServiceType.SOCKS5),
+            R.string.rpn_remote_service_caption_socks5
+        ),
+        HTTP(
+            listOf(GoVpnAdapter.RemoteServiceType.HTTP),
+            R.string.rpn_remote_service_caption_http
+        ),
+        BOTH(
+            listOf(GoVpnAdapter.RemoteServiceType.SOCKS5, GoVpnAdapter.RemoteServiceType.HTTP),
+            R.string.rpn_remote_service_caption_both
+        )
+    }
 
     companion object {
         const val TAG = "RpnRemoteSvcBtmSheet"
@@ -122,6 +143,16 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         b.rmtHttpCopy.setOnClickListener { onCopyClicked(GoVpnAdapter.RemoteServiceType.HTTP) }
         b.rmtStartStop.setOnClickListener { onStartStopClicked() }
         b.rmtSettings.setOnClickListener { onSettingsClicked() }
+        b.rmtLogs.setOnClickListener { openRemoteServiceLogs() }
+        b.rmtInfo.setOnClickListener { showInfoDialog() }
+
+        remoteServiceLogRepository.activeCount().observe(viewLifecycleOwner) { activeCount ->
+            b.rmtLogsSummary.text = if (activeCount > 0) {
+                getString(R.string.rpn_remote_service_logs_active_subtitle, activeCount)
+            } else {
+                getString(R.string.rpn_remote_service_logs_subtitle)
+            }
+        }
 
         parentFragmentManager.setFragmentResultListener(
             RpnRemoteServiceSettingsBottomSheet.RESULT_KEY,
@@ -154,63 +185,59 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     /**
-     * Rebuilds the whole UI from live state: tunnel presence plus active service status.
+     * Rebuilds the whole UI from live state: tunnel presence plus per-type service status.
      */
     private fun probe() {
         viewLifecycleOwner.lifecycleScope.launch {
             val tunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
-            var activeType: GoVpnAdapter.RemoteServiceType? = null
-            var activeStatus: Int? = null
+            val rpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
+            val live = linkedMapOf<GoVpnAdapter.RemoteServiceType, Int?>()
             for (type in GoVpnAdapter.RemoteServiceType.entries) {
                 val status = withContext(Dispatchers.IO) { VpnController.remoteServiceStatus(type) }
                 if (status != null && !GoVpnAdapter.isRemoteServiceStopped(status)) {
-                    activeType = type
-                    activeStatus = status
-                    break
+                    live[type] = status
                 }
             }
-            val info = activeType?.let { type ->
-                withContext(Dispatchers.IO) { VpnController.remoteServiceInfo(type) }
+            val infos = withContext(Dispatchers.IO) {
+                live.keys.associateWith { VpnController.remoteServiceInfo(it) }
             }
-            val lan = withContext(Dispatchers.IO) { Utilities.getLanIpv4() }
+            val lan = withContext(Dispatchers.IO) { VpnController.getRemoteServiceLanIp().orEmpty() }
             if (!isAdded) return@launch
             hasTunnel = tunnel
-            runningType = activeType
-            runningStatus = activeStatus
-            runningInfo = info
-            if (activeType != null) {
-                mode = activeType
+            isRpnActive = rpnActive
+            running.clear()
+            running.putAll(live)
+            addresses.clear()
+            infos.forEach { (type, info) -> info?.let { addresses[type] = it } }
+            when {
+                running.containsKey(GoVpnAdapter.RemoteServiceType.SOCKS5) &&
+                    running.containsKey(GoVpnAdapter.RemoteServiceType.HTTP) -> mode = Mode.BOTH
+                running.containsKey(GoVpnAdapter.RemoteServiceType.HTTP) -> mode = Mode.HTTP
+                running.containsKey(GoVpnAdapter.RemoteServiceType.SOCKS5) -> mode = Mode.SOCKS5
             }
-            failedType = null
+            failed.clear()
             lanIp = lan
-            Logger.v(LOG_TAG_UI, "$TAG: probed tunnel=$tunnel, running=$activeType")
+            Logger.v(LOG_TAG_UI, "$TAG: probed tunnel=$tunnel, rpn=$rpnActive, running=${live.keys}, lan=$lan")
             render()
-            if (runningType != null) pollStatus() else stopPolling()
+            if (running.isNotEmpty()) pollStatus() else stopPolling()
         }
     }
 
-    private fun modeFor(chipId: Int): GoVpnAdapter.RemoteServiceType {
+    private fun modeFor(chipId: Int): Mode {
         return when (chipId) {
-            R.id.rmt_chip_http -> GoVpnAdapter.RemoteServiceType.HTTP
-            else -> GoVpnAdapter.RemoteServiceType.SOCKS5
+            R.id.rmt_chip_http -> Mode.HTTP
+            R.id.rmt_chip_both -> Mode.BOTH
+            else -> Mode.SOCKS5
         }
     }
 
-    private fun captionResFor(type: GoVpnAdapter.RemoteServiceType): Int {
-        return when (type) {
-            GoVpnAdapter.RemoteServiceType.SOCKS5 -> R.string.rpn_remote_service_caption_socks5
-            GoVpnAdapter.RemoteServiceType.HTTP -> R.string.rpn_remote_service_caption_http
-        }
-    }
-
-    private fun onModeClicked(newMode: GoVpnAdapter.RemoteServiceType) {
-        if (isTransitioning || !hasTunnel || newMode == mode) {
+    private fun onModeClicked(newMode: Mode) {
+        if (isTransitioning || !hasTunnel || !isRpnActive || newMode == mode) {
             renderModeChips()
             return
         }
 
-        if (runningType != null) {
-            // switching type while running: stop current, start the new type
+        if (running.isNotEmpty()) {
             restartWithMode(newMode)
         } else {
             mode = newMode
@@ -219,65 +246,45 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun onSettingsClicked() {
-        if (!hasTunnel || isTransitioning || runningType != null) return
+        if (!hasTunnel || !isRpnActive || isTransitioning || running.isNotEmpty()) return
         if (parentFragmentManager.findFragmentByTag(RpnRemoteServiceSettingsBottomSheet.TAG) != null) return
-        RpnRemoteServiceSettingsBottomSheet.newInstance(mode)
+        RpnRemoteServiceSettingsBottomSheet.newInstance(mode.types.first())
             .show(parentFragmentManager, RpnRemoteServiceSettingsBottomSheet.TAG)
     }
 
+    private fun openRemoteServiceLogs() {
+        startActivity(Intent(requireContext(), RemoteServiceLogsActivity::class.java))
+    }
+
+    private fun showInfoDialog() {
+        MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
+            .setTitle(R.string.rpn_remote_service_info_title)
+            .setMessage(R.string.rpn_remote_service_info_body)
+            .setPositiveButton(R.string.lbl_dismiss, null)
+            .show()
+    }
+
     private fun onStartStopClicked() {
-        if (isTransitioning || !hasTunnel) return
-        if (runningType != null) {
+        if (isTransitioning || !hasTunnel || !isRpnActive) return
+        if (running.isNotEmpty()) {
             stopService()
         } else {
+            if (lanIp.isBlank()) {
+                Utilities.showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.rpn_remote_service_no_wifi),
+                    Toast.LENGTH_SHORT
+                )
+                return
+            }
             startService()
         }
     }
 
     private fun startService() {
-        val target = mode
-        val config = configFor(target)
-        if (config == null) {
-            Logger.w(LOG_TAG_UI, "$TAG: invalid persisted config for $target")
-            Utilities.showToastUiCentered(
-                requireContext(),
-                getString(R.string.rpn_remote_service_start_failure),
-                Toast.LENGTH_SHORT
-            )
-            return
-        }
-        isTransitioning = true
-        isStopping = false
-        render()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val (info, lan) = withContext(Dispatchers.IO) {
-                VpnController.startRemoteService(target, config) to Utilities.getLanIpv4()
-            }
-            if (!isAdded) return@launch
-            isTransitioning = false
-            hasTunnel = true
-            lanIp = lan
-            if (info != null) {
-                runningType = target
-                runningStatus = null
-                runningInfo = info
-                failedType = null
-            } else {
-                runningType = null
-                runningStatus = null
-                runningInfo = null
-                failedType = target
-                Logger.w(LOG_TAG_UI, "$TAG: startRemoteService failed for $target")
-                Utilities.showToastUiCentered(
-                    requireContext(),
-                    getString(R.string.rpn_remote_service_start_failure),
-                    Toast.LENGTH_SHORT
-                )
-            }
-            render()
-            notifyStateChanged()
-            if (runningType != null) pollStatus()
-        }
+        val targetMode = mode
+        val configs = validateConfigsFor(targetMode) ?: return
+        launchStart(targetMode, configs, stopFirst = false)
     }
 
     private fun stopService() {
@@ -289,64 +296,163 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
             if (!isAdded) return@launch
             isTransitioning = false
             isStopping = false
-            runningType = null
-            runningStatus = null
-            runningInfo = null
-            failedType = null
+            running.clear()
+            addresses.clear()
+            failed.clear()
             stopPolling()
             render()
             notifyStateChanged()
         }
     }
 
-    private fun restartWithMode(newMode: GoVpnAdapter.RemoteServiceType) {
-        // validate first so a bad config never takes a running service down
-        val config = configFor(newMode)
-        if (config == null) {
-            Logger.w(LOG_TAG_UI, "$TAG: invalid persisted config for $newMode")
+    private fun restartWithMode(newMode: Mode) {
+        val configs = validateConfigsFor(newMode)
+        if (configs == null) {
             renderModeChips()
-            Utilities.showToastUiCentered(
-                requireContext(),
-                getString(R.string.rpn_remote_service_start_failure),
-                Toast.LENGTH_SHORT
-            )
             return
         }
+        launchStart(newMode, configs, stopFirst = true)
+    }
+
+    private fun validateConfigsFor(
+        targetMode: Mode
+    ): Map<GoVpnAdapter.RemoteServiceType, RemoteServiceConfig>? {
+        val resolved = linkedMapOf<GoVpnAdapter.RemoteServiceType, RemoteServiceConfig>()
+        for (type in targetMode.types) {
+            val config = configFor(type)
+            if (config == null) {
+                Logger.w(LOG_TAG_UI, "$TAG: invalid persisted config for $type")
+                Utilities.showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.rpn_remote_service_failed),
+                    Toast.LENGTH_SHORT
+                )
+                return null
+            }
+            resolved[type] = config
+        }
+        if (targetMode == Mode.BOTH) {
+            val socks = resolved.getValue(GoVpnAdapter.RemoteServiceType.SOCKS5)
+            val http = resolved.getValue(GoVpnAdapter.RemoteServiceType.HTTP)
+            if (RemoteServiceConfig.hasPortConflict(socks.port, http.port)) {
+                Utilities.showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.rpn_remote_service_error_same_port),
+                    Toast.LENGTH_SHORT
+                )
+                return null
+            }
+        }
+        return resolved
+    }
+
+    private fun launchStart(
+        targetMode: Mode,
+        configs: Map<GoVpnAdapter.RemoteServiceType, RemoteServiceConfig>,
+        stopFirst: Boolean
+    ) {
         isTransitioning = true
         isStopping = false
-        runningType = null
-        runningStatus = null
-        runningInfo = null
-        failedType = null
-        mode = newMode
+        if (stopFirst) {
+            running.clear()
+            addresses.clear()
+            failed.clear()
+            mode = targetMode
+        }
         render()
         viewLifecycleOwner.lifecycleScope.launch {
-            withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
-            val (info, lan) = withContext(Dispatchers.IO) {
-                VpnController.startRemoteService(newMode, config) to Utilities.getLanIpv4()
+            if (stopFirst) {
+                withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
+            }
+            val started = linkedMapOf<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>()
+            val failedTypes = linkedSetOf<GoVpnAdapter.RemoteServiceType>()
+            var abortResult: RemoteServiceStartResult? = null
+            var verifiedLan = ""
+            for (type in targetMode.types) {
+                val res = withContext(Dispatchers.IO) {
+                    VpnController.startRemoteService(type, configs.getValue(type))
+                }
+                when (res) {
+                    is RemoteServiceStartResult.Started -> {
+                        started[type] = res.info
+                        verifiedLan = res.lanIp
+                    }
+                    RemoteServiceStartResult.Failed -> failedTypes.add(type)
+                    RemoteServiceStartResult.NoTunnel,
+                    RemoteServiceStartResult.RpnInactive,
+                    RemoteServiceStartResult.NoWifi -> {
+                        abortResult = res
+                        break
+                    }
+                }
+            }
+            if (abortResult != null) {
+                withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
             }
             if (!isAdded) return@launch
             isTransitioning = false
-            lanIp = lan
-            if (info != null) {
-                runningType = newMode
-                runningStatus = null
-                runningInfo = info
-                failedType = null
+            if (abortResult != null) {
+                applyAbortResult(abortResult)
             } else {
-                runningType = null
-                runningStatus = null
-                runningInfo = null
-                failedType = newMode
-                Utilities.showToastUiCentered(
-                    requireContext(),
-                    getString(R.string.rpn_remote_service_start_failure),
-                    Toast.LENGTH_SHORT
-                )
+                hasTunnel = true
+                isRpnActive = true
+                if (verifiedLan.isNotEmpty()) {
+                    lanIp = verifiedLan
+                }
+                running.clear()
+                addresses.clear()
+                failed.clear()
+                started.forEach { (type, info) ->
+                    running[type] = null
+                    addresses[type] = info
+                }
+                failed.addAll(failedTypes)
+                if (failedTypes.isNotEmpty()) {
+                    Logger.w(LOG_TAG_UI, "$TAG: startRemoteService failed for $failedTypes (mode=$targetMode)")
+                    Utilities.showToastUiCentered(
+                        requireContext(),
+                        getString(R.string.rpn_remote_service_failed),
+                        Toast.LENGTH_SHORT
+                    )
+                }
             }
             render()
             notifyStateChanged()
-            if (runningType != null) pollStatus() else stopPolling()
+            if (running.isNotEmpty()) pollStatus() else stopPolling()
+        }
+    }
+
+    private fun applyAbortResult(res: RemoteServiceStartResult) {
+        running.clear()
+        addresses.clear()
+        failed.clear()
+        when (res) {
+            RemoteServiceStartResult.NoTunnel -> {
+                hasTunnel = false
+                Utilities.showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.settings_socks5_vpn_disabled_error),
+                    Toast.LENGTH_SHORT
+                )
+            }
+            RemoteServiceStartResult.RpnInactive -> {
+                isRpnActive = false
+                Utilities.showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.rpn_remote_service_no_rpn),
+                    Toast.LENGTH_SHORT
+                )
+            }
+            RemoteServiceStartResult.NoWifi -> {
+                lanIp = ""
+                Utilities.showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.rpn_remote_service_no_wifi),
+                    Toast.LENGTH_SHORT
+                )
+            }
+            is RemoteServiceStartResult.Started,
+            RemoteServiceStartResult.Failed -> Unit
         }
     }
 
@@ -364,27 +470,60 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
     private fun pollStatus() {
         stopPolling()
         statusPollJob = viewLifecycleOwner.lifecycleScope.launch {
-            while (isActive && isAdded && runningType != null && !isTransitioning) {
-                val activeType = runningType ?: break
-                val status = withContext(Dispatchers.IO) { VpnController.remoteServiceStatus(activeType) }
-                if (!isAdded) return@launch
-                if (status == null || GoVpnAdapter.isRemoteServiceStopped(status)) {
-                    if (GoVpnAdapter.isRemoteServiceStopped(status)) {
-                        withContext(Dispatchers.IO) { VpnController.stopRemoteService(activeType) }
+            while (isActive && isAdded && running.isNotEmpty() && !isTransitioning) {
+                val keys = running.keys.toList()
+                val (currentLan, polled) = withContext(Dispatchers.IO) {
+                    val ip = VpnController.getRemoteServiceLanIp().orEmpty()
+                    val states = keys.associateWith { type ->
+                        VpnController.remoteServiceStatus(type) to VpnController.remoteServiceInfo(type)
                     }
-                    runningType = null
-                    runningStatus = null
-                    runningInfo = null
+                    ip to states
+                }
+                if (!isAdded) return@launch
+                lanIp = currentLan
+                if (currentLan.isEmpty()) {
+                    withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
+                    running.clear()
+                    addresses.clear()
+                    failed.clear()
                     hasTunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
-                    if (!hasTunnel) {
-                        failedType = null
+                    isRpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
+                    stopPolling()
+                    render()
+                    notifyStateChanged()
+                    return@launch
+                }
+                var removedAny = false
+                polled.forEach { (type, pair) ->
+                    val (status, info) = pair
+                    if (status == null || GoVpnAdapter.isRemoteServiceStopped(status)) {
+                        if (GoVpnAdapter.isRemoteServiceStopped(status)) {
+                            withContext(Dispatchers.IO) { VpnController.stopRemoteService(type) }
+                        }
+                        running.remove(type)
+                        addresses.remove(type)
+                        removedAny = true
+                    } else {
+                        running[type] = status
+                        if (info != null) {
+                            addresses[type] = info
+                        }
+                    }
+                }
+                if (running.isEmpty()) {
+                    hasTunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
+                    isRpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
+                    if (!hasTunnel || !isRpnActive) {
+                        failed.clear()
                     }
                     stopPolling()
                     render()
                     notifyStateChanged()
                     return@launch
                 }
-                runningStatus = status
+                if (removedAny) {
+                    notifyStateChanged()
+                }
                 render()
                 delay(STATUS_POLL_INTERVAL_MS.milliseconds)
             }
@@ -398,8 +537,7 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
 
     /** Single render entry point; UI is a pure function of the fields above. */
     private fun render() {
-        val activeType = runningType
-        val anyRunning = activeType != null
+        val anyRunning = running.isNotEmpty()
 
         renderHero(anyRunning)
 
@@ -411,22 +549,31 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         renderEndpoint(GoVpnAdapter.RemoteServiceType.SOCKS5)
         renderEndpoint(GoVpnAdapter.RemoteServiceType.HTTP)
 
-        val hint = when (activeType) {
-            GoVpnAdapter.RemoteServiceType.SOCKS5 ->
-                getString(R.string.rpn_remote_service_hint_socks5, displayUrl(activeType))
-            GoVpnAdapter.RemoteServiceType.HTTP ->
-                getString(R.string.rpn_remote_service_hint_http, displayUrl(activeType))
-            null -> ""
+        val hints = buildList {
+            if (running.containsKey(GoVpnAdapter.RemoteServiceType.SOCKS5)) {
+                val url = displayUrl(GoVpnAdapter.RemoteServiceType.SOCKS5)
+                if (url.isNotEmpty()) {
+                    add(getString(R.string.rpn_remote_service_hint_socks5, url))
+                }
+            }
+            if (running.containsKey(GoVpnAdapter.RemoteServiceType.HTTP)) {
+                val url = displayUrl(GoVpnAdapter.RemoteServiceType.HTTP)
+                if (url.isNotEmpty()) {
+                    add(getString(R.string.rpn_remote_service_hint_http, url))
+                }
+            }
         }
-        b.rmtUsageHint.isVisible = hint.isNotEmpty()
-        b.rmtHintText.text = hint
+        b.rmtUsageHint.isVisible = hints.isNotEmpty()
+        b.rmtHintText.text = hints.joinToString("\n")
 
-        // action button: start (idle) / stop (running); hidden without a tunnel
-        b.rmtStartStop.isVisible = hasTunnel
-        b.rmtStartStop.isEnabled = !isTransitioning
-        b.rmtStartStop.alpha = if (isTransitioning) 0.5f else 1f
+        val readyToUse = hasTunnel && isRpnActive
+        val canStart = readyToUse && lanIp.isNotEmpty()
+        val actionEnabled = !isTransitioning && (anyRunning || canStart)
+        b.rmtStartStop.isVisible = readyToUse
+        b.rmtStartStop.isEnabled = actionEnabled
+        b.rmtStartStop.alpha = if (actionEnabled) 1f else 0.5f
         if (anyRunning) {
-            b.rmtStartStop.text = getString(R.string.rpn_remote_service_stop)
+            b.rmtStartStop.text = getString(R.string.always_on_dialog_positive)
             b.rmtStartStop.backgroundTintList = ColorStateList.valueOf(resolveAttrColor(R.attr.accentBad))
         } else {
             b.rmtStartStop.text = getString(R.string.rpn_remote_service_start)
@@ -440,28 +587,43 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         when {
             !hasTunnel -> {
                 dotRes = R.drawable.dot_red
-                b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_no_tunnel)
-                b.rmtHeroHint.text = getString(R.string.rpn_remote_service_hero_stopped_hint)
+                b.rmtHeroTitle.text = getString(R.string.settings_socks5_vpn_disabled_error)
+                b.rmtHeroHint.text = getString(R.string.rpn_remote_service_no_tunnel_hint)
+                b.rmtHeroHint.isVisible = true
+            }
+            !isRpnActive -> {
+                dotRes = R.drawable.dot_red
+                b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_no_rpn)
+                b.rmtHeroHint.text = getString(R.string.rpn_remote_service_no_rpn_hint)
+                b.rmtHeroHint.isVisible = true
             }
             isTransitioning && !isStopping -> {
                 dotRes = R.drawable.dot_yellow
                 b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_hero_starting)
-                b.rmtHeroHint.text = ""
+                b.rmtHeroHint.isVisible = false
             }
             isTransitioning && isStopping -> {
                 dotRes = R.drawable.dot_yellow
                 b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_hero_stopping)
-                b.rmtHeroHint.text = ""
+                b.rmtHeroHint.isVisible = false
             }
             anyRunning -> {
                 dotRes = R.drawable.dot_green
                 b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_hero_listening)
                 b.rmtHeroHint.text = getString(R.string.rpn_remote_service_hero_listening_hint)
+                b.rmtHeroHint.isVisible = true
+            }
+            lanIp.isBlank() -> {
+                dotRes = R.drawable.dot_red
+                b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_no_wifi)
+                b.rmtHeroHint.text = getString(R.string.rpn_remote_service_no_wifi_hint)
+                b.rmtHeroHint.isVisible = true
             }
             else -> {
                 dotRes = R.drawable.dot_yellow
                 b.rmtHeroTitle.text = getString(R.string.rpn_remote_service_hero_stopped)
                 b.rmtHeroHint.text = getString(R.string.rpn_remote_service_hero_stopped_hint)
+                b.rmtHeroHint.isVisible = true
             }
         }
         b.rmtHeroDot.setBackgroundResource(dotRes)
@@ -469,23 +631,25 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
 
     /** Selected mode chip is kept in sync with [mode]; chips are inert without a tunnel. */
     private fun renderModeChips() {
-        val enabled = hasTunnel && !isTransitioning
+        val enabled = hasTunnel && isRpnActive && !isTransitioning
         b.rmtModeChips.alpha = if (enabled) 1f else 0.5f
         b.rmtChipSocks5.isEnabled = enabled
         b.rmtChipHttp.isEnabled = enabled
+        b.rmtChipBoth.isEnabled = enabled
         suppressChipCallback = true
         val target = when (mode) {
-            GoVpnAdapter.RemoteServiceType.SOCKS5 -> b.rmtChipSocks5
-            GoVpnAdapter.RemoteServiceType.HTTP -> b.rmtChipHttp
+            Mode.SOCKS5 -> b.rmtChipSocks5
+            Mode.HTTP -> b.rmtChipHttp
+            Mode.BOTH -> b.rmtChipBoth
         }
         target.isChecked = true
         suppressChipCallback = false
-        b.rmtModeCaption.text = getString(captionResFor(mode))
+        b.rmtModeCaption.text = getString(mode.captionRes)
     }
 
     // settings only apply on the next start, so the row is locked while anything runs
     private fun renderSettingsRow() {
-        val editable = hasTunnel && !isTransitioning && runningType == null
+        val editable = hasTunnel && isRpnActive && !isTransitioning && running.isEmpty()
         b.rmtSettings.isClickable = editable
         b.rmtSettings.isEnabled = editable
         b.rmtSettings.alpha = if (editable) 1f else 0.5f
@@ -495,14 +659,32 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun lockedSummary(): String {
-        return if (!hasTunnel) {
-            getString(R.string.rpn_remote_service_no_tunnel)
-        } else {
-            getString(R.string.rpn_remote_service_settings_locked_hint)
+        return when {
+            !hasTunnel -> getString(R.string.settings_socks5_vpn_disabled_error)
+            !isRpnActive -> getString(R.string.rpn_remote_service_no_rpn)
+            else -> getString(R.string.rpn_remote_service_settings_locked_hint)
         }
     }
 
-    private fun settingsSummary(): String = typeSummary(mode)
+    private fun settingsSummary(): String {
+        return when (mode) {
+            Mode.SOCKS5 -> typeSummary(GoVpnAdapter.RemoteServiceType.SOCKS5)
+            Mode.HTTP -> typeSummary(GoVpnAdapter.RemoteServiceType.HTTP)
+            Mode.BOTH -> {
+                val socksSummary = getString(
+                    R.string.two_argument_colon,
+                    getString(R.string.lbl_socks5),
+                    portSummary(persistentState.remoteSvcSocks5Port)
+                )
+                val httpSummary = getString(
+                    R.string.two_argument_colon,
+                    getString(R.string.lbl_http),
+                    portSummary(persistentState.remoteSvcHttpPort)
+                )
+                getString(R.string.two_argument_dot, socksSummary, httpSummary)
+            }
+        }
+    }
 
     private fun typeSummary(type: GoVpnAdapter.RemoteServiceType): String {
         val isSocks5 = type == GoVpnAdapter.RemoteServiceType.SOCKS5
@@ -541,8 +723,8 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         val statusText = if (isSocks5) b.rmtSocks5Status else b.rmtHttpStatus
         val copyBtn = if (isSocks5) b.rmtSocks5Copy else b.rmtHttpCopy
 
-        val isRunning = runningType == type
-        val isFailed = failedType == type
+        val isRunning = running.containsKey(type)
+        val isFailed = type in failed
         val isVisible = isRunning || isFailed
         card.isVisible = isVisible
         if (!isVisible) return
@@ -553,7 +735,7 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
             else -> displayUrl(type).ifEmpty { getString(R.string.rpn_remote_service_no_addr) }
         }
 
-        val status = if (isRunning) runningStatus else null
+        val status = running[type]
         when {
             isFailed -> {
                 dot.setBackgroundResource(R.drawable.dot_red)
@@ -561,7 +743,7 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
             }
             status == GoVpnAdapter.SVC_OK -> {
                 dot.setBackgroundResource(R.drawable.dot_green)
-                statusText.text = getString(R.string.rpn_remote_service_connected)
+                statusText.text = getString(R.string.dns_connected)
             }
             status == GoVpnAdapter.SVC_NOT_OK -> {
                 dot.setBackgroundResource(R.drawable.dot_red)
@@ -575,10 +757,10 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
         }
     }
 
-    /** Display/copy string: scheme://<lan-ip>:<port>, falling back to local bind/loopback. */
+    /** Display/copy string: scheme://<wifi-ip>:<port> when Wi-Fi is active; empty otherwise. */
     private fun displayUrl(type: GoVpnAdapter.RemoteServiceType): String {
-        val info = if (runningType == type) runningInfo else null
-        if (info == null || info.port.isEmpty()) return ""
+        val info = addresses[type] ?: return ""
+        if (info.port.isEmpty() || lanIp.isBlank()) return ""
         val scheme = when (type) {
             GoVpnAdapter.RemoteServiceType.SOCKS5 -> "socks5"
             GoVpnAdapter.RemoteServiceType.HTTP -> "http"
@@ -589,22 +771,13 @@ class RpnRemoteServiceBottomSheet : BaseBottomSheetDialogFragment() {
     private fun onCopyClicked(type: GoVpnAdapter.RemoteServiceType) {
         viewLifecycleOwner.lifecycleScope.launch {
             val url = withContext(Dispatchers.IO) {
-                if (lanIp.isEmpty()) {
-                    val lan = Utilities.getLanIpv4()
-                    if (lan.isNotEmpty() && isAdded) lanIp = lan
-                }
+                val lan = VpnController.getRemoteServiceLanIp().orEmpty()
+                if (isAdded) lanIp = lan
                 displayUrl(type)
             }
             if (!isAdded || url.isEmpty()) return@launch
             val copied = UIUtils.clipboardCopy(requireContext(), url, url)
-            val toastRes = if (copied) {
-                when (type) {
-                    GoVpnAdapter.RemoteServiceType.SOCKS5 -> R.string.rpn_remote_service_copied_socks5
-                    GoVpnAdapter.RemoteServiceType.HTTP -> R.string.rpn_remote_service_copied_http
-                }
-            } else {
-                R.string.copy_failed_toast
-            }
+            val toastRes = if (copied) R.string.copied_clipboard else R.string.copy_failed_toast
             Utilities.showToastUiCentered(requireContext(), getString(toastRes), Toast.LENGTH_SHORT)
         }
     }

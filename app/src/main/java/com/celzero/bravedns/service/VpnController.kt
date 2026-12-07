@@ -30,6 +30,7 @@ import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServiceStartResult
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
@@ -243,11 +244,15 @@ object VpnController : KoinComponent {
         return rvpn?.getProxyAddrById(id)
     }
 
+    fun getRemoteServiceLanIp(): String? {
+        return rvpn?.getRemoteServiceLanIp()
+    }
+
     suspend fun startRemoteService(
         type: GoVpnAdapter.RemoteServiceType,
         config: RemoteServiceConfig
-    ): GoVpnAdapter.RemoteServiceInfo? {
-        return rvpn?.startRemoteService(type, config)
+    ): RemoteServiceStartResult {
+        return rvpn?.startRemoteService(type, config) ?: RemoteServiceStartResult.NoTunnel
     }
 
     suspend fun stopRemoteService(type: GoVpnAdapter.RemoteServiceType) {

@@ -183,8 +183,8 @@ class GoVpnAdapterTest : KoinTest {
         val proxies = mockk<Proxies>(relaxed = true)
         val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
         val win = mockk<com.celzero.firestack.backend.RpnProxy>(relaxed = true)
-        var registered: Server? = null
-        var registeredType = Backend.SVCSOCKS5
+        val registered = mutableMapOf<String, Server>()
+        val registeredTypes = mutableMapOf<String, String>()
         every { tunnel.isConnected } returns true
         every { tunnel.services } returns services
         every { tunnel.proxies } returns proxies
@@ -192,34 +192,53 @@ class GoVpnAdapterTest : KoinTest {
         every { rpn.win() } returns win
         every { win.id() } returns "win"
         every { services.addServer(any(), any(), any()) } answers {
-            registeredType = firstArg()
-            registered = server
-            server
+            val svcType = firstArg<String>()
+            val id = secondArg<String>()
+            val entry = if (registered.isEmpty()) {
+                server
+            } else {
+                mockk<Server>(relaxed = true) {
+                    every { id() } returns id
+                    every { type() } answers { registeredTypes[id] ?: svcType }
+                    every { addr } returns if (svcType == Backend.SVCHTTP) ":8080" else ":1080"
+                    every { localAddr } returns ""
+                    every { status() } returns GoVpnAdapter.SVC_OK
+                }
+            }
+            every { entry.id() } returns id
+            every { entry.type() } answers { registeredTypes[id] ?: svcType }
+            registeredTypes[id] = svcType
+            registered[id] = entry
+            entry
         }
         every { services.bridge(any(), any()) } answers {
+            val sid = firstArg<String>()
             val pid = secondArg<String>()
-            registeredType = when {
+            val currentType = registeredTypes[sid] ?: ""
+            registeredTypes[sid] = when {
                 pid.isNotEmpty() &&
-                    (registeredType == Backend.SVCSOCKS5 || registeredType == Backend.PXSOCKS5) ->
+                    (currentType == Backend.SVCSOCKS5 || currentType == Backend.PXSOCKS5) ->
                     Backend.PXSOCKS5
                 pid.isNotEmpty() &&
-                    (registeredType == Backend.SVCHTTP || registeredType == Backend.PXHTTP) ->
+                    (currentType == Backend.SVCHTTP || currentType == Backend.PXHTTP) ->
                     Backend.PXHTTP
-                pid.isEmpty() && registeredType == Backend.PXSOCKS5 -> Backend.SVCSOCKS5
-                pid.isEmpty() && registeredType == Backend.PXHTTP -> Backend.SVCHTTP
-                else -> registeredType
+                pid.isEmpty() && currentType == Backend.PXSOCKS5 -> Backend.SVCSOCKS5
+                pid.isEmpty() && currentType == Backend.PXHTTP -> Backend.SVCHTTP
+                else -> currentType
             }
         }
-        every { services.getServer(Backend.Exit) } answers { registered }
+        every { services.getServer(any()) } answers { registered[firstArg()] }
         every { services.removeServer(any()) } answers {
-            registered = null
-            true
+            val id = firstArg<String>()
+            registeredTypes.remove(id)
+            registered.remove(id) != null
         }
         every { services.removeAll() } answers {
-            registered = null
+            registeredTypes.clear()
+            registered.clear()
         }
-        every { server.id() } returns Backend.Exit
-        every { server.type() } answers { registeredType }
+        every { server.id() } returns Backend.SVCSOCKS5
+        every { server.type() } answers { registeredTypes[Backend.SVCSOCKS5] ?: Backend.SVCSOCKS5 }
         every { server.addr } returns ":1080"
         every { server.status() } returns GoVpnAdapter.SVC_OK
         every { persistentState.remoteSvcSocks5Port } returns RemoteServiceConfig.AUTO_PORT
@@ -241,8 +260,8 @@ class GoVpnAdapterTest : KoinTest {
             job.cancelAndJoin()
             assertTrue(job.isCancelled)
             verify(exactly = 1) { server.stop() }
-            verify { services.bridge(Backend.Exit, "") }
-            verify { services.removeServer(Backend.Exit) }
+            verify { services.bridge(Backend.SVCSOCKS5, "") }
+            verify { services.removeServer(Backend.SVCSOCKS5) }
             assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
@@ -250,7 +269,7 @@ class GoVpnAdapterTest : KoinTest {
     }
 
     @Test
-    fun `http listener starts without stopping a fresh server and uses Backend Exit`() = runTest {
+    fun `http listener starts without stopping a fresh server and uses type label as id`() = runTest {
         val oldDebug = RethinkDnsApplication.DEBUG
         RethinkDnsApplication.DEBUG = true
         try {
@@ -262,7 +281,8 @@ class GoVpnAdapterTest : KoinTest {
             val info = starting.await()
             assertNotNull(info)
             assertEquals("8080", info?.port)
-            verify(exactly = 1) { services.addServer(Backend.SVCHTTP, Backend.Exit, "http://:8080") }
+            assertEquals(Backend.SVCHTTP, info?.id)
+            verify(exactly = 1) { services.addServer(Backend.SVCHTTP, Backend.SVCHTTP, "http://:8080") }
             verify(exactly = 1) { server.start() }
             verify(exactly = 0) { server.stop() }
         } finally {
@@ -314,7 +334,7 @@ class GoVpnAdapterTest : KoinTest {
                 advanceUntilIdle()
                 assertNull(result.await())
                 verify { server.stop() }
-                verify { services.removeServer(Backend.Exit) }
+                verify { services.removeServer(Backend.SVCHTTP) }
             }
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
@@ -354,34 +374,41 @@ class GoVpnAdapterTest : KoinTest {
     }
 
     @Test
-    fun `starting different type replaces existing server and skips same running type`() = runTest {
-        val oldDebug = RethinkDnsApplication.DEBUG
-        RethinkDnsApplication.DEBUG = true
-        try {
-            val (adapter, services, _) = listenerAdapter()
-            val first = async {
-                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
-            }
-            advanceUntilIdle()
-            assertNotNull(first.await())
+    fun `starting both socks5 and http runs concurrently and skips same running type`() = runTest {
+        val (adapter, services, _) = listenerAdapter()
+        every { persistentState.remoteSvcSocks5Port } returns 1080
+        every { persistentState.remoteSvcHttpPort } returns 8080
 
-            val duplicate = async {
-                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
-            }
-            advanceUntilIdle()
-            assertNotNull(duplicate.await())
-            verify(exactly = 1) { services.addServer(any(), any(), any()) }
-
-            val switched = async {
-                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.HTTP, RemoteServiceConfig())
-            }
-            advanceUntilIdle()
-            assertNotNull(switched.await())
-            verify(exactly = 1) { services.removeServer(Backend.Exit) }
-            verify(exactly = 1) { services.addServer(Backend.SVCHTTP, Backend.Exit, any()) }
-        } finally {
-            RethinkDnsApplication.DEBUG = oldDebug
+        val first = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
         }
+        advanceUntilIdle()
+        assertNotNull(first.await())
+
+        val duplicate = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+        }
+        advanceUntilIdle()
+        assertNotNull(duplicate.await())
+        verify(exactly = 1) { services.addServer(Backend.SVCSOCKS5, Backend.SVCSOCKS5, any()) }
+
+        val second = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.HTTP, RemoteServiceConfig(port = 8080))
+        }
+        advanceUntilIdle()
+        assertNotNull(second.await())
+        verify(exactly = 0) { services.removeServer(Backend.SVCSOCKS5) }
+        verify(exactly = 1) { services.addServer(Backend.SVCHTTP, Backend.SVCHTTP, "http://:8080") }
+        assertNotNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
+        assertNotNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.HTTP))
+
+        adapter.stopRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5)
+        assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
+        assertNotNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.HTTP))
+
+        adapter.stopAllRemoteServices()
+        assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.HTTP))
+        verify(exactly = 1) { services.removeAll() }
     }
 
     @Test
@@ -391,11 +418,11 @@ class GoVpnAdapterTest : KoinTest {
         try {
             val (adapter, services, server) = listenerAdapter()
             every { services.addServer(any(), any(), any()) } throws IllegalStateException("bridge failed")
-            every { services.getServer(Backend.Exit) } returnsMany listOf(null, server)
+            every { services.getServer(Backend.SVCSOCKS5) } returnsMany listOf(null, server)
 
             assertNull(adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig()))
             verify { server.stop() }
-            verify { services.removeServer(Backend.Exit) }
+            verify { services.removeServer(Backend.SVCSOCKS5) }
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
         }
@@ -407,17 +434,17 @@ class GoVpnAdapterTest : KoinTest {
         RethinkDnsApplication.DEBUG = true
         try {
             val (adapter, services, server) = listenerAdapter()
-            every { services.bridge(Backend.Exit, "win") } throws IllegalStateException("bridge failed")
+            every { services.bridge(Backend.SVCSOCKS5, "win") } throws IllegalStateException("bridge failed")
             assertNull(adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig()))
             verify { server.stop() }
-            verify { services.removeServer(Backend.Exit) }
+            verify { services.removeServer(Backend.SVCSOCKS5) }
 
-            every { services.bridge(Backend.Exit, "win") } answers {
+            every { services.bridge(Backend.SVCSOCKS5, "win") } answers {
                 every { server.type() } returns Backend.PXSOCKS5
             }
             every { server.addr } throws IllegalStateException("address failed")
             assertNull(adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig()))
-            verify(exactly = 2) { services.removeServer(Backend.Exit) }
+            verify(exactly = 2) { services.removeServer(Backend.SVCSOCKS5) }
             assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
@@ -463,13 +490,118 @@ class GoVpnAdapterTest : KoinTest {
                 }
                 advanceUntilIdle()
                 assertNull("expected null for addr=$badAddr", starting.await())
-                verify(exactly = 1) { services.removeServer(Backend.Exit) }
+                verify(exactly = 1) { services.removeServer(Backend.SVCSOCKS5) }
                 assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
             }
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
         }
     }
+
+    @Test
+    fun `startRemoteService succeeds when DEBUG is false`() = runTest {
+        val oldDebug = RethinkDnsApplication.DEBUG
+        RethinkDnsApplication.DEBUG = false
+        try {
+            val (adapter, services, server) = listenerAdapter()
+            every { server.localAddr } returns "0.0.0.0:1080"
+            val starting = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
+            }
+            advanceUntilIdle()
+            val info = starting.await()
+            assertNotNull(info)
+            assertEquals("1080", info?.port)
+            verify(exactly = 1) { services.addServer(Backend.SVCSOCKS5, Backend.SVCSOCKS5, "socks5://:0") }
+        } finally {
+            RethinkDnsApplication.DEBUG = oldDebug
+        }
+    }
+
+    @Test
+    fun `serviceInfo prefers server localAddr over remote server addr`() = runTest {
+        val (adapter, _, server) = listenerAdapter()
+        every { server.localAddr } returns "0.0.0.0:45678"
+        every { server.addr } returns "146.70.244.4:65142"
+
+        val starting = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
+        }
+        advanceUntilIdle()
+        val info = starting.await()
+        assertNotNull(info)
+        assertEquals("0.0.0.0:45678", info?.addr)
+        assertEquals("45678", info?.port)
+    }
+
+    @Test
+    fun `serviceInfo falls back to server addr when localAddr is empty`() = runTest {
+        val (adapter, _, server) = listenerAdapter()
+        every { server.localAddr } returns ""
+        every { server.addr } returns ":2080"
+
+        val starting = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
+        }
+        advanceUntilIdle()
+        val info = starting.await()
+        assertNotNull(info)
+        assertEquals(":2080", info?.addr)
+        assertEquals("2080", info?.port)
+    }
+
+    @Test
+    fun `proxy and rpn refreshes do not call refreshServers on active remote service`() = runTest {
+        val (adapter, services, server) = listenerAdapter()
+        every { server.localAddr } returns "0.0.0.0:1080"
+        stubWgAndRpnConfigs(emptyList(), rpnActive = false)
+
+        val starting = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig())
+        }
+        advanceUntilIdle()
+        assertNotNull(starting.await())
+
+        adapter.refreshProxies()
+        adapter.refreshOrPauseOrResumeOrReAddProxies(isMobileActive = false, ssid = "")
+        assertTrue(adapter.refreshRpnProxy(""))
+
+        verify(exactly = 0) { services.refreshServers() }
+    }
+
+    @Test
+    fun `rebridgeActiveRemoteService bridges active remote servers to current win proxy without refreshServers`() =
+        runTest {
+            val tunnel = mockk<Tunnel>(relaxed = true)
+            val (adapter, services, server) = listenerAdapter(tunnel)
+            every { server.localAddr } returns "0.0.0.0:1080"
+
+            val socks = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+            }
+            val http = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.HTTP, RemoteServiceConfig(port = 8080))
+            }
+            advanceUntilIdle()
+            assertNotNull(socks.await())
+            assertNotNull(http.await())
+
+            val rpn = tunnel.proxies.rpn()
+            val win = mockk<com.celzero.firestack.backend.RpnProxy>(relaxed = true)
+            every { win.id() } returns "win-new"
+            every { rpn.win() } returns win
+
+            val rebridgeMethod = GoVpnAdapter::class.java.getDeclaredMethod(
+                "rebridgeActiveRemoteService",
+                com.celzero.firestack.backend.Rpn::class.java
+            )
+            rebridgeMethod.isAccessible = true
+            rebridgeMethod.invoke(adapter, rpn)
+
+            verify { services.bridge(Backend.SVCSOCKS5, "win-new") }
+            verify { services.bridge(Backend.SVCHTTP, "win-new") }
+            verify(exactly = 0) { services.refreshServers() }
+        }
 
     private fun constructSocks5ViaReflection(target: Any): String {
         val m = target::class.java.declaredMethods.first { it.name == "constructSocks5ProxyUrl" }

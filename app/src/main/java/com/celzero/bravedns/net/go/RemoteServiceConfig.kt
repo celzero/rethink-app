@@ -20,7 +20,22 @@ import inet.ipaddr.IPAddressString
 import java.net.URI
 import java.net.URLEncoder
 
-/** Listener settings for one debug remote service; port 0 lets go pick a free port. */
+/** Listener settings for a remote service; port 0 lets go pick a free port. */
+sealed interface RemoteServiceStartResult {
+    data class Started(
+        val info: GoVpnAdapter.RemoteServiceInfo,
+        val lanIp: String
+    ) : RemoteServiceStartResult
+
+    data object NoTunnel : RemoteServiceStartResult
+
+    data object RpnInactive : RemoteServiceStartResult
+
+    data object NoWifi : RemoteServiceStartResult
+
+    data object Failed : RemoteServiceStartResult
+}
+
 data class RemoteServiceConfig(
     val port: Int = AUTO_PORT,
     val userName: String = "",
@@ -65,6 +80,9 @@ data class RemoteServiceConfig(
         const val MAX_PORT = 65535
 
         private const val LOOPBACK_IPV4 = "127.0.0.1"
+
+        fun hasPortConflict(firstPort: Int, secondPort: Int): Boolean =
+            firstPort != AUTO_PORT && firstPort == secondPort
 
         // blank means auto; anything else must be a bindable port
         fun parsePort(text: String): Int? {

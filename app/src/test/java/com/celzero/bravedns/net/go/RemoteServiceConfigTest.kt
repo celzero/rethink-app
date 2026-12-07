@@ -184,4 +184,12 @@ class RemoteServiceConfigTest {
         assertEquals("", RemoteServiceConfig.displayUrl("socks5", ":0", "0", "192.168.1.42"))
         assertEquals("", RemoteServiceConfig.displayUrl("socks5", ":1080", "", "192.168.1.42"))
     }
+
+    @Test
+    fun hasPortConflictRejectsMatchingFixedPortsAndAllowsAuto() {
+        assertFalse(RemoteServiceConfig.hasPortConflict(RemoteServiceConfig.AUTO_PORT, RemoteServiceConfig.AUTO_PORT))
+        assertFalse(RemoteServiceConfig.hasPortConflict(1080, RemoteServiceConfig.AUTO_PORT))
+        assertFalse(RemoteServiceConfig.hasPortConflict(1080, 8080))
+        assertTrue(RemoteServiceConfig.hasPortConflict(1080, 1080))
+    }
 }

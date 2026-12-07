@@ -68,31 +68,4 @@ class UtilitiesTest {
         // But the logic should be testable if we can mock it or if it behaves predictably
         // For now, let's skip it or test with a mock if possible
     }
-
-    @Test
-    fun testSelectLanIpv4ExcludesCgnatAndPublicAddresses() {
-        fun v4(ip: String) = java.net.InetAddress.getByName(ip) as java.net.Inet4Address
-
-        // CGNAT (100.64.0.0/10) and public IPs must never be reported as LAN IPv4
-        assertEquals(
-            "",
-            Utilities.selectLanIpv4(
-                listOf(
-                    v4("100.97.143.121") to "rmnet_data0",
-                    v4("146.70.244.4") to "wlan0"
-                )
-            )
-        )
-
-        // Prefers wlan/eth site-local over other site-local interfaces
-        assertEquals(
-            "192.168.1.42",
-            Utilities.selectLanIpv4(
-                listOf(
-                    v4("10.0.0.5") to "br0",
-                    v4("192.168.1.42") to "wlan0"
-                )
-            )
-        )
-    }
 }

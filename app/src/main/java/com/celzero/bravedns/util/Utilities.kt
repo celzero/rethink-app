@@ -15,12 +15,6 @@
  */
 package com.celzero.bravedns.util
 
-import com.celzero.bravedns.util.Logger.LOG_TAG_APP_DB
-import com.celzero.bravedns.util.Logger.LOG_TAG_APP_UPDATE
-import com.celzero.bravedns.util.Logger.LOG_TAG_DOWNLOAD
-import com.celzero.bravedns.util.Logger.LOG_TAG_FIREWALL
-import com.celzero.bravedns.util.Logger.LOG_TAG_UI
-import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.PendingIntent
@@ -41,9 +35,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.Uri
 import android.os.Build
-import android.os.Process
-import androidx.annotation.ChecksSdkIntAtLeast
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.text.TextUtils
 import android.text.TextUtils.SimpleStringSplitter
@@ -54,6 +47,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
@@ -64,7 +58,6 @@ import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.AppInfoRepository.Companion.NO_PACKAGE_PREFIX
 import com.celzero.bravedns.net.doh.CountryMap
 import com.celzero.bravedns.service.BraveVPNService
-import com.celzero.bravedns.service.DnsLogTracker
 import com.celzero.bravedns.util.Constants.Companion.BUILD_TYPE_ALPHA
 import com.celzero.bravedns.util.Constants.Companion.FLAVOR_FDROID
 import com.celzero.bravedns.util.Constants.Companion.FLAVOR_PLAY
@@ -77,6 +70,12 @@ import com.celzero.bravedns.util.Constants.Companion.PKG_NAME_PLAY_STORE
 import com.celzero.bravedns.util.Constants.Companion.REMOTE_BLOCKLIST_DOWNLOAD_FOLDER_NAME
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV4
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV6
+import com.celzero.bravedns.util.Logger.LOG_TAG_APP_DB
+import com.celzero.bravedns.util.Logger.LOG_TAG_APP_UPDATE
+import com.celzero.bravedns.util.Logger.LOG_TAG_DOWNLOAD
+import com.celzero.bravedns.util.Logger.LOG_TAG_FIREWALL
+import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.google.common.net.InternetDomainName
 import com.google.gson.JsonParser
 import inet.ipaddr.HostName
@@ -91,15 +90,12 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.NetworkInterface
 import java.net.URI
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -1231,49 +1227,6 @@ object Utilities {
                 buttonContainer.gravity = Gravity.END
             }
         }
-    }
-
-    /**
-     * Best-effort LAN IPv4 address of this device (site-local, non-loopback),
-     * preferring Wi-Fi/Ethernet interfaces. VPN (`tun`) and cellular interfaces
-     * are excluded so tunnel or CGNAT addresses are never reported. Empty string
-     * when none is available.
-     */
-    fun getLanIpv4(): String {
-        return try {
-            val candidates = NetworkInterface.getNetworkInterfaces().asSequence()
-                .filter { it.isUp && !it.isLoopback && !isNonLanInterface(it.name) }
-                .flatMap { nic ->
-                    nic.inetAddresses.asSequence()
-                        .filter { addr -> addr is Inet4Address && !addr.isLoopbackAddress }
-                        .map { it as Inet4Address to nic.name }
-                }
-                .toList()
-            selectLanIpv4(candidates)
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "err get lan ipv4: ${e.message}")
-            ""
-        }
-    }
-
-    private fun isNonLanInterface(name: String): Boolean {
-        val lower = name.lowercase(Locale.ROOT)
-        return lower.startsWith("tun") ||
-            lower.startsWith("rmnet") ||
-            lower.startsWith("ccmni") ||
-            lower.startsWith("pdp") ||
-            lower.startsWith("clat")
-    }
-
-    internal fun selectLanIpv4(candidates: List<Pair<Inet4Address, String>>): String {
-        val isWifiOrEth = { name: String ->
-            val lower = name.lowercase(Locale.ROOT)
-            lower.startsWith("wlan") || lower.startsWith("eth") || lower.startsWith("ap")
-        }
-        return candidates.firstOrNull { (addr, name) ->
-            addr.isSiteLocalAddress && isWifiOrEth(name)
-        }?.first?.hostAddress
-            ?: candidates.firstOrNull { (addr, _) -> addr.isSiteLocalAddress }?.first?.hostAddress.orEmpty()
     }
 
 }

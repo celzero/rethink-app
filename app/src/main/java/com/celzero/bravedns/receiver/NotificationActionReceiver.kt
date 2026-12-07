@@ -68,6 +68,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
             Constants.NOTIF_ACTION_DB_CORRUPTED_CLEAR -> clearCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_DB_CORRUPTED_DISMISS -> dismissCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_RETHINK_BLOCK_DISMISS -> dismissRethinkBlock(manager)
+            Constants.NOTIF_ACTION_STOP_REMOTE_SERVICE -> stopRemoteService()
         }
     }
 
@@ -112,6 +113,10 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
 
     private fun stopVpn(context: Context) {
         VpnController.stop("notif", context)
+    }
+
+    private fun stopRemoteService() {
+        io { VpnController.stopAllRemoteServices() }
     }
 
     private fun dismissCorruptedDatabase(manager: NotificationManager) {

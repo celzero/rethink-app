@@ -62,7 +62,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.celzero.bravedns.R
-import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.AppInfoRepository
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.CountryConfig
@@ -89,10 +88,6 @@ import com.celzero.bravedns.ui.bottomsheet.RpnStatsBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerRemovalNotificationBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerSettingsBottomSheet
 import com.celzero.bravedns.ui.custom.EmbeddedDolphinContent
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.ERROR_DOLPHIN_BOB_HALF_MS
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_HEATMAP_ROWS_PER_HOUR
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_HEATMAP_SLOTS
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_ONBOARDING_READY_TIMEOUT_MS
 import com.celzero.bravedns.ui.tour.RpnOnboardingManager
 import com.celzero.bravedns.ui.tour.TourOverlayController
 import com.celzero.bravedns.util.Logger
@@ -694,7 +689,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         loadRpnHeatmap()
         // Same for the Stats chip: connections logged while away.
         refreshStatsChipState()
-        // DEBUG-only laptop tile: the service may have been started/stopped elsewhere.
+        // Remote service tile: the service may have been started/stopped elsewhere.
         refreshRemoteServiceTileState()
     }
 
@@ -1872,7 +1867,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun setupRemoteServiceTile() {
-        if (!DEBUG) return
         b.qsRemoteServiceTile.isVisible = true
         b.qsRemoteServiceTile.setOnClickListener { showRemoteServiceSheet() }
         revealRemoteServiceTile()
@@ -1884,7 +1878,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun refreshRemoteServiceTileState() {
-        if (!DEBUG) return
         io {
             val statuses = GoVpnAdapter.RemoteServiceType.entries.map { type ->
                 try {

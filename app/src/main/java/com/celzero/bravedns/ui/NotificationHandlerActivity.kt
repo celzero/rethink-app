@@ -43,6 +43,7 @@ import com.celzero.bravedns.ui.activity.MiscSettingsActivity.BioMetricType
 import com.celzero.bravedns.ui.activity.PauseActivity
 import com.celzero.bravedns.ui.activity.WgMainActivity
 import com.celzero.bravedns.ui.fragment.RethinkPlusDashboardFragment
+import com.celzero.bravedns.ui.fragment.ServerSelectionFragment
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_IAB_CONFLICT_NAME
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_IAB_CONFLICT_VALUE
@@ -75,6 +76,7 @@ class NotificationHandlerActivity: BaseActivity() {
         // class name, not a class literal: tv source set is absent in phone variants
         private const val TV_HOME_ACTIVITY_CLASS = "com.celzero.bravedns.tv.ui.TvHomeActivity"
         private const val TV_RPN_PLUS_ROUTE = "rpn/dashboard"
+        private const val TV_REMOTE_SERVICE_ROUTE = "proxy/rpn-remote-service"
         private const val TV_HOME_ROUTE = "home"
         private const val TV_WG_LIST_ROUTE = "wg/list"
         private const val TV_APPS_ROUTE = "apps"
@@ -90,6 +92,7 @@ class NotificationHandlerActivity: BaseActivity() {
         PURCHASE_CONFLICT,
         RPN_DEVICE_NOT_REGISTERED,
         DEVICE_AUTH_ERROR,
+        REMOTE_SERVICE,
         NONE
     }
 
@@ -154,6 +157,8 @@ class NotificationHandlerActivity: BaseActivity() {
                 TrampolineType.RPN_DEVICE_NOT_REGISTERED
             } else if (isDeviceAuthErrorIntent(intent)) {
                 TrampolineType.DEVICE_AUTH_ERROR
+            } else if (isRemoteServiceIntent(intent)) {
+                TrampolineType.REMOTE_SERVICE
             } else {
                 TrampolineType.NONE
             }
@@ -187,6 +192,9 @@ class NotificationHandlerActivity: BaseActivity() {
             }
             TrampolineType.DEVICE_AUTH_ERROR -> {
                 launchDeviceAuthErrorAndFinish(intent)
+            }
+            TrampolineType.REMOTE_SERVICE -> {
+                launchRemoteServiceAndFinish()
             }
             TrampolineType.NONE -> {
                 launchHomeScreenAndFinish()
@@ -292,6 +300,22 @@ class NotificationHandlerActivity: BaseActivity() {
                 FragmentHostActivity.createIntent(
                     context = this,
                     fragmentClass = RethinkPlusDashboardFragment::class.java,
+                    args = Bundle()
+                )
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            startActivity(intent)
+            finish()
+        }
+
+        private fun launchRemoteServiceAndFinish() {
+            if (Utilities.isTvFlavour()) {
+                launchTvHomeAndFinish(TV_REMOTE_SERVICE_ROUTE)
+                return
+            }
+            val intent =
+                FragmentHostActivity.createIntent(
+                    context = this,
+                    fragmentClass = ServerSelectionFragment::class.java,
                     args = Bundle()
                 )
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -459,5 +483,11 @@ class NotificationHandlerActivity: BaseActivity() {
         if (intent.extras == null) return false
         val what = intent.extras?.getString(NOTIF_INTENT_EXTRA_IAB_DEVICE_AUTH_ERROR_NAME)
         return NOTIF_INTENT_EXTRA_IAB_DEVICE_AUTH_ERROR_VALUE == what
+    }
+
+    private fun isRemoteServiceIntent(intent: Intent): Boolean {
+        if (intent.extras == null) return false
+        val what = intent.extras?.getString(Constants.NOTIF_INTENT_EXTRA_REMOTE_SERVICE_NAME)
+        return Constants.NOTIF_INTENT_EXTRA_REMOTE_SERVICE_VALUE == what
     }
 }

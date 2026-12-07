@@ -108,8 +108,10 @@
                     android:background="@drawable/dot_yellow" />
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:id="@+id/rmt_hero_text_group"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:orientation="vertical">
 
                 <androidx.appcompat.widget.AppCompatTextView
@@ -125,7 +127,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:alpha="0.75"
                     android:lineSpacingExtra="3dp"
                     android:text="@string/rpn_remote_service_hero_stopped_hint"
                     android:textColor="?attr/primaryLightColorText"
@@ -134,6 +135,29 @@
             </LinearLayout>
 
         </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/rmt_info"
+                style="@style/Widget.Material3.Button.TextButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="20dp"
+                android:layout_marginTop="10dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="36dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="14dp"
+                android:text="@string/rpn_remote_service_info_action"
+                android:textAllCaps="false"
+                android:textColor="?attr/primaryTextColor"
+                android:textSize="12sp"
+                app:backgroundTint="?attr/homeScreenBtnBackground"
+                app:cornerRadius="18dp"
+                app:icon="@drawable/ic_info_white"
+                app:iconPadding="6dp"
+                app:iconSize="16dp"
+                app:iconTint="?attr/primaryTextColor" />
 
             <LinearLayout
                 android:id="@+id/rmt_endpoint_socks5"
@@ -154,7 +178,7 @@
                         style="@style/RethinkPlus.SectionLabel"
                         android:layout_width="64dp"
                         android:layout_height="wrap_content"
-                        android:text="@string/rpn_remote_service_mode_socks5" />
+                        android:text="@string/lbl_socks5" />
 
                     <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/rmt_socks5_addr"
@@ -173,7 +197,7 @@
                         android:layout_width="38dp"
                         android:layout_height="38dp"
                         android:layout_marginStart="4dp"
-                        android:contentDescription="@string/rpn_remote_service_copy_desc"
+                        android:contentDescription="@string/dns_info_neutral"
                         android:insetLeft="0dp"
                         android:insetTop="0dp"
                         android:insetRight="0dp"
@@ -237,7 +261,7 @@
                         style="@style/RethinkPlus.SectionLabel"
                         android:layout_width="64dp"
                         android:layout_height="wrap_content"
-                        android:text="@string/rpn_remote_service_mode_http" />
+                        android:text="@string/lbl_http" />
 
                     <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/rmt_http_addr"
@@ -256,7 +280,7 @@
                         android:layout_width="38dp"
                         android:layout_height="38dp"
                         android:layout_marginStart="4dp"
-                        android:contentDescription="@string/rpn_remote_service_copy_desc"
+                        android:contentDescription="@string/dns_info_neutral"
                         android:insetLeft="0dp"
                         android:insetTop="0dp"
                         android:insetRight="0dp"
@@ -355,7 +379,6 @@
                 android:layout_marginEnd="16dp"
                 app:chipSpacingHorizontal="6dp"
                 app:selectionRequired="true"
-                app:singleLine="true"
                 app:singleSelection="true">
 
                 <com.google.android.material.chip.Chip
@@ -366,7 +389,7 @@
                     android:layout_margin="3dp"
                     android:checkable="true"
                     android:checked="true"
-                    android:text="@string/rpn_remote_service_mode_socks5"
+                    android:text="@string/lbl_socks5"
                     android:textColor="@color/chip_toggle_text"
                     app:checkedIconVisible="false"
                     app:chipBackgroundColor="?attr/homeScreenBtnBackground"
@@ -380,7 +403,21 @@
                     android:layout_height="wrap_content"
                     android:layout_margin="3dp"
                     android:checkable="true"
-                    android:text="@string/rpn_remote_service_mode_http"
+                    android:text="@string/lbl_http"
+                    android:textColor="@color/chip_toggle_text"
+                    app:checkedIconVisible="false"
+                    app:chipBackgroundColor="?attr/homeScreenBtnBackground"
+                    app:chipStrokeColor="@color/chip_toggle_stroke"
+                    app:chipStrokeWidth="1dp" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/rmt_chip_both"
+                    style="@style/ThinnerChip.Large"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_margin="3dp"
+                    android:checkable="true"
+                    android:text="@string/rpn_remote_service_mode_both"
                     android:textColor="@color/chip_toggle_text"
                     app:checkedIconVisible="false"
                     app:chipBackgroundColor="?attr/homeScreenBtnBackground"
@@ -476,6 +513,77 @@
                         android:src="@drawable/ic_device_lock"
                         android:visibility="gone"
                         tools:visibility="visible" />
+
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/rmt_logs"
+                style="@style/RethinkPlus.ContentCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="16dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="12dp">
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        app:cardBackgroundColor="?attr/chipBgColorNeutral"
+                        app:cardCornerRadius="13dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="0dp">
+
+                        <androidx.appcompat.widget.AppCompatImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_logs"
+                            app:tint="?attr/primaryLightColorText" />
+
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/rmt_logs_title"
+                            style="@style/RethinkPlus.RowTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/lbl_logs" />
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/rmt_logs_summary"
+                            style="@style/RethinkPlus.RowSubtitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/rpn_remote_service_logs_subtitle" />
+
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.AppCompatImageView
+                        android:id="@+id/rmt_logs_chevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="8dp"
+                        android:alpha="0.7"
+                        android:src="@drawable/ic_right_arrow_secondary"
+                        app:tint="?attr/primaryLightColorText" />
 
                 </LinearLayout>
 
