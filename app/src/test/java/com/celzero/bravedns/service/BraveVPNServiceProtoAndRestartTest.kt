@@ -58,6 +58,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -410,7 +411,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
             every { GlobalProxyHandler.start(any()) } just Runs
             every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
             coEvery { spyService["observeChanges"]() } returns Unit
-            coEvery { spyService.restartVpn(any(), any(), any()) } just Runs
+            coEvery { spyService.restartVpn(any(), any(), any()) } returns true
             every { spyService.observeVpnRestartRequests() } just Runs
 
             val refreshCallbackSlot = slot<suspend () -> Unit>()
@@ -453,7 +454,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
             every { GlobalProxyHandler.start(any()) } just Runs
             every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
             coEvery { spyService["observeChanges"]() } returns Unit
-            coEvery { spyService.restartVpn(any(), any(), any()) } just Runs
+            coEvery { spyService.restartVpn(any(), any(), any()) } returns true
             coEvery { spyService.updateTun(any()) } just Runs
             every { spyService.observeVpnRestartRequests() } just Runs
             every { spyService.signalStopService(any(), any()) } just Runs
@@ -483,6 +484,131 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
                 spyService.updateTun(any())
             }
             verify(exactly = 0) { spyService.signalStopService(any(), any()) }
+        } finally {
+            unmockkObject(GlobalProxyHandler)
+        }
+    }
+
+    // --- Track 9 Follow-Up Tests ---
+
+    @Test
+    fun `startOrUpdateVpnOnStartCommand bails out when restartVpn returns false`() = runTest {
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        val mockMonitor = mockk<ConnectionMonitor>(relaxed = true)
+        val mockLifecycleObserver = mockk<NetworkLifecycleObserver>(relaxed = true)
+        setField(spyService, "connectionMonitor", mockMonitor)
+        setField(spyService, "networkLifecycleObserver", mockLifecycleObserver)
+
+        mockkObject(GlobalProxyHandler)
+        try {
+            every { GlobalProxyHandler.start(any()) } just Runs
+            every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
+            coEvery { spyService["observeChanges"]() } returns Unit
+            every { spyService.observeVpnRestartRequests() } just Runs
+            coEvery { spyService.restartVpn(any(), any(), any()) } returns false
+            coEvery { rdb.refresh(any(), any()) } coAnswers { secondArg<suspend () -> Unit>().invoke() }
+
+            spyService.startOrUpdateVpnOnStartCommand()
+
+            assertFalse(spyService.isVpnInitialized)
+            coVerify(exactly = 1) { rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO, any()) }
+            coVerify(exactly = 1) { spyService.restartVpn(any(), any(), "startVpn") }
+            verify(exactly = 0) { spyService.observeVpnRestartRequests() }
+            verify(exactly = 0) { GlobalProxyHandler.start(any()) }
+            coVerify(exactly = 0) { mockMonitor.onVpnStart(any()) }
+            verify(exactly = 0) { mockLifecycleObserver.start() }
+            verify(exactly = 0) { eventLogger.logLow(EventType.VPN_START, any(), any()) }
+        } finally {
+            unmockkObject(GlobalProxyHandler)
+        }
+    }
+
+    @Test
+    fun `startOrUpdateVpnOnStartCommand retries cold start on next call after restartVpn failure`() = runTest {
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        val mockMonitor = mockk<ConnectionMonitor>(relaxed = true)
+        val mockLifecycleObserver = mockk<NetworkLifecycleObserver>(relaxed = true)
+        every { mockLifecycleObserver.start() } returns true
+        setField(spyService, "connectionMonitor", mockMonitor)
+        setField(spyService, "networkLifecycleObserver", mockLifecycleObserver)
+
+        mockkObject(GlobalProxyHandler)
+        try {
+            every { GlobalProxyHandler.start(any()) } just Runs
+            every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
+            coEvery { spyService["observeChanges"]() } returns Unit
+            every { spyService.observeVpnRestartRequests() } just Runs
+            coEvery { spyService.restartVpn(any(), any(), any()) } returnsMany listOf(false, true)
+            coEvery { spyService.updateTun(any()) } just Runs
+            coEvery { rdb.refresh(any(), any()) } coAnswers { secondArg<suspend () -> Unit>().invoke() }
+
+            spyService.startOrUpdateVpnOnStartCommand()
+            assertFalse(spyService.isVpnInitialized)
+            coVerify(exactly = 0) { mockMonitor.onVpnStart(any()) }
+
+            spyService.startOrUpdateVpnOnStartCommand()
+            assertTrue(spyService.isVpnInitialized)
+            coVerify(exactly = 2) { rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO, any()) }
+            coVerify(exactly = 2) { spyService.restartVpn(any(), any(), "startVpn") }
+            coVerify(exactly = 0) { spyService.updateTun(any()) }
+            verify(exactly = 1) { spyService.observeVpnRestartRequests() }
+            coVerify(exactly = 1) { mockMonitor.onVpnStart(any()) }
+            verify(exactly = 1) { mockLifecycleObserver.start() }
+        } finally {
+            unmockkObject(GlobalProxyHandler)
+        }
+    }
+
+    @Test
+    fun `concurrent startOrUpdateVpnOnStartCommand lets second caller retry cold start when first restartVpn fails`() = runTest {
+        val spyService = spyk(service, recordPrivateCalls = true)
+        preResolveEventLogger(spyService)
+        val mockMonitor = mockk<ConnectionMonitor>(relaxed = true)
+        val mockLifecycleObserver = mockk<NetworkLifecycleObserver>(relaxed = true)
+        every { mockLifecycleObserver.start() } returns true
+        setField(spyService, "connectionMonitor", mockMonitor)
+        setField(spyService, "networkLifecycleObserver", mockLifecycleObserver)
+
+        mockkObject(GlobalProxyHandler)
+        try {
+            every { GlobalProxyHandler.start(any()) } just Runs
+            every { spyService["startOrbotAsyncIfNeeded"]() } returns Unit
+            coEvery { spyService["observeChanges"]() } returns Unit
+            every { spyService.observeVpnRestartRequests() } just Runs
+            coEvery { spyService.restartVpn(any(), any(), any()) } returnsMany listOf(false, true)
+            coEvery { spyService.updateTun(any()) } just Runs
+
+            val refreshCallbackSlot = slot<suspend () -> Unit>()
+            var refreshCount = 0
+            coEvery { rdb.refresh(any(), any()) } coAnswers {
+                refreshCount++
+                val callback = secondArg<suspend () -> Unit>()
+                if (refreshCount == 1) {
+                    refreshCallbackSlot.captured = callback
+                } else {
+                    callback.invoke()
+                }
+            }
+
+            val job1 = launch { spyService.startOrUpdateVpnOnStartCommand() }
+            val job2 = launch { spyService.startOrUpdateVpnOnStartCommand() }
+            runCurrent()
+
+            coVerify(exactly = 1) { rdb.refresh(any(), any()) }
+            assertTrue(refreshCallbackSlot.isCaptured)
+
+            refreshCallbackSlot.captured.invoke()
+            job1.join()
+            job2.join()
+
+            assertTrue(spyService.isVpnInitialized)
+            coVerify(exactly = 2) { rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO, any()) }
+            coVerify(exactly = 2) { spyService.restartVpn(any(), any(), "startVpn") }
+            coVerify(exactly = 0) { spyService.updateTun(any()) }
+            verify(exactly = 1) { spyService.observeVpnRestartRequests() }
+            coVerify(exactly = 1) { mockMonitor.onVpnStart(any()) }
         } finally {
             unmockkObject(GlobalProxyHandler)
         }

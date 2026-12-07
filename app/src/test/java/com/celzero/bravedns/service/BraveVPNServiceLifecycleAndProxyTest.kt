@@ -482,4 +482,81 @@ class BraveVPNServiceLifecycleAndProxyTest : KoinTest {
         }
         service.onStartCommand(intent, 0, 1)
     }
+
+    // 6. getAddresses custom LAN gateway fallback (Track 9 follow-up)
+
+    private fun invokeGetAddresses(): String {
+        val method = BraveVPNService::class.java.getDeclaredMethod("getAddresses")
+        method.isAccessible = true
+        return method.invoke(service) as String
+    }
+
+    @Test
+    fun `getAddresses returns default LAN addresses when customLanIpMode is disabled`() {
+        every { persistentState.customLanIpMode } returns false
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1/24"
+        every { persistentState.customLanGatewayIpv6 } returns "fd00::1/64"
+
+        assertEquals("10.111.222.1/24,fd66:f83a:c650:0:0:0:0:1/120", invokeGetAddresses())
+    }
+
+    @Test
+    fun `getAddresses uses valid custom gateways with explicit and default prefixes`() {
+        every { persistentState.customLanIpMode } returns true
+
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1/24"
+        every { persistentState.customLanGatewayIpv6 } returns "FD00:0000::1/64"
+        assertEquals("192.168.50.1/24,fd00:0:0:0:0:0:0:1/64", invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1"
+        every { persistentState.customLanGatewayIpv6 } returns "fd00::1"
+        assertEquals("192.168.50.1/24,fd00:0:0:0:0:0:0:1/120", invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1/abc"
+        every { persistentState.customLanGatewayIpv6 } returns "fd00::1/xyz"
+        assertEquals("192.168.50.1/24,fd00:0:0:0:0:0:0:1/120", invokeGetAddresses())
+    }
+
+    @Test
+    fun `getAddresses falls back to defaults when custom gateways are empty malformed out-of-range or cross-family`() {
+        every { persistentState.customLanIpMode } returns true
+        val expectedDefault = "10.111.222.1/24,fd66:f83a:c650:0:0:0:0:1/120"
+
+        every { persistentState.customLanGatewayIpv4 } returns ""
+        every { persistentState.customLanGatewayIpv6 } returns ""
+        assertEquals(expectedDefault, invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "/24"
+        every { persistentState.customLanGatewayIpv6 } returns "/64"
+        assertEquals(expectedDefault, invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "not-an-ip/24"
+        every { persistentState.customLanGatewayIpv6 } returns "also-invalid/64"
+        assertEquals(expectedDefault, invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1/33"
+        every { persistentState.customLanGatewayIpv6 } returns "fd00::1/129"
+        assertEquals(expectedDefault, invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1/-1"
+        every { persistentState.customLanGatewayIpv6 } returns "fd00::1/-5"
+        assertEquals(expectedDefault, invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "fd00::1/64"
+        every { persistentState.customLanGatewayIpv6 } returns "192.168.50.1/24"
+        assertEquals(expectedDefault, invokeGetAddresses())
+    }
+
+    @Test
+    fun `getAddresses falls back independently per address family`() {
+        every { persistentState.customLanIpMode } returns true
+
+        every { persistentState.customLanGatewayIpv4 } returns "192.168.50.1/24"
+        every { persistentState.customLanGatewayIpv6 } returns "not-ipv6/64"
+        assertEquals("192.168.50.1/24,fd66:f83a:c650:0:0:0:0:1/120", invokeGetAddresses())
+
+        every { persistentState.customLanGatewayIpv4 } returns "999.999.999.999/24"
+        every { persistentState.customLanGatewayIpv6 } returns "fd00::1/64"
+        assertEquals("10.111.222.1/24,fd00:0:0:0:0:0:0:1/64", invokeGetAddresses())
+    }
 }

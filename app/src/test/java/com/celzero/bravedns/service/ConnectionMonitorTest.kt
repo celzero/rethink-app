@@ -9,6 +9,7 @@
  */
 package com.celzero.bravedns.service
 
+import android.app.NotificationManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -19,9 +20,14 @@ import android.net.TransportInfo
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.core.content.ContextCompat
+import com.celzero.bravedns.R
+import com.celzero.bravedns.data.SsidItem
 import com.celzero.bravedns.database.WgConfigFilesImmutable
+import com.celzero.bravedns.shadows.LenientResourcesShadow
 import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.InternetProtocol
+import com.celzero.bravedns.util.SsidPermissionManager
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -29,6 +35,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.unmockkObject
@@ -49,6 +56,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -58,6 +66,8 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1500,5 +1510,101 @@ class ConnectionMonitorTest {
 
         verify(exactly = 0) { cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>()) }
         coVerify(exactly = 0) { networkListener.onNetworkRegistrationFailed() }
+    }
+
+    // --- Track 9 Follow-Up: showNotificationIfNeeded FIREWALL_ALERTS channel ---
+
+    private fun stubSsidPermissionNotificationPrereqs(
+        hasPerms: Boolean = false,
+        locationEnabled: Boolean = true
+    ) {
+        val cfg = mockk<WgConfigFilesImmutable>()
+        every { cfg.ssids } returns SsidItem.toStorageList(listOf(SsidItem("HomeWifi", SsidItem.SsidType.EQUAL_EXACT)))
+        mockkObject(WireguardManager)
+        every { WireguardManager.getActiveSsidEnabledConfigs() } returns listOf(cfg)
+        mockkObject(SsidPermissionManager)
+        every { SsidPermissionManager.hasRequiredPermissions(any()) } returns hasPerms
+        every { SsidPermissionManager.isLocationEnabled(any()) } returns locationEnabled
+        mockkStatic(ContextCompat::class)
+        every { ContextCompat.getColor(any(), any()) } returns 0
+    }
+
+    @Test
+    @Config(shadows = [LenientResourcesShadow::class], sdk = [28])
+    fun `showNotificationIfNeeded creates FIREWALL_ALERTS channel and posts notification on Android O+`() {
+        stubSsidPermissionNotificationPrereqs(hasPerms = false, locationEnabled = true)
+        val appContext = RuntimeEnvironment.getApplication()
+        val monitor = ConnectionMonitor(appContext, networkListener, dispatcher, scope)
+
+        invokePrivate(monitor, "showNotificationIfNeeded", emptyArray())
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = nm.getNotificationChannel(FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
+        assertNotNull(channel)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertEquals(appContext.getString(R.string.notif_channel_firewall_alerts), channel.name.toString())
+        assertEquals(appContext.getString(R.string.notif_channel_desc_firewall_alerts), channel.description)
+
+        val notif = Shadows.shadowOf(nm).getNotification(
+            FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS,
+            ConnectionMonitor.NOTIF_ID_SSID_LOCATION_PERMISSION
+        )
+        assertNotNull(notif)
+        assertEquals(FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS, notif.channelId)
+    }
+
+    @Test
+    @Config(shadows = [LenientResourcesShadow::class], sdk = [28])
+    fun `showNotificationIfNeeded does not repost when SSID permission notification is already active`() {
+        stubSsidPermissionNotificationPrereqs(hasPerms = false, locationEnabled = true)
+        val appContext = RuntimeEnvironment.getApplication()
+        val monitor = ConnectionMonitor(appContext, networkListener, dispatcher, scope)
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        invokePrivate(monitor, "showNotificationIfNeeded", emptyArray())
+        val first = Shadows.shadowOf(nm).getNotification(
+            FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS,
+            ConnectionMonitor.NOTIF_ID_SSID_LOCATION_PERMISSION
+        )
+        assertNotNull(first)
+
+        invokePrivate(monitor, "showNotificationIfNeeded", emptyArray())
+        val second = Shadows.shadowOf(nm).getNotification(
+            FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS,
+            ConnectionMonitor.NOTIF_ID_SSID_LOCATION_PERMISSION
+        )
+        assertEquals(1, Shadows.shadowOf(nm).allNotifications.size)
+        assertSame(first, second)
+    }
+
+    @Test
+    @Config(shadows = [LenientResourcesShadow::class], sdk = [24])
+    fun `showNotificationIfNeeded posts notification on pre-O without creating NotificationChannel`() {
+        stubSsidPermissionNotificationPrereqs(hasPerms = false, locationEnabled = true)
+        val appContext = RuntimeEnvironment.getApplication()
+        val monitor = ConnectionMonitor(appContext, networkListener, dispatcher, scope)
+
+        invokePrivate(monitor, "showNotificationIfNeeded", emptyArray())
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notif = Shadows.shadowOf(nm).getNotification(
+            FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS,
+            ConnectionMonitor.NOTIF_ID_SSID_LOCATION_PERMISSION
+        )
+        assertNotNull(notif)
+    }
+
+    @Test
+    @Config(shadows = [LenientResourcesShadow::class], sdk = [28])
+    fun `showNotificationIfNeeded skips notification when permissions and location are both enabled`() {
+        stubSsidPermissionNotificationPrereqs(hasPerms = true, locationEnabled = true)
+        val appContext = RuntimeEnvironment.getApplication()
+        val monitor = ConnectionMonitor(appContext, networkListener, dispatcher, scope)
+
+        invokePrivate(monitor, "showNotificationIfNeeded", emptyArray())
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertTrue(Shadows.shadowOf(nm).allNotifications.isEmpty())
+        assertNull(nm.getNotificationChannel(FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS))
     }
 }

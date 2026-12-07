@@ -1362,7 +1362,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 val isVpnEnabled = persistentState.getVpnEnabled()
                 Logger.i(LOG_TAG_VPN, "start-fg with opts $opts (for new-vpn? true), isEnabled? $isVpnEnabled")
 
-                restartVpn(this, opts, why = "startVpn")
+                if (!restartVpn(this, opts, why = "startVpn")) {
+                    Logger.w(LOG_TAG_VPN, "start-fg: restartVpn failed, aborting initialization")
+                    return@withLock
+                }
                 // Start collecting debounced restart requests only after initial cold-start
                 // restartVpn completes (vpnRestartTrigger starts null, so "startVpn" is not replayed).
                 observeVpnRestartRequests()
@@ -2316,7 +2319,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         ctx: Context,
         opts: AppConfig.TunnelOptions,
         why: String
-    ) =
+    ): Boolean =
         withContext(CoroutineName(why) + serializer) {
             if (!persistentState.getVpnEnabled()) {
                 // when persistent-state "thinks" vpn is disabled, stop the service, especially when
@@ -2326,7 +2329,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     logAndToastIfNeeded("$why, stop-vpn(restartVpn), tracking vpn is out of sync", Log.ERROR)
                     signalStopService("outOfSyncRestart", userInitiated = false)
                 }
-                return@withContext
+                return@withContext false
             }
             try {
                 Logger.i(
@@ -2371,7 +2374,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                         logAndToastIfNeeded("$why, cannot restart-vpn, no tun-fd", Log.ERROR)
                         signalStopService("noTunRestart1", userInitiated = false)
                     }
-                    return@withContext
+                    return@withContext false
                 }
 
                 testFd.set(tunFd.fd) // save the fd for testing purposes
@@ -2391,7 +2394,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                         logAndToastIfNeeded("$why, cannot restart-vpn, no vpn-adapter", Log.ERROR)
                         signalStopService("noTunRestart2", userInitiated = false)
                     }
-                    return@withContext
+                    return@withContext false
                 } else {
                     io("restarted") { logAndToastIfNeeded("$why, vpn restarted", Log.INFO) }
                 }
@@ -2402,6 +2405,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
                 notifyConnectionStateChangeIfNeeded()
                 informVpnControllerForProtoChange(builderRoutes)
+                return@withContext true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.i(LOG_TAG_VPN, "----------------------RESTART-ERR0----------------------")
                 Logger.e(LOG_TAG_VPN, "restart-vpn failed: ${e.message}", e)
@@ -2409,6 +2415,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     logAndToastIfNeeded("$why, restart-vpn failed: ${e.message}", Log.ERROR)
                     signalStopService("restartVpnError", userInitiated = false)
                 }
+                return@withContext false
             }
         }
 
@@ -2530,6 +2537,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     setTunMode()
                     return@withContext ok
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_VPN, "err new vpn-adapter: ${e.message}", e)
                 return@withContext noTun
@@ -4005,11 +4014,25 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 "getAddresses: using custom gateway ips: v4: $customGatewayV4, v6: $customGatewayV6"
             )
             val ip4Parts = customGatewayV4.split("/")
-            val prefix4 = ip4Parts[1].toIntOrNull() ?: IPV4_PREFIX_LENGTH
-            val ipv4 = IPAddressString("${ip4Parts[0]}/$prefix4").address.toNormalizedString()
+            val host4 = ip4Parts[0].trim()
+            val prefix4 = ip4Parts.getOrNull(1)?.trim()?.toIntOrNull() ?: IPV4_PREFIX_LENGTH
+            val parsedV4 = if (host4.isNotEmpty() && prefix4 in 0..32) IPAddressString("$host4/$prefix4").address else null
+            val ipv4 = if (parsedV4 != null && parsedV4.isIPv4) {
+                parsedV4.toNormalizedString()
+            } else {
+                Logger.w(LOG_TAG_VPN, "getAddresses: invalid custom ipv4 gateway: $customGatewayV4, using default")
+                IPAddressString("${LanIp.GATEWAY.make(IPV4_TEMPLATE)}/$IPV4_PREFIX_LENGTH").address.toNormalizedString()
+            }
             val ip6Parts = customGatewayV6.split("/")
-            val prefix6 = ip6Parts[1].toIntOrNull() ?: IPV6_PREFIX_LENGTH
-            val ipv6 = IPAddressString("${ip6Parts[0]}/$prefix6").address.toNormalizedString()
+            val host6 = ip6Parts[0].trim()
+            val prefix6 = ip6Parts.getOrNull(1)?.trim()?.toIntOrNull() ?: IPV6_PREFIX_LENGTH
+            val parsedV6 = if (host6.isNotEmpty() && prefix6 in 0..128) IPAddressString("$host6/$prefix6").address else null
+            val ipv6 = if (parsedV6 != null && parsedV6.isIPv6) {
+                parsedV6.toNormalizedString()
+            } else {
+                Logger.w(LOG_TAG_VPN, "getAddresses: invalid custom ipv6 gateway: $customGatewayV6, using default")
+                IPAddressString("${LanIp.GATEWAY.make(IPV6_TEMPLATE)}/$IPV6_PREFIX_LENGTH").address.toNormalizedString()
+            }
             return "$ipv4,$ipv6"
         } else {
             val ipv4 = IPAddressString("${LanIp.GATEWAY.make(IPV4_TEMPLATE)}/$IPV4_PREFIX_LENGTH")
