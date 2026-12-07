@@ -662,11 +662,13 @@ class TrafficStatsAggregatorTest {
         val agg = aggregator()
         agg.restoreFromDatabase()
 
-        // Last two 10m slots are idle, so P50 is 0 while 24h totals sum valid slots
+        // Last two 10m slots are idle, so P50 and P99 are 0 while 24h totals sum valid slots
         val idleRecent = agg.notificationSummary(nowMs)
         assertNotNull(idleRecent)
         assertEquals(0L, idleRecent!!.rxP50)
         assertEquals(0L, idleRecent.txP50)
+        assertEquals(0L, idleRecent.rxP99)
+        assertEquals(0L, idleRecent.txP99)
         assertEquals(12_000L, idleRecent.rxBytes24h)
         assertEquals(3_000L, idleRecent.txBytes24h)
 
@@ -693,6 +695,8 @@ class TrafficStatsAggregatorTest {
         assertNotNull(afterReset)
         assertEquals(4_096L, afterReset!!.rxP50)
         assertEquals(512L, afterReset.txP50)
+        assertEquals(16_000L, afterReset.rxP99)
+        assertEquals(1_500L, afterReset.txP99)
         // 8_000 (from -6 buckets) + 12_000 (completed 12:00); the 4_000 oldest slot slid out
         assertEquals(20_000L, afterReset.rxBytes24h)
         assertEquals(5_000L, afterReset.txBytes24h)
@@ -711,6 +715,8 @@ class TrafficStatsAggregatorTest {
         assertNotNull(afterMidBucketDrain)
         assertEquals(4_096L, afterMidBucketDrain!!.rxP50)
         assertEquals(512L, afterMidBucketDrain.txP50)
+        assertEquals(16_000L, afterMidBucketDrain.rxP99)
+        assertEquals(1_500L, afterMidBucketDrain.txP99)
         assertEquals(21_000L, afterMidBucketDrain.rxBytes24h)
         assertEquals(5_500L, afterMidBucketDrain.txBytes24h)
     }

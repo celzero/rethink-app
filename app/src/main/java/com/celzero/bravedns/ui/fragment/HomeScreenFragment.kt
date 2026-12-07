@@ -118,6 +118,7 @@ import com.celzero.bravedns.ui.bottomsheet.LogActivityIntervalBottomSheet
 import com.celzero.bravedns.ui.custom.AppHistogramView
 import com.celzero.bravedns.ui.custom.TrafficSplineView
 import com.celzero.bravedns.ui.custom.formatCompactRate
+import com.celzero.bravedns.ui.custom.formatCompactRateRange
 import com.celzero.bravedns.ui.custom.summarizeQuantileRates
 import com.celzero.bravedns.ui.tour.GuidedTourManager
 import com.celzero.bravedns.ui.tour.TourOverlayController
@@ -2122,7 +2123,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     /**
      * Renders the traffic chart page: split TX (top) and RX (bottom) quantile
-     * waves with embedded totals & P25/P50/P75/P99 readouts, static relative
+     * waves with embedded totals & min/avg/max readouts, static relative
      * hour-axis labels (24h–now), tap-to-inspect support, and empty state.
      */
     private fun renderTrafficPulse(state: TrafficPulseState) {
@@ -2278,13 +2279,11 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                     R.string.logs_card_traffic_chart_summary_desc,
                     txHud.totalLabel,
                     formatCompactRate(txHud.p25),
-                    formatCompactRate(txHud.p50),
-                    formatCompactRate(txHud.p75),
+                    formatCompactRateRange(txHud.p50, txHud.p75),
                     formatCompactRate(txHud.p99),
                     rxHud.totalLabel,
                     formatCompactRate(rxHud.p25),
-                    formatCompactRate(rxHud.p50),
-                    formatCompactRate(rxHud.p75),
+                    formatCompactRateRange(rxHud.p50, rxHud.p75),
                     formatCompactRate(rxHud.p99)
                 )
             } else {
@@ -2296,9 +2295,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         val chart = trafficPage.fhsTrafficChart
         trafficPage.fhsTrafficLegendRangeDot.backgroundTintList =
             ColorStateList.valueOf(chart.rangeColor())
-        trafficPage.fhsTrafficLegendP50Line.backgroundTintList =
+        trafficPage.fhsTrafficLegendAvgLine.backgroundTintList =
             ColorStateList.valueOf(chart.waveColor())
-        trafficPage.fhsTrafficLegendP99Line.backgroundTintList =
+        trafficPage.fhsTrafficLegendMaxLine.backgroundTintList =
             ColorStateList.valueOf(chart.peakColor())
     }
 

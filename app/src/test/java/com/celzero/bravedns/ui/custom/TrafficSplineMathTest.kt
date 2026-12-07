@@ -155,36 +155,53 @@ class TrafficSplineMathTest {
     }
 
     @Test
-    fun `ensureContrastColor guarantees WCAG AA across all six Rethink themes`() {
+    fun `formatCompactRateRange formats distinct ranges and collapses equal rounded values`() {
+        assertEquals("0B/s", formatCompactRateRange(0L, 0L))
+        assertEquals("0B", formatCompactRateRange(0L, 0L, includePerSec = false))
+        assertEquals("48K–180K/s", formatCompactRateRange(48L * 1024L, 180L * 1024L))
+        assertEquals("48K–180K", formatCompactRateRange(48L * 1024L, 180L * 1024L, includePerSec = false))
+        assertEquals("512B–2.5M/s", formatCompactRateRange(512L, (2.5 * 1024 * 1024).toLong()))
+        assertEquals("48K/s", formatCompactRateRange(48L * 1024L, 48L * 1024L + 100L))
+        assertEquals("200K/s", formatCompactRateRange(200L * 1024L, 100L * 1024L))
+        assertEquals("0B/s", formatCompactRateRange(-10L, -2L))
+    }
+
+    @Test
+    fun `ensureContrastColor guarantees WCAG AA for blue upload and reddish download across all six Rethink themes`() {
         data class ThemePalette(
             val name: String,
             val cardBg: Int,
             val primaryText: Int,
             val secondaryText: Int,
-            val rxHue: Int,
             val txHue: Int,
+            val rxHue: Int,
             val isLight: Boolean
         )
 
         val themes = listOf(
-            ThemePalette("Dark", 0xFF24262A.toInt(), 0xFFFDFDFD.toInt(), 0xFFCAC4D0.toInt(), 0xFF64B5F6.toInt(), 0xFFC9A000.toInt(), false),
-            ThemePalette("Light", 0xFFF3F3F3.toInt(), 0xFF1C1B1F.toInt(), 0xFF49454F.toInt(), 0xFF1565C0.toInt(), 0xFFA67C00.toInt(), true),
-            ThemePalette("TrueBlack", 0xFF1E1E1E.toInt(), 0xFFF2F2F2.toInt(), 0xFFFDFDFD.toInt(), 0xFF64B5F6.toInt(), 0xFFC9A000.toInt(), false),
-            ThemePalette("LightPlus", 0xFFEAF7F5.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF1565C0.toInt(), 0xFFA67C00.toInt(), true),
-            ThemePalette("DarkPlus", 0xFF16242C.toInt(), 0xFFD0E1F2.toInt(), 0xFFBAC7D3.toInt(), 0xFF64B5F6.toInt(), 0xFFC9A000.toInt(), false),
-            ThemePalette("DarkFrost", 0xFF111216.toInt(), 0xFFF2F2F2.toInt(), 0xFFFDFDFD.toInt(), 0xFF64B5F6.toInt(), 0xFFC9A000.toInt(), false)
+            ThemePalette("Dark", 0xFF24262A.toInt(), 0xFFFDFDFD.toInt(), 0xFFCAC4D0.toInt(), 0xFF64B5F6.toInt(), 0xFFFF4081.toInt(), false),
+            ThemePalette("Light", 0xFFF3F3F3.toInt(), 0xFF1C1B1F.toInt(), 0xFF49454F.toInt(), 0xFF1565C0.toInt(), 0xFFD12600.toInt(), true),
+            ThemePalette("TrueBlack", 0xFF1E1E1E.toInt(), 0xFFF2F2F2.toInt(), 0xFFFDFDFD.toInt(), 0xFF64B5F6.toInt(), 0xFFFF4081.toInt(), false),
+            ThemePalette("LightPlus", 0xFFEAF7F5.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF1565C0.toInt(), 0xFFFF4B5C.toInt(), true),
+            ThemePalette("DarkPlus", 0xFF16242C.toInt(), 0xFFD0E1F2.toInt(), 0xFFBAC7D3.toInt(), 0xFF64B5F6.toInt(), 0xFFFF5A5E.toInt(), false),
+            ThemePalette("DarkFrost", 0xFF111216.toInt(), 0xFFF2F2F2.toInt(), 0xFFFDFDFD.toInt(), 0xFF64B5F6.toInt(), 0xFFFF4081.toInt(), false)
         )
 
         for (t in themes) {
             val accentAlpha = if (t.isLight) 0xFF else 0xEB
+            val p50Alpha = if (t.isLight) 0xEB else 0xD9
             val labelAlpha = if (t.isLight) 0xCC else 0xB8
 
-            val rxText = ensureContrastColor((accentAlpha shl 24) or (t.rxHue and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
             val txText = ensureContrastColor((accentAlpha shl 24) or (t.txHue and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
+            val rxText = ensureContrastColor((accentAlpha shl 24) or (t.rxHue and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
+            val txP50 = ensureContrastColor((p50Alpha shl 24) or (t.txHue and 0xFFFFFF), t.cardBg, t.primaryText, 3.0)
+            val rxP50 = ensureContrastColor((p50Alpha shl 24) or (t.rxHue and 0xFFFFFF), t.cardBg, t.primaryText, 3.0)
             val labelText = ensureContrastColor((labelAlpha shl 24) or (t.secondaryText and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
 
-            assertTrue("${t.name} RX contrast", contrastRatio(rxText, t.cardBg) >= 4.5)
-            assertTrue("${t.name} TX contrast", contrastRatio(txText, t.cardBg) >= 4.5)
+            assertTrue("${t.name} TX text contrast", contrastRatio(txText, t.cardBg) >= 4.5)
+            assertTrue("${t.name} RX text contrast", contrastRatio(rxText, t.cardBg) >= 4.5)
+            assertTrue("${t.name} TX P50 contrast", contrastRatio(txP50, t.cardBg) >= 3.0)
+            assertTrue("${t.name} RX P50 contrast", contrastRatio(rxP50, t.cardBg) >= 3.0)
             assertTrue("${t.name} HUD label contrast", contrastRatio(labelText, t.cardBg) >= 4.5)
         }
     }

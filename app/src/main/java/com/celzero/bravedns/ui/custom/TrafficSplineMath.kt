@@ -184,6 +184,25 @@ internal fun formatCompactRate(bytesPerSec: Long, includePerSec: Boolean = true)
     }
 }
 
+internal fun formatCompactRateRange(
+    lowBytesPerSec: Long,
+    highBytesPerSec: Long,
+    includePerSec: Boolean = true
+): String {
+    val low = lowBytesPerSec.coerceAtLeast(0L)
+    val high = max(low, highBytesPerSec.coerceAtLeast(0L))
+    val lowBase = formatCompactRate(low, includePerSec = false)
+    val highBase = formatCompactRate(high, includePerSec = false)
+    if (lowBase == highBase) {
+        return formatCompactRate(high, includePerSec = includePerSec)
+    }
+    return if (includePerSec) {
+        "$lowBase–${formatCompactRate(high, includePerSec = true)}"
+    } else {
+        "$lowBase–$highBase"
+    }
+}
+
 internal fun smoothThreeBucketSeries(values: FloatArray, valid: BooleanArray): FloatArray {
     require(values.size == valid.size)
 

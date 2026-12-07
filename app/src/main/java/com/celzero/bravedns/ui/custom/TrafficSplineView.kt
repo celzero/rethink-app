@@ -45,11 +45,13 @@ import kotlin.math.roundToInt
  * logarithmic rate scales so quieter upload traffic remains clearly readable
  * alongside download bursts.
  *
- * Each lane embeds its directional byte total and subtle P25/P50/P75/P99 rate
- * readouts along the upper edge of the wave. All four quantile curves share
- * identical smoothing and monotonic clamping so P50 never escapes P25-P75 and
- * P75 never exceeds P99. Sampled idle buckets rest continuously on the baseline
- * while unsampled (VPN-off) periods render as shaded vertical bands.
+ * Each lane embeds its directional byte total and subtle min (P25), avg
+ * (P50–P75), and max (P99) rate readouts along the upper edge of the wave.
+ * Upload (TX) renders in the theme's info blue and download (RX) in the theme's
+ * reddish accent. All four quantile curves share identical smoothing and
+ * monotonic clamping so P50 never escapes P25-P75 and P75 never exceeds P99.
+ * Sampled idle buckets rest continuously on the baseline while unsampled
+ * (VPN-off) periods render as shaded vertical bands.
  *
  * Tapping any slot selects that 10-minute bucket (snapping within fingertip
  * radius to nearby sampled waves), draws a vertical inspection cursor across
@@ -96,6 +98,11 @@ class TrafficSplineView @JvmOverloads constructor(
     private var sampledFlags: BooleanArray = BooleanArray(0)
     private var rxHud: LaneHud = LaneHud("RX", "", 0L, 0L, 0L, 0L)
     private var txHud: LaneHud = LaneHud("TX", "", 0L, 0L, 0L, 0L)
+    private val hudStatLabels = arrayOf(
+        context.getString(R.string.logs_card_traffic_stat_min),
+        context.getString(R.string.logs_card_traffic_stat_avg),
+        context.getString(R.string.logs_card_traffic_stat_max)
+    )
 
     private var selectedIndex = -1
     private var selectedStartMs = -1L
@@ -255,13 +262,14 @@ class TrafficSplineView @JvmOverloads constructor(
         val opaquePrimary = ColorUtils.setAlphaComponent(primaryText, 0xFF)
         val isFrostCard = Color.alpha(rawCardBg) < 0xFF
 
-        val rxHue = UIUtils.fetchColor(context, R.attr.accentInfo)
-        val txHue = UIUtils.fetchColor(context, R.attr.colorGolden)
+        // Upload (TX) uses theme info blue; Download (RX) uses theme reddish accent.
+        val txHue = UIUtils.fetchColor(context, R.attr.accentInfo)
+        val rxHue = UIUtils.fetchColor(context, R.attr.accentBad)
         val rxOpaque = ColorUtils.setAlphaComponent(rxHue, 0xFF)
         val txOpaque = ColorUtils.setAlphaComponent(txHue, 0xFF)
 
         // Guarantee WCAG 2.2 AA (>= 4.5:1) for small embedded accent text
-        // (e.g., colorGoldenLight on Light / Light Plus cards) while preserving
+        // (e.g., accentBadLightPlus on Light Plus cards) while preserving
         // each theme's hue identity.
         colorRxTextAccent = ensureContrastColor(
             ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK),
@@ -276,10 +284,18 @@ class TrafficSplineView @JvmOverloads constructor(
             MIN_TEXT_CONTRAST
         )
 
-        colorRxP50 =
-            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK)
-        colorTxP50 =
-            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK)
+        colorRxP50 = ensureContrastColor(
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_GRAPHIC_CONTRAST
+        )
+        colorTxP50 = ensureContrastColor(
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) P50_ALPHA_LIGHT else P50_ALPHA_DARK),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_GRAPHIC_CONTRAST
+        )
         colorRxP99 =
             ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) P99_ALPHA_LIGHT else P99_ALPHA_DARK)
         colorTxP99 =
@@ -293,24 +309,22 @@ class TrafficSplineView @JvmOverloads constructor(
         colorTxBurstBand =
             ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) BURST_ALPHA_LIGHT else BURST_ALPHA_DARK)
 
-        val blendedLegendHue = ColorUtils.blendARGB(rxOpaque, txOpaque, 0.5f)
+        val secondaryRgb = ColorUtils.setAlphaComponent(secondaryText, 0xFF)
         colorLegendRange =
             ColorUtils.setAlphaComponent(
-                blendedLegendHue,
+                secondaryRgb,
                 if (lightTheme) LEGEND_RANGE_ALPHA_LIGHT else LEGEND_RANGE_ALPHA_DARK
             )
         colorLegendWave =
             ColorUtils.setAlphaComponent(
-                blendedLegendHue,
+                secondaryRgb,
                 if (lightTheme) LEGEND_WAVE_ALPHA_LIGHT else LEGEND_WAVE_ALPHA_DARK
             )
         colorLegendPeak =
             ColorUtils.setAlphaComponent(
-                blendedLegendHue,
+                secondaryRgb,
                 if (lightTheme) LEGEND_PEAK_ALPHA_LIGHT else LEGEND_PEAK_ALPHA_DARK
             )
-
-        val secondaryRgb = ColorUtils.setAlphaComponent(secondaryText, 0xFF)
         colorUnsampledBand =
             ColorUtils.setAlphaComponent(
                 secondaryRgb,
@@ -611,11 +625,10 @@ class TrafficSplineView @JvmOverloads constructor(
         val leftPrefix = "$arrow ${hud.tag}"
         val leftValue = hud.totalLabel
 
-        val qLabels = arrayOf("P25", "P50", "P75", "P99")
+        val qLabels = hudStatLabels
         var qValues = arrayOf(
             formatCompactRate(hud.p25, includePerSec = true),
-            formatCompactRate(hud.p50, includePerSec = true),
-            formatCompactRate(hud.p75, includePerSec = true),
+            formatCompactRateRange(hud.p50, hud.p75, includePerSec = true),
             formatCompactRate(hud.p99, includePerSec = true)
         )
 
@@ -649,10 +662,9 @@ class TrafficSplineView @JvmOverloads constructor(
         if (measureStart() + minCenterGap + measureQuantiles() > available) {
             pairGap = 4f * density
             qValues = arrayOf(
-                formatCompactRate(hud.p25, false),
-                formatCompactRate(hud.p50, false),
-                formatCompactRate(hud.p75, false),
-                formatCompactRate(hud.p99, false)
+                formatCompactRate(hud.p25, includePerSec = false),
+                formatCompactRateRange(hud.p50, hud.p75, includePerSec = false),
+                formatCompactRate(hud.p99, includePerSec = false)
             )
         }
 
@@ -684,7 +696,7 @@ class TrafficSplineView @JvmOverloads constructor(
         val startX = if (isRtl) width - inset - startWidth else inset
         val quantX = if (isRtl) inset else (width - inset - quantWidth).coerceAtLeast(startX + startWidth + 4f * density)
 
-        // Subtle surface scrim behind both HUD segments so tall P99 bursts
+        // Subtle surface scrim behind both HUD segments so tall max bursts
         // passing underneath never degrade text contrast.
         hudScrimPaint.color = colorHudScrim
         scrimRect.set(
@@ -713,14 +725,14 @@ class TrafficSplineView @JvmOverloads constructor(
             canvas.drawText(leftValue, cursorX, baseline, hudTotalPaint)
         }
 
-        // Draw end quantile strip: "P25 12K/s  P50 48K/s  P75 180K/s  P99 2.4M/s"
+        // Draw end stat strip: "min 12K/s  avg 48K–180K/s  max 2.4M/s"
         var qx = quantX
         hudQuantLabelPaint.color = colorHudLabel
         for (i in qLabels.indices) {
             if (i > 0) qx += pairGap
             canvas.drawText(qLabels[i], qx, baseline, hudQuantLabelPaint)
             qx += hudQuantLabelPaint.measureText(qLabels[i]) + kvGap
-            // Subtle accent emphasis on P50 median value, calm primary text on others
+            // Subtle accent emphasis on avg value, calm primary text on min/max
             hudQuantValuePaint.color = if (i == 1) accentColor else colorHudValue
             canvas.drawText(qValues[i], qx, baseline, hudQuantValuePaint)
             qx += hudQuantValuePaint.measureText(qValues[i])
@@ -1095,6 +1107,7 @@ class TrafficSplineView @JvmOverloads constructor(
         private const val PEAK_HEADROOM = 1.15f
 
         private const val MIN_TEXT_CONTRAST = 4.5
+        private const val MIN_GRAPHIC_CONTRAST = 3.0
 
         private const val ACCENT_ALPHA_LIGHT = 0xFF
         private const val ACCENT_ALPHA_DARK = 0xEB

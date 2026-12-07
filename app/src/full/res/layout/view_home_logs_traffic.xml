@@ -16,8 +16,7 @@
         app:layout_constraintEnd_toStartOf="@id/fhs_traffic_window"
         app:layout_constraintHorizontal_bias="0"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        tools:ignore="HardcodedText">
+        app:layout_constraintTop_toTopOf="parent">
 
         <View
             android:id="@+id/fhs_traffic_legend_range_dot"
@@ -33,12 +32,12 @@
             android:layout_marginStart="3dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="P25–P75"
+            android:text="@string/logs_card_traffic_legend_range"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/small_font_text_view" />
 
         <View
-            android:id="@+id/fhs_traffic_legend_p50_line"
+            android:id="@+id/fhs_traffic_legend_avg_line"
             android:layout_width="10dp"
             android:layout_height="2dp"
             android:layout_marginStart="8dp"
@@ -46,18 +45,18 @@
             android:backgroundTint="?attr/colorOnSurfaceVariant" />
 
         <androidx.appcompat.widget.AppCompatTextView
-            android:id="@+id/fhs_traffic_legend_p50_label"
+            android:id="@+id/fhs_traffic_legend_avg_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="3dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="P50"
+            android:text="@string/logs_card_traffic_stat_avg"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/small_font_text_view" />
 
         <View
-            android:id="@+id/fhs_traffic_legend_p99_line"
+            android:id="@+id/fhs_traffic_legend_max_line"
             android:layout_width="10dp"
             android:layout_height="2dp"
             android:layout_marginStart="8dp"
@@ -65,13 +64,13 @@
             android:backgroundTint="?attr/colorOnSurfaceVariant" />
 
         <androidx.appcompat.widget.AppCompatTextView
-            android:id="@+id/fhs_traffic_legend_p99_label"
+            android:id="@+id/fhs_traffic_legend_max_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="3dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="P99"
+            android:text="@string/logs_card_traffic_stat_max"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/small_font_text_view" />
     </LinearLayout>

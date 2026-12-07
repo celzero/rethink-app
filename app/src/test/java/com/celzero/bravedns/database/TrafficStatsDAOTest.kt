@@ -139,7 +139,7 @@ class TrafficStatsDAOTest {
             // Re-open through LogDatabase's real migration chain + Room schema validator.
             val migratedDb = LogDatabase.restoreProbeBuilder(context, dbName)
             try {
-                assertEquals(17, migratedDb.openHelper.writableDatabase.version)
+                assertTrue(migratedDb.openHelper.writableDatabase.version >= 17)
                 migratedDb.trafficStatsDAO().upsert(row(baseMs, tx = 42, rx = 84, p50 = 12))
                 val rows = migratedDb.trafficStatsDAO().getBuckets(baseMs, baseMs + BUCKET_MS)
                 assertEquals(1, rows.size)

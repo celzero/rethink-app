@@ -149,6 +149,8 @@ data class TrafficPulseSlot(
 internal data class NotificationTrafficSummary(
     val rxP50: Long,
     val txP50: Long,
+    val rxP99: Long,
+    val txP99: Long,
     val rxBytes24h: Long,
     val txBytes24h: Long
 )
@@ -206,6 +208,8 @@ data class TrafficPulseState(
         return NotificationTrafficSummary(
             rxP50 = (p50Slot?.rxP50 ?: 0L).coerceAtLeast(0L),
             txP50 = (p50Slot?.txP50 ?: 0L).coerceAtLeast(0L),
+            rxP99 = (p50Slot?.rxP99 ?: 0L).coerceAtLeast(0L),
+            txP99 = (p50Slot?.txP99 ?: 0L).coerceAtLeast(0L),
             rxBytes24h = rxTotal24h,
             txBytes24h = txTotal24h
         )
@@ -455,8 +459,16 @@ class TrafficStatsAggregator(
         resetStaleWindow()
         var baseline = TxRxSample.now(vpnInterfaceProvider)
         var seeded = false
+        var consecutiveZeroCycles = 0
         while (true) {
-            delay(PUSH_INTERVAL_MS.milliseconds)
+            val pollIntervalMs = if (consecutiveZeroCycles >= 12) {
+                30_000L
+            } else if (consecutiveZeroCycles >= 4) {
+                15_000L
+            } else {
+                PUSH_INTERVAL_MS
+            }
+            delay(pollIntervalMs.milliseconds)
             val curr = TxRxSample.now(vpnInterfaceProvider)
 
             try {
@@ -470,6 +482,14 @@ class TrafficStatsAggregator(
 
                 val previous = baseline
                 baseline = curr
+
+                val (deltaTx, deltaRx) = computeDeltas(curr, previous)
+                if (deltaTx == 0L && deltaRx == 0L) {
+                    consecutiveZeroCycles++
+                } else {
+                    consecutiveZeroCycles = 0
+                }
+
                 processSample(curr, previous)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
