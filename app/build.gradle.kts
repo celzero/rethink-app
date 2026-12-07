@@ -326,6 +326,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
     packaging {
         // required for Google Play developer api model classes
         resources {
@@ -367,6 +373,8 @@ android {
     sourceSets {
         getByName("main").res.directories.add("src/full/res")
         getByName("full").res.directories.clear()
+        maybeCreate("testPlayTv").kotlin.directories.add("src/testTvBilling/java")
+        maybeCreate("testWebsiteTv").kotlin.directories.add("src/testTvBilling/java")
     }
     lint {
         abortOnError = true
@@ -634,6 +642,8 @@ dependencies {
     "tvImplementation"(libs.androidxNavigationNavigationCompose)
     "tvImplementation"(libs.androidxComposeMaterialMaterialIconsExtended)
     "tvImplementation"(libs.androidxPagingPagingCompose)
+    "testTvImplementation"(platform(libs.androidxComposeComposeBomTv))
+    "testTvImplementation"(libs.androidxComposeUiUiTestJunit4)
 
     constraints {
         implementation(libs.androidxAnnotationAnnotationExperimental)
