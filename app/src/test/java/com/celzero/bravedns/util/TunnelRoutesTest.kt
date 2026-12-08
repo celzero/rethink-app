@@ -11,7 +11,7 @@ class TunnelRoutesTest {
 
     private val last = 0xFFFFFFFFL
 
-    private val carrierIds = listOf(310 to 270, 310 to 10, 262 to 3, 262 to 1, 208 to 15)
+    private val carrierIds = listOf(310 to 270, 310 to 10, 262 to 3, 262 to 1, 262 to 2, 208 to 15)
 
     private fun cidr(value: String): CIDR {
         val parts = value.split("/")
@@ -125,6 +125,10 @@ class TunnelRoutesTest {
         assertEquals(listOf("212.27.34.0/24"), names(TunnelRoutes.carrier(208, 15)))
         assertEquals(listOf("213.20.0.0/16", "62.52.0.0/14"), names(TunnelRoutes.carrier(262, 3)))
         assertEquals("Telekom Germany", TunnelRoutes.carrierName(262, 1))
+        listOf(2, 4, 9).forEach { mnc ->
+            assertEquals(listOf("139.7.117.160/28"), names(TunnelRoutes.carrier(262, mnc)))
+            assertEquals("Vodafone Germany", TunnelRoutes.carrierName(262, mnc))
+        }
 
         val tMobile = TunnelRoutes.carrier(310, 270)
         assertEquals(
@@ -143,7 +147,7 @@ class TunnelRoutesTest {
 
     @Test
     fun unknownOperatorsMatchNothing() {
-        listOf(208 to 10, 262 to 2, 311 to 269, 311 to 290, 0 to 0).forEach {
+        listOf(208 to 10, 262 to 7, 311 to 269, 311 to 290, 0 to 0).forEach {
             val ranges = TunnelRoutes.carrier(it.first, it.second)
             assertTrue("mcc ${it.first} mnc ${it.second}", ranges.isEmpty())
         }

@@ -78,6 +78,7 @@ object TunnelRoutes {
         Carrier("Verizon", 312, mncs(770), verizon),
         Carrier("Telefonica Germany", 262, mncs(3), cidrs("213.20.0.0/16", "62.52.0.0/14")),
         Carrier("Telekom Germany", 262, mncs(1), cidrs("109.237.187.0/24")),
+        Carrier("Vodafone Germany", 262, mncs(2, 4, 9), cidrs("139.7.117.160/28")),
         Carrier("Free Mobile", 208, mncs(15), cidrs("212.27.34.0/24"))
     )
 
