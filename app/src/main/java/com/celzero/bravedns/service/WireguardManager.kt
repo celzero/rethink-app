@@ -1174,9 +1174,10 @@ object WireguardManager : KoinComponent {
         val isRemoved =
             peers.removeIf {
                 it.getPublicKey() == peer.getPublicKey() &&
-                        it.getEndpoint() == peer.getEndpoint() &&
-                        it.getAllowedIps() == peer.getAllowedIps() &&
-                        it.getPreSharedKey() == peer.getPreSharedKey()
+                    it.getEndpoint() == peer.getEndpoint() &&
+                    it.getAllowedIps() == peer.getAllowedIps() &&
+                    it.getPreSharedKey() == peer.getPreSharedKey() &&
+                    it.persistentKeepalive == peer.persistentKeepalive
             }
         Logger.d(
             LOG_TAG_PROXY,
