@@ -182,12 +182,12 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
 
         customName.setText(getString(R.string.lbl_odoh), TextView.BufferType.EDITABLE)
         applyURLBtn.setOnClickListener {
-            val proxy = customProxy.text.toString()
-            val resolver = customResolver.text.toString()
+            val proxy = ensureHttpsScheme(customProxy.text.toString())
+            val resolver = ensureHttpsScheme(customResolver.text.toString())
             val name = customName.text.toString()
 
-            // check if the url is valid for resolver, proxy is optional
-            if (checkUrl(resolver)) {
+            // Validate the resolver and any provided proxy.
+            if (checkUrl(resolver) && (proxy.isEmpty() || checkHttpsUrl(proxy))) {
                 insert(name, proxy, resolver)
                 dialog.dismiss()
             } else {
@@ -201,6 +201,32 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
 
         cancelURLBtn.setOnClickListener { dialog.dismiss() }
         dialog.show()
+    }
+
+    private fun ensureHttpsScheme(url: String): String {
+        val trimmedUrl = url.trim()
+        if (trimmedUrl.isEmpty()) return ""
+
+        val schemeSeparator = trimmedUrl.indexOf("://")
+        if (schemeSeparator < 0) return "https://$trimmedUrl"
+
+        val scheme = trimmedUrl.substring(0, schemeSeparator)
+        return if (scheme.equals("http", ignoreCase = true) ||
+            scheme.equals("https", ignoreCase = true)
+        ) {
+            "https://${trimmedUrl.substring(schemeSeparator + 3)}"
+        } else {
+            trimmedUrl
+        }
+    }
+
+    private fun checkHttpsUrl(url: String): Boolean {
+        return try {
+            val parsed = URL(url)
+            parsed.protocol == "https" && parsed.host.isNotEmpty()
+        } catch (e: MalformedURLException) {
+            false
+        }
     }
 
     // Check that the URL is a plausible DOH server: https with a domain, a path (at least "/"),
