@@ -15,8 +15,10 @@
  */
 package com.celzero.bravedns.tv.ui.dns
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
@@ -71,6 +75,7 @@ import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.util.Utilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,7 +111,10 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     val scope = rememberCoroutineScope()
 
     var downloadError by remember { mutableStateOf<String?>(null) }
+    var applyError by remember { mutableStateOf<String?>(null) }
     var updateNotice by remember { mutableStateOf<String?>(null) }
+    var versionLabel by remember { mutableStateOf<String?>(null) }
+    var updateAvailable by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     // set by an explicit cancel: suppresses the auto-download until the
     // user asks for a retry or re-download
@@ -125,7 +133,13 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                 }
                 else -> RdnsPlusUiState.NeedsDownload
             }
-            withContext(Dispatchers.Main) { uiState = s }
+            val vLabel = RdnsPlusBlocklistStore.versionLabel()
+            val updAvail = RdnsPlusBlocklistStore.updateAvailable()
+            withContext(Dispatchers.Main) {
+                uiState = s
+                versionLabel = vLabel
+                updateAvailable = updAvail
+            }
         }
     }
 
@@ -163,8 +177,12 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     LaunchedEffect(requiredStatus) {
         val st = requiredStatus ?: return@LaunchedEffect
         when (st) {
-            AppDownloadManager.DownloadManagerStatus.NOT_AVAILABLE ->
+            AppDownloadManager.DownloadManagerStatus.NOT_AVAILABLE -> {
                 updateNotice = context.getString(R.string.blocklist_not_available_toast)
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
             AppDownloadManager.DownloadManagerStatus.NOT_REQUIRED -> {
                 updateNotice = context.getString(R.string.blocklist_update_check_not_required)
                 appDownloadManager.downloadRequired.postValue(
@@ -178,7 +196,8 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                 )
             }
             AppDownloadManager.DownloadManagerStatus.SUCCESS -> {
-                updateNotice = "Update available."
+                updateNotice = context.getString(R.string.rt_chip_update_available)
+                updateAvailable = true
                 appDownloadManager.downloadRequired.postValue(
                     AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
                 )
@@ -194,7 +213,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
         when (val s = downloadState) {
             is AppDownloadManager.DownloadState.Success -> {
                 downloadError = null
-                updateNotice = "Blocklists updated."
+                updateNotice = context.getString(R.string.tv_rdns_updated)
                 appDownloadManager.resetDownloadState()
                 refreshState()
             }
@@ -223,14 +242,14 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                 uiState = RdnsPlusUiState.Downloading
                 return@LaunchedEffect
             }
-            val terminal = list.lastOrNull()
+            val terminal = list.sortedBy { it.generation }.lastOrNull { it.state.isFinished }
             if (terminal != null &&
                 (terminal.state == WorkInfo.State.FAILED ||
                     terminal.state == WorkInfo.State.CANCELLED) &&
                 !suppressed
             ) {
                 downloadError = persistentState.lastDownloadFailureReason
-                    .ifBlank { "Blocklist download failed." }
+                    .ifBlank { context.getString(R.string.tv_rdns_download_failed) }
                 WorkManager.getInstance(context).pruneWork()
             } else if (terminal?.state == WorkInfo.State.SUCCEEDED) {
                 downloadError = null
@@ -255,34 +274,45 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
 
     var applyJob by remember { mutableStateOf<Job?>(null) }
     var dirty by remember { mutableStateOf(false) }
+    var applying by remember { mutableStateOf(false) }
+
+    suspend fun applyNow(): Boolean {
+        return withContext(blocklistSerial) {
+            val tags = withContext(Dispatchers.Main) { selectedTags.value }
+            val ok = RdnsPlusBlocklistStore.apply(tags, activateEndpoint = true)
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    dirty = false
+                    applyError = null
+                    persistentState.rdnsPlusApplyPending = false
+                } else {
+                    persistentState.rdnsPlusApplyPending = true
+                }
+            }
+            ok
+        }
+    }
 
     fun scheduleApply(immediate: Boolean = false) {
         applyJob?.cancel()
         applyJob = appScope.launch {
             if (!immediate) delay(APPLY_DEBOUNCE_MS)
-            withContext(blocklistSerial) {
-                val tags = withContext(Dispatchers.Main) { selectedTags.value }
-                val ok = RdnsPlusBlocklistStore.apply(tags)
-                withContext(Dispatchers.Main) {
-                    if (ok) {
-                        dirty = false
-                        persistentState.rdnsPlusApplyPending = false
-                    }
-                }
-            }
+            applyNow()
         }
     }
 
     fun togglePack(row: RdnsPackRow, selected: Boolean) {
         selectionInitialized = true
         appScope.launch(blocklistSerial) {
+            RdnsPlusBlocklistStore.ensureRethinkPlusActive()
             val tags = RdnsPlusBlocklistStore.toggle(row.pack.blocklistIds, selected)
             withContext(Dispatchers.Main) {
                 selectedTags.value = tags
                 dirty = true
+                applyError = null
                 persistentState.rdnsPlusApplyPending = true
+                scheduleApply()
             }
-            scheduleApply()
         }
     }
 
@@ -299,17 +329,42 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     }
 
     BackHandler(enabled = dirty) {
+        if (applying) return@BackHandler
         applyJob?.cancel()
-        scheduleApply(immediate = true)
-        navController?.popBackStack()
+        if (!VpnController.hasTunnel()) {
+            persistentState.rdnsPlusApplyPending = true
+            Utilities.showToastUiCentered(
+                context,
+                context.getString(R.string.tv_rdns_plus_saved_locally),
+                Toast.LENGTH_LONG,
+            )
+            navController?.popBackStack()
+        } else {
+            scope.launch {
+                applying = true
+                val ok = applyNow()
+                applying = false
+                if (ok) {
+                    navController?.popBackStack()
+                } else {
+                    applyError = context.getString(R.string.tv_rdns_plus_apply_error)
+                    Utilities.showToastUiCentered(
+                        context,
+                        context.getString(R.string.tv_rdns_plus_apply_error_saved),
+                        Toast.LENGTH_LONG,
+                    )
+                }
+            }
+        }
     }
 
-    val vpnHint = if (hasTunnel) "" else " · Start Rethink to apply live"
+    val vpnHint = if (hasTunnel) "" else stringResource(R.string.tv_rdns_start_to_apply_suffix)
     val selectedCount = (uiState as? RdnsPlusUiState.Ready)?.rows?.count { r ->
         selectedTags.value.containsAll(r.pack.blocklistIds)
     } ?: 0
 
     fun switchToAdvanced() {
+        if (applying) return
         if (dirty) {
             applyJob?.cancel()
             scheduleApply(immediate = true)
@@ -321,14 +376,14 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     }
 
     TvScreenScaffold(
-        title = "RDNS blocklists",
+        title = stringResource(R.string.tv_rdns_title),
         subtitle = when (val s = uiState) {
             is RdnsPlusUiState.Ready ->
-                "${s.rows.size} packs · $selectedCount selected$vpnHint"
+                stringResource(R.string.tv_rdns_plus_subtitle_fmt, s.rows.size, selectedCount, vpnHint)
             RdnsPlusUiState.Downloading ->
                 stringResource(R.string.notif_download_content_text)
-            RdnsPlusUiState.NeedsDownload -> "Blocklists not available yet."
-            RdnsPlusUiState.Loading -> "Loading blocklists…"
+            RdnsPlusUiState.NeedsDownload -> stringResource(R.string.tv_rdns_not_available)
+            RdnsPlusUiState.Loading -> stringResource(R.string.tv_rdns_loading)
         },
         compactHeader = true,
     ) {
@@ -338,16 +393,16 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 1040.dp),
+                    .widthIn(max = 1040.dp)
+                    .fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
             ) {
                 RdnsBlocklistModeToolbar(
                     isAdvanced = false,
                     onSelectSimple = {},
                     onSelectAdvanced = ::switchToAdvanced,
-                    version = RdnsPlusBlocklistStore.versionLabel(),
-                    updateAvailable = RdnsPlusBlocklistStore.updateAvailable(),
+                    version = versionLabel,
+                    updateAvailable = updateAvailable,
                     busy = busy || uiState is RdnsPlusUiState.Downloading,
                     onCheck = {
                         downloadError = null
@@ -396,11 +451,11 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                     },
                 )
 
-                val bannerText = downloadError ?: updateNotice
+                val bannerText = applyError ?: downloadError ?: updateNotice
                 if (!bannerText.isNullOrBlank() && uiState is RdnsPlusUiState.Ready) {
                     Text(
                         text = bannerText,
-                        color = if (downloadError != null) {
+                        color = if (applyError != null || downloadError != null) {
                             TvColors.Error
                         } else {
                             MaterialTheme.colorScheme.primary
@@ -413,7 +468,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                 when (val s = uiState) {
                     RdnsPlusUiState.Loading -> {
                         Text(
-                            text = "Loading blocklists…",
+                            text = stringResource(R.string.tv_rdns_loading),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.padding(top = 12.dp),
@@ -435,7 +490,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                     }
                     RdnsPlusUiState.NeedsDownload -> {
                         DownloadStatusView(
-                            message = "Blocklists not available yet.",
+                            message = stringResource(R.string.tv_rdns_not_available),
                             error = downloadError,
                             showCancel = false,
                             busy = busy,
@@ -457,7 +512,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                     is RdnsPlusUiState.Ready -> {
                         if (s.rows.isEmpty()) {
                             Text(
-                                text = "No blocklists available. Select Re-download above to fetch.",
+                                text = stringResource(R.string.tv_rdns_plus_empty),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 12.dp),
                             )
@@ -510,6 +565,7 @@ internal fun RdnsBlocklistModeToolbar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
@@ -523,18 +579,16 @@ internal fun RdnsBlocklistModeToolbar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvSelectableChip(
-                    label = "Simple packs",
+                    label = stringResource(R.string.rt_list_simple_btn_txt),
                     selected = !isAdvanced,
                     onClick = onSelectSimple,
                 )
                 TvSelectableChip(
-                    label = "Advanced lists",
+                    label = stringResource(R.string.lbl_advanced),
                     selected = isAdvanced,
                     onClick = onSelectAdvanced,
                 )
             }
-
-            Spacer(Modifier.weight(1f))
 
             if (version != null) {
                 Box(
@@ -554,14 +608,14 @@ internal fun RdnsBlocklistModeToolbar(
 
             if (updateAvailable) {
                 TvSelectableChip(
-                    label = "Update",
+                    label = stringResource(R.string.tv_rdns_update),
                     selected = true,
                     enabled = !busy,
                     onClick = onUpdate,
                 )
             } else {
                 TvSelectableChip(
-                    label = "Check updates",
+                    label = stringResource(R.string.rt_chip_check_update),
                     selected = false,
                     enabled = !busy,
                     onClick = onCheck,
@@ -569,7 +623,7 @@ internal fun RdnsBlocklistModeToolbar(
             }
 
             TvSelectableChip(
-                label = if (busy) "Downloading…" else "Re-download",
+                label = stringResource(if (busy) R.string.tv_rdns_downloading else R.string.rt_re_download),
                 selected = false,
                 enabled = !busy,
                 onClick = onRedownload,
@@ -732,7 +786,7 @@ private fun PackRow(
                     ),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                     color = if (selected) {
-                        TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                        LocalContentColor.current.copy(alpha = 0.8f)
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -758,7 +812,7 @@ private fun StatePill(selected: Boolean) {
     ) {
         Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
             Text(
-                text = if (selected) "On" else "Off",
+                text = stringResource(if (selected) R.string.lbl_on else R.string.lbl_off),
                 color = content,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,

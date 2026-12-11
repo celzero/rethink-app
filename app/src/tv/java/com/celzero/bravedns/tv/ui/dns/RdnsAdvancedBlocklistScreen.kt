@@ -40,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -51,6 +52,7 @@ import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
@@ -114,7 +116,11 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     var needsDownload by remember { mutableStateOf(false) }
     var downloadBusy by remember { mutableStateOf(false) }
     var downloadError by remember { mutableStateOf<String?>(null) }
+    var versionLabel by remember { mutableStateOf<String?>(null) }
+    var updateAvailable by remember { mutableStateOf(false) }
     var suppressed by remember { mutableStateOf(false) }
+    val contextClipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as? android.content.ClipboardManager
 
     var query by remember { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf("") }
@@ -135,9 +141,13 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         scope.launch(Dispatchers.IO) {
             val active = RdnsPlusBlocklistStore.isDownloadActive()
             val has = RdnsPlusBlocklistStore.hasBlocklists()
+            val vLabel = RdnsPlusBlocklistStore.versionLabel()
+            val updAvail = RdnsPlusBlocklistStore.updateAvailable()
             withContext(Dispatchers.Main) {
                 downloading = active
                 needsDownload = !active && !has
+                versionLabel = vLabel
+                updateAvailable = updAvail
             }
         }
     }
@@ -148,8 +158,12 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     LaunchedEffect(requiredStatus) {
         val st = requiredStatus ?: return@LaunchedEffect
         when (st) {
-            AppDownloadManager.DownloadManagerStatus.NOT_AVAILABLE ->
+            AppDownloadManager.DownloadManagerStatus.NOT_AVAILABLE -> {
                 notice = context.getString(R.string.blocklist_not_available_toast)
+                appDownloadManager.downloadRequired.postValue(
+                    AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
+                )
+            }
             AppDownloadManager.DownloadManagerStatus.NOT_REQUIRED -> {
                 notice = context.getString(R.string.blocklist_update_check_not_required)
                 appDownloadManager.downloadRequired.postValue(
@@ -163,7 +177,8 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                 )
             }
             AppDownloadManager.DownloadManagerStatus.SUCCESS -> {
-                notice = "Update available."
+                notice = context.getString(R.string.rt_chip_update_available)
+                updateAvailable = true
                 appDownloadManager.downloadRequired.postValue(
                     AppDownloadManager.DownloadManagerStatus.NOT_STARTED,
                 )
@@ -172,18 +187,26 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         }
     }
 
+    var awaitingDownloadReload by remember { mutableStateOf(false) }
     val downloadState by appDownloadManager.downloadState.observeAsState()
     LaunchedEffect(downloadState) {
         when (val s = downloadState) {
             is AppDownloadManager.DownloadState.Success -> {
                 downloadError = null
-                notice = "Blocklists updated."
+                notice = context.getString(R.string.tv_rdns_updated)
                 appDownloadManager.resetDownloadState()
+                val shouldReload = downloading || awaitingDownloadReload
+                downloading = false
+                awaitingDownloadReload = false
                 refreshDownloadFlags()
-                loadAttempt++
+                if (shouldReload) {
+                    loadAttempt++
+                }
             }
             is AppDownloadManager.DownloadState.Error -> {
                 downloadError = s.reason
+                downloading = false
+                awaitingDownloadReload = false
                 appDownloadManager.resetDownloadState()
                 refreshDownloadFlags()
             }
@@ -205,22 +228,29 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
             }
             if (inFlight != null) {
                 downloading = true
+                awaitingDownloadReload = true
                 needsDownload = false
                 return@LaunchedEffect
             }
-            val terminal = list.lastOrNull()
+            val terminal = list.sortedBy { it.generation }.lastOrNull { it.state.isFinished }
             if (terminal != null &&
                 (terminal.state == WorkInfo.State.FAILED ||
                     terminal.state == WorkInfo.State.CANCELLED) &&
                 !suppressed
             ) {
+                downloading = false
+                awaitingDownloadReload = false
                 downloadError = persistentState.lastDownloadFailureReason
-                    .ifBlank { "Blocklist download failed." }
+                    .ifBlank { context.getString(R.string.tv_rdns_download_failed) }
                 WorkManager.getInstance(context).pruneWork()
             } else if (terminal?.state == WorkInfo.State.SUCCEEDED) {
                 downloadError = null
                 WorkManager.getInstance(context).pruneWork()
-                loadAttempt++
+                if (downloading || awaitingDownloadReload) {
+                    downloading = false
+                    awaitingDownloadReload = false
+                    loadAttempt++
+                }
             }
         }
         refreshDownloadFlags()
@@ -233,6 +263,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
             downloadBusy = false
             if (started) {
                 downloading = true
+                awaitingDownloadReload = true
                 needsDownload = false
             }
         }
@@ -248,7 +279,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         val loaded = result.getOrNull()
         if (loaded == null) {
             loadError = result.exceptionOrNull()?.message
-                ?: "Could not load the current blocklist selection."
+                ?: context.getString(R.string.tv_rdns_adv_load_err)
         } else {
             snapshot = loaded
             selectedTags = loaded.currentTags
@@ -294,7 +325,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                 dirty = true
                 RdnsAdvancedBlocklistStore.applyPending = true
                 applyError = result.exceptionOrNull()?.message
-                    ?: "Saved locally — start Rethink to apply onto resolver."
+                    ?: context.getString(R.string.tv_rdns_adv_saved_locally)
             }
         }
         return applied
@@ -329,7 +360,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
             val next = result.getOrNull()
             if (next == null) {
                 applyError = result.exceptionOrNull()?.message
-                    ?: "Could not update the blocklist selection."
+                    ?: context.getString(R.string.tv_rdns_adv_update_err)
             } else {
                 selectedTags = next
                 dirty = true
@@ -345,12 +376,12 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         if (restoreLoading) return
         restoreError = null
         if (!VpnController.hasTunnel()) {
-            restoreError = "Start Rethink to restore blocklists from a stamp."
+            restoreError = context.getString(R.string.tv_rdns_adv_start_to_restore)
             return
         }
         val stamp = extractRdnsStamp(restoreText)
         if (stamp == null) {
-            restoreError = "Not a valid rethinkdns.com link or stamp."
+            restoreError = context.getString(R.string.tv_rdns_adv_invalid_stamp)
             return
         }
 
@@ -366,9 +397,9 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
             restoreLoading = false
             when {
                 result.isFailure -> restoreError =
-                    result.exceptionOrNull()?.message ?: "Could not read the blocklist stamp."
+                    result.exceptionOrNull()?.message ?: context.getString(R.string.tv_rdns_adv_read_stamp_err)
                 tags.isNullOrEmpty() -> restoreError =
-                    "Nothing to restore: the stamp is empty or unreadable."
+                    context.getString(R.string.tv_rdns_adv_empty_stamp)
                 else -> pendingRestore = StampRestoreRequest(tags)
             }
         }
@@ -381,6 +412,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         scope.launch {
             val result = runCatching {
                 withContext(serialDispatcher) {
+                    RdnsPlusBlocklistStore.ensureRethinkPlusActive()
                     RdnsAdvancedBlocklistStore.replaceTags(candidate.tags)
                     RdnsAdvancedBlocklistStore.selectedTags()
                 }
@@ -389,13 +421,13 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
             val next = result.getOrNull()
             if (next == null) {
                 restoreError = result.exceptionOrNull()?.message
-                    ?: "Could not restore the blocklist selection."
+                    ?: context.getString(R.string.tv_rdns_adv_restore_err)
             } else {
                 selectedTags = next
                 dirty = true
                 applyError = null
                 RdnsAdvancedBlocklistStore.applyPending = true
-                scheduleApply(successNotice = "Blocklists restored")
+                scheduleApply(successNotice = context.getString(R.string.tv_rdns_adv_restored))
             }
             mutating = false
         }
@@ -421,7 +453,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                 navController?.popBackStack()
             } else {
                 applyError = result.exceptionOrNull()?.message
-                    ?: "Could not restore the previous blocklist selection."
+                    ?: context.getString(R.string.tv_rdns_adv_revert_err)
             }
             mutating = false
         }
@@ -445,11 +477,11 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         showBackConfirm = true
     }
 
-    val vpnHint = if (hasTunnel) "" else " · Start Rethink to apply live"
+    val vpnHint = if (hasTunnel) "" else stringResource(R.string.tv_rdns_start_to_apply_suffix)
 
     TvScreenScaffold(
-        title = "RDNS blocklists",
-        subtitle = "${selectedTags.size} lists selected · Choose individual blocklists or restore from a stamp$vpnHint",
+        title = stringResource(R.string.tv_rdns_title),
+        subtitle = stringResource(R.string.tv_rdns_adv_subtitle_fmt, selectedTags.size, vpnHint),
         compactHeader = true,
     ) {
         Box(
@@ -458,16 +490,16 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 1040.dp),
+                    .widthIn(max = 1040.dp)
+                    .fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
             ) {
                 RdnsBlocklistModeToolbar(
                     isAdvanced = true,
                     onSelectSimple = ::switchToSimple,
                     onSelectAdvanced = {},
-                    version = RdnsPlusBlocklistStore.versionLabel(),
-                    updateAvailable = RdnsPlusBlocklistStore.updateAvailable(),
+                    version = versionLabel,
+                    updateAvailable = updateAvailable,
                     busy = downloadBusy || downloading,
                     onCheck = {
                         downloadError = null
@@ -489,6 +521,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                                 downloadBusy = false
                                 if (started) {
                                     downloading = true
+                                    awaitingDownloadReload = true
                                     needsDownload = false
                                 } else {
                                     notice =
@@ -508,6 +541,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                                 downloadBusy = false
                                 if (started) {
                                     downloading = true
+                                    awaitingDownloadReload = true
                                     needsDownload = false
                                 } else {
                                     applyError =
@@ -536,7 +570,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
 
                 if (needsDownload) {
                     DownloadStatusView(
-                        message = "Blocklists not available yet.",
+                        message = stringResource(R.string.tv_rdns_not_available),
                         error = downloadError,
                         showCancel = false,
                         busy = downloadBusy,
@@ -569,7 +603,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        label = { Text("Search blocklists") },
+                        label = { Text(stringResource(R.string.search_rethinkplus_file_tag)) },
                         leadingIcon = {
                             M3Icon(
                                 imageVector = Icons.Filled.Search,
@@ -594,9 +628,9 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                     )
                     TvSelectableChip(
                         label = if (selectedSubgroups.isEmpty()) {
-                            "Subgroups"
+                            stringResource(R.string.tv_rdns_adv_subgroups)
                         } else {
-                            "Subgroups (${selectedSubgroups.size})"
+                            stringResource(R.string.tv_rdns_adv_subgroups_fmt, selectedSubgroups.size)
                         },
                         selected = selectedSubgroups.isNotEmpty(),
                         enabled = availableSubgroups.isNotEmpty(),
@@ -618,7 +652,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                             restoreText = it
                             restoreError = null
                         },
-                        label = { Text("Restore from link or stamp") },
+                        label = { Text(stringResource(R.string.tv_rdns_adv_restore_label)) },
                         singleLine = true,
                         enabled = !restoreLoading && !mutating,
                         shape = TvShapes.Medium,
@@ -628,13 +662,38 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                         colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     )
                     TvButton(
-                        text = if (restoreLoading) "Reading…" else "Restore",
+                        text = stringResource(android.R.string.paste),
+                        enabled = !restoreLoading && !mutating,
+                        onClick = {
+                            val pasted = contextClipboard?.primaryClip
+                                ?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                                ?.trim()
+                                .orEmpty()
+                            if (pasted.isNotEmpty()) {
+                                restoreText = pasted
+                                restoreError = null
+                            } else {
+                                restoreError = context.getString(R.string.tv_clipboard_empty)
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TvButton(
+                        text = stringResource(
+                            if (restoreLoading) R.string.tv_rdns_adv_reading else R.string.brbs_restore_title,
+                        ),
                         enabled = !restoreLoading && !mutating && restoreText.isNotBlank(),
                         onClick = ::submitRestore,
                     )
                     if (dirty) {
                         TvButton(
-                            text = if (applying) "Applying…" else stringResource(R.string.lbl_apply),
+                            text = stringResource(
+                                if (applying) R.string.tv_rdns_adv_applying else R.string.lbl_apply,
+                            ),
                             enabled = !applying && !mutating && loadError == null,
                             onClick = {
                                 if (!applying) {
@@ -649,7 +708,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                             },
                         )
                         TvButton(
-                            text = "Revert",
+                            text = stringResource(R.string.socks5_revert),
                             enabled = !applying && !mutating && snapshot != null,
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -670,7 +729,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
 
                 if (loading) {
                     Text(
-                        text = "Loading blocklists…",
+                        text = stringResource(R.string.tv_rdns_loading),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -678,7 +737,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                     Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
                         InlineError(loadError.orEmpty())
                         TvButton(
-                            text = "Retry",
+                            text = stringResource(R.string.retry),
                             onClick = { loadAttempt++ },
                         )
                     }
@@ -691,10 +750,10 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                             horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
                         ) {
                             InlineError(
-                                refreshState.error.message ?: "Could not load blocklists.",
+                                refreshState.error.message ?: stringResource(R.string.tv_rdns_adv_list_load_err),
                                 modifier = Modifier.weight(1f),
                             )
-                            TvButton(text = "Retry", onClick = { rows.retry() })
+                            TvButton(text = stringResource(R.string.retry), onClick = { rows.retry() })
                         }
                     }
 
@@ -705,22 +764,32 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                         verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
                         contentPadding = PaddingValues(bottom = 24.dp, end = 8.dp),
                     ) {
-                        items(
-                            count = rows.itemCount,
-                            key = rows.itemKey { it.value },
-                        ) { index ->
-                            val tag = rows[index] ?: return@items
-                            BlocklistRow(
-                                tag = tag,
-                                selected = selectedTags.contains(tag.value),
-                                enabled = !mutating,
-                                onClick = { toggleTag(tag) },
-                            )
+                        if (rows.itemCount == 0 && refreshState is LoadState.NotLoading) {
+                            item(key = "empty-filter") {
+                                Text(
+                                    text = stringResource(R.string.tv_rdns_adv_empty_filter),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 12.dp, start = 4.dp),
+                                )
+                            }
+                        } else {
+                            items(
+                                count = rows.itemCount,
+                                key = rows.itemKey { it.value },
+                            ) { index ->
+                                val tag = rows[index] ?: return@items
+                                BlocklistRow(
+                                    tag = tag,
+                                    selected = selectedTags.contains(tag.value),
+                                    mutating = mutating,
+                                    onClick = { toggleTag(tag) },
+                                )
+                            }
                         }
                         if (rows.loadState.append is LoadState.Loading) {
                             item(key = "loading-more") {
                                 Text(
-                                    text = "Loading more blocklists…",
+                                    text = stringResource(R.string.tv_rdns_loading_more),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = TvSpacing.RowGap),
                                 )
@@ -734,7 +803,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
 
     if (showSubgroups) {
         TvSheetDialog(
-            title = "Filter by subgroup",
+            title = stringResource(R.string.tv_rdns_adv_filter_subgroup_title),
             onDismiss = { showSubgroups = false },
             confirmLabel = stringResource(R.string.lbl_apply),
             onConfirm = {
@@ -758,7 +827,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                     )
                 }
                 TvButton(
-                    text = "Clear",
+                    text = stringResource(R.string.fapps_filter_clear_btn),
                     onClick = { draftSubgroups = emptySet() },
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -769,9 +838,9 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
 
     pendingRestore?.let { candidate ->
         RulesConfirmDialog(
-            title = "Replace current blocklists?",
-            message = "This replaces your current selection with ${candidate.tags.size} blocklists.",
-            confirmLabel = "Restore",
+            title = stringResource(R.string.tv_rdns_adv_replace_title),
+            message = stringResource(R.string.tv_rdns_adv_replace_msg_fmt, candidate.tags.size),
+            confirmLabel = stringResource(R.string.brbs_restore_title),
             onConfirm = { confirmRestore(candidate) },
             onDismiss = { pendingRestore = null },
         )
@@ -779,9 +848,9 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
 
     if (showRevertConfirm) {
         RulesConfirmDialog(
-            title = "Revert blocklists?",
-            message = "Changes you made will be discarded.",
-            confirmLabel = "Revert",
+            title = stringResource(R.string.tv_rdns_adv_revert_title),
+            message = stringResource(R.string.tv_rdns_adv_revert_msg),
+            confirmLabel = stringResource(R.string.socks5_revert),
             onConfirm = ::revertChanges,
             onDismiss = { showRevertConfirm = false },
         )
@@ -823,12 +892,11 @@ private const val APPLY_DEBOUNCE_MS = 250L
 private fun BlocklistRow(
     tag: RethinkRemoteFileTag,
     selected: Boolean,
-    enabled: Boolean,
+    mutating: Boolean,
     onClick: () -> Unit,
 ) {
     Surface(
-        onClick = onClick,
-        enabled = enabled,
+        onClick = { if (!mutating) onClick() },
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.selectableRowColors(selected = selected),
         border = TvSurfaceStyles.interactiveBorder(
@@ -836,7 +904,8 @@ private fun BlocklistRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(74.dp),
+            .height(74.dp)
+            .alpha(if (mutating) 0.72f else 1f),
     ) {
         Row(
             modifier = Modifier
@@ -857,7 +926,7 @@ private fun BlocklistRow(
                     text = listOf(tag.group, tag.subg).filter { it.isNotBlank() }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (selected) {
-                        TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                        LocalContentColor.current.copy(alpha = 0.8f)
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -877,7 +946,7 @@ private fun BlocklistRow(
             ) {
                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Text(
-                        text = if (selected) "Selected" else "Off",
+                        text = stringResource(if (selected) R.string.rt_filter_parent_selected else R.string.lbl_off),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false,

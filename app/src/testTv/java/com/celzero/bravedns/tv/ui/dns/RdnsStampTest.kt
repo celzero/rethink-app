@@ -28,6 +28,40 @@ class RdnsStampTest {
     }
 
     @Test
+    fun extractsUrlSafeBase64AndTrailingSlashStamps() {
+        assertEquals(
+            "1:IAAg_-w=",
+            extractRdnsStamp("https://max.rethinkdns.com/1:IAAg_-w="),
+        )
+        assertEquals("1:IAAg_-w=", extractRdnsStamp("1:IAAg_-w="))
+        assertEquals(
+            "1:IAAgAA==",
+            extractRdnsStamp("https://max.rethinkdns.com/1:IAAgAA==/"),
+        )
+        assertEquals(
+            "1:IAAg/AA==",
+            extractRdnsStamp("https://max.rethinkdns.com/1:IAAg/AA==/"),
+        )
+    }
+
+    @Test
+    fun extractsBase32PathAndNormalizesUppercaseBase32() {
+        assertEquals(
+            "1-acaabaa",
+            extractRdnsStamp("https://max.rethinkdns.com/1-acaabaa"),
+        )
+        assertEquals("1-acaabaa", extractRdnsStamp("1-ACAABAA"))
+        assertEquals(
+            "1-acaabaa",
+            extractRdnsStamp("https://1-ACAABAA.max.rethinkdns.com/"),
+        )
+        assertEquals(
+            "1-acaabaa",
+            extractRdnsStamp("https://max.rethinkdns.com/1-ACAABAA/"),
+        )
+    }
+
+    @Test
     fun rejectsNonRethinkDnsLinksAndInvalidText() {
         assertNull(extractRdnsStamp("https://example.com/1:IAAgAA=="))
         assertNull(extractRdnsStamp("not a stamp"))

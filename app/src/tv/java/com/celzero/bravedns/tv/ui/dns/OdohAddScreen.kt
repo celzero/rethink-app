@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,9 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ODoHEndpoint
 import com.celzero.bravedns.database.ODoHEndpointDAO
@@ -33,6 +42,7 @@ import com.celzero.bravedns.database.ODoHEndpointRepository
 import com.celzero.bravedns.util.Constants.Companion.INIT_TIME_MS
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,6 +63,7 @@ import androidx.compose.material3.Text as M3Text
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
+    val context = LocalContext.current
     val appConfig = koinInject<AppConfig>()
     val repository = koinInject<ODoHEndpointRepository>()
     val odohDao = koinInject<ODoHEndpointDAO>()
@@ -79,30 +90,43 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
     }
 
     TvScreenScaffold(
-        title = if (editing != null) "Edit custom ODoH" else "Add custom ODoH",
-        subtitle = "Bring your own Oblivious DoH proxy + resolver.",
+        title = stringResource(if (editing != null) R.string.tv_dns_odoh_edit_title else R.string.tv_dns_odoh_add_title),
+        subtitle = stringResource(R.string.tv_dns_odoh_subtitle),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
         ) {
             FormField(
-                label = "Name",
+                label = stringResource(R.string.cd_dns_crypt_dialog_name),
                 value = name,
                 onValueChange = { name = it },
-                hint = "Short label shown in the ODoH picker",
+                hint = stringResource(R.string.cd_doh_dialog_resolver_name),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
             FormField(
-                label = "Proxy URL",
+                label = stringResource(R.string.tv_dns_odoh_proxy_label),
                 value = proxy,
                 onValueChange = { proxy = it },
-                hint = "Optional. e.g. https://odoh.cloudflare-dns.com/proxy",
+                hint = stringResource(R.string.tv_dns_odoh_proxy_hint),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                ),
+                allowPaste = true,
             )
             FormField(
-                label = "Resolver URL",
+                label = stringResource(R.string.cd_doh_dialog_resolver_url),
                 value = resolver,
                 onValueChange = { resolver = it },
-                hint = "e.g. https://odoh.crypto.sx/dns-query",
+                hint = stringResource(R.string.tv_dns_odoh_resolver_hint),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done,
+                ),
+                allowPaste = true,
             )
 
             saveError?.let { msg ->
@@ -116,7 +140,13 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else if (editing != null) "Save" else "Save and activate",
+                    label = stringResource(
+                        when {
+                            saving -> R.string.lbl_saving
+                            editing != null -> R.string.lbl_save
+                            else -> R.string.tv_dns_save_activate
+                        },
+                    ),
                     enabled = !saving && resolver.isNotBlank(),
                     onClick = {
                         val epProxy = proxy.trim()
@@ -124,12 +154,10 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                         val epName = name.trim().ifBlank { epResolver }
                         when {
                             !isValidHttpsDnsUrl(epResolver) -> {
-                                saveError =
-                                    "Invalid resolver URL — expected https with a host and path."
+                                saveError = context.getString(R.string.tv_dns_odoh_err_resolver)
                             }
                             epProxy.isNotBlank() && !isValidHttpsDnsUrl(epProxy) -> {
-                                saveError =
-                                    "Invalid proxy URL — expected https with a host and path, or leave it empty."
+                                saveError = context.getString(R.string.tv_dns_odoh_err_proxy)
                             }
                             else -> {
                                 saving = true
@@ -137,28 +165,25 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                                 scope.launch {
                                     var saved = false
                                     try {
-                                        saved = withContext(Dispatchers.IO) {
+                                        val err = withContext(Dispatchers.IO) {
                                             val existing = editing
                                             if (existing != null) {
-                                                existing.name = epName
-                                                existing.proxy = epProxy
-                                                existing.resolver = epResolver
                                                 val duplicate = odohDao.getAllAsList().any {
                                                     it.id != existing.id && it.name == epName &&
                                                         it.proxy == epProxy && it.resolver == epResolver
                                                 }
                                                 if (duplicate) {
-                                                    withContext(Dispatchers.Main) {
-                                                        saveError = "Endpoint already exists"
-                                                    }
-                                                    false
+                                                    context.getString(R.string.tv_dns_err_exists)
                                                 } else {
+                                                    existing.name = epName
+                                                    existing.proxy = epProxy
+                                                    existing.resolver = epResolver
                                                     if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.ODOH) {
                                                         appConfig.handleODoHChanges(existing)
                                                     } else {
                                                         odohDao.update(existing)
                                                     }
-                                                    true
+                                                    null
                                                 }
                                             } else {
                                                 val endpoint = ODoHEndpoint(
@@ -168,7 +193,7 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                                                     resolver = epResolver,
                                                     proxyIps = "",
                                                     desc = null,
-                                                    isSelected = true,
+                                                    isSelected = false,
                                                     isCustom = true,
                                                     modifiedDataTime = INIT_TIME_MS,
                                                     latency = 0,
@@ -178,10 +203,7 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                                                         it.resolver == epResolver
                                                 }
                                                 if (duplicate) {
-                                                    withContext(Dispatchers.Main) {
-                                                        saveError = "Endpoint already exists"
-                                                    }
-                                                    false
+                                                    context.getString(R.string.tv_dns_err_exists)
                                                 } else {
                                                     repository.insertAsync(endpoint)
                                                     val inserted = odohDao.getAllAsList().firstOrNull {
@@ -191,27 +213,31 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                                                     if (inserted != null) {
                                                         inserted.isSelected = true
                                                         appConfig.handleODoHChanges(inserted)
+                                                        null
+                                                    } else {
+                                                        context.getString(R.string.tv_dns_err_save_failed)
                                                     }
-                                                    inserted != null
                                                 }
                                             }
                                         }
+                                        if (err == null) saved = true else saveError = err
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
-                                        saveError = e.message ?: "Save failed"
+                                        saveError = e.message ?: context.getString(R.string.tv_dns_err_save_failed)
+                                    } finally {
+                                        saving = false
                                     }
                                     if (saved) {
-                                        withContext(Dispatchers.Main) {
-                                            navController?.popBackStack()
-                                        }
+                                        navController?.popBackStack()
                                     }
-                                    saving = false
                                 }
                             }
                         }
                     },
                 )
                 SecondaryButton(
-                    label = "Cancel",
+                    label = stringResource(R.string.lbl_cancel),
                     onClick = { navController?.popBackStack() },
                 )
             }

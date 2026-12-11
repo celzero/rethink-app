@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,21 +27,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import com.celzero.bravedns.tv.ui.common.SettingToggleRow
-import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
-import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.DoHEndpoint
 import com.celzero.bravedns.database.DoHEndpointDAO
+import com.celzero.bravedns.tv.ui.common.SettingToggleRow
+import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.theme.TvSpacing
+import inet.ipaddr.IPAddressString
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
-import java.net.MalformedURLException
-import java.net.URL
 import androidx.compose.material3.Text as M3Text
 
 /**
@@ -53,11 +62,13 @@ import androidx.compose.material3.Text as M3Text
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun DohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
+    val context = LocalContext.current
     val appConfig = koinInject<AppConfig>()
     val dohDao = koinInject<DoHEndpointDAO>()
     val scope = rememberCoroutineScope()
 
-    var name by remember { mutableStateOf("DoH") }
+    val defaultName = stringResource(R.string.cd_custom_doh_url_name_default)
+    var name by remember { mutableStateOf(defaultName) }
     var url by remember { mutableStateOf("") }
     var ip by remember { mutableStateOf("") }
     var skipTlsValidation by remember { mutableStateOf(false) }
@@ -80,33 +91,43 @@ fun DohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
     }
 
     TvScreenScaffold(
-        title = if (editing != null) "Edit custom DoH" else "Add custom DoH",
-        subtitle = "Bring your own DNS-over-HTTPS resolver.",
+        title = stringResource(if (editing != null) R.string.tv_dns_doh_edit_title else R.string.cd_doh_dialog_heading),
+        subtitle = stringResource(R.string.tv_dns_doh_subtitle),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
         ) {
             FormField(
-                label = "Name",
+                label = stringResource(R.string.cd_dns_crypt_dialog_name),
                 value = name,
                 onValueChange = { name = it },
-                hint = "Short label shown in the DoH picker",
+                hint = stringResource(R.string.cd_doh_dialog_resolver_name),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
             FormField(
-                label = "URL",
+                label = stringResource(R.string.copy_clipboard_label),
                 value = url,
                 onValueChange = { url = it },
-                hint = "https://dns.example.com/dns-query",
+                hint = stringResource(R.string.tv_dns_doh_url_hint),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                ),
+                allowPaste = true,
             )
             FormField(
-                label = "IP (optional)",
+                label = stringResource(R.string.cd_doh_dialog_resolver_ip),
                 value = ip,
                 onValueChange = { ip = it },
-                hint = "IP or comma-separated IPs for the URL",
+                hint = stringResource(R.string.tv_dns_doh_ip_hint),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                allowPaste = true,
             )
             SettingToggleRow(
-                title = "Do not validate server TLS certificates",
+                title = stringResource(R.string.cd_doh_dialog_checkbox_desc),
                 description = null,
                 checked = skipTlsValidation,
                 onCheckedChange = { skipTlsValidation = it },
@@ -123,118 +144,127 @@ fun DohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else if (editing != null) "Save" else "Save and activate",
+                    label = stringResource(
+                        when {
+                            saving -> R.string.lbl_saving
+                            editing != null -> R.string.lbl_save
+                            else -> R.string.tv_dns_save_activate
+                        },
+                    ),
                     enabled = !saving && url.isNotBlank(),
                     onClick = {
                         val trimmedUrl = url.trim()
-                        if (!isValidDohUrl(trimmedUrl)) {
-                            saveError = "Invalid DoH URL — expected https with a host and path."
-                        } else {
-                            saving = true
-                            saveError = null
-                            val epName = name.trim()
-                            val epIp = ip.trim()
-                            val secure = !skipTlsValidation
-                            scope.launch {
-                                var saved = false
-                                try {
-                                    saved = withContext(Dispatchers.IO) {
-                                        val existing = editing
-                                        if (existing != null) {
-                                            if (!isValidDohUrl(trimmedUrl)) {
-                                                withContext(Dispatchers.Main) {
-                                                    saveError = "Invalid DoH URL — expected https with a host and path."
+                        val epIpList = ip.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        val invalidIp = epIpList.firstOrNull { raw ->
+                            val parsed = IPAddressString(raw)
+                            !parsed.isIPAddress || parsed.isPrefixed
+                        }
+                        when {
+                            !isValidHttpsDnsUrl(trimmedUrl) -> {
+                                saveError = context.getString(R.string.tv_dns_doh_err_url)
+                            }
+                            invalidIp != null -> {
+                                saveError = context.getString(R.string.tv_dns_doh_err_ip_fmt, invalidIp)
+                            }
+                            else -> {
+                                saving = true
+                                saveError = null
+                                val epName = name.trim()
+                                val normalizedIp = epIpList.joinToString(",").ifEmpty { null }
+                                val secure = !skipTlsValidation
+                                scope.launch {
+                                    var saved = false
+                                    try {
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            val existing = editing
+                                            if (existing != null) {
+                                                val finalName = epName.ifBlank { existing.dohName }
+                                                val exists = dohDao.getAll().any {
+                                                    it.id != existing.id &&
+                                                        it.dohName == finalName &&
+                                                        it.dohURL == trimmedUrl &&
+                                                        it.dohIp == normalizedIp &&
+                                                        it.isSecure == secure
                                                 }
-                                                false
-                                            } else {
-                                                existing.dohName = epName
-                                                existing.dohURL = trimmedUrl
-                                                existing.dohIp = epIp.takeIf { it.isNotBlank() }
-                                                existing.isSecure = secure
-                                                if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.DOH) {
-                                                    appConfig.handleDoHChanges(existing)
+                                                if (exists) {
+                                                    context.getString(R.string.tv_dns_err_exists)
                                                 } else {
-                                                    dohDao.update(existing)
+                                                    existing.dohName = finalName
+                                                    existing.dohURL = trimmedUrl
+                                                    existing.dohIp = normalizedIp
+                                                    existing.isSecure = secure
+                                                    if (existing.isSelected && appConfig.getDnsType() == AppConfig.DnsType.DOH) {
+                                                        appConfig.handleDoHChanges(existing)
+                                                    } else {
+                                                        dohDao.update(existing)
+                                                    }
+                                                    null
                                                 }
-                                                true
-                                            }
-                                        } else {
-                                        val finalName = epName.ifBlank {
-                                            "DoH ${appConfig.getDohCount() + 1}"
-                                        }
-                                        val endpointIp = epIp.takeIf { it.isNotBlank() }
-                                        val endpoint = DoHEndpoint(
-                                            id = 0,
-                                            dohName = finalName,
-                                            dohURL = trimmedUrl,
-                                            dohIp = endpointIp,
-                                            dohExplanation = "",
-                                            isSelected = true,
-                                            isCustom = true,
-                                            isSecure = secure,
-                                            modifiedDataTime = 0,
-                                            latency = 0,
-                                        )
-                                        // identity check; IGNORE-on-insert never
-                                        // conflicts (no unique index beyond the pk)
-                                        val exists = dohDao.getAll().any {
-                                            it.dohName == finalName && it.dohURL == trimmedUrl &&
-                                                it.dohIp == endpointIp && it.isSecure == secure
-                                        }
-                                        if (exists) {
-                                            withContext(Dispatchers.Main) {
-                                                saveError = "Endpoint already exists"
-                                            }
-                                            false
-                                        } else {
-                                            val inserted = appConfig.insertDohEndpoint(endpoint)
-                                                .let { id ->
-                                                    if (id > 0) dohDao.getById(id.toInt()) else null
-                                                }
-                                            if (inserted == null) {
-                                                withContext(Dispatchers.Main) {
-                                                    saveError = "Endpoint already exists"
-                                                }
-                                                false
                                             } else {
-                                                inserted.isSelected = true
-                                                appConfig.handleDoHChanges(inserted)
-                                                true
+                                                val finalName = epName.ifBlank {
+                                                    context.getString(
+                                                        R.string.cd_custom_doh_url_name,
+                                                        (appConfig.getDohCount() + 1).toString(),
+                                                    )
+                                                }
+                                                val exists = dohDao.getAll().any {
+                                                    it.dohName == finalName &&
+                                                        it.dohURL == trimmedUrl &&
+                                                        it.dohIp == normalizedIp &&
+                                                        it.isSecure == secure
+                                                }
+                                                if (exists) {
+                                                    context.getString(R.string.tv_dns_err_exists)
+                                                } else {
+                                                    val endpoint = DoHEndpoint(
+                                                        id = 0,
+                                                        dohName = finalName,
+                                                        dohURL = trimmedUrl,
+                                                        dohIp = normalizedIp,
+                                                        dohExplanation = "",
+                                                        isSelected = false,
+                                                        isCustom = true,
+                                                        isSecure = secure,
+                                                        modifiedDataTime = 0,
+                                                        latency = 0,
+                                                    )
+                                                    val inserted = appConfig.insertDohEndpoint(endpoint)
+                                                        .let { id -> if (id > 0) dohDao.getById(id.toInt()) else null }
+                                                    if (inserted == null) {
+                                                        context.getString(R.string.tv_dns_err_exists)
+                                                    } else {
+                                                        inserted.isSelected = true
+                                                        appConfig.handleDoHChanges(inserted)
+                                                        null
+                                                    }
+                                                }
                                             }
                                         }
+                                        if (outcome == null) {
+                                            saved = true
+                                        } else {
+                                            saveError = outcome
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        saveError = e.message ?: context.getString(R.string.tv_dns_err_save_failed)
+                                    } finally {
+                                        saving = false
                                     }
-                                } catch (e: Exception) {
-                                    saveError = e.message ?: "Save failed"
+                                    if (saved) {
+                                        navController?.popBackStack()
+                                    }
                                 }
-                                if (saved) {
-                                    navController?.popBackStack()
-                                }
-                                saving = false
                             }
                         }
                     },
                 )
                 SecondaryButton(
-                    label = "Cancel",
+                    label = stringResource(R.string.lbl_cancel),
                     onClick = { navController?.popBackStack() },
                 )
             }
         }
-    }
-}
-
-// Same rule as the phone's DohListFragment.checkUrl: https with a
-// domain, a path (at least "/"), and no query or fragment.
-private fun isValidDohUrl(url: String): Boolean {
-    return try {
-        val parsed = URL(url)
-        parsed.protocol == "https" &&
-            parsed.host.isNotEmpty() &&
-            parsed.path.isNotEmpty() &&
-            parsed.query == null &&
-            parsed.ref == null
-    } catch (e: MalformedURLException) {
-        false
     }
 }

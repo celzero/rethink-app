@@ -98,6 +98,12 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
 
     // Persists the pack's tags, then returns the re-read selection set
     // (DB is the source of truth after the first toggle, same as phone).
+    suspend fun ensureRethinkPlusActive() {
+        if (!appConfig.isRethinkDnsPlusConnected()) {
+            appConfig.enableRethinkDnsPlus()
+        }
+    }
+
     suspend fun toggle(tagIds: List<Int>, selected: Boolean): Set<Int> {
         RethinkBlocklistManager.updateFiletagsRemote(tagIds.toSet(), if (selected) 1 else 0)
         return RethinkBlocklistManager.getSelectedFileTagsRemote().toSet()
@@ -108,7 +114,10 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
     // Returns false when the stamp cannot be encoded (RDNS/Go resolver
     // unavailable, e.g. VPN stopped); the selection stays persisted and a
     // later apply succeeds. An empty selection yields the bare base URL.
-    suspend fun apply(tags: Set<Int>): Boolean {
+    suspend fun apply(tags: Set<Int>, activateEndpoint: Boolean = true): Boolean {
+        if (activateEndpoint || appConfig.isRethinkDnsPlusConnected()) {
+            ensureRethinkPlusActive()
+        }
         val endpoint = appConfig.getRethinkPlusEndpoint() ?: return false
         val stamp = RethinkBlocklistManager.getStamp(tags, RethinkBlocklistType.REMOTE)
         if (stamp.isEmpty() && tags.isNotEmpty()) return false
@@ -118,9 +127,17 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
         } else {
             Constants.RETHINK_BASE_URL_SKY
         }
-        val count = RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE).size
+        val count = if (stamp.isEmpty()) {
+            0
+        } else {
+            RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE)
+                .size
+                .takeIf { it > 0 } ?: tags.size
+        }
         appConfig.updateRethinkEndpoint(Constants.RETHINK_DNS_PLUS, baseUrl + stamp, count)
-        appConfig.enableRethinkDnsPlus()
+        if (activateEndpoint || appConfig.isRethinkDnsPlusConnected()) {
+            appConfig.enableRethinkDnsPlus()
+        }
         return true
     }
 
@@ -155,6 +172,7 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
     // -- D8/D9: advanced per-blocklist helpers --
 
     suspend fun setTag(value: Int, on: Boolean) {
+        ensureRethinkPlusActive()
         RethinkBlocklistManager.updateFiletagsRemote(setOf(value), if (on) 1 else 0)
     }
 

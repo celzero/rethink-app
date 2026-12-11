@@ -43,6 +43,12 @@ import org.koin.core.component.inject
  * type-blind. [id] is the database id for edit and delete actions
  * (0 for RDNS and Smart rows, which are keyed by name and url).
  */
+internal enum class ActivateResult {
+    SUCCESS,
+    LOCKDOWN_CONFLICT,
+    NOT_FOUND,
+}
+
 internal data class DnsRow(
     val key: String,
     val id: Int,
@@ -50,30 +56,41 @@ internal data class DnsRow(
     val url: String,
     val isSelected: Boolean,
     val isCustom: Boolean,
+    val desc: String = "",
 )
 
 /**
- * DNS protocol tabs — RDNS first, then the encrypted protocols, in
- * the same order as the phone's six-option list, with Smart DNS and
- * System DNS appended at the end (the screen persists the tab by
- * ordinal, so existing entries must keep their position).
+ * DNS protocol tabs — RDNS first, then Smart DNS right beside it,
+ * followed by the encrypted/proxy protocols and System DNS at the end
+ * (saved by enum name in the screen).
  * [addRoute] is null for RDNS, Smart and System: no custom add form.
  * [configRoute] is set only on RDNS: it opens the RDNS Plus blocklist
  * config screen.
  */
 internal enum class DnsTab(
-    val label: String,
+    @androidx.annotation.StringRes val labelRes: Int,
     val addRoute: String?,
     val configRoute: String? = null,
 ) {
-    RDNS("RDNS", null, "dns/rdns-plus"),
-    DOH("DoH", "dns/doh/add"),
-    DOT("DoT", "dns/dot/add"),
-    DNSCRYPT("DNSCrypt", "dns/dnscrypt/add"),
-    DNS_PROXY("DNS Proxy", "dns/proxy/add"),
-    ODOH("ODoH", "dns/odoh/add"),
-    SMART("Smart DNS", null),
-    SYSTEM("System", null),
+    RDNS(R.string.lbl_rdns, null, "dns/rdns-plus"),
+    SMART(R.string.smart_dns, null),
+    DOH(R.string.other_dns_list_tab1, "dns/doh/add"),
+    DOT(R.string.lbl_dot, "dns/dot/add"),
+    DNSCRYPT(R.string.cd_dns_crypt_name_default, "dns/dnscrypt/add"),
+    DNS_PROXY(R.string.configure_dns_connected_dns_proxy_status, "dns/proxy/add"),
+    ODOH(R.string.lbl_odoh, "dns/odoh/add"),
+    SYSTEM(R.string.fapps_filter_parent_system, null),
+}
+
+internal fun DnsTab.matchesDnsType(type: AppConfig.DnsType): Boolean = when (this) {
+    DnsTab.RDNS -> type == AppConfig.DnsType.RETHINK_REMOTE
+    DnsTab.SMART -> type == AppConfig.DnsType.SMART_DNS
+    DnsTab.DOH -> type == AppConfig.DnsType.DOH
+    DnsTab.DOT -> type == AppConfig.DnsType.DOT
+    DnsTab.DNSCRYPT -> type == AppConfig.DnsType.DNSCRYPT
+    DnsTab.DNS_PROXY -> type == AppConfig.DnsType.DNS_PROXY
+    DnsTab.ODOH -> type == AppConfig.DnsType.ODOH
+    DnsTab.SYSTEM -> type == AppConfig.DnsType.SYSTEM_DNS
 }
 
 /**
@@ -116,66 +133,66 @@ internal object DnsEndpointStore : KoinComponent {
     }
 
     // No-op for unknown keys (e.g. endpoint uninstalled mid-session).
-    // Returns false when the activation was refused (proxy lockdown).
-    suspend fun activate(tab: DnsTab, key: String): Boolean {
+    // Returns LOCKDOWN_CONFLICT when refused by proxy lockdown.
+    suspend fun activate(tab: DnsTab, key: String): ActivateResult {
         when (tab) {
             DnsTab.RDNS -> {
                 val rest = key.substringAfter('/')
                 val name = rest.substringBefore('/')
                 val url = rest.substringAfter('/', missingDelimiterValue = "")
                 val ep = rethinkRepository.getGlobalRethinkEndpoints()
-                    .firstOrNull { it.name == name && it.url == url } ?: return false
+                    .firstOrNull { it.name == name && it.url == url } ?: return ActivateResult.NOT_FOUND
                 ep.isActive = true
                 appConfig.handleRethinkChanges(ep)
-                return true
+                return ActivateResult.SUCCESS
             }
             DnsTab.DOH -> {
-                val id = key.substringAfter('/').toIntOrNull() ?: return false
-                val ep = dohDao.getAll().firstOrNull { it.id == id } ?: return false
+                val id = key.substringAfter('/').toIntOrNull() ?: return ActivateResult.NOT_FOUND
+                val ep = dohDao.getAll().firstOrNull { it.id == id } ?: return ActivateResult.NOT_FOUND
                 ep.isSelected = true
                 appConfig.handleDoHChanges(ep)
-                return true
+                return ActivateResult.SUCCESS
             }
             DnsTab.DOT -> {
-                val id = key.substringAfter('/').toIntOrNull() ?: return false
-                val ep = dotDao.getAll().firstOrNull { it.id == id } ?: return false
+                val id = key.substringAfter('/').toIntOrNull() ?: return ActivateResult.NOT_FOUND
+                val ep = dotDao.getAll().firstOrNull { it.id == id } ?: return ActivateResult.NOT_FOUND
                 ep.isSelected = true
                 appConfig.handleDoTChanges(ep)
-                return true
+                return ActivateResult.SUCCESS
             }
             DnsTab.DNSCRYPT -> {
-                val id = key.substringAfter('/').toIntOrNull() ?: return false
-                val ep = dnscryptDao.getAll().firstOrNull { it.id == id } ?: return false
+                val id = key.substringAfter('/').toIntOrNull() ?: return ActivateResult.NOT_FOUND
+                val ep = dnscryptDao.getAll().firstOrNull { it.id == id } ?: return ActivateResult.NOT_FOUND
                 ep.isSelected = true
                 appConfig.handleDnscryptChanges(ep)
-                return true
+                return ActivateResult.SUCCESS
             }
             DnsTab.DNS_PROXY -> {
-                val id = key.substringAfter('/').toIntOrNull() ?: return false
-                val ep = dnsProxyDao.getAll().firstOrNull { it.id == id } ?: return false
+                val id = key.substringAfter('/').toIntOrNull() ?: return ActivateResult.NOT_FOUND
+                val ep = dnsProxyDao.getAll().firstOrNull { it.id == id } ?: return ActivateResult.NOT_FOUND
                 if (isDnsProxyLockdownConflict(
                         persistentState.wgGlobalLockdown,
                         ep.proxyAppName,
                         context.getString(R.string.cd_custom_dns_proxy_default_app),
                     )
-                ) return false
+                ) return ActivateResult.LOCKDOWN_CONFLICT
                 ep.isSelected = true
                 appConfig.handleDnsProxyChanges(ep)
-                return true
+                return ActivateResult.SUCCESS
             }
             DnsTab.ODOH -> {
-                val id = key.substringAfter('/').toIntOrNull() ?: return false
-                val ep = odohDao.getAllAsList().firstOrNull { it.id == id } ?: return false
+                val id = key.substringAfter('/').toIntOrNull() ?: return ActivateResult.NOT_FOUND
+                val ep = odohDao.getAllAsList().firstOrNull { it.id == id } ?: return ActivateResult.NOT_FOUND
                 ep.isSelected = true
                 appConfig.handleODoHChanges(ep)
-                return true
+                return ActivateResult.SUCCESS
             }
             DnsTab.SMART -> {
-                val id = key.substringAfter('/').toIntOrNull() ?: return false
+                val id = key.substringAfter('/').toIntOrNull() ?: return ActivateResult.NOT_FOUND
                 appConfig.enableSmartDns(id)
-                return true
+                return ActivateResult.SUCCESS
             }
-            DnsTab.SYSTEM -> return false
+            DnsTab.SYSTEM -> return ActivateResult.NOT_FOUND
         }
     }
 
@@ -208,8 +225,13 @@ internal object DnsEndpointStore : KoinComponent {
     suspend fun switchRdnsToSky() = appConfig.switchRethinkDnsToSky()
 }
 
-internal fun isDnsProxyLockdownConflict(lockdown: Boolean, app: String?, defaultApp: String): Boolean =
-    lockdown && !app.isNullOrBlank() && app != defaultApp
+internal fun isDnsProxyLockdownConflict(lockdown: Boolean, app: String?, defaultApp: String): Boolean {
+    if (!lockdown || app.isNullOrBlank()) return false
+    if (app == defaultApp || app.equals("None", ignoreCase = true) || app.equals("Nobody", ignoreCase = true)) {
+        return false
+    }
+    return true
+}
 
 private fun RethinkDnsEndpoint.toRow() = DnsRow(
     key = "rdns/$name/$url",
@@ -218,6 +240,7 @@ private fun RethinkDnsEndpoint.toRow() = DnsRow(
     url = url,
     isSelected = isActive,
     isCustom = isCustom,
+    desc = desc.orEmpty(),
 )
 
 private fun DoHEndpoint.toRow() = DnsRow(
@@ -227,6 +250,7 @@ private fun DoHEndpoint.toRow() = DnsRow(
     url = dohURL,
     isSelected = isSelected,
     isCustom = isCustom,
+    desc = dohExplanation.orEmpty(),
 )
 
 private fun DoTEndpoint.toRow() = DnsRow(
@@ -236,6 +260,7 @@ private fun DoTEndpoint.toRow() = DnsRow(
     url = url,
     isSelected = isSelected,
     isCustom = isCustom,
+    desc = desc.orEmpty(),
 )
 
 private fun DnsCryptEndpoint.toRow() = DnsRow(
@@ -245,6 +270,7 @@ private fun DnsCryptEndpoint.toRow() = DnsRow(
     url = dnsCryptURL,
     isSelected = isSelected,
     isCustom = isCustom,
+    desc = dnsCryptExplanation.orEmpty(),
 )
 
 private fun DnsProxyEndpoint.toRow() = DnsRow(
@@ -263,6 +289,7 @@ private fun ODoHEndpoint.toRow() = DnsRow(
     url = resolver,
     isSelected = isSelected,
     isCustom = isCustom,
+    desc = desc.orEmpty(),
 )
 
 private fun SmartDnsEndpoint.toRow() = DnsRow(

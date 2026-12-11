@@ -124,8 +124,14 @@ fun DnscryptRelaysScreen(navController: NavController? = null) {
     }
 
     TvScreenScaffold(
-        title = "DNSCrypt relays",
-        subtitle = "Route DNSCrypt queries through a relay. Select a resolver first.",
+        title = stringResource(R.string.cd_dnscrypt_relay_heading),
+        subtitle = stringResource(R.string.tv_dns_relays_subtitle),
+        headerTrailing = {
+            SecondaryButton(
+                label = stringResource(R.string.lbl_add),
+                onClick = { navController?.navigate("dns/dnscrypt/add?relay=true") },
+            )
+        },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             relayError?.let {
@@ -139,7 +145,7 @@ fun DnscryptRelaysScreen(navController: NavController? = null) {
             if (relays.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "No relays stored. Add one from the DNSCrypt tab.",
+                        text = stringResource(R.string.tv_dns_relays_empty),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -186,46 +192,52 @@ private fun RelayRow(
     onToggle: () -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    Surface(
-        onClick = onToggle,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.selectableRowColors(selected = relay.isSelected),
-        border = TvSurfaceStyles.interactiveBorder(),
+    Row(
         modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = TvSpacing.ContentHorizontal,
-                vertical = 14.dp,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
+        Surface(
+            onClick = onToggle,
+            shape = TvSurfaceStyles.interactiveShape(),
+            colors = TvSurfaceStyles.selectableRowColors(selected = relay.isSelected),
+            border = TvSurfaceStyles.interactiveBorder(),
+            modifier = Modifier.weight(1f),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = relay.dnsCryptRelayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = relay.dnsCryptRelayURL,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = if (relay.isSelected) {
-                    stringResource(R.string.rt_filter_parent_selected)
-                } else {
-                    stringResource(R.string.lbl_inactive)
-                },
-                style = MaterialTheme.typography.labelLarge,
-            )
-            if (onDelete != null) {
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = TvSpacing.ContentHorizontal,
+                    vertical = 14.dp,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = relay.dnsCryptRelayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = relay.dnsCryptRelayURL,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.width(TvSpacing.RowGap))
-                SecondaryButton(label = stringResource(R.string.lbl_delete), onClick = onDelete)
+                Text(
+                    text = if (relay.isSelected) {
+                        stringResource(R.string.rt_filter_parent_selected)
+                    } else {
+                        stringResource(R.string.lbl_inactive)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
+        }
+        if (onDelete != null) {
+            SecondaryButton(label = stringResource(R.string.lbl_delete), onClick = onDelete)
         }
     }
 }

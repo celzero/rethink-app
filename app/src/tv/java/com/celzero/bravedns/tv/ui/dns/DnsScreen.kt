@@ -18,6 +18,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,10 +37,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Shield
@@ -56,9 +59,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +75,7 @@ import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
@@ -86,6 +96,7 @@ import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +113,7 @@ import org.koin.compose.koinInject
  *  * **Tier 1 — Active Resolver Bar**: Slim telemetry capsule showing the
  *    currently connected resolver and transport badge.
  *  * **Tier 2 — Framed Protocol Selector Track**: Recessed capsule grouping
- *    `RDNS`, `DoH`, `DoT`, `DNSCrypt`, `DNS Proxy`, `ODoH`, `Smart DNS`, `System`.
+ *    `RDNS`, `Smart DNS`, `DoH`, `DoT`, `DNSCrypt`, `DNS Proxy`, `ODoH`, `System`.
  *  * **Tier 3 — Context Console & Compact 2-Column Resolver Grid**:
  *    - On `RDNS`: Dedicated `RdnsConsoleCard` pairing Upstream Engine
  *      (`Sky` vs `Max`) with On-Server Blocklists (`Configure blocklists`).
@@ -117,11 +128,14 @@ fun DnsScreen(navController: NavController? = null) {
     val persistentState = koinInject<PersistentState>()
     val scope = rememberCoroutineScope()
 
-    val tabSaver = Saver<DnsTab, Int>(save = { it.ordinal }, restore = { DnsTab.entries[it] })
+    val tabSaver = Saver<DnsTab, String>(
+        save = { it.name },
+        restore = { saved -> DnsTab.entries.firstOrNull { it.name == saved } ?: DnsTab.RDNS },
+    )
     var activeTab by rememberSaveable(stateSaver = tabSaver) { mutableStateOf(DnsTab.RDNS) }
 
     var reloadKey by remember { mutableIntStateOf(0) }
-    var pendingDelete by remember { mutableStateOf<DnsRow?>(null) }
+    var pendingDelete by remember { mutableStateOf<Pair<DnsTab, DnsRow>?>(null) }
     var inlineError by remember { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
@@ -139,9 +153,9 @@ fun DnsScreen(navController: NavController? = null) {
         initial = "—",
     ) { it.orEmpty().ifBlank { "—" } }
 
-    val activeType = remember(connectedDnsName) { appConfig.getDnsType() }
+    val activeType = remember(connectedDnsName, reloadKey) { appConfig.getDnsType() }
 
-    val rows by produceState(initialValue = emptyList<DnsRow>(), reloadKey, activeTab) {
+    val rows by produceState(initialValue = emptyList<DnsRow>(), reloadKey, activeTab, connectedDnsName) {
         value = if (activeTab == DnsTab.SYSTEM) {
             emptyList()
         } else {
@@ -161,23 +175,41 @@ fun DnsScreen(navController: NavController? = null) {
 
     fun refreshResolvers() {
         if (refreshing) return
+        if (!VpnController.hasTunnel()) {
+            showToast(context.getString(R.string.ssv_toast_start_rethink))
+            return
+        }
+        inlineError = null
+        notice = null
         refreshing = true
         scope.launch {
-            withContext(Dispatchers.IO) {
+            val res = withContext(Dispatchers.IO) {
                 runCatching { VpnController.refreshResolvers() }
+            }
+            if (res.isFailure) {
+                refreshing = false
+                val err = res.exceptionOrNull()?.message ?: context.getString(R.string.tv_dns_err_refresh)
+                inlineError = err
+                showToast(err)
+                return@launch
             }
             delay(4000)
             refreshing = false
-            notice = context.getString(R.string.dc_refresh_toast)
+            val msg = context.getString(R.string.dc_refresh_toast)
+            notice = msg
+            showToast(msg)
         }
     }
 
     fun restoreDefaults() {
+        inlineError = null
+        notice = null
         scope.launch {
-            withContext(Dispatchers.IO) {
+            val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val hadPeriodic = persistentState.periodicallyCheckBlocklistUpdate
                     persistentState.restoreDnsSettingsDefaults()
+                    persistentState.rdnsPlusApplyPending = false
                     appConfig.enableRethinkDnsPlus()
                     if (hadPeriodic) {
                         androidx.work.WorkManager.getInstance(context).cancelAllWorkByTag(
@@ -188,14 +220,22 @@ fun DnsScreen(navController: NavController? = null) {
             }
             withContext(Dispatchers.Main) {
                 reloadKey++
-                notice = context.getString(R.string.restore_defaults_success_toast)
+                if (res.isSuccess) {
+                    val msg = context.getString(R.string.restore_defaults_success_toast)
+                    notice = msg
+                    showToast(msg)
+                } else {
+                    val err = res.exceptionOrNull()?.message ?: context.getString(R.string.tv_dns_err_restore_defaults)
+                    inlineError = err
+                    showToast(err)
+                }
             }
         }
     }
 
     TvScreenScaffold(
-        title = "DNS",
-        subtitle = "Encrypted DNS transport and on-server blocklists.",
+        title = stringResource(R.string.dns_mode_info_title),
+        subtitle = stringResource(R.string.tv_dns_subtitle),
         compactHeader = true,
         headerTrailing = {
             Row(
@@ -204,13 +244,13 @@ fun DnsScreen(navController: NavController? = null) {
             ) {
                 HeaderUtilityPill(
                     icon = Icons.Filled.Autorenew,
-                    label = if (refreshing) "Refreshing…" else "Refresh",
+                    label = stringResource(if (refreshing) R.string.tv_refreshing else R.string.tv_refresh),
                     enabled = !refreshing,
                     onClick = ::refreshResolvers,
                 )
                 HeaderUtilityPill(
                     icon = Icons.Filled.RestartAlt,
-                    label = "Reset defaults",
+                    label = stringResource(R.string.rpn_restore_confirm_title),
                     onClick = { confirmReset = true },
                 )
             }
@@ -222,8 +262,8 @@ fun DnsScreen(navController: NavController? = null) {
         ) {
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 1040.dp),
+                    .widthIn(max = 1040.dp)
+                    .fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap + 2.dp),
                 contentPadding = PaddingValues(top = 2.dp, bottom = 36.dp),
             ) {
@@ -256,6 +296,7 @@ fun DnsScreen(navController: NavController? = null) {
                 item(key = "protocol-track", contentType = "tabs") {
                     DnsProtocolTrack(
                         active = activeTab,
+                        activeDnsType = activeType,
                         onSelect = {
                             activeTab = it
                             inlineError = null
@@ -267,8 +308,12 @@ fun DnsScreen(navController: NavController? = null) {
                     TvSectionHeader(
                         text = when (activeTab) {
                             DnsTab.SYSTEM -> stringResource(R.string.network_dns)
-                            DnsTab.RDNS -> "Rethink DNS profiles"
-                            else -> "${activeTab.label} resolvers (${rows.size})"
+                            DnsTab.RDNS -> stringResource(R.string.tv_dns_section_rdns_profiles)
+                            else -> stringResource(
+                                R.string.tv_dns_section_resolvers_fmt,
+                                stringResource(activeTab.labelRes),
+                                rows.size,
+                            )
                         },
                     ) {
                         Row(
@@ -278,7 +323,7 @@ fun DnsScreen(navController: NavController? = null) {
                             if (activeTab == DnsTab.DNSCRYPT) {
                                 HeaderUtilityPill(
                                     icon = Icons.Filled.Hub,
-                                    label = "Relays",
+                                    label = stringResource(R.string.cd_dnscrypt_relay_heading),
                                     onClick = { navController?.navigate("dns/dnscrypt/relays") },
                                 )
                             }
@@ -286,7 +331,7 @@ fun DnsScreen(navController: NavController? = null) {
                             if (addRoute != null && activeTab != DnsTab.RDNS) {
                                 HeaderUtilityPill(
                                     icon = Icons.Filled.Add,
-                                    label = "Add custom",
+                                    label = stringResource(R.string.tv_dns_add_custom),
                                     highlighted = true,
                                     onClick = { navController?.navigate(addRoute) },
                                 )
@@ -298,42 +343,58 @@ fun DnsScreen(navController: NavController? = null) {
                 if (activeTab == DnsTab.SYSTEM) {
                     item(key = "system-panel", contentType = "system_panel") {
                         SystemDnsPanel(
+                            isSelected = activeType == AppConfig.DnsType.SYSTEM_DNS,
+                            reloadKey = reloadKey,
+                            connectedDnsName = connectedDnsName,
                             onError = { inlineError = it },
-                            onDone = { reloadKey++ },
+                            onDone = {
+                                reloadKey++
+                                showToast(context.getString(R.string.network_dns))
+                            },
                         )
                     }
                 } else if (activeTab == DnsTab.RDNS) {
                     if (rows.isEmpty()) {
                         item(key = "empty-rdns", contentType = "empty") {
                             Text(
-                                text = "No Rethink DNS profiles found.",
+                                text = stringResource(R.string.tv_dns_empty_rdns),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 6.dp, top = 8.dp),
                             )
                         }
                     } else {
-                        val rdnsPlusLabel = context.getString(R.string.rdns_plus)
-                        val orderedRdns = rows.sortedByDescending { it.name == rdnsPlusLabel }
+                        val orderedRdns = rows.sortedByDescending { it.name == Constants.RETHINK_DNS_PLUS }
                         items(
                             items = orderedRdns,
                             key = { row -> "rdns-${row.key}" },
                             contentType = { "rdns_profile_card" },
                         ) { row ->
-                            val isPlus = row.name == rdnsPlusLabel
+                            val isPlus = row.name == Constants.RETHINK_DNS_PLUS
                             RdnsProfileCard(
                                 row = row,
                                 isPlus = isPlus,
                                 blocklistCount = rdnsBlocklistCount,
                                 onSelect = {
-                                    scope.launch(Dispatchers.IO) {
-                                        val ok = DnsEndpointStore.activate(DnsTab.RDNS, row.key)
-                                        withContext(Dispatchers.Main) {
-                                            if (ok) {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            DnsEndpointStore.activate(DnsTab.RDNS, row.key)
+                                        }
+                                        when (res) {
+                                            ActivateResult.SUCCESS -> {
                                                 inlineError = null
                                                 reloadKey++
-                                            } else {
-                                                inlineError =
-                                                    context.getString(R.string.lockdown_check_setting_disabled)
+                                                if (!row.isSelected) {
+                                                    showToast(
+                                                        context,
+                                                        context.getString(R.string.tv_dns_switched_toast_fmt, row.name),
+                                                    )
+                                                }
+                                            }
+                                            ActivateResult.LOCKDOWN_CONFLICT -> {
+                                                inlineError = context.getString(R.string.lockdown_check_setting_disabled)
+                                            }
+                                            ActivateResult.NOT_FOUND -> {
+                                                inlineError = context.getString(R.string.tv_dns_err_activate)
                                             }
                                         }
                                     }
@@ -367,8 +428,11 @@ fun DnsScreen(navController: NavController? = null) {
                     item(key = "empty-${activeTab.name}", contentType = "empty") {
                         Text(
                             text = when (activeTab) {
-                                DnsTab.SMART -> "No Smart DNS resolvers found."
-                                else -> "No ${activeTab.label} resolvers yet. Select Add custom above to add one."
+                                DnsTab.SMART -> stringResource(R.string.tv_dns_empty_smart)
+                                else -> stringResource(
+                                    R.string.tv_dns_empty_tab_fmt,
+                                    stringResource(activeTab.labelRes),
+                                )
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 6.dp, top = 8.dp),
@@ -392,15 +456,26 @@ fun DnsScreen(navController: NavController? = null) {
                                         row = row,
                                         onSelect = {
                                             val selectedTab = activeTab
-                                            scope.launch(Dispatchers.IO) {
-                                                val ok = DnsEndpointStore.activate(selectedTab, row.key)
-                                                withContext(Dispatchers.Main) {
-                                                    if (ok) {
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    DnsEndpointStore.activate(selectedTab, row.key)
+                                                }
+                                                when (res) {
+                                                    ActivateResult.SUCCESS -> {
                                                         inlineError = null
                                                         reloadKey++
-                                                    } else {
-                                                        inlineError =
-                                                            context.getString(R.string.lockdown_check_setting_disabled)
+                                                        if (!row.isSelected) {
+                                                            showToast(
+                                                                context,
+                                                                context.getString(R.string.tv_dns_switched_toast_fmt, row.name),
+                                                            )
+                                                        }
+                                                    }
+                                                    ActivateResult.LOCKDOWN_CONFLICT -> {
+                                                        inlineError = context.getString(R.string.lockdown_check_setting_disabled)
+                                                    }
+                                                    ActivateResult.NOT_FOUND -> {
+                                                        inlineError = context.getString(R.string.tv_dns_err_activate)
                                                     }
                                                 }
                                             }
@@ -411,7 +486,7 @@ fun DnsScreen(navController: NavController? = null) {
                                             null
                                         },
                                         onDelete = if (row.isCustom && !row.isSelected) {
-                                            { pendingDelete = row }
+                                            { pendingDelete = activeTab to row }
                                         } else {
                                             null
                                         },
@@ -428,8 +503,8 @@ fun DnsScreen(navController: NavController? = null) {
         }
     }
 
-    pendingDelete?.let { row ->
-        val (titleRes, msgRes) = deleteDialogStrings(activeTab)
+    pendingDelete?.let { (tab, row) ->
+        val (titleRes, msgRes) = deleteDialogStrings(tab)
         RulesConfirmDialog(
             title = stringResource(titleRes),
             message = stringResource(msgRes),
@@ -438,13 +513,13 @@ fun DnsScreen(navController: NavController? = null) {
                 val keyToDelete = row.key
                 pendingDelete = null
                 scope.launch {
-                    val ok = withContext(Dispatchers.IO) { DnsEndpointStore.delete(activeTab, keyToDelete) }
+                    val ok = withContext(Dispatchers.IO) { DnsEndpointStore.delete(tab, keyToDelete) }
                     withContext(Dispatchers.Main) {
                         if (ok) {
                             reloadKey++
-                            showToast(context.getString(deleteSuccessRes(activeTab)))
+                            showToast(context.getString(deleteSuccessRes(tab)))
                         } else {
-                            inlineError = "Could not delete the endpoint."
+                            inlineError = context.getString(R.string.tv_dns_err_delete)
                         }
                     }
                 }
@@ -516,7 +591,11 @@ private fun HeaderUtilityPill(
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun DnsProtocolTrack(active: DnsTab, onSelect: (DnsTab) -> Unit) {
+private fun DnsProtocolTrack(
+    active: DnsTab,
+    activeDnsType: AppConfig.DnsType,
+    onSelect: (DnsTab) -> Unit,
+) {
     androidx.tv.material3.Surface(
         shape = TvShapes.Pill,
         colors = SurfaceDefaults.colors(
@@ -537,8 +616,9 @@ private fun DnsProtocolTrack(active: DnsTab, onSelect: (DnsTab) -> Unit) {
             DnsTab.entries.forEach { tab ->
                 key(tab) {
                     TvSelectableChip(
-                        label = tab.label,
+                        label = stringResource(tab.labelRes),
                         selected = tab == active,
+                        statusDotColor = if (tab.matchesDnsType(activeDnsType)) TvColors.Success else null,
                         onClick = { onSelect(tab) },
                     )
                 }
@@ -557,15 +637,17 @@ internal fun RdnsProfileCard(
     onSelect: () -> Unit,
     onConfigureBlocklists: (() -> Unit)?,
 ) {
-    val description = if (isPlus) {
-        if (blocklistCount > 0) {
-            "$blocklistCount on-server blocklists active · Blocks ads, trackers & malware before they reach your TV"
-        } else {
-            "Customizable on-server ad, tracker & malware blocking across 190+ curated lists"
-        }
+    val fallbackDesc = stringResource(
+        if (isPlus) R.string.tv_dns_rdns_plus_desc else R.string.tv_dns_rdns_default_desc,
+    )
+    val baseDesc = row.desc.ifBlank { fallbackDesc }
+    val description = if (isPlus && blocklistCount > 0) {
+        stringResource(R.string.tv_dns_rdns_active_desc_fmt, blocklistCount, baseDesc)
     } else {
-        "Fast, unfiltered encrypted DNS resolution with zero content blocking"
+        baseDesc
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -578,9 +660,15 @@ internal fun RdnsProfileCard(
             colors = TvSurfaceStyles.selectableRowColors(selected = row.isSelected),
             border = TvSurfaceStyles.interactiveBorder(
                 shape = TvShapes.Large,
-                restingColor = if (row.isSelected) TvColors.Border else TvColors.BorderVariant,
+                restingColor = if (row.isSelected) TvColors.Primary else TvColors.BorderVariant,
             ),
-            modifier = Modifier.weight(1f),
+            interactionSource = interactionSource,
+            modifier = Modifier
+                .weight(1f)
+                .semantics {
+                    role = Role.RadioButton
+                    selected = row.isSelected
+                },
         ) {
             Row(
                 modifier = Modifier
@@ -588,9 +676,7 @@ internal fun RdnsProfileCard(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvStatusDot(
-                    color = if (row.isSelected) TvColors.Success else TvColors.DisabledContent,
-                )
+                DnsSelectionIndicator(selected = row.isSelected, focused = focused)
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -601,20 +687,16 @@ internal fun RdnsProfileCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (row.isSelected) {
-                            Spacer(Modifier.width(10.dp))
-                            ActivePill()
-                        }
                         if (isPlus && blocklistCount > 0) {
                             Spacer(Modifier.width(8.dp))
-                            TagPill("$blocklistCount lists")
+                            TagPill(stringResource(R.string.blocklist_count_home_screen, blocklistCount.toString()))
                         }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = description,
                         color = if (row.isSelected) {
-                            TvColors.OnPrimaryContainer.copy(alpha = 0.85f)
+                            LocalContentColor.current.copy(alpha = 0.8f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -623,11 +705,18 @@ internal fun RdnsProfileCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (row.isSelected) {
+                    Spacer(Modifier.width(12.dp))
+                    ActivePill(focused = focused)
+                } else if (focused) {
+                    Spacer(Modifier.width(12.dp))
+                    SelectPromptPill()
+                }
             }
         }
         if (onConfigureBlocklists != null) {
             TvButton(
-                text = "Configure blocklists",
+                text = stringResource(R.string.tv_dns_configure_blocklists),
                 leadingIcon = Icons.Filled.Shield,
                 onClick = onConfigureBlocklists,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -676,16 +765,16 @@ internal fun RdnsUpstreamStripContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Upstream network",
+                    text = stringResource(R.string.tv_dns_upstream_network),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (isMax) {
-                        "Max · Global bare-metal servers (${stringResource(R.string.rethink_max_desc)})"
+                        stringResource(R.string.tv_dns_upstream_max_desc_fmt, stringResource(R.string.rethink_max_desc))
                     } else {
-                        "Sky · Cloudflare edge network (${stringResource(R.string.rethink_sky_desc)})"
+                        stringResource(R.string.tv_dns_upstream_sky_desc_fmt, stringResource(R.string.rethink_sky_desc))
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
@@ -698,12 +787,12 @@ internal fun RdnsUpstreamStripContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvSelectableChip(
-                    label = "Sky",
+                    label = stringResource(R.string.radio_sky_btn),
                     selected = !isMax,
                     onClick = { if (isMax) onSwitchEngine(false) },
                 )
                 TvSelectableChip(
-                    label = "Max",
+                    label = stringResource(R.string.radio_max_btn),
                     selected = isMax,
                     onClick = { if (!isMax) onSwitchEngine(true) },
                 )
@@ -714,12 +803,18 @@ internal fun RdnsUpstreamStripContent(
 
 /** System DNS panel with the phone's lockdown guard. */
 @Composable
-private fun SystemDnsPanel(onError: (String) -> Unit, onDone: () -> Unit) {
+private fun SystemDnsPanel(
+    isSelected: Boolean,
+    reloadKey: Int,
+    connectedDnsName: String,
+    onError: (String) -> Unit,
+    onDone: () -> Unit,
+) {
     val context = LocalContext.current
     val appConfig = koinInject<AppConfig>()
     val persistentState = koinInject<PersistentState>()
     val scope = rememberCoroutineScope()
-    val sysDns by produceState<String?>(null) {
+    val sysDns by produceState<String?>(null, reloadKey, connectedDnsName) {
         value = withContext(Dispatchers.IO) {
             runCatching { VpnController.getSystemDns() }.getOrDefault("")
         }
@@ -739,13 +834,28 @@ private fun SystemDnsPanel(onError: (String) -> Unit, onDone: () -> Unit) {
                 .padding(TvSpacing.ContentHorizontal),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
-            Text(
-                text = sysDns?.takeIf { it.isNotBlank() } ?: "Start Rethink to see the system DNS.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvStatusDot(
+                    color = if (isSelected) TvColors.Success else TvColors.DisabledContent,
+                )
+                Text(
+                    text = sysDns?.takeIf { it.isNotBlank() } ?: stringResource(R.string.tv_dns_system_start_hint),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isSelected) {
+                    ActivePill()
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
-                PrimaryButton(label = "Use System DNS", enabled = sysDns != null) {
+                PrimaryButton(
+                    label = stringResource(if (isSelected) R.string.tv_dns_system_using else R.string.lbl_enable),
+                    enabled = sysDns != null && !isSelected,
+                ) {
                     if (persistentState.wgGlobalLockdown) {
                         onError(context.getString(R.string.lockdown_check_setting_disabled))
                     } else {
@@ -758,7 +868,7 @@ private fun SystemDnsPanel(onError: (String) -> Unit, onDone: () -> Unit) {
                     }
                 }
                 sysDns?.takeIf { it.isNotBlank() }?.let { dns ->
-                    SecondaryButton(label = "Copy") {
+                    SecondaryButton(label = stringResource(R.string.dns_info_neutral)) {
                         val copied = UIUtils.clipboardCopy(context, dns, dns)
                         showToast(
                             context,
@@ -796,7 +906,7 @@ private fun CurrentResolverBanner(name: String, type: AppConfig.DnsType) {
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Dns,
+                    painter = painterResource(R.drawable.tv_rail_dns),
                     contentDescription = null,
                     tint = TvColors.OnPrimaryContainer,
                     modifier = Modifier.size(18.dp),
@@ -808,7 +918,7 @@ private fun CurrentResolverBanner(name: String, type: AppConfig.DnsType) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "Connected via",
+                text = stringResource(R.string.tv_dns_connected_via),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -829,23 +939,27 @@ private fun CurrentResolverBanner(name: String, type: AppConfig.DnsType) {
                 )
             }
             Spacer(Modifier.width(TvSpacing.CardGap))
-            TypePill(type)
+            key(type) {
+                TypePill(type)
+            }
         }
     }
 }
 
 @Composable
 private fun TypePill(type: AppConfig.DnsType) {
-    val label = when (type) {
-        AppConfig.DnsType.DOH -> "DoH"
-        AppConfig.DnsType.DOT -> "DoT"
-        AppConfig.DnsType.ODOH -> "ODoH"
-        AppConfig.DnsType.DNSCRYPT -> "DNSCrypt"
-        AppConfig.DnsType.DNS_PROXY -> "DNS Proxy"
-        AppConfig.DnsType.RETHINK_REMOTE -> "RDNS"
-        AppConfig.DnsType.SYSTEM_DNS -> "System"
-        AppConfig.DnsType.SMART_DNS -> "Smart"
-    }
+    val label = stringResource(
+        when (type) {
+            AppConfig.DnsType.DOH -> R.string.other_dns_list_tab1
+            AppConfig.DnsType.DOT -> R.string.lbl_dot
+            AppConfig.DnsType.ODOH -> R.string.lbl_odoh
+            AppConfig.DnsType.DNSCRYPT -> R.string.cd_dns_crypt_name_default
+            AppConfig.DnsType.DNS_PROXY -> R.string.configure_dns_connected_dns_proxy_status
+            AppConfig.DnsType.RETHINK_REMOTE -> R.string.lbl_rdns
+            AppConfig.DnsType.SYSTEM_DNS -> R.string.fapps_filter_parent_system
+            AppConfig.DnsType.SMART_DNS -> R.string.tv_dns_pill_smart
+        },
+    )
     Box(
         modifier = Modifier
             .background(TvColors.PrimaryContainer, TvShapes.Pill)
@@ -869,12 +983,15 @@ private fun TypePill(type: AppConfig.DnsType) {
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun DnsRowItem(
+internal fun DnsRowItem(
     row: DnsRow,
     onSelect: () -> Unit,
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -886,11 +1003,16 @@ private fun DnsRowItem(
             colors = TvSurfaceStyles.selectableRowColors(selected = row.isSelected),
             border = TvSurfaceStyles.interactiveBorder(
                 shape = TvShapes.Medium,
-                restingColor = if (row.isSelected) TvColors.Border else TvColors.BorderVariant,
+                restingColor = if (row.isSelected) TvColors.Primary else TvColors.BorderVariant,
             ),
+            interactionSource = interactionSource,
             modifier = Modifier
                 .weight(1f)
-                .height(68.dp),
+                .height(68.dp)
+                .semantics {
+                    role = Role.RadioButton
+                    selected = row.isSelected
+                },
         ) {
             Row(
                 modifier = Modifier
@@ -898,9 +1020,7 @@ private fun DnsRowItem(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvStatusDot(
-                    color = if (row.isSelected) TvColors.Success else TvColors.DisabledContent,
-                )
+                DnsSelectionIndicator(selected = row.isSelected, focused = focused)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -912,12 +1032,9 @@ private fun DnsRowItem(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (row.isSelected) {
+                        if (row.isCustom) {
                             Spacer(Modifier.width(8.dp))
-                            ActivePill()
-                        } else if (row.isCustom) {
-                            Spacer(Modifier.width(8.dp))
-                            TagPill("custom")
+                            TagPill(stringResource(R.string.tv_dns_tag_custom))
                         }
                     }
                     if (row.url.isNotBlank()) {
@@ -925,7 +1042,7 @@ private fun DnsRowItem(
                         Text(
                             text = row.url,
                             color = if (row.isSelected) {
-                                TvColors.OnPrimaryContainer.copy(alpha = 0.78f)
+                                LocalContentColor.current.copy(alpha = 0.8f)
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -935,10 +1052,17 @@ private fun DnsRowItem(
                         )
                     }
                 }
+                if (row.isSelected) {
+                    Spacer(Modifier.width(10.dp))
+                    ActivePill(focused = focused)
+                } else if (focused) {
+                    Spacer(Modifier.width(10.dp))
+                    SelectPromptPill()
+                }
             }
         }
         if (onEdit != null) {
-            RowActionPill(label = "Edit", onClick = onEdit)
+            RowActionPill(label = stringResource(R.string.rt_edit_dialog_positive), onClick = onEdit)
         }
         if (onDelete != null) {
             RowActionPill(
@@ -985,7 +1109,7 @@ private fun RowActionPill(
 private fun deleteDialogStrings(tab: DnsTab): Pair<Int, Int> = when (tab) {
     DnsTab.DOH -> R.string.doh_custom_url_remove_dialog_title to R.string.doh_custom_url_remove_dialog_message
     DnsTab.DOT -> R.string.dot_custom_url_remove_dialog_title to R.string.dot_custom_url_remove_dialog_message
-    DnsTab.ODOH -> R.string.dot_custom_url_remove_dialog_title to R.string.dot_custom_url_remove_dialog_message
+    DnsTab.ODOH -> R.string.tv_odoh_remove_title to R.string.tv_odoh_remove_message
     DnsTab.DNSCRYPT ->
         R.string.dns_crypt_custom_url_remove_dialog_title to R.string.dns_crypt_url_remove_dialog_message
     DnsTab.DNS_PROXY -> R.string.dns_proxy_remove_dialog_title to R.string.dns_proxy_remove_dialog_message
@@ -998,18 +1122,82 @@ private fun deleteSuccessRes(tab: DnsTab): Int = when (tab) {
     else -> R.string.doh_custom_url_remove_success
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ActivePill() {
+private fun DnsSelectionIndicator(
+    selected: Boolean,
+    focused: Boolean,
+) {
+    val size = 22.dp
+    if (selected) {
+        val circleFill = if (focused) TvColors.OnPrimary else TvColors.Success
+        val checkTint = if (focused) TvColors.Primary else TvColors.OnSuccess
+        Box(
+            modifier = Modifier
+                .size(size)
+                .background(circleFill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = checkTint,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    } else {
+        val ringColor = if (focused) {
+            TvColors.PrimaryBright
+        } else {
+            TvColors.OnSurfaceVariant.copy(alpha = 0.72f)
+        }
+        Box(
+            modifier = Modifier
+                .size(size)
+                .border(2.dp, ringColor, CircleShape),
+        )
+    }
+}
+
+@Composable
+private fun ActivePill(focused: Boolean = false) {
+    val bg = if (focused) TvColors.OnPrimary.copy(alpha = 0.16f) else TvColors.SuccessContainer
+    val fg = if (focused) TvColors.OnPrimary else TvColors.Success
     Box(
         modifier = Modifier
-            .background(TvColors.SuccessContainer, TvShapes.Pill)
+            .background(bg, TvShapes.Pill)
+            .then(
+                if (focused) {
+                    Modifier.border(1.dp, TvColors.OnPrimary.copy(alpha = 0.3f), TvShapes.Pill)
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
-            "Active",
-            color = TvColors.Success,
+            stringResource(R.string.lbl_active),
+            color = fg,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun SelectPromptPill() {
+    Box(
+        modifier = Modifier
+            .background(TvColors.PrimaryContainer, TvShapes.Pill)
+            .border(1.dp, TvColors.Primary.copy(alpha = 0.45f), TvShapes.Pill)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.tv_dns_action_select),
+            color = TvColors.OnPrimaryContainer,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
         )

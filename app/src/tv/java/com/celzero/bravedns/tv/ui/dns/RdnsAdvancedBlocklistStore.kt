@@ -108,7 +108,7 @@ internal object RdnsAdvancedBlocklistStore : KoinComponent {
     }
 
     suspend fun apply(tags: Set<Int>): Boolean {
-        return RdnsPlusBlocklistStore.apply(tags)
+        return RdnsPlusBlocklistStore.apply(tags, activateEndpoint = true)
     }
 
     suspend fun revert(snapshot: RdnsBlocklistSnapshot) {
@@ -118,7 +118,9 @@ internal object RdnsAdvancedBlocklistStore : KoinComponent {
             snapshot.url,
             snapshot.blocklistCount,
         )
-        appConfig.enableRethinkDnsPlus()
+        if (appConfig.isRethinkDnsPlusConnected()) {
+            appConfig.enableRethinkDnsPlus()
+        }
     }
 
     var applyPending: Boolean
