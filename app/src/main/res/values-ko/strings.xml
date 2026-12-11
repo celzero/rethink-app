@@ -1382,7 +1382,6 @@
     <string name="dc_use_sys_dns_captive_heading" translatable="true">캡티브 포털에서 시스템 DNS 사용</string>
     <string name="dc_use_sys_dns_captive_desc" translatable="true">캡티브 포털 로그인이 끝나기 전까지는 도메인 리졸빙에 시스템 DNS를 사용합니다.</string>
     <string name="bsac_universal_rule_hint" translatable="true">이 도메인이나 IP에 전역 규칙이 존재합니다.</string>
-    <string name="ssv_filter_heading" description="Accessibility label for the stats filter chip row that toggles which sections are shown." translatable="true"></string>
     <string name="ssv_filter_providers" description="Filter chip label on the stats screen to show or hide the ASN/provider sections." translatable="true">제공자</string>
     <string name="recent_routed_app_included" translatable="true">%1$s 앱을 프록시로 다시 라우팅함</string>
     <string name="recent_routed_app_excluded" translatable="true">%1$s 앱을 모든 프록시에서 제외함</string>

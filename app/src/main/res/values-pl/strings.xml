@@ -1129,7 +1129,6 @@
     <string name="lbl_ultra_secure" translatable="true">ultrabezpieczny</string>
     <string name="adv_set_dial_timeout_title" translatable="true">Limit czasu bezczynności</string>
     <string name="no_stats_available" translatable="true">Brak statystyk</string>
-    <string name="wg_setting_use_on_mobile" translatable="true"></string>
     <string name="wg_setting_use_on_mobile_desc" translatable="true">Korzystaj z tej sieci VPN WireGuard za pośrednictwem transmisji danych mobilnych.</string>
     <string name="about_terms_of_service" translatable="true">Warunki użytkowania</string>
     <string name="bypasses_network_restrictions" translatable="true">Weryfikacje osiągalności (reachability checks) omijają wszelkie ograniczenia sieciowe. W trybie <i>Auto</i> aplikacja Rethink losowo korzysta z adresów IP i nazw hostów z którymi nawiązano wcześniej połączenie.</string>
