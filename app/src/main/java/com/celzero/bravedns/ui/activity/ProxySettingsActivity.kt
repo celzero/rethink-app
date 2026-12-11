@@ -491,7 +491,7 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         }
     }
 
-    // socks5 row: "host:port · status" while on; apps and settings live in Socks5ConfigActivity
+    // socks5 row: "name · host:port · status" while on; list and settings live in Socks5ConfigActivity
     private fun refreshSocks5Status() {
         if (!appConfig.isCustomSocks5Enabled()) {
             b.settingsActivitySocks5Heading.text = getString(R.string.settings_socks5_heading)
@@ -502,7 +502,8 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         b.settingsActivitySocks5Heading.text = getString(R.string.settings_socks5_heading_on)
 
         io {
-            val endpoint: ProxyEndpoint = appConfig.getSocks5ProxyDetails() ?: return@io
+            val endpoint: ProxyEndpoint =
+                appConfig.getConnectedSocks5Proxy() ?: appConfig.getSocks5ProxyDetails() ?: return@io
             val statusPair = VpnController.getProxyStatusById(ProxyManager.ID_S5_BASE)
             val status = UIUtils.ProxyStatus.entries.find { it.id == statusPair.first }
             val statusText =
@@ -512,13 +513,20 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
                     getString(UIUtils.getProxyStatusStringRes(status.id))
                 }.replaceFirstChar(Char::titlecase)
 
-            val desc =
+            val hostPort = "${endpoint.proxyIP}:${endpoint.proxyPort}"
+            val name = endpoint.proxyName.trim()
+            val showName =
+                name.isNotEmpty() &&
+                    !name.equals(AppConfig.ProxyType.SOCKS5.name, ignoreCase = true) &&
+                    name != hostPort
+            val base =
                 getString(
                     R.string.settings_socks5_status,
                     endpoint.proxyIP,
                     endpoint.proxyPort.toString(),
                     statusText,
                 )
+            val desc = if (showName) getString(R.string.two_argument_dot, name, base) else base
             uiCtx { b.settingsActivitySocks5Desc.text = desc }
         }
     }
@@ -535,7 +543,7 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         startActivity(Socks5ConfigActivity.newIntent(this))
     }
 
-    // http row: "http(s)://host:port · status" while on; apps and settings live in HttpProxyConfigActivity
+    // http row: "name · http://host:port · status" while on; list and settings live in HttpProxyConfigActivity
     private fun refreshHttpStatus() {
         b.settingsActivityHttpProxyContainer.visibility = View.VISIBLE
         if (!appConfig.isCustomHttpProxyEnabled()) {
@@ -546,7 +554,8 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         b.settingsActivityHttpProxyHeading.text = getString(R.string.settings_http_proxy_heading_on)
 
         io {
-            val endpoint: ProxyEndpoint = appConfig.getHttpProxyDetails() ?: return@io
+            val endpoint: ProxyEndpoint =
+                appConfig.getConnectedHttpProxy() ?: appConfig.getHttpProxyDetails() ?: return@io
             val statusPair = VpnController.getProxyStatusById(ProxyManager.ID_HTTP_BASE)
             val status = UIUtils.ProxyStatus.entries.find { it.id == statusPair.first }
             val statusText =
@@ -560,12 +569,18 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
                 HttpProxyConfigActivity.redactEndpointDisplay(endpoint).ifBlank {
                     endpoint.proxyIP.orEmpty()
                 }
-            val desc =
+            val name = endpoint.proxyName.trim()
+            val showName =
+                name.isNotEmpty() &&
+                    !name.equals(AppConfig.ProxyType.HTTP.name, ignoreCase = true) &&
+                    name != displayEndpoint
+            val base =
                 getString(
                     R.string.settings_http_proxy_status,
                     displayEndpoint,
                     statusText,
                 )
+            val desc = if (showName) getString(R.string.two_argument_dot, name, base) else base
             uiCtx { b.settingsActivityHttpProxyDesc.text = desc }
         }
     }

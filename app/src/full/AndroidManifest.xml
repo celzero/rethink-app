@@ -93,6 +93,10 @@
             android:name=".ui.activity.HttpProxyConfigActivity"
             android:finishOnTaskLaunch="true" />
         <activity
+            android:name=".ui.activity.CustomProxyEditorActivity"
+            android:finishOnTaskLaunch="true"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ui.activity.MiscSettingsActivity"
             android:finishOnTaskLaunch="true" />
         <activity
@@ -206,6 +210,8 @@
         <activity android:name=".ui.activity.RpnConfigDetailActivity"
                     android:finishOnTaskLaunch="true" />
         <activity android:name=".ui.activity.RemoteServiceLogsActivity"
+            android:finishOnTaskLaunch="true" />
+        <activity android:name=".ui.activity.RpnRemoteServiceActivity"
             android:finishOnTaskLaunch="true" />
 
         <receiver

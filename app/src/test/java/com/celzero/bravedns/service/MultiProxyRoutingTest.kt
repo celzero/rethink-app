@@ -390,4 +390,83 @@ class MultiProxyRoutingTest {
         assertEquals(AppConfig.ProxyProvider.TCP.name, realState.proxyProvider)
         assertEquals(AppConfig.ProxyType.TCP.name, realState.proxyType)
     }
+
+    @Test
+    fun `determineProxyDetails routes only apps mapped to the active SOCKS5 and HTTP profile IDs`() = runTest {
+        val activeS5 = ProxyEndpoint(
+            10, "Home SOCKS", ProxyManager.ProxyMode.SOCKS5.value, DEFAULT_PROXY_TYPE,
+            "", "10.0.0.2", 1080, "", "", true, true, false, 0L, 0
+        )
+        val activeHttp = ProxyEndpoint(
+            20, "Work HTTP", ProxyManager.ProxyMode.HTTP.value, DEFAULT_PROXY_TYPE,
+            "", "http://10.0.0.3:8118", 0, "", "", true, true, false, 0L, 0
+        )
+        every { appConfig.isCustomSocks5Enabled() } returns true
+        coEvery { appConfig.getSocks5ProxyDetails() } returns activeS5
+        every { appConfig.isCustomHttpProxyEnabled() } returns true
+        coEvery { appConfig.getHttpProxyDetails() } returns activeHttp
+
+        // uid1 is mapped to active S510 and inactive HTTP21
+        val uid1 = 10301
+        every { ProxyManager.getProxyIdsForApp(uid1) } returns setOf(
+            ProxyManager.s5ProxyId(10),
+            ProxyManager.httpProxyId(21),
+        )
+        val mark1 = TunFlowManager.determineProxyDetails(createFlowContext(), createConnMeta(uid1), rinr = false)
+        assertEquals(ProxyManager.ID_S5_BASE, mark1.pidcsv)
+
+        // uid2 is mapped to inactive S511 and active HTTP20
+        val uid2 = 10302
+        every { ProxyManager.getProxyIdsForApp(uid2) } returns setOf(
+            ProxyManager.s5ProxyId(11),
+            ProxyManager.httpProxyId(20),
+        )
+        val mark2 = TunFlowManager.determineProxyDetails(createFlowContext(), createConnMeta(uid2), rinr = false)
+        assertEquals(ProxyManager.ID_HTTP_BASE, mark2.pidcsv)
+    }
+
+    @Test
+    fun `AppConfig per-profile allApps toggle syncs active protocol flag independently`() = runTest {
+        val realState = PersistentState(context)
+        val s5One = ProxyEndpoint(
+            1, "S5 One", ProxyManager.ProxyMode.SOCKS5.value, DEFAULT_PROXY_TYPE,
+            "", "127.0.0.1", 1080, "", "", false, true, false, 0L, 0
+        )
+        val s5Two = ProxyEndpoint(
+            2, "S5 Two", ProxyManager.ProxyMode.SOCKS5.value, DEFAULT_PROXY_TYPE,
+            "", "127.0.0.2", 1081, "", "", false, true, false, 0L, 0
+        )
+        val repo = mockk<com.celzero.bravedns.database.ProxyEndpointRepository>(relaxed = true)
+        coEvery { repo.getCustomSocks5Endpoint() } returns s5One
+        coEvery { repo.getById(1) } returns s5One
+        coEvery { repo.getById(2) } returns s5Two
+
+        val realConfig = AppConfig(
+            context,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            repo,
+            realState,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+        )
+
+        realState.customProxyAllAppsMigrated = true
+        realConfig.setAllAppsForProxyProfile(ProxyManager.ProxyMode.SOCKS5.value, 1, true)
+        realConfig.setAllAppsForProxyProfile(ProxyManager.ProxyMode.SOCKS5.value, 2, false)
+
+        realConfig.activateCustomProxyEndpoint(s5One)
+        assertTrue(realConfig.isCustomSocks5AllApps())
+
+        realConfig.activateCustomProxyEndpoint(s5Two)
+        assertFalse(realConfig.isCustomSocks5AllApps())
+    }
 }
