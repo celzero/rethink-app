@@ -28,7 +28,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.Toast
-import androidx.core.view.isVisible
 import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -47,13 +46,12 @@ import com.celzero.bravedns.databinding.DialogAddCustomDomainBinding
 import com.celzero.bravedns.databinding.ListItemCustomAllDomainBinding
 import com.celzero.bravedns.databinding.ListItemCustomDomainBinding
 import com.celzero.bravedns.service.DomainRulesManager
-import com.celzero.bravedns.service.DomainRulesManager.isValidDomain
-import com.celzero.bravedns.service.DomainRulesManager.isWildCardEntry
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.ui.activity.CustomRulesActivity
 import com.celzero.bravedns.ui.bottomsheet.CustomDomainRulesBtmSheet
 import com.celzero.bravedns.ui.bottomsheet.CustomDomainRulesBtmSheet.ToggleBtnUi
+import com.celzero.bravedns.ui.fragment.CustomDomainFragment
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.SnackbarHelper.italic
 import com.celzero.bravedns.util.UIUtils
@@ -206,14 +204,12 @@ class CustomDomainAdapter(
         dBind.dacdDomainEditText.setText(customDomain.domain)
 
         dBind.dacdDomainEditText.addTextChangedListener {
-            if (dBind.dacdFailureText.isVisible) {
-                dBind.dacdFailureText.visibility = View.GONE
-            }
             if (it?.trim()?.startsWith("*") == true) {
                 dBind.dacdWildcardChip.isChecked = true
             } else {
                 dBind.dacdDomainChip.isChecked = true
             }
+            updateLiveDomainFeedback(dBind, it?.toString().orEmpty(), selectedType)
         }
 
         dBind.dacdDomainChip.setOnCheckedChangeListener { _, isSelected ->
@@ -230,6 +226,11 @@ class CustomDomainAdapter(
                         R.string.cd_dialog_edittext_hint,
                         context.getString(R.string.lbl_domain)
                     )
+                updateLiveDomainFeedback(
+                    dBind,
+                    dBind.dacdDomainEditText.text?.toString().orEmpty(),
+                    selectedType
+                )
             }
         }
 
@@ -247,6 +248,11 @@ class CustomDomainAdapter(
                         R.string.cd_dialog_edittext_hint,
                         context.getString(R.string.lbl_wildcard)
                     )
+                updateLiveDomainFeedback(
+                    dBind,
+                    dBind.dacdDomainEditText.text?.toString().orEmpty(),
+                    selectedType
+                )
             }
         }
 
@@ -276,6 +282,20 @@ class CustomDomainAdapter(
         }
 
         dBind.dacdCancelBtn.setOnClickListener { dialog.dismiss() }
+        updateLiveDomainFeedback(
+            dBind,
+            dBind.dacdDomainEditText.text?.toString().orEmpty(),
+            selectedType
+        )
+    }
+
+    private fun updateLiveDomainFeedback(
+        dBind: DialogAddCustomDomainBinding,
+        input: String,
+        selectedType: DomainRulesManager.DomainType
+    ) {
+        val feedback = DomainRulesManager.previewDomainInput(input, selectedType)
+        CustomDomainFragment.renderDomainFeedback(context, dBind, feedback)
     }
 
     private fun handleDomain(
@@ -284,52 +304,26 @@ class CustomDomainAdapter(
         prevDomain: CustomDomain,
         status: DomainRulesManager.Status
     ) {
-        dBind.dacdFailureText.visibility = View.GONE
-        val url = dBind.dacdDomainEditText.text.toString().trim()
-        val extractedHost = extractHost(url) ?: run {
-            dBind.dacdFailureText.text =
-                context.getString(R.string.cd_dialog_error_invalid_domain)
-            dBind.dacdFailureText.visibility = View.VISIBLE
+        val url = dBind.dacdDomainEditText.text?.toString().orEmpty()
+        val normalizedDomain = CustomDomainFragment.resolveValidatedDomainOrShowError(
+            context,
+            dBind,
+            url,
+            selectedType
+        ) ?: run {
             Logger.vv(LOG_TAG_UI, "$TAG invalid domain: $url")
             return
         }
-        when (selectedType) {
-            DomainRulesManager.DomainType.WILDCARD -> {
-                if (!isWildCardEntry(extractedHost)) {
-                    dBind.dacdFailureText.text =
-                        context.getString(R.string.cd_dialog_error_invalid_wildcard)
-                    dBind.dacdFailureText.visibility = View.VISIBLE
-                    Logger.vv(LOG_TAG_UI, "$TAG invalid wildcard domain: $url")
-                    return
-                }
-            }
-
-            DomainRulesManager.DomainType.DOMAIN -> {
-                if (!isValidDomain(extractedHost)) {
-                    dBind.dacdFailureText.text =
-                        context.getString(R.string.cd_dialog_error_invalid_domain)
-                    dBind.dacdFailureText.visibility = View.VISIBLE
-                    Logger.vv(LOG_TAG_UI, "$TAG invalid domain: $url")
-                    return
-                }
-            }
-        }
 
         io {
-            Logger.vv(LOG_TAG_UI, "$TAG domain: $extractedHost, type: $selectedType")
+            Logger.vv(LOG_TAG_UI, "$TAG domain: $normalizedDomain, type: $selectedType")
             insertDomain(
-                Utilities.removeLeadingAndTrailingDots(extractedHost),
+                normalizedDomain,
                 selectedType,
                 prevDomain,
                 status
             )
         }
-    }
-
-    // fixme: same as extractHost in CustomDomainFragment, should be moved to a common place
-    private fun extractHost(input: String): String? {
-        // Use centralized domain extraction logic from DomainRulesManager
-        return DomainRulesManager.extractHost(input)
     }
 
     private suspend fun insertDomain(

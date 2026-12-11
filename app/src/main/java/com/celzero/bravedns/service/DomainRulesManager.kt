@@ -20,7 +20,6 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_DNS
 import com.celzero.bravedns.util.Logger.LOG_TAG_FIREWALL
 import android.content.Context
 import android.os.SystemClock.elapsedRealtime
-import android.util.Patterns
 import androidx.lifecycle.LiveData
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
@@ -33,6 +32,8 @@ import com.celzero.firestack.backend.RadixTree
 import inet.ipaddr.IPAddressString
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.net.IDN
+import java.net.URI
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -49,14 +50,18 @@ object DomainRulesManager : KoinComponent {
     // even though we have trustedMap, we need to keep the trie for wildcard matching
     private val trustedTrie: RadixTree by lazy { Backend.newRadixTree() }
 
-    // regex to check if url is valid wildcard domain
-    // valid wildcard domain: *.eu, *.com, *.example.com, *.example.co.in, *.do-main.com
-    // RFC 1035: https://tools.ietf.org/html/rfc1035#section-2.3.4
-    // Updated to support top-level domain wildcards (*.eu, *.ru, etc.)
-    // Requires explicit "*." prefix and at least one ASCII letter in the final TLD label
-    // so numeric IP wildcards (e.g. *.255.255.255) and plain domains without "*." are rejected.
+    // Regexes strictly enforce ASCII RFC 1035/1123 hostnames (max 63 chars/label, at least one ASCII
+    // letter in the final TLD label of 2+ chars) so numeric IP wildcards, non-ASCII lookalikes,
+    // and unencoded Unicode labels are never accepted into the RadixTree.
+    private val domainRegex =
+        Pattern.compile(
+            "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+(?:(?=[a-zA-Z0-9-]*[a-zA-Z])[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9]))$"
+        )
+
     private val wcRegex =
-        Pattern.compile("^\\*\\.([a-zA-Z0-9-]+\\.)*[a-zA-Z0-9-]*[a-zA-Z][a-zA-Z0-9-]*$")
+        Pattern.compile(
+            "^\\*\\.(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)*(?:(?=[a-zA-Z0-9-]*[a-zA-Z])[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9]))$"
+        )
 
     private val selectedCCs: MutableSet<String> = mutableSetOf()
 
@@ -91,6 +96,21 @@ object DomainRulesManager : KoinComponent {
                 }
             }
         }
+    }
+
+    sealed interface DomainValidationResult {
+        data class Valid(val normalizedDomain: String, val wasIdnConverted: Boolean) :
+            DomainValidationResult
+
+        data object InvalidNonAscii : DomainValidationResult
+        data object InvalidDomain : DomainValidationResult
+        data object InvalidWildcard : DomainValidationResult
+    }
+
+    sealed interface DomainInputFeedback {
+        data object None : DomainInputFeedback
+        data class IdnConverted(val punycodeDomain: String) : DomainInputFeedback
+        data object InvalidNonAscii : DomainInputFeedback
     }
 
     enum class DomainType(val id: Int) {
@@ -535,8 +555,7 @@ object DomainRulesManager : KoinComponent {
 
     /**
      * Returns true when [input] is a single IPv4 or IPv6 literal (including IPv6 zone suffixes
-     * such as `fe80::1%lo0`). Android's [Patterns.DOMAIN_NAME] and [Patterns.WEB_URL] match bare
-     * IPv4 addresses, which must never be stored in the domain [RadixTree].
+     * such as `fe80::1%lo0`). Bare IP literals must never be stored in the domain [RadixTree].
      */
     fun isIpLiteral(input: String): Boolean {
         val cleaned = input.trim().removeSurrounding("[", "]").substringBefore('%')
@@ -550,22 +569,53 @@ object DomainRulesManager : KoinComponent {
         }
     }
 
+    fun containsNonAscii(input: String): Boolean {
+        return input.any { it.code > 0x7F }
+    }
+
+    private fun isAllowedIdnNonAsciiCodePoint(cp: Int): Boolean {
+        // Reject fullwidth/halfwidth ASCII and CJK compatibility punctuation lookalikes (e.g. ＊, ．, ｡)
+        if (cp in 0xFF01..0xFF64) return false
+        // Allow IDNA2008 joiners used in scripts such as Arabic, Persian, and Indic languages
+        if (cp == 0x200C || cp == 0x200D) return true
+        return when (Character.getType(cp).toByte()) {
+            Character.UPPERCASE_LETTER,
+            Character.LOWERCASE_LETTER,
+            Character.TITLECASE_LETTER,
+            Character.MODIFIER_LETTER,
+            Character.OTHER_LETTER,
+            Character.NON_SPACING_MARK,
+            Character.COMBINING_SPACING_MARK -> true
+            else -> false
+        }
+    }
+
+    private fun hasDisallowedNonAscii(input: String): Boolean {
+        var i = 0
+        while (i < input.length) {
+            val cp = Character.codePointAt(input, i)
+            if (cp > 0x7F && !isAllowedIdnNonAsciiCodePoint(cp)) {
+                return true
+            }
+            i += Character.charCount(cp)
+        }
+        return false
+    }
+
     fun isValidDomain(url: String): Boolean {
         val cleaned = url.trim().trimEnd('.')
         if (cleaned.isEmpty() ||
+            cleaned.length > 253 ||
             cleaned.contains('/') ||
             cleaned.contains(':') ||
             cleaned.contains(',') ||
-            cleaned.contains(' ')
+            cleaned.contains(' ') ||
+            containsNonAscii(cleaned)
         ) {
             return false
         }
         if (isIpLiteral(cleaned)) return false
-        return try {
-            Patterns.DOMAIN_NAME.matcher(cleaned).matches()
-        } catch (_: Exception) {
-            false
-        }
+        return domainRegex.matcher(cleaned).matches()
     }
 
     suspend fun updateUids(uids: List<Int>, newUids: List<Int>) {
@@ -644,23 +694,41 @@ object DomainRulesManager : KoinComponent {
 
     fun isWildCardEntry(url: String): Boolean {
         val cleaned = url.trim().trimEnd('.')
+        if (cleaned.isEmpty() || cleaned.length > 255 || containsNonAscii(cleaned)) {
+            return false
+        }
         return wcRegex.matcher(cleaned).matches()
     }
 
-    /**
-     * Extracts and normalizes the host from various input formats.
-     * Handles wildcards, URLs with or without schemas, and plain domains.
-     *
-     * Supported formats:
-     * - Wildcard domains: `*.example.com`, `*.eu`
-     * - URLs with schema: `https://www.example.com/path` → `example.com`
-     * - Unschemed URLs with path: `example.com/test` → `example.com`
-     * - Plain domains: `Example.com.` → `example.com`
-     *
-     * Invalid formats:
-     * - Wildcards with schema or path (e.g. scheme prefix or trailing `/path` with `*.example.com`)
-     */
-    fun extractHost(input: String): String? {
+    private fun parseUriHost(uriString: String): String? {
+        return try {
+            val uri = URI(uriString)
+            val host = uri.host ?: uri.rawAuthority?.let { auth ->
+                val withoutUserInfo = auth.substringAfterLast('@')
+                if (withoutUserInfo.startsWith("[")) {
+                    withoutUserInfo
+                } else {
+                    val lastColon = withoutUserInfo.lastIndexOf(':')
+                    val firstColon = withoutUserInfo.indexOf(':')
+                    if (lastColon > 0 && lastColon == firstColon) {
+                        val portPart = withoutUserInfo.substring(lastColon + 1)
+                        if (portPart.isNotEmpty() && portPart.all { it.isDigit() }) {
+                            withoutUserInfo.substring(0, lastColon)
+                        } else {
+                            withoutUserInfo
+                        }
+                    } else {
+                        withoutUserInfo
+                    }
+                }
+            }
+            host?.let { if (it.startsWith("www.", ignoreCase = true)) it.drop(4) else it }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractRawHost(input: String): String? {
         val trimmedInput = input.trim()
         if (trimmedInput.isEmpty()) return null
 
@@ -677,31 +745,151 @@ object DomainRulesManager : KoinComponent {
 
             // Standard URL input with scheme, e.g., https://www.example.com/path
             trimmedInput.contains("://") -> {
-                try {
-                    val uri = java.net.URI(trimmedInput)
-                    uri.host?.removePrefix("www.")
-                } catch (_: Exception) {
-                    null
-                }
+                parseUriHost(trimmedInput)
             }
 
             // Unschemed URL with path, e.g., test.com/test (advertised in cd_dialog_desc)
             trimmedInput.contains("/") -> {
-                try {
-                    val uri = java.net.URI("https://$trimmedInput")
-                    uri.host?.removePrefix("www.")
-                } catch (_: Exception) {
-                    null
-                }
+                parseUriHost("https://$trimmedInput")
             }
 
             // Plain domain candidate
             else -> trimmedInput
         } ?: return null
 
-        val normalized = rawHost.trimEnd('.').lowercase(Locale.ROOT)
+        val normalized = rawHost.trimEnd('.')
         if (normalized.isEmpty() || normalized == "*") return null
         return normalized
+    }
+
+    private enum class AsciiConversionStatus {
+        OK,
+        INVALID_NON_ASCII,
+        INVALID_SYNTAX
+    }
+
+    private fun toAsciiCandidate(rawHost: String): Pair<AsciiConversionStatus, String?> {
+        if (!containsNonAscii(rawHost)) {
+            return AsciiConversionStatus.OK to rawHost.trimEnd('.').lowercase(Locale.ROOT)
+        }
+        val hasWcPrefix = rawHost.startsWith("*.")
+        val hostBody = if (hasWcPrefix) rawHost.removePrefix("*.") else rawHost
+        // Check disallowed non-ASCII characters (including lookalike asterisks/dots) before IDN.toASCII,
+        // because Java's IDNA2003 implementation silently punycode-encodes math symbols like '∗' (U+2217).
+        if (hasDisallowedNonAscii(hostBody)) {
+            return AsciiConversionStatus.INVALID_NON_ASCII to null
+        }
+        if (hostBody.isEmpty() ||
+            hostBody.startsWith('.') ||
+            hostBody.contains("..") ||
+            hostBody.any { it == '/' || it == ':' || it == ',' || it == '*' || it.isWhitespace() }
+        ) {
+            return AsciiConversionStatus.INVALID_SYNTAX to null
+        }
+        val asciiBody = try {
+            IDN.toASCII(hostBody, IDN.USE_STD3_ASCII_RULES)
+        } catch (_: Exception) {
+            null
+        }
+        if (asciiBody.isNullOrBlank() || containsNonAscii(asciiBody)) {
+            return AsciiConversionStatus.INVALID_NON_ASCII to null
+        }
+        val asciiCandidate = (if (hasWcPrefix) "*." else "") + asciiBody.trimEnd('.').lowercase(Locale.ROOT)
+        return AsciiConversionStatus.OK to asciiCandidate
+    }
+
+    fun validateDomainInput(input: String, selectedType: DomainType): DomainValidationResult {
+        val trimmed = input.trim()
+        val syntaxFailure = if (selectedType == DomainType.WILDCARD) {
+            DomainValidationResult.InvalidWildcard
+        } else {
+            DomainValidationResult.InvalidDomain
+        }
+        if (trimmed.isEmpty()) return syntaxFailure
+
+        val rawHost = extractRawHost(trimmed)
+            ?: return if (hasDisallowedNonAscii(trimmed)) {
+                DomainValidationResult.InvalidNonAscii
+            } else {
+                syntaxFailure
+            }
+
+        val hadNonAsciiHost = containsNonAscii(rawHost)
+        val (status, asciiCandidate) = toAsciiCandidate(rawHost)
+        if (status == AsciiConversionStatus.INVALID_NON_ASCII) {
+            return DomainValidationResult.InvalidNonAscii
+        }
+        if (status == AsciiConversionStatus.INVALID_SYNTAX || asciiCandidate.isNullOrEmpty()) {
+            return syntaxFailure
+        }
+
+        val isValid = when (selectedType) {
+            DomainType.WILDCARD -> isWildCardEntry(asciiCandidate)
+            DomainType.DOMAIN -> isValidDomain(asciiCandidate)
+        }
+        return if (isValid) {
+            DomainValidationResult.Valid(asciiCandidate, wasIdnConverted = hadNonAsciiHost)
+        } else {
+            syntaxFailure
+        }
+    }
+
+    fun validateDomainOrWildcard(input: String): DomainValidationResult {
+        val selectedType = if (input.trim().startsWith("*.")) {
+            DomainType.WILDCARD
+        } else {
+            DomainType.DOMAIN
+        }
+        return validateDomainInput(input, selectedType)
+    }
+
+    fun previewDomainInput(input: String, selectedType: DomainType): DomainInputFeedback {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || !containsNonAscii(trimmed)) {
+            return DomainInputFeedback.None
+        }
+
+        val rawHost = extractRawHost(trimmed)
+            ?: return if (hasDisallowedNonAscii(trimmed)) {
+                DomainInputFeedback.InvalidNonAscii
+            } else {
+                DomainInputFeedback.None
+            }
+
+        if (!containsNonAscii(rawHost)) {
+            return DomainInputFeedback.None
+        }
+
+        val hostBody = if (rawHost.startsWith("*.")) rawHost.removePrefix("*.") else rawHost
+        if (hasDisallowedNonAscii(hostBody)) {
+            return DomainInputFeedback.InvalidNonAscii
+        }
+
+        return when (val validation = validateDomainInput(trimmed, selectedType)) {
+            is DomainValidationResult.Valid -> {
+                if (validation.wasIdnConverted) {
+                    DomainInputFeedback.IdnConverted(validation.normalizedDomain)
+                } else {
+                    DomainInputFeedback.None
+                }
+            }
+            DomainValidationResult.InvalidNonAscii -> DomainInputFeedback.InvalidNonAscii
+            DomainValidationResult.InvalidDomain,
+            DomainValidationResult.InvalidWildcard -> DomainInputFeedback.None
+        }
+    }
+
+    /**
+     * Extracts and normalizes the host from various input formats, converting valid IDNs to
+     * lowercase ASCII Punycode (`xn--...`) while rejecting non-ASCII lookalike symbols.
+     */
+    fun extractHost(input: String): String? {
+        val rawHost = extractRawHost(input) ?: return null
+        val (status, asciiCandidate) = toAsciiCandidate(rawHost)
+        if (status != AsciiConversionStatus.OK || asciiCandidate.isNullOrEmpty() || asciiCandidate == "*") {
+            return null
+        }
+        return asciiCandidate
     }
 
     // this is to create a custom domain entry where user want to add proxy without any

@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.ui.fragment
 
+import android.content.Context
 import android.content.Context.INPUT_METHOD_SERVICE
 import android.os.Bundle
 import android.view.View
@@ -22,7 +23,6 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.appcompat.widget.SearchView
-import androidx.core.view.isVisible
 import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -36,8 +36,6 @@ import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.databinding.DialogAddCustomDomainBinding
 import com.celzero.bravedns.databinding.FragmentCustomDomainBinding
 import com.celzero.bravedns.service.DomainRulesManager
-import com.celzero.bravedns.service.DomainRulesManager.isValidDomain
-import com.celzero.bravedns.service.DomainRulesManager.isWildCardEntry
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.ui.activity.CustomRulesActivity
@@ -46,7 +44,6 @@ import com.celzero.bravedns.util.Constants.Companion.INTENT_UID
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
-import com.celzero.bravedns.util.Utilities.removeLeadingAndTrailingDots
 import com.celzero.bravedns.viewmodel.CustomDomainViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.androidbroadcast.vbpd.viewBinding
@@ -76,6 +73,63 @@ class CustomDomainFragment :
             val fragment = CustomDomainFragment()
             fragment.arguments = args
             return fragment
+        }
+
+        internal fun renderDomainFeedback(
+            context: Context,
+            dBind: DialogAddCustomDomainBinding,
+            feedback: DomainRulesManager.DomainInputFeedback
+        ) {
+            when (feedback) {
+                DomainRulesManager.DomainInputFeedback.None -> {
+                    dBind.dacdFailureText.visibility = View.GONE
+                }
+                is DomainRulesManager.DomainInputFeedback.IdnConverted -> {
+                    dBind.dacdFailureText.text =
+                        context.getString(R.string.cd_dialog_idn_converted_hint, feedback.punycodeDomain)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentWarning))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                }
+                DomainRulesManager.DomainInputFeedback.InvalidNonAscii -> {
+                    dBind.dacdFailureText.text = context.getString(R.string.cd_dialog_error_non_ascii)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                }
+            }
+        }
+
+        internal fun resolveValidatedDomainOrShowError(
+            context: Context,
+            dBind: DialogAddCustomDomainBinding,
+            input: String,
+            selectedType: DomainRulesManager.DomainType
+        ): String? {
+            dBind.dacdFailureText.visibility = View.GONE
+            return when (val result = DomainRulesManager.validateDomainInput(input, selectedType)) {
+                is DomainRulesManager.DomainValidationResult.Valid -> {
+                    Utilities.removeLeadingAndTrailingDots(result.normalizedDomain)
+                }
+                DomainRulesManager.DomainValidationResult.InvalidNonAscii -> {
+                    dBind.dacdFailureText.text = context.getString(R.string.cd_dialog_error_non_ascii)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                    null
+                }
+                DomainRulesManager.DomainValidationResult.InvalidWildcard -> {
+                    dBind.dacdFailureText.text =
+                        context.getString(R.string.cd_dialog_error_invalid_wildcard)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                    null
+                }
+                DomainRulesManager.DomainValidationResult.InvalidDomain -> {
+                    dBind.dacdFailureText.text =
+                        context.getString(R.string.cd_dialog_error_invalid_domain)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                    null
+                }
+            }
         }
     }
 
@@ -246,14 +300,12 @@ class CustomDomainFragment :
         var selectedType: DomainRulesManager.DomainType = DomainRulesManager.DomainType.DOMAIN
 
         dBind.dacdDomainEditText.addTextChangedListener {
-            if (dBind.dacdFailureText.isVisible) {
-                dBind.dacdFailureText.visibility = View.GONE
-            }
             if (it?.trim()?.startsWith("*") == true) {
                 dBind.dacdWildcardChip.isChecked = true
             } else {
                 dBind.dacdDomainChip.isChecked = true
             }
+            updateLiveDomainFeedback(dBind, it?.toString().orEmpty(), selectedType)
         }
 
         dBind.dacdDomainChip.setOnCheckedChangeListener { _, isSelected ->
@@ -269,6 +321,11 @@ class CustomDomainFragment :
                         R.string.cd_dialog_edittext_hint,
                         getString(R.string.lbl_domain)
                     )
+                updateLiveDomainFeedback(
+                    dBind,
+                    dBind.dacdDomainEditText.text?.toString().orEmpty(),
+                    selectedType
+                )
             }
         }
 
@@ -285,6 +342,11 @@ class CustomDomainFragment :
                         R.string.cd_dialog_edittext_hint,
                         getString(R.string.lbl_wildcard)
                     )
+                updateLiveDomainFeedback(
+                    dBind,
+                    dBind.dacdDomainEditText.text?.toString().orEmpty(),
+                    selectedType
+                )
             }
         }
 
@@ -306,44 +368,30 @@ class CustomDomainFragment :
         Utilities.adjustButtonLayoutOrientation(dBind.dacdButtonsContainer)
     }
 
+    private fun updateLiveDomainFeedback(
+        dBind: DialogAddCustomDomainBinding,
+        input: String,
+        selectedType: DomainRulesManager.DomainType
+    ) {
+        val feedback = DomainRulesManager.previewDomainInput(input, selectedType)
+        renderDomainFeedback(requireContext(), dBind, feedback)
+    }
+
     private fun handleDomain(
         dBind: DialogAddCustomDomainBinding,
         selectedType: DomainRulesManager.DomainType,
         status: DomainRulesManager.Status
     ) {
-        dBind.dacdFailureText.visibility = View.GONE
-        val url = dBind.dacdDomainEditText.text.toString()
-        val extractedHost = extractHost(url) ?: run {
-            dBind.dacdFailureText.text =
-                getString(R.string.cd_dialog_error_invalid_domain)
-            dBind.dacdFailureText.visibility = View.VISIBLE
-            return
-        }
-        when (selectedType) {
-            DomainRulesManager.DomainType.WILDCARD -> {
-                if (!isWildCardEntry(extractedHost)) {
-                    dBind.dacdFailureText.text =
-                        getString(R.string.cd_dialog_error_invalid_wildcard)
-                    dBind.dacdFailureText.visibility = View.VISIBLE
-                    return
-                }
-            }
-            DomainRulesManager.DomainType.DOMAIN -> {
-                if (!isValidDomain(extractedHost)) {
-                    dBind.dacdFailureText.text = getString(R.string.cd_dialog_error_invalid_domain)
-                    dBind.dacdFailureText.visibility = View.VISIBLE
-                    return
-                }
-            }
-        }
+        val url = dBind.dacdDomainEditText.text?.toString().orEmpty()
+        val normalizedDomain = resolveValidatedDomainOrShowError(
+            requireContext(),
+            dBind,
+            url,
+            selectedType
+        ) ?: return
 
         dBind.dacdDomainEditText.text?.clear()
-        insertDomain(removeLeadingAndTrailingDots(extractedHost), selectedType, status)
-    }
-
-    private fun extractHost(input: String): String? {
-        // Use centralized domain extraction logic from DomainRulesManager
-        return DomainRulesManager.extractHost(input)
+        insertDomain(normalizedDomain, selectedType, status)
     }
 
 

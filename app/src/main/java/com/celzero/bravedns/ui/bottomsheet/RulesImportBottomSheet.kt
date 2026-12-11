@@ -220,13 +220,24 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
                             if (_binding == null) return@collect
                             currentExistingCount = updatedTotal
                             updateQuotaSubtitle(updatedTotal)
-                            val summaryStr = getString(
+                            val baseSummary = getString(
                                 R.string.import_rules_summary,
                                 fmt(state.summary.added),
                                 fmt(state.summary.updated),
                                 fmt(state.summary.unchanged),
                                 fmt(state.parseInvalidCount + state.summary.invalid)
                             )
+                            val summaryStr = if (importType == ImportType.DOMAIN &&
+                                (state.idnConvertedCount > 0 || state.nonAsciiInvalidCount > 0)
+                            ) {
+                                baseSummary + "\n" + getString(
+                                    R.string.import_rules_non_ascii_notice,
+                                    fmt(state.idnConvertedCount),
+                                    fmt(state.nonAsciiInvalidCount)
+                                )
+                            } else {
+                                baseSummary
+                            }
                             completedSummaryText = summaryStr
                             b.bsirSummaryText.text = summaryStr
                             setSheetState(SheetState.COMPLETED)
@@ -410,9 +421,14 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
                 selectedUri = null
                 currentPlan = null
                 setSheetState(SheetState.IDLE)
-                showErrorBanner(
+                val msg = if (importType == ImportType.DOMAIN && parsed.nonAsciiInvalidCount > 0) {
+                    getString(R.string.import_rules_err_no_valid_rules, fmt(parsed.invalidCount)) +
+                        "\n" +
+                        getString(R.string.cd_dialog_error_non_ascii)
+                } else {
                     getString(R.string.import_rules_err_no_valid_rules, fmt(parsed.invalidCount))
-                )
+                }
+                showErrorBanner(msg)
                 return@launch
             }
 
@@ -442,6 +458,18 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             fmt(inFileDuplicates),
             fmt(invalidCount)
         )
+        if (importType == ImportType.DOMAIN &&
+            (plan.parsed.idnConvertedCount > 0 || plan.parsed.nonAsciiInvalidCount > 0)
+        ) {
+            b.bsirNonAsciiWarning.text = getString(
+                R.string.import_rules_non_ascii_notice,
+                fmt(plan.parsed.idnConvertedCount),
+                fmt(plan.parsed.nonAsciiInvalidCount)
+            )
+            b.bsirNonAsciiWarning.visibility = View.VISIBLE
+        } else {
+            b.bsirNonAsciiWarning.visibility = View.GONE
+        }
         b.bsirProjectedCount.text = getString(
             R.string.two_argument,
             fmt(plan.projectedTotal),

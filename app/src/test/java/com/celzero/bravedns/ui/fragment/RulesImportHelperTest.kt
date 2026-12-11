@@ -371,6 +371,31 @@ class RulesImportHelperTest {
         assertEquals(5, result.invalidCount)     // 1.1.1.1, 0.0.0.0, *.255.255.255, https://*.badwildcard.com, bad,comma.com
     }
 
+    @Test
+    fun `parseFile DOMAIN - converts valid IDNs to Punycode, deduplicates against ASCII Punycode, and counts non-ASCII lookalikes`() = runTest {
+        givenFileContent(
+            """
+            münchen.de
+            xn--mnchen-3ya.de
+            *.münchen.de
+            0.0.0.0 пример.рф
+            ${'\u2217'}.example.com
+            ${'\uFF0A'}.ads.com
+            1.1.1.1
+            """.trimIndent()
+        )
+        val result = RulesImportHelper.parseFile(mockContext, testUri, RulesImportHelper.ImportType.DOMAIN)!!
+        assertEquals(
+            listOf("xn--mnchen-3ya.de", "*.xn--mnchen-3ya.de", "xn--e1afmkfd.xn--p1ai"),
+            result.valid
+        )
+        assertEquals(3, result.totalUniqueValid)
+        assertEquals(1, result.inFileDuplicates) // münchen.de == xn--mnchen-3ya.de
+        assertEquals(3, result.idnConvertedCount) // münchen.de, *.münchen.de, пример.рф
+        assertEquals(2, result.nonAsciiInvalidCount) // ∗.example.com, ＊.ads.com
+        assertEquals(3, result.invalidCount) // 2 non-ASCII lookalikes + 1.1.1.1
+    }
+
     // 4. Hardened manager validation, trustedTrie invariant & updateDomainRule regression tests
 
     @Test
@@ -826,7 +851,9 @@ class RulesImportHelperTest {
             fileName = "ui-test.txt",
             valid = listOf("alpha.example.com", "beta.example.com"),
             invalidCount = 1,
-            totalUniqueValid = 2
+            totalUniqueValid = 2,
+            idnConvertedCount = 1,
+            nonAsciiInvalidCount = 1
         )
         val plan = RulesImportHelper.ImportPlan(
             parsed = parsed,
@@ -859,6 +886,8 @@ class RulesImportHelperTest {
         val succeeded = state as RulesImportHelper.UiImportState.Succeeded
         assertEquals(2, succeeded.summary.added)
         assertEquals(1, succeeded.parseInvalidCount)
+        assertEquals(1, succeeded.idnConvertedCount)
+        assertEquals(1, succeeded.nonAsciiInvalidCount)
         assertNotNull(committedSummary)
         assertEquals(2, committedSummary!!.added)
 

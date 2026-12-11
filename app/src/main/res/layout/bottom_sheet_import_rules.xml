@@ -351,6 +351,17 @@
                         android:textSize="13sp"
                         tools:text="Valid: 15,000 (New: 7,000, Existing: 8,000)\nDuplicates: 120 · Invalid skipped: 4" />
 
+                    <androidx.appcompat.widget.AppCompatTextView
+                        android:id="@+id/bsir_non_ascii_warning"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingMultiplier="1.25"
+                        android:textColor="?attr/accentWarning"
+                        android:textSize="12sp"
+                        android:visibility="gone"
+                        tools:text="Non-ASCII domains: 2 converted to ASCII, 1 skipped" />
+
                     <View
                         android:layout_width="match_parent"
                         android:layout_height="1dp"

@@ -110,7 +110,9 @@ object RulesImportHelper {
         data class Succeeded(
             val importType: ImportType,
             val summary: ImportSummary,
-            val parseInvalidCount: Int
+            val parseInvalidCount: Int,
+            val idnConvertedCount: Int = 0,
+            val nonAsciiInvalidCount: Int = 0
         ) : UiImportState
 
         data class Failed(
@@ -140,7 +142,9 @@ object RulesImportHelper {
         val totalUniqueValid: Int = valid.size,
         val inFileDuplicates: Int = 0,
         val isBinary: Boolean = false,
-        val isScanLimitExceeded: Boolean = false
+        val isScanLimitExceeded: Boolean = false,
+        val idnConvertedCount: Int = 0,
+        val nonAsciiInvalidCount: Int = 0
     )
 
     /**
@@ -208,7 +212,9 @@ object RulesImportHelper {
                 _uiImportState.value = UiImportState.Succeeded(
                     importType = importType,
                     summary = summary,
-                    parseInvalidCount = plan.parsed.invalidCount
+                    parseInvalidCount = plan.parsed.invalidCount,
+                    idnConvertedCount = plan.parsed.idnConvertedCount,
+                    nonAsciiInvalidCount = plan.parsed.nonAsciiInvalidCount
                 )
             } catch (e: IllegalStateException) {
                 Logger.w(LOG_TAG_UI, "RulesImportHelper: import rejected due to quota: ${e.message}")
@@ -268,13 +274,15 @@ object RulesImportHelper {
         var totalUniqueValid = 0
         var inFileDuplicates = 0
         var invalidCount = 0
+        var idnConvertedCount = 0
+        var nonAsciiInvalidCount = 0
         var isFirstLine = true
         var isScanLimitExceeded = false
 
-        fun recordValid(canonical: String) {
+        fun recordValid(canonical: String): Boolean {
             if (seen.contains(canonical)) {
                 inFileDuplicates++
-                return
+                return false
             }
             totalUniqueValid++
             if (seen.size < MAX_SEEN_ENTRIES) {
@@ -282,6 +290,25 @@ object RulesImportHelper {
             }
             if (valid.size < MAX_UNIVERSAL_RULES) {
                 valid.add(canonical)
+            }
+            return true
+        }
+
+        fun handleDomainCandidate(candidate: String) {
+            when (val validation = DomainRulesManager.validateDomainOrWildcard(candidate)) {
+                is DomainRulesManager.DomainValidationResult.Valid -> {
+                    if (recordValid(validation.normalizedDomain) && validation.wasIdnConverted) {
+                        idnConvertedCount++
+                    }
+                }
+                DomainRulesManager.DomainValidationResult.InvalidNonAscii -> {
+                    invalidCount++
+                    nonAsciiInvalidCount++
+                }
+                DomainRulesManager.DomainValidationResult.InvalidDomain,
+                DomainRulesManager.DomainValidationResult.InvalidWildcard -> {
+                    invalidCount++
+                }
             }
         }
 
@@ -356,24 +383,14 @@ object RulesImportHelper {
                                         // Standard /etc/hosts line: <ip> <host1> [host2 ...]
                                         for (idx in 1 until tokens.size) {
                                             val candidate = tokens[idx]
-                                            val lower = candidate.trim().trimEnd('.').lowercase(Locale.ROOT)
-                                            if (lower.isEmpty() || lower in IGNORED_HOSTS_ENTRIES) {
+                                            val hostLower = candidate.trim().trimEnd('.').lowercase(Locale.ROOT)
+                                            if (hostLower.isEmpty() || hostLower in IGNORED_HOSTS_ENTRIES) {
                                                 continue
                                             }
-                                            val host = DomainRulesManager.extractHost(candidate)
-                                            if (host != null && isAcceptableDomain(host)) {
-                                                recordValid(host)
-                                            } else {
-                                                invalidCount++
-                                            }
+                                            handleDomainCandidate(candidate)
                                         }
                                     } else {
-                                        val host = DomainRulesManager.extractHost(cleaned)
-                                        if (host != null && isAcceptableDomain(host)) {
-                                            recordValid(host)
-                                        } else {
-                                            invalidCount++
-                                        }
+                                        handleDomainCandidate(cleaned)
                                     }
                                 }
                             }
@@ -396,7 +413,9 @@ object RulesImportHelper {
             totalUniqueValid = totalUniqueValid,
             inFileDuplicates = inFileDuplicates,
             isBinary = false,
-            isScanLimitExceeded = isScanLimitExceeded
+            isScanLimitExceeded = isScanLimitExceeded,
+            idnConvertedCount = idnConvertedCount,
+            nonAsciiInvalidCount = nonAsciiInvalidCount
         )
     }
 
@@ -694,11 +713,12 @@ object RulesImportHelper {
         var extraDupes = inFileDuplicates
 
         for (rawEntry in entries) {
-            val normalized = DomainRulesManager.extractHost(rawEntry)
-            if (normalized == null || !isAcceptableDomain(normalized)) {
+            val validation = DomainRulesManager.validateDomainOrWildcard(rawEntry)
+            if (validation !is DomainRulesManager.DomainValidationResult.Valid) {
                 invalid++
                 continue
             }
+            val normalized = validation.normalizedDomain
 
             if (!seenInCall.add(normalized)) {
                 extraDupes++
@@ -886,14 +906,6 @@ object RulesImportHelper {
             normalizedIp
         } else {
             IpRulesManager.joinIpNetPort(normalizedIp, port)
-        }
-    }
-
-    private fun isAcceptableDomain(host: String): Boolean {
-        return if (host.startsWith("*.")) {
-            DomainRulesManager.isWildCardEntry(host)
-        } else {
-            DomainRulesManager.isValidDomain(host)
         }
     }
 
