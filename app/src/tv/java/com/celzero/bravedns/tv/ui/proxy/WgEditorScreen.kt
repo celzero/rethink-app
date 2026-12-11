@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -87,6 +88,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
     var listenPort by remember { mutableStateOf("") }
     var mtu by remember { mutableStateOf("") }
     var amneziaProps by remember { mutableStateOf<String?>(null) }
+    var existingInterface by remember { mutableStateOf<WgInterface?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -97,7 +99,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
             publicKey = key.mult().base64().orEmpty()
             error = null
         }.onFailure { e ->
-            error = e.message ?: "Failed to generate WireGuard keypair."
+            error = e.message ?: context.getString(R.string.tv_wg_editor_err_keygen)
         }
     }
 
@@ -109,6 +111,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
         if (existing != null) {
             tunnelName = existing.getName()
             existing.getInterface()?.let { iface ->
+                existingInterface = iface
                 privateKey = iface.getKeyPair().getPrivateKey().base64().orEmpty()
                 publicKey = iface.getKeyPair().getPublicKey().base64().orEmpty()
                 addresses = iface.getAddresses().joinToString(", ") { it.toString() }
@@ -132,14 +135,16 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
     }
 
     TvScreenScaffold(
-        title = if (isEditing) "Edit WireGuard interface" else "Create WireGuard tunnel",
-        subtitle = if (!loaded) {
-            "Loading tunnel configuration…"
-        } else if (isEditing) {
-            "Update interface keys, addresses, DNS, or MTU. Existing peers are preserved."
-        } else {
-            "Generate or enter interface keys and addresses, then add peers on the next screen."
-        },
+        title = stringResource(
+            if (isEditing) R.string.tv_wg_editor_edit_title else R.string.tv_wg_editor_create_title,
+        ),
+        subtitle = stringResource(
+            when {
+                !loaded -> R.string.tv_wg_editor_loading
+                isEditing -> R.string.tv_wg_editor_edit_subtitle
+                else -> R.string.tv_wg_editor_create_subtitle
+            },
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -152,14 +157,14 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvButton(
-                    text = "Generate new keypair",
+                    text = stringResource(R.string.tv_wg_editor_gen_keypair),
                     onClick = { generateKeyPair() },
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 )
                 if (publicKey.isNotBlank()) {
                     TvButton(
-                        text = "Copy public key",
+                        text = stringResource(R.string.tv_wg_editor_copy_pubkey),
                         onClick = {
                             val copied = UIUtils.clipboardCopy(
                                 context,
@@ -196,7 +201,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "Derived public key",
+                            text = stringResource(R.string.tv_wg_editor_derived_pubkey),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -211,13 +216,13 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
             }
 
             WgField(
-                label = "Tunnel name",
+                label = stringResource(R.string.tv_wg_editor_tunnel_name),
                 value = tunnelName,
                 onValueChange = { tunnelName = it },
-                hint = "e.g. home-wg0",
+                hint = stringResource(R.string.tv_wg_editor_tunnel_name_hint),
             )
             WgField(
-                label = "Private key (Base64)",
+                label = stringResource(R.string.lbl_private_key),
                 value = privateKey,
                 onValueChange = { next ->
                     privateKey = next.trim()
@@ -233,37 +238,37 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
                         publicKey = derived
                     }
                 },
-                hint = "44-character Base64 Curve25519 private key",
+                hint = stringResource(R.string.tv_wg_editor_privkey_hint),
             )
             WgField(
-                label = "Addresses (CIDR, comma-separated)",
+                label = stringResource(R.string.lbl_addresses),
                 value = addresses,
                 onValueChange = { addresses = it },
-                hint = "e.g. 10.0.0.2/32, fd00::2/128",
+                hint = stringResource(R.string.tv_wg_editor_addresses_hint),
             )
             WgField(
-                label = "DNS servers (optional, comma-separated)",
+                label = stringResource(R.string.lbl_dns_servers),
                 value = dnsServers,
                 onValueChange = { dnsServers = it },
-                hint = "Defaults to ${WgInterface.DEFAULT_DNS} when blank",
+                hint = stringResource(R.string.tv_wg_editor_dns_hint_fmt, WgInterface.DEFAULT_DNS),
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 WgField(
-                    label = "Listen port (optional)",
+                    label = stringResource(R.string.lbl_listen_port),
                     value = listenPort,
                     onValueChange = { v -> listenPort = v.filter { it.isDigit() }.take(5) },
-                    hint = "Automatic",
+                    hint = stringResource(R.string.bfdm_option_auto_label),
                     keyboardType = KeyboardType.Number,
                     modifier = Modifier.weight(1f),
                 )
                 WgField(
-                    label = "MTU (optional)",
+                    label = stringResource(R.string.lbl_mtu),
                     value = mtu,
                     onValueChange = { v -> mtu = v.filter { it.isDigit() }.take(4) },
-                    hint = "Auto",
+                    hint = stringResource(R.string.settings_ip_text_ipv46),
                     keyboardType = KeyboardType.Number,
                     modifier = Modifier.weight(1f),
                 )
@@ -284,7 +289,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "AmneziaWG obfuscation parameters (preserved)",
+                            text = stringResource(R.string.tv_wg_editor_amnezia_preserved),
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -310,7 +315,13 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 TvButton(
-                    text = if (saving) "Saving…" else if (isEditing) "Save interface" else "Create tunnel",
+                    text = stringResource(
+                        when {
+                            saving -> R.string.lbl_saving
+                            isEditing -> R.string.tv_wg_editor_save_iface
+                            else -> R.string.tv_wg_editor_create_btn
+                        },
+                    ),
                     enabled = !saving && privateKey.isNotBlank(),
                     onClick = {
                         saving = true
@@ -324,13 +335,27 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
 
                         scope.launch(Dispatchers.IO) {
                             try {
-                                val parsedInterface = WgInterface.Builder()
+                                val ifaceBuilder = WgInterface.Builder()
                                     .parsePrivateKey(cleanPriv)
                                     .parseAddresses(cleanAddresses)
                                     .parseListenPort(cleanPort)
                                     .parseDnsServers(cleanDns)
                                     .parseMtu(cleanMtu)
-                                    .build()
+                                existingInterface?.let { prev ->
+                                    if (prev.getClientId().isPresent) {
+                                        ifaceBuilder.setClientId(prev.getClientId())
+                                    }
+                                    prev.getJc().ifPresent { ifaceBuilder.setJc(it) }
+                                    prev.getJmin().ifPresent { ifaceBuilder.setJmin(it) }
+                                    prev.getJmax().ifPresent { ifaceBuilder.setJmax(it) }
+                                    prev.getS1().ifPresent { ifaceBuilder.setS1(it) }
+                                    prev.getS2().ifPresent { ifaceBuilder.setS2(it) }
+                                    prev.getH1().ifPresent { ifaceBuilder.setH1(it) }
+                                    prev.getH2().ifPresent { ifaceBuilder.setH2(it) }
+                                    prev.getH3().ifPresent { ifaceBuilder.setH3(it) }
+                                    prev.getH4().ifPresent { ifaceBuilder.setH4(it) }
+                                }
+                                val parsedInterface = ifaceBuilder.build()
                                 val saved = WireguardManager.addOrUpdateInterface(
                                     configId = configId,
                                     configName = cleanName,
@@ -352,7 +377,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
                                             }
                                         }
                                     } else {
-                                        error = "Could not save WireGuard interface."
+                                        error = context.getString(R.string.tv_wg_editor_err_save)
                                     }
                                 }
                             } catch (e: Throwable) {
@@ -366,7 +391,7 @@ fun WgEditorScreen(configId: Int, navController: NavController? = null) {
                     },
                 )
                 TvButton(
-                    text = "Cancel",
+                    text = stringResource(R.string.lbl_cancel),
                     onClick = { navController?.popBackStack() },
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,

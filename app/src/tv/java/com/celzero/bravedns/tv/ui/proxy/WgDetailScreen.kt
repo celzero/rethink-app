@@ -13,6 +13,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -124,7 +125,8 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
         }
     }
 
-    val name = mapping?.name?.ifBlank { "tunnel #$configId" } ?: "tunnel #$configId"
+    val fallbackTunnelName = stringResource(R.string.tv_wg_tunnel_fallback_fmt, configId)
+    val name = mapping?.name?.ifBlank { fallbackTunnelName } ?: fallbackTunnelName
     val active = mapping?.isActive == true
 
     fun handleEnableToggle(targetActive: Boolean, m: WgConfigFilesImmutable) {
@@ -290,11 +292,9 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
 
     TvScreenScaffold(
         title = name,
-        subtitle = if (active) {
-            "Active — traffic is currently flowing through this tunnel."
-        } else {
-            "Inactive — configure peers or enable this tunnel when Rethink VPN is running."
-        },
+        subtitle = stringResource(
+            if (active) R.string.tv_wg_active_subtitle else R.string.tv_wg_inactive_subtitle,
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -305,7 +305,7 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
             val m = mapping
             if (m == null) {
                 Text(
-                    text = "Tunnel not found.",
+                    text = stringResource(R.string.tv_wg_not_found),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 return@Column
@@ -316,7 +316,11 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
                 mapping = m,
                 onEditInterface = { navController?.navigate("wg/edit?id=$configId") },
                 onCopyPublicKey = { pubKey ->
-                    val copied = UIUtils.clipboardCopy(context, pubKey, "Public Key")
+                    val copied = UIUtils.clipboardCopy(
+                        context,
+                        pubKey,
+                        context.getString(R.string.lbl_public_key),
+                    )
                     toast(
                         context.getString(
                             if (copied) R.string.public_key_copy_toast_msg else R.string.copy_failed_toast,
@@ -326,30 +330,32 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
                 onDeleteTunnel = { confirmDeleteTunnel = true },
             )
 
-            SettingSectionHeader("Tunnel status")
+            SettingSectionHeader(stringResource(R.string.tv_wg_section_status))
             SettingToggleRow(
-                title = "Active",
-                description = if (config?.getPeers().isNullOrEmpty()) {
-                    "Add at least one peer below before enabling this tunnel."
-                } else {
-                    "Route traffic through this WireGuard tunnel."
-                },
+                title = stringResource(R.string.lbl_active),
+                description = stringResource(
+                    if (config?.getPeers().isNullOrEmpty()) {
+                        R.string.tv_wg_status_need_peer
+                    } else {
+                        R.string.tv_wg_status_route_desc
+                    },
+                ),
                 checked = m.isActive,
                 onCheckedChange = { v -> handleEnableToggle(v, m) },
             )
 
             Spacer(Modifier.height(12.dp))
-            SettingSectionHeader("Tunnel behaviour")
+            SettingSectionHeader(stringResource(R.string.tv_wg_section_behaviour))
             SettingToggleRow(
-                title = "Catch-all",
-                description = "Route every app whose proxy mapping is unset through this tunnel.",
+                title = stringResource(R.string.catch_all_wg_dialog_title),
+                description = stringResource(R.string.catch_all_wg_dialog_desc),
                 checked = m.isCatchAll,
                 enabled = !m.oneWireGuard,
                 onCheckedChange = { v -> handleCatchAllToggle(v) },
             )
             SettingToggleRow(
-                title = "Lockdown",
-                description = "Block traffic mapped to this tunnel when the tunnel is unreachable.",
+                title = stringResource(R.string.firewall_rule_global_lockdown),
+                description = stringResource(R.string.lockdown_wg_dialog_desc),
                 checked = m.isLockdown,
                 enabled = !m.oneWireGuard,
                 onCheckedChange = { v ->
@@ -360,19 +366,17 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Exclusive (one-WireGuard)",
-                description = "Disable Rethink's other proxies so all VPN traffic is routed exclusively through this tunnel.",
+                title = stringResource(R.string.tv_wg_one_wg_title),
+                description = stringResource(R.string.one_wg_dialog_desc),
                 checked = m.oneWireGuard,
                 onCheckedChange = { v -> handleOneWgToggle(v, m) },
             )
             val taskerOwned = persistentState.wgTaskerAutomationEnabled
             SettingToggleRow(
-                title = "Use only on metered networks",
-                description = if (taskerOwned) {
-                    "Managed by external automation."
-                } else {
-                    "Engage this tunnel only when the active network is metered."
-                },
+                title = stringResource(R.string.tv_wg_metered_title),
+                description = stringResource(
+                    if (taskerOwned) R.string.wg_automation_tasker_managed else R.string.tv_wg_metered_desc,
+                ),
                 checked = m.useOnlyOnMetered,
                 enabled = !m.oneWireGuard && !taskerOwned,
                 onCheckedChange = { v ->
@@ -400,17 +404,17 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SettingSectionHeader(
-                    text = "Peers (${peers.size})",
+                    text = stringResource(R.string.tv_wg_peers_header_fmt, peers.size),
                     modifier = Modifier.weight(1f),
                 )
                 TvButton(
-                    text = "+ Add peer",
+                    text = stringResource(R.string.add_peer),
                     onClick = { peerEditorState = PeerEditorState(existing = null) },
                 )
             }
             if (peers.isEmpty()) {
                 Text(
-                    text = "No peers configured yet. Select \"+ Add peer\" to enter a peer public key, endpoint, and allowed IPs.",
+                    text = stringResource(R.string.tv_wg_peers_empty),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                 )
@@ -454,8 +458,11 @@ fun WgDetailScreen(configId: Int, navController: NavController? = null) {
 
     peerPendingDelete?.let { targetPeer ->
         RulesConfirmDialog(
-            title = "Delete peer?",
-            message = "Remove peer ${targetPeer.getPublicKey().base64().take(16)}… from this tunnel?",
+            title = stringResource(R.string.tv_wg_delete_peer_title),
+            message = stringResource(
+                R.string.tv_wg_delete_peer_msg_fmt,
+                targetPeer.getPublicKey().base64().take(16),
+            ),
             confirmLabel = stringResource(R.string.lbl_delete),
             onConfirm = {
                 peerPendingDelete = null
@@ -542,10 +549,12 @@ private fun WgPeerEditorDialog(
     var saving by remember { mutableStateOf(false) }
 
     TvSheetDialog(
-        title = if (existingPeer != null) "Edit WireGuard peer" else "Add WireGuard peer",
+        title = stringResource(
+            if (existingPeer != null) R.string.tv_wg_edit_peer_title else R.string.add_peer,
+        ),
         onDismiss = onDismiss,
-        confirmLabel = if (saving) "Saving…" else "Save peer",
-        dismissLabel = "Cancel",
+        confirmLabel = stringResource(if (saving) R.string.lbl_saving else R.string.tv_wg_save_peer),
+        dismissLabel = stringResource(R.string.lbl_cancel),
         onConfirm = {
             if (saving) return@TvSheetDialog
             error = null
@@ -561,10 +570,10 @@ private fun WgPeerEditorDialog(
                 saving = true
                 scope.launch(Dispatchers.IO) {
                     try {
-                        if (existingPeer != null) {
+                        WireguardManager.addPeer(configId, newPeer)
+                        if (existingPeer != null && existingPeer != newPeer) {
                             WireguardManager.deletePeer(configId, existingPeer)
                         }
-                        WireguardManager.addPeer(configId, newPeer)
                         withContext(Dispatchers.Main) {
                             saving = false
                             Utilities.showToastUiCentered(
@@ -587,9 +596,14 @@ private fun WgPeerEditorDialog(
             }
         },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+        ) {
             TvSelectableChip(
-                label = "Paste public key",
+                label = stringResource(R.string.tv_wg_paste_pubkey),
                 selected = false,
                 onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -598,36 +612,36 @@ private fun WgPeerEditorDialog(
                         publicKey = pasted
                         error = null
                     } else {
-                        error = "Clipboard is empty."
+                        error = context.getString(R.string.tv_clipboard_empty)
                     }
                 },
             )
             TvSelectableChip(
-                label = "All IPs (0.0.0.0/0, ::/0)",
+                label = stringResource(R.string.tv_wg_all_ips_chip),
                 selected = allowedIps.trim() == "0.0.0.0/0, ::/0",
                 onClick = { allowedIps = "0.0.0.0/0, ::/0" },
             )
             TvSelectableChip(
-                label = "IPv4 only (0.0.0.0/0)",
+                label = stringResource(R.string.tv_wg_ipv4_only_chip),
                 selected = allowedIps.trim() == "0.0.0.0/0",
                 onClick = { allowedIps = "0.0.0.0/0" },
             )
         }
 
         WgField(
-            label = "Peer public key (Base64)",
+            label = stringResource(R.string.tv_wg_peer_pubkey_label),
             value = publicKey,
             onValueChange = { publicKey = it.trim() },
-            hint = "Required 44-character Base64 public key",
+            hint = stringResource(R.string.tv_wg_peer_pubkey_hint),
         )
         WgField(
-            label = "Endpoint (host:port)",
+            label = stringResource(R.string.tv_wg_peer_endpoint_label),
             value = endpoint,
             onValueChange = { endpoint = it.trim() },
-            hint = "e.g. engage.cloudflareclient.com:2408",
+            hint = stringResource(R.string.tv_wg_peer_endpoint_hint),
         )
         WgField(
-            label = "Allowed IPs (comma-separated CIDRs)",
+            label = stringResource(R.string.tv_wg_peer_allowed_ips_label),
             value = allowedIps,
             onValueChange = { allowedIps = it },
             hint = "0.0.0.0/0, ::/0",
@@ -637,17 +651,17 @@ private fun WgPeerEditorDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             WgField(
-                label = "Pre-shared key (optional)",
+                label = stringResource(R.string.lbl_preshared_key),
                 value = preSharedKey,
                 onValueChange = { preSharedKey = it.trim() },
-                hint = "Optional Base64 key",
+                hint = stringResource(R.string.tv_wg_peer_psk_hint),
                 modifier = Modifier.weight(1f),
             )
             WgField(
-                label = "Persistent keepalive (sec)",
+                label = stringResource(R.string.lbl_persistent_keepalive),
                 value = keepalive,
                 onValueChange = { v -> keepalive = v.filter { it.isDigit() }.take(5) },
-                hint = "e.g. 25",
+                hint = stringResource(R.string.tv_wg_peer_keepalive_hint),
                 keyboardType = KeyboardType.Number,
                 imeAction = ImeAction.Done,
                 modifier = Modifier.weight(0.7f),
@@ -684,23 +698,23 @@ private fun IncludedAppsRow(allAppsForced: Boolean, onClick: () -> Unit) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Included apps",
+                    text = stringResource(R.string.tv_wg_included_apps_title),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (allAppsForced) {
-                        "All apps are routed automatically while Catch-all or Exclusive mode is enabled."
-                    } else {
-                        "Choose which apps route through this tunnel."
-                    },
+                    text = stringResource(
+                        if (allAppsForced) R.string.tv_wg_included_apps_all_desc else R.string.tv_wg_included_apps_pick_desc,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             Spacer(Modifier.width(TvSpacing.IconTextGap))
             Text(
-                text = if (allAppsForced) "All apps" else "Open ›",
+                text = stringResource(
+                    if (allAppsForced) R.string.socks5_all_apps_label else R.string.tv_open_action,
+                ),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -739,27 +753,30 @@ private fun InterfaceCard(
                 ActiveTile(active = mapping.isActive)
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = "Interface",
+                    text = stringResource(R.string.tv_wg_iface_title),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                ) {
                     TvButton(
-                        text = "Edit interface",
+                        text = stringResource(R.string.tv_wg_edit_iface),
                         onClick = onEditInterface,
                         containerColor = TvColors.SurfaceContainerHigh,
                         contentColor = TvColors.OnSurface,
                     )
                     if (pubKey.isNotBlank()) {
                         TvButton(
-                            text = "Copy key",
+                            text = stringResource(R.string.tv_wg_editor_copy_pubkey),
                             onClick = { onCopyPublicKey(pubKey) },
                             containerColor = TvColors.SurfaceContainerHigh,
                             contentColor = TvColors.OnSurface,
                         )
                     }
                     TvButton(
-                        text = "Delete tunnel",
+                        text = stringResource(R.string.tv_wg_delete_tunnel),
                         destructive = true,
                         onClick = onDeleteTunnel,
                     )
@@ -767,7 +784,7 @@ private fun InterfaceCard(
             }
             if (iface == null) {
                 Text(
-                    text = "Configuration not loaded.",
+                    text = stringResource(R.string.tv_wg_config_not_loaded),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -775,13 +792,13 @@ private fun InterfaceCard(
             }
             val addrs = iface.getAddresses().joinToString(", ") { it.toString() }
             val dns = iface.dnsServers.joinToString(", ") { it.hostAddress ?: it.toString() }
-            InfoLine("Addresses", addrs.ifBlank { "—" })
-            if (dns.isNotBlank()) InfoLine("DNS", dns)
-            if (iface.mtu.isPresent) InfoLine("MTU", iface.mtu.get().toString())
+            InfoLine(stringResource(R.string.lbl_addresses), addrs.ifBlank { "—" })
+            if (dns.isNotBlank()) InfoLine(stringResource(R.string.dns_mode_info_title), dns)
+            if (iface.mtu.isPresent) InfoLine(stringResource(R.string.lbl_mtu), iface.mtu.get().toString())
             if (iface.listenPort.isPresent && iface.listenPort.get() > 1) {
-                InfoLine("Listen port", iface.listenPort.get().toString())
+                InfoLine(stringResource(R.string.lbl_listen_port), iface.listenPort.get().toString())
             }
-            InfoLine("Public key", pubKey, monospace = true)
+            InfoLine(stringResource(R.string.lbl_public_key), pubKey, monospace = true)
         }
     }
 }
@@ -794,11 +811,13 @@ private fun PeerCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Surface(
-        onClick = onEdit,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.rowColors(),
-        border = TvSurfaceStyles.interactiveBorder(),
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Medium,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -810,25 +829,36 @@ private fun PeerCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Peer #$index · Click to edit",
+                    text = stringResource(R.string.tv_wg_peer_index_fmt, index),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Spacer(Modifier.height(2.dp))
-                InfoLine("Public key", peer.getPublicKey().base64(), monospace = true)
+                InfoLine(stringResource(R.string.lbl_public_key), peer.getPublicKey().base64(), monospace = true)
                 val allowed = peer.getAllowedIps().joinToString(", ") { it.toString() }
-                InfoLine("Allowed IPs", allowed.ifBlank { "—" })
+                InfoLine(stringResource(R.string.lbl_allowed_ips), allowed.ifBlank { "—" })
                 val endpoint = peer.getEndpoint().orElse(null) ?: "—"
-                InfoLine("Endpoint", endpoint)
+                InfoLine(stringResource(R.string.parse_error_inet_endpoint), endpoint)
                 if (peer.persistentKeepalive.isPresent) {
-                    InfoLine("Keepalive", "${peer.persistentKeepalive.get()} s")
+                    InfoLine(
+                        stringResource(R.string.lbl_persistent_keepalive),
+                        stringResource(R.string.tv_wg_keepalive_secs_fmt, peer.persistentKeepalive.get()),
+                    )
                 }
             }
             Spacer(Modifier.width(TvSpacing.GroupGap))
-            TvButton(
-                text = "Delete",
-                destructive = true,
-                onClick = onDelete,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
+                TvButton(
+                    text = stringResource(R.string.rt_edit_dialog_positive),
+                    onClick = onEdit,
+                    containerColor = TvColors.SurfaceContainerHigh,
+                    contentColor = TvColors.OnSurface,
+                )
+                TvButton(
+                    text = stringResource(R.string.lbl_delete),
+                    destructive = true,
+                    onClick = onDelete,
+                )
+            }
         }
     }
 }
@@ -869,7 +899,7 @@ private fun ActiveTile(active: Boolean) {
             .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Text(
-            text = if (active) "ON" else "OFF",
+            text = stringResource(if (active) R.string.lbl_on else R.string.lbl_off).uppercase(),
             color = content,
             style = MaterialTheme.typography.labelMedium,
         )

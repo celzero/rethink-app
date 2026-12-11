@@ -30,17 +30,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ProxyEndpoint
 import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
-import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -188,17 +189,21 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
         loaded = true
     }
 
-    val title = when (kind) {
-        ProxyEditorKind.SOCKS5 -> "SOCKS5 proxy"
-        ProxyEditorKind.HTTP -> "HTTP proxy"
-    }
-    val subtitle = if (enabled) "Currently routing through this proxy." else "Configured but not active."
+    val title = stringResource(
+        when (kind) {
+            ProxyEditorKind.SOCKS5 -> R.string.socks5_proxy_toast_parameter
+            ProxyEditorKind.HTTP -> R.string.settings_https_heading
+        },
+    )
+    val subtitle = stringResource(
+        if (enabled) R.string.tv_proxy_subtitle_active else R.string.tv_proxy_subtitle_inactive,
+    )
 
     val fieldColors = TvSurfaceStyles.outlinedTextFieldColors()
 
     TvScreenScaffold(
         title = title,
-        subtitle = if (loaded) subtitle else "Loading…",
+        subtitle = if (loaded) subtitle else stringResource(R.string.loading),
     ) {
         Column(
             modifier = Modifier
@@ -206,20 +211,6 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
         ) {
-            if (kind == ProxyEditorKind.HTTP) {
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
-                    TvSelectableChip(
-                        label = "HTTP",
-                        selected = scheme == "http",
-                        onClick = { scheme = "http" },
-                    )
-                    TvSelectableChip(
-                        label = "HTTPS",
-                        selected = scheme == "https",
-                        onClick = { scheme = "https" },
-                    )
-                }
-            }
             OutlinedTextField(
                 value = host,
                 onValueChange = { rawInput ->
@@ -227,7 +218,10 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                     if (kind == ProxyEditorKind.HTTP && trimmed.contains("://")) {
                         val parsed = runCatching { URI(trimmed) }.getOrNull()
                         if (parsed?.host != null) {
-                            scheme = parsed.scheme?.lowercase()?.takeIf { it == "https" } ?: "http"
+                            scheme =
+                                parsed.scheme?.lowercase()?.takeIf {
+                                    it == "https" && scheme == "https"
+                                } ?: "http"
                             host = parsed.host.removeSurrounding("[", "]")
                             if (parsed.port > 0) port = parsed.port.toString()
                             return@OutlinedTextField
@@ -235,7 +229,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                     }
                     host = trimmed
                 },
-                label = { Text("Host or IP") },
+                label = { Text(stringResource(R.string.tv_proxy_host_label)) },
                 singleLine = true,
                 shape = TvShapes.Medium,
                 colors = fieldColors,
@@ -248,7 +242,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
             OutlinedTextField(
                 value = port,
                 onValueChange = { v -> port = v.filter { it.isDigit() }.take(5) },
-                label = { Text("Port") },
+                label = { Text(stringResource(R.string.settings_socks5_dialog_hint_port)) },
                 singleLine = true,
                 shape = TvShapes.Medium,
                 colors = fieldColors,
@@ -261,7 +255,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
             OutlinedTextField(
                 value = user,
                 onValueChange = { user = it },
-                label = { Text("Username (optional)") },
+                label = { Text(stringResource(R.string.settings_socks5_dialog_hint_username)) },
                 singleLine = true,
                 shape = TvShapes.Medium,
                 colors = fieldColors,
@@ -271,7 +265,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
             OutlinedTextField(
                 value = pass,
                 onValueChange = { pass = it },
-                label = { Text("Password (optional)") },
+                label = { Text(stringResource(R.string.settings_socks5_dialog_hint_password)) },
                 singleLine = true,
                 shape = TvShapes.Medium,
                 colors = fieldColors,
@@ -286,13 +280,13 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
             Spacer(Modifier.height(TvSpacing.GroupGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 TvButton(
-                    text = if (enabled) "Save" else "Save and enable",
+                    text = stringResource(if (enabled) R.string.lbl_save else R.string.tv_proxy_save_enable),
                     onClick = {
                         val p = port.toIntOrNull() ?: 0
                         if (host.isBlank() || p <= 0 || p > 65535) {
                             Toast.makeText(
                                 context,
-                                "Enter a valid host and port (1–65535).",
+                                context.getString(R.string.tv_proxy_err_host_port),
                                 Toast.LENGTH_SHORT,
                             ).show()
                             return@TvButton
@@ -345,14 +339,18 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                             withContext(Dispatchers.Main) {
                                 existing = ep
                                 enabled = true
-                                Toast.makeText(context, "Saved — proxy is active.", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.tv_proxy_saved_active),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             }
                         }
                     },
                 )
                 if (enabled) {
                     TvButton(
-                        text = "Disable",
+                        text = stringResource(R.string.firewall_bubble_action_disable),
                         destructive = true,
                         onClick = {
                             scope.launch(Dispatchers.IO) {
@@ -363,7 +361,11 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                                 appConfig.removeProxy(type, AppConfig.ProxyProvider.CUSTOM)
                                 withContext(Dispatchers.Main) {
                                     enabled = false
-                                    Toast.makeText(context, "Disabled.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.lbl_disabled),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                             }
                         },

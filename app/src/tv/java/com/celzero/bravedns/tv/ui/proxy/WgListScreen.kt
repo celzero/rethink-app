@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
@@ -41,6 +42,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
@@ -88,8 +90,8 @@ fun WgListScreen(navController: NavController) {
     }
 
     TvScreenScaffold(
-        title = "WireGuard tunnels",
-        subtitle = "Create a new tunnel, import a .conf file, or open a tunnel to manage peers and status.",
+        title = stringResource(R.string.tv_wg_list_title),
+        subtitle = stringResource(R.string.tv_wg_list_subtitle),
     ) {
         Column(
             modifier = Modifier
@@ -103,22 +105,22 @@ fun WgListScreen(navController: NavController) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SettingSectionHeader(
-                    text = "Tunnels (${tunnels.size})",
+                    text = stringResource(R.string.tv_wg_list_header_fmt, tunnels.size),
                     modifier = Modifier.weight(1f),
                 )
                 TvButton(
-                    text = "+ Create tunnel",
+                    text = stringResource(R.string.lbl_create),
                     onClick = { navController.navigate("wg/edit?id=-1") },
                 )
                 TvButton(
-                    text = "Import .conf",
+                    text = stringResource(R.string.lbl_import),
                     onClick = { navController.navigate("wg/import") },
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 )
                 if (tunnels.isNotEmpty()) {
                     TvButton(
-                        text = "Delete all",
+                        text = stringResource(R.string.univ_ip_delete_dialog_positive),
                         destructive = true,
                         onClick = { confirmDeleteAll = true },
                     )
@@ -126,7 +128,7 @@ fun WgListScreen(navController: NavController) {
             }
             if (tunnels.isEmpty()) {
                 Text(
-                    text = "No WireGuard tunnels yet. Choose \"+ Create tunnel\" to generate keys on this TV, or \"Import .conf\" to load an existing configuration.",
+                    text = stringResource(R.string.wireguard_no_config_msg),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                 )
@@ -145,9 +147,9 @@ fun WgListScreen(navController: NavController) {
 
     if (confirmDeleteAll) {
         RulesConfirmDialog(
-            title = "Delete all WireGuard tunnels?",
-            message = "This permanently deletes all ${tunnels.size} WireGuard configurations and stops any active WireGuard tunnels.",
-            confirmLabel = "Delete all",
+            title = stringResource(R.string.tv_wg_list_delete_all_title),
+            message = stringResource(R.string.tv_wg_list_delete_all_msg_fmt, tunnels.size),
+            confirmLabel = stringResource(R.string.univ_ip_delete_dialog_positive),
             onConfirm = {
                 confirmDeleteAll = false
                 scope.launch(Dispatchers.IO) {
@@ -156,7 +158,7 @@ fun WgListScreen(navController: NavController) {
                         reloadKey++
                         Utilities.showToastUiCentered(
                             context,
-                            "Deleted all WireGuard tunnels.",
+                            context.getString(R.string.tv_wg_list_deleted_toast),
                             Toast.LENGTH_SHORT,
                         )
                     }
@@ -208,7 +210,7 @@ private fun TunnelCard(wg: WgConfigFilesImmutable, onClick: () -> Unit) {
             Spacer(Modifier.width(TvSpacing.IconTextGap))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = wg.name.ifBlank { "tunnel #${wg.id}" },
+                    text = wg.name.ifBlank { stringResource(R.string.tv_wg_tunnel_fallback_fmt, wg.id) },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -217,10 +219,10 @@ private fun TunnelCard(wg: WgConfigFilesImmutable, onClick: () -> Unit) {
                 if (hasTags) {
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (wg.isCatchAll) TagPill("catch-all")
-                        if (wg.isLockdown) TagPill("lockdown")
-                        if (wg.oneWireGuard) TagPill("one-WG")
-                        if (wg.useOnlyOnMetered) TagPill("metered-only")
+                        if (wg.isCatchAll) TagPill(stringResource(R.string.catch_all_wg_dialog_title))
+                        if (wg.isLockdown) TagPill(stringResource(R.string.firewall_rule_global_lockdown))
+                        if (wg.oneWireGuard) TagPill(stringResource(R.string.tv_wg_tag_one_wg))
+                        if (wg.useOnlyOnMetered) TagPill(stringResource(R.string.ada_app_metered))
                     }
                 }
             }
@@ -233,7 +235,7 @@ private fun TunnelCard(wg: WgConfigFilesImmutable, onClick: () -> Unit) {
 private fun ActiveTile(active: Boolean) {
     val container = if (active) TvColors.SuccessContainer else TvColors.SurfaceContainerHighest
     val content = if (active) TvColors.Success else MaterialTheme.colorScheme.onSurfaceVariant
-    val text = if (active) "ON" else "OFF"
+    val text = stringResource(if (active) R.string.lbl_on else R.string.lbl_off).uppercase()
     Box(
         modifier = Modifier
             .background(container, TvShapes.Pill)
