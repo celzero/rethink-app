@@ -8,20 +8,20 @@
     <string name="lbl_dismiss" translatable="true">Απόρριψη</string>
     <string name="lbl_all" translatable="true">Όλα</string>
     <string name="lbl_allowed" translatable="true">Επιτρέπεται</string>
-    <string name="lbl_maybe_blocked" translatable="true">Ίσως μπλοκαρισμένο</string>
+    <string name="lbl_maybe_blocked" translatable="true">Ίσως αποκλείστηκε</string>
     <string name="lbl_blocked" translatable="true">Αποκλεισμένο</string>
     <string name="lbl_disabled" translatable="true">Απενεργοποιημένο</string>
     <string name="lbl_action_required" translatable="true">Απαιτείται δράση</string>
     <string name="lbl_rules" translatable="true">κανόνες</string>
     <string name="lbl_configure" translatable="true">Ρύθμιση παραμέτρων</string>
-    <string name="lbl_logs" translatable="true">αρχεία καταγραφής</string>
-    <string name="lbl_network" translatable="true">δίκτυο</string>
+    <string name="lbl_logs" translatable="true">Αρχεία καταγραφής</string>
+    <string name="lbl_network" translatable="true">Δίκτυο</string>
     <string name="lbl_create" translatable="true">Δημιουργία</string>
     <string name="lbl_import" translatable="true">Εισαγωγή</string>
     <string name="lbl_public_key" translatable="true">Δημόσιο κλειδί</string>
     <string name="lbl_addresses" translatable="true">Διευθύνσεις</string>
     <string name="lbl_dns_servers" translatable="true">Διακομιστές DNS</string>
-    <string name="lbl_include" translatable="true">Συμπεριλάβετε το</string>
+    <string name="lbl_include" translatable="true">Συμπερίληψη</string>
     <string name="lbl_select_all" translatable="true">επιλέξτε τα όλα</string>
     <string name="lbl_active" translatable="true">Ενεργό</string>
     <string name="lbl_inactive" translatable="true">Ανενεργό</string>
@@ -32,7 +32,7 @@
     <string name="lbl_insecure" translatable="true">(ανασφαλής)</string>
     <string name="lbl_optional" translatable="true">(προαιρετικά)</string>
     <string name="lbl_allowed_ips" translatable="true">Επιτρεπόμενες IPs</string>
-    <string name="lbl_save" translatable="true">αποθήκευση</string>
+    <string name="lbl_save" translatable="true">Αποθήκευση</string>
     <string name="lbl_status" translatable="true">Κατάσταση</string>
     <string name="lbl_remove" translatable="true">Αφαίρεση</string>
     <string name="lbl_last" translatable="true">Τελευταίο</string>
@@ -43,10 +43,10 @@
     <string name="lbl_secure" translatable="true">ασφαλής</string>
     <string name="slide_2_title" translatable="true">Καλώς ήρθατε</string>
     <string name="slide_1_title" translatable="true">Ελεύθερο και ανοιχτό λογισμικό</string>
-    <string name="allow" translatable="true">επιτρέπουν τη δυνατότητα</string>
-    <string name="bypass_universal" translatable="true">γενική παράκαμψη</string>
-    <string name="exclude" translatable="true">αποκλείστε το</string>
-    <string name="isolate" translatable="true">απομονώστε το</string>
+    <string name="allow" translatable="true">Να επιτρέπεται</string>
+    <string name="bypass_universal" translatable="true">Παράκαμψη καθολικών κανόνων</string>
+    <string name="exclude" translatable="true">Εξαίρεση</string>
+    <string name="isolate" translatable="true">Απομόνωση</string>
     <string name="warning_title" description="Status indicator text shown in a warning notification." translatable="true">Προειδοποίηση: Το Rethink έχει απενεργοποιηθεί</string>
     <string name="notification_content" description="Indicates what will happen if the user taps the notification." translatable="true">Πατήστε για να αλλάξετε τη ρύθμιση προστασίας</string>
     <string name="firewall_mode_notification_title" translatable="true">Προστατεύεσαι! Συνδεθήκατε στο τείχος προστασίας.</string>
@@ -76,15 +76,15 @@
     <string name="lbl_private_key" translatable="true">Ιδιωτικό κλειδί</string>
     <string name="lbl_generated" translatable="true">(δημιουργείται)</string>
     <string name="lbl_random" translatable="true">(τυχαίο)</string>
-    <string name="lbl_add" translatable="true">προσθήκη</string>
-    <string name="lbl_app_wise" translatable="true">ανά εφαρμογή</string>
+    <string name="lbl_add" translatable="true">Προσθήκη</string>
+    <string name="lbl_app_wise" translatable="true">Ανά εφαρμογή</string>
     <string name="lbl_day" translatable="true">ημέρα</string>
     <string name="lbl_cache" translatable="true">Κρυφή μνήμη</string>
     <string name="lbl_anonymous" translatable="true">ανώνυμος</string>
-    <string name="slide_1_desc" translatable="true">Rethink είναι ένα λογισμικό ανοικτού κώδικα που υποστηρίζεται από το πρόγραμμα Mozilla Builders MVP.</string>
+    <string name="slide_1_desc" translatable="true">Το Rethink είναι ένα λογισμικό ανοικτού κώδικα που υποστηρίζεται από το πρόγραμμα Mozilla Builders MVP.</string>
     <string name="slide_2_desc" translatable="true">Το Rethink είναι ο ευκολότερος τρόπος για να παρακολουθείτε τη δραστηριότητα του δικτύου, παρακάμπτοντας τη λογοκρισία του Διαδικτύου, και τις εφαρμογές μεσω του τείχους προστασίας στην Android συσκευή σας.</string>
     <string name="dns_mode_notification_title" translatable="true">Προστατεύεσαι! Συνδεθήκατε με ενα γρήγορο και ασφαλές DNS.</string>
-    <string name="bypass_dns_firewall" translatable="true">παράκαμψη dns &amp; τείχος προστασίας</string>
+    <string name="bypass_dns_firewall" translatable="true">Παράκαμψη DNS και τείχους προστασίας</string>
     <string name="hybrid_mode_notification_title" translatable="true">Προστατεύεσαι! Συνδεθήκατε με DNS + τείχος προστασίας.</string>
     <string name="status_waiting" description="This text appears during the connection process if Rethink needs user permission or the phone is offline." translatable="true">αναμονή</string>
     <string name="status_failing" description="This text appears if the connection is currently not working correctly. [CHAR_LIMIT=NONE]" translatable="true">αποτυχία</string>
@@ -98,7 +98,7 @@
     <string name="lbl_http_socks5" translatable="true">HTTPS &amp; SOCKS5</string>
     <string name="lbl_preshared_key" translatable="true">Preshared κλειδί</string>
     <string name="lbl_peer" translatable="true">Peer</string>
-    <string name="block" translatable="true">block</string>
+    <string name="block" translatable="true">Αποκλεισμός</string>
     <string name="status_protected_with_http_private_dns" translatable="true">προστατευμένο με onedrive και ιδιωτικά dns</string>
     <string name="status_protected_with_wg" translatable="true">προστατευμένο με wireguard</string>
     <string name="notification_action_stop_vpn" translatable="true">STOP</string>
@@ -142,9 +142,9 @@
     <string name="always_on_dialog_stop_heading" translatable="true">Πάντα ενεργοποιημένο VPN</string>
     <string name="always_on_dialog_stop_message" translatable="true">Το Always-on VPN είναι ενεργοποιημένο για το Rethink. Είστε σίγουροι ότι θέλετε να σταματήσετε το Rethink ούτως ή άλλως;</string>
     <string name="private_dns_dialog_heading" translatable="true">Απενεργοποιήστε το Private DNS</string>
-    <string name="private_dns_dialog_desc" translatable="true">Οι ρυθμίσεις DNS του Rethink παρακάμπτονται από το Private DNS του Android. \n \nΓια να χρησιμοποιήσετε το DNS του Rethink μεταβείτε στις Ρυθμίσεις του Android και απενεργοποιήστε το \"Private DNS\".</string>
+    <string name="private_dns_dialog_desc" translatable="true">Οι ρυθμίσεις DNS του Rethink παρακάμπτονται από τη ρύθμιση Ιδιωτικού DNS του Android.\n\nΓια να χρησιμοποιήσετε το DNS του Rethink, μεταβείτε στις Ρυθμίσεις Android και απενεργοποιήστε το Ιδιωτικό DNS.</string>
     <string name="private_dns_dialog_positive" translatable="true">Μεταβείτε στις Ρυθμίσεις</string>
-    <string name="firewall_act_universal_tab" translatable="true">καθολικό</string>
+    <string name="firewall_act_universal_tab" translatable="true">Καθολικό</string>
     <string name="doh_custom_url_remove_dialog_title" translatable="true">Διαγραφή τελικού σημείου DoH;</string>
     <string name="doh_custom_url_remove_dialog_message" translatable="true">Διαγράψτε το DNS over Https endpoints από την αποθηκευμένη ρύθμιση παραμέτρων.</string>
     <string name="doh_custom_url_remove_success" translatable="true">Το τελικό σημείο διαγράφηκε.</string>
@@ -157,11 +157,245 @@
     <string name="bsct_app_info" translatable="true">Πληροφορίες εφαρμογής</string>
     <string name="bsct_block" translatable="true">Αποκλεισμός, παράκαμψη, εξαίρεση, απομόνωση &lt;u&gt;αυτής της εφαρμογής&lt;/u&gt;</string>
     <string name="bsct_conn_desc_allowed" translatable="true">επιτρέπεται στο %1$s %2$s</string>
-    <string name="bsct_conn_rule_explanation" translatable="true">&lt;u&gt;#1&lt;/u&gt;: Αποκλείει μια εφαρμογή από τη σύνδεση στο Internet. \n &lt;u&gt;#2&lt;/u&gt;: Αποκλείει οποιαδήποτε εφαρμογή από τη σύνδεση σε μια συγκεκριμένη IP. \n &lt;u&gt;#3&lt;/u&gt;: Αποκλείει όλες τις συνδέσεις όταν η συσκευή είναι κλειδωμένη (Universal Firewall). \n &lt;u&gt;#4&lt;/u&gt;: Αποκλείει οποιαδήποτε εφαρμογή που δεν χρησιμοποιείται (Universal Firewall). \n &lt;u&gt;#5&lt;/u&gt;: Μπλοκάρει τις συνδέσεις όταν η εφαρμογή προέλευσης είναι άγνωστη (Universal Firewall). \n &lt;u&gt;#6&lt;/u&gt;: Αποκλείει όλη την κυκλοφορία UDP εκτός από το DNS (Universal Firewall). \n &lt;u&gt;#7&lt;/u&gt;: Αποκλείει τις συνδέσεις όταν παρακάμπτεται το DNS (Universal Firewall).</string>
+    <string name="bsct_conn_rule_explanation" translatable="true">&lt;u&gt;#1&lt;/u&gt;: Αποκλείει μια εφαρμογή από τη σύνδεση στο διαδίκτυο.\n&lt;u&gt;#2&lt;/u&gt;: Αποκλείει οποιαδήποτε εφαρμογή από τη σύνδεση με συγκεκριμένη διεύθυνση IP.\n&lt;u&gt;#3&lt;/u&gt;: Αποκλείει όλες τις συνδέσεις όταν η συσκευή είναι κλειδωμένη (Universal Firewall).\n&lt;u&gt;#4&lt;/u&gt;: Αποκλείει οποιαδήποτε εφαρμογή δεν χρησιμοποιείται (Universal Firewall).\n&lt;u&gt;#5&lt;/u&gt;: Αποκλείει συνδέσεις όταν η εφαρμογή προέλευσης είναι άγνωστη (Universal Firewall).\n&lt;u&gt;#6&lt;/u&gt;: Αποκλείει όλη την κίνηση UDP εκτός από το DNS (Universal Firewall).\n&lt;u&gt;#7&lt;/u&gt;: Αποκλείει συνδέσεις όταν παρακάμπτεται το DNS (Universal Firewall).</string>
     <string name="always_on_dialog_lockdown_stop_message" translatable="true">Το Rethink τρέχει το VPN σε κατάσταση <i>Lockdown</i>. Η διακοπή της θα είχε ως αποτέλεσμα την απώλεια της συνδεσιμότητας στο Internet για αυτό το προφίλ χρήστη. Θέλετε να συνεχίσετε ούτως ή άλλως;</string>
     <string name="firewall_act_network_monitor_tab" translatable="true">Δίκτυο</string>
     <string name="dns_act_configure_tab" translatable="true">Ρύθμιση παραμέτρων</string>
     <string name="univ_firewall_dialog_title" translatable="true">Διαγραφή κανόνα IP;</string>
     <string name="univ_firewall_dialog_message" translatable="true">Η διαγραφή αυτού του κανόνα θα επιτρέψει σε οποιαδήποτε εφαρμογή να συνδεθεί σε αυτήν την IP. Θέλετε να προχωρήσετε;</string>
     <string name="dot_custom_url_remove_dialog_message" translatable="true">Διαγράψτε το τελικό σημείο DNS over TLS από την αποθηκευμένη ρύθμιση παραμέτρων.</string>
+    <string name="lbl_unknown" translatable="true">Άγνωστο</string>
+    <string name="lbl_on" translatable="true">ενεργό</string>
+    <string name="lbl_off" translatable="true">Κλειστό</string>
+    <string name="log_activity_conn_count" translatable="true">%1$d συνδέσεις</string>
+    <string name="log_activity_interval_empty" translatable="true">Δεν καταγράφηκε δραστηριότητα κατά τη διάρκεια αυτής της περιόδου</string>
+    <string name="logs_card_grid_desc" translatable="true">Πλέγμα δραστηριότητας· πατήστε για να δείτε λεπτομέρειες</string>
+    <string name="lbl_enable" translatable="true">Ενεργοποίηση</string>
+    <string name="lbl_wildcard" translatable="true">Μπαλαντέρ</string>
+    <string name="restore_defaults_dialog_title" translatable="true">Επαναφορά προεπιλεγμένων ρυθμίσεων;</string>
+    <string name="restore_defaults_dialog_message" translatable="true">Όλες οι ρυθμίσεις σε αυτήν την οθόνη θα επανέλθουν στις προεπιλεγμένες τιμές τους. Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.</string>
+    <string name="restore_defaults_success_toast" translatable="true">Οι ρυθμίσεις επανήλθαν στις προεπιλεγμένες τιμές</string>
+    <string name="lbl_qr_code" translatable="true">QR Code</string>
+    <string name="lbl_wireguard" translatable="true">μπαλαντέρ</string>
+    <string name="lbl_app_rules" translatable="true">Κανόνες εφαρμογής</string>
+    <string name="lbl_notes" translatable="true">Σημειώσεις</string>
+    <string name="hint_notes" translatable="true">Προσθήκη σημειώσεις σχετικά με αυτή την εφαρμογή</string>
+    <string name="ctbs_note_char_counter" translatable="true">%1$d/%2$d</string>
+    <string name="ctbs_app_notes_too_long" translatable="true">Οι σημειώσεις μπορούν να έχουν έως 500 χαρακτήρες</string>
+    <string name="ctbs_app_notes_save_failed" translatable="true">Η αποθήκευση των σημειώσεων απέτυχε</string>
+    <string name="lbl_listen_port" translatable="true">Θύρα ακρόασης</string>
+    <string name="lbl_mtu" translatable="true">MTU</string>
+    <string name="lbl_auto" translatable="true">(auto)</string>
+    <string name="lbl_unselect_all" translatable="true">Κατάργηση επιλογής όλων</string>
+    <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
+    <string name="proxy_app_routed_via" translatable="true">Δρομολόγηση μέσω %1$s</string>
+    <string name="proxy_app_owned_by_other_toast" translatable="true">Το %1$s έχει ήδη δρομολογηθεί μέσω %2$s. Αφαιρέστε το πρώτα από εκεί.</string>
+    <string name="settings_socks5_apps_btn" translatable="true">Εφαρμογές (%1$s)</string>
+    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
+    <string name="settings_socks5_no_apps_hint" translatable="true">Δεν έχουν επιλεγεί εφαρμογές. Το SOCKS5 δρομολογεί μόνο τις εφαρμογές που επιλέγετε.</string>
+    <string name="socks5_enable_cd" translatable="true">Χρήση διακομιστή μεσολάβησης SOCKS5</string>
+    <string name="settings_socks5_heading_on" translatable="true">Ο διακομιστής μεσολάβησης SOCKS5 είναι ενεργοποιημένος</string>
+    <plurals name="settings_wireguard_heading_on">
+        <item quantity="one">%1$d ρύθμιση WireGuard είναι ενεργή</item>
+        <item quantity="other">Είναι ενεργές %1$d ρυθμίσεις WireGuard</item>
+    </plurals>
+    <string name="socks5_server_title" translatable="true">Διακομιστής</string>
+    <string name="socks5_auth_title" translatable="true">Έλεγχος ταυτότητας (προαιρετικός)</string>
+    <string name="socks5_auth_none" translatable="true">Χωρίς έλεγχο ταυτότητας</string>
+    <string name="socks5_auth_user" translatable="true">Όνομα χρήστη: %1$s</string>
+    <string name="socks5_options_title" translatable="true">Επιλογές</string>
+    <string name="socks5_apps_desc" translatable="true">Μόνο οι εφαρμογές που επιλέγετε χρησιμοποιούν SOCKS5. Οι εφαρμογές που δρομολογούνται ήδη μέσω ρύθμισης WireGuard εμφανίζονται με γκρι χρώμα.</string>
+    <string name="socks5_forwarder_title" translatable="true">Εφαρμογή προώθησης</string>
+    <string name="socks5_forwarder_desc" translatable="true">Η εφαρμογή που εκτελεί τον διακομιστή SOCKS5 σε αυτήν τη συσκευή. Η δική της κίνηση δικτύου δεν δρομολογείται ποτέ ξανά μέσω SOCKS5.</string>
+    <string name="socks5_forwarder_value" translatable="true">Εφαρμογή προώθησης: %1$s</string>
+    <string name="socks5_unsaved" translatable="true">Μη αποθηκευμένες αλλαγές</string>
+    <string name="socks5_revert" translatable="true">Επαναφορά αλλαγών</string>
+    <string name="socks5_saved_toast" translatable="true">Οι ρυθμίσεις SOCKS5 αποθηκεύτηκαν</string>
+    <string name="socks5_discard_title" translatable="true">Απόρριψη μη αποθηκευμένων αλλαγών;</string>
+    <string name="socks5_discard" translatable="true">Απόρριψη</string>
+    <string name="socks5_simple_desc" translatable="true">Όλες οι εφαρμογές χρησιμοποιούν SOCKS5, εκτός από όσες δρομολογούνται μέσω ρύθμισης WireGuard.</string>
+    <string name="socks5_all_apps_label" translatable="true">Όλες οι εφαρμογές</string>
+    <string name="socks5_all_apps_wg_conflict" translatable="true">Το WireGuard δρομολογεί όλη την κίνηση των εφαρμογών (Απλή λειτουργία ή ρύθμιση για όλες τις εφαρμογές). Απενεργοποιήστε το πρώτα για να δρομολογήσετε όλες τις εφαρμογές μέσω SOCKS5.</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">Το SOCKS5 δρομολογεί όλες τις εφαρμογές. Αλλάξτε πρώτα το SOCKS5 σε Σύνθετη λειτουργία.</string>
+    <string name="socks5_uptime" translatable="true">%1$s · ενεργό εδώ και %2$s</string>
+    <string name="socks5_lockdown_loopback" translatable="true">Πάντα ενεργό όσο είναι ενεργοποιημένη η ρύθμιση «Αποκλεισμός συνδέσεων χωρίς VPN» του Android: το Android αποκλείει τις εφαρμογές εκτός VPN, οπότε η κίνηση της εφαρμογής προώθησης δρομολογείται μέσω του Rethink. <u>Δείτε τις ρυθμίσεις VPN</u>.</string>
+    <string name="lbl_persistent_keepalive" translatable="true">Διαρκής διατήρηση σύνδεσης</string>
+    <string name="lbl_saving" translatable="true">Αποθήκευση…</string>
+    <string name="lbl_plan" translatable="true">Σχέδιο</string>
+    <string name="lbl_expires_on" translatable="true">Ισχύει έως</string>
+    <string name="lbl_cancelled" translatable="true">Ακυρώθηκε</string>
+    <string name="lbl_expired" translatable="true">Έληξε</string>
+    <string name="lbl_grace_period" translatable="true">Περίοδος χάριτος</string>
+    <string name="lbl_paused" translatable="true">Σε παύση</string>
+    <string name="lbl_idle" translatable="true">Σε αδράνεια</string>
+    <string name="lbl_split" translatable="true">Διαχωρισμός</string>
+    <string name="lbl_on_device" translatable="true">Στη συσκευή</string>
+    <string name="lbl_unselected" translatable="true">Μη επιλεγμένο</string>
+    <string name="lbl_notification" translatable="true">Ειδοποίηση</string>
+    <string name="lbl_test" translatable="true">Τέστ</string>
+    <string name="lbl_protos" translatable="true">protos</string>
+    <string name="lbl_experimental" translatable="true">(πειραματικό)</string>
+    <string name="lbl_service_providers" translatable="true">Πάροχοι υπηρεσιών</string>
+    <string name="lbl_hop" translatable="true">Αναμεταδότες</string>
+    <string name="lbl_manual" translatable="true">Εγχειρίδιο</string>
+    <string name="lbl_bootstrap" translatable="true">Αρχικοποίηση</string>
+    <string name="lbl_default" translatable="true">Προεπιλογή</string>
+    <string name="lbl_action" translatable="true">Δράση</string>
+    <string name="lbl_connect" translatable="true">Σύνδεση</string>
+    <string name="lbl_criteria" translatable="true">Κριτήρια</string>
+    <string name="memory_notification_text">Το Rethink αντιμετωπίζει έλλειψη μνήμης. Οι ενέργειες του συστήματος ενδέχεται να είναι περιορισμένες.</string>
+    <string name="ip_mismatch_notification_title" translatable="true">Ασυμφωνία πρωτοκόλλου δικτύου</string>
+    <string name="ip_mismatch_notification_content" translatable="true">Το επιλεγμένο πρωτόκολλο IP δεν είναι διαθέσιμο στο τρέχον δίκτυο. Επιλέξτε τη λειτουργία «IPv4 και IPv6» ή «Αυτόματη» για να παραμείνετε συνδεδεμένοι.</string>
+    <string name="wireguard_title" translatable="true">Ασφαλίστε τη σύνδεσή σας στο διαδίκτυο με το WireGuard</string>
+    <string name="wireguard_desc" translatable="true">Κρυπτογραφήστε την κίνηση στο διαδίκτυο με το WireGuard. Επιλέξτε διαφορετικές διαδρομές για διαφορετικές εφαρμογές.</string>
+    <string name="firewall_title" translatable="true">Προστατέψτε τη συσκευή Android σας με τείχος προστασίας</string>
+    <string name="firewall_desc" translatable="true">Ελέγξτε τη χρήση του διαδικτύου από τις εφαρμογές· περιορίστε τις συνδέσεις ανάλογα με την εφαρμογή ή τη δραστηριότητα δικτύου.</string>
+    <string name="dns_title" translatable="true">Αποκλεισμός διαφημίσεων και κακόβουλου λογισμικού μέσω DNS</string>
+    <string name="dns_desc" translatable="true">Επιλέξτε ανάμεσα σε περισσότερες από 190 λίστες για να αποκλείσετε διαφημίσεις, ιχνηλάτες και κακόβουλο λογισμικό.</string>
+    <string name="untracked" translatable="true">Μη παρακολουθούμενο</string>
+    <string name="hybrid_mode_with_proxy_notification_title" translatable="true">Προστατευμένη σύνδεση! Συνδεθήκατε σε DNS + τείχος προστασίας + διακομιστή μεσολάβησης.</string>
+    <string name="status_no_network" translatable="true">Χωρίς σύνδεση δικτύου</string>
+    <string name="notification_action_resume_vpn" translatable="true">ΣΥΝΕΧΙΣΗ</string>
+    <string name="conn_track_clear_rule_logs_title" translatable="true">Να διαγραφούν τα αρχεία καταγραφής για αυτόν τον κανόνα;</string>
+    <string name="conn_track_clear_rule_logs_message" translatable="true">Αυτό θα διαγράψει μόνο τα αρχεία καταγραφής δικτύου για τον κανόνα τείχους προστασίας που προβάλλεται αυτήν τη στιγμή. Αυτή η ενέργεια δεν μπορεί να αναιρεθεί. Θέλετε να συνεχίσετε;</string>
+    <string name="bsct_meta_destination" translatable="true">Προορισμός</string>
+    <string name="bsct_meta_activity" translatable="true">Δραστηριότητα</string>
+    <string name="bsct_meta_info" translatable="true">Πληροφορίες</string>
+    <string name="doh_empty_state_title" translatable="true">Δεν υπάρχουν τελικά σημεία DoH</string>
+    <string name="doh_empty_state_desc" translatable="true">Προσθέστε ένα τελικό σημείο DNS-over-HTTPS για να ξεκινήσετε.</string>
+    <string name="odoh_empty_state_title" translatable="true">Δεν υπάρχουν τελικά σημεία ODoH</string>
+    <string name="odoh_empty_state_desc" translatable="true">Προσθέστε ένα τελικό σημείο Oblivious DNS-over-HTTPS για να ξεκινήσετε.</string>
+    <string name="dot_empty_state_title" translatable="true">Δεν υπάρχουν τελικά σημεία DoT</string>
+    <string name="dot_empty_state_desc" translatable="true">Προσθέστε ένα τελικό σημείο DNS-over-TLS για να ξεκινήσετε.</string>
+    <string name="dns_proxy_empty_state_title" translatable="true">Δεν υπάρχουν τελικά σημεία διακομιστή μεσολάβησης DNS</string>
+    <string name="dns_proxy_empty_state_desc" translatable="true">Προσθέστε ένα τελικό σημείο διακομιστή μεσολάβησης DNS για να ξεκινήσετε.</string>
+    <string name="dns_crypt_empty_state_title" translatable="true">Δεν υπάρχουν τελικά σημεία DNSCrypt</string>
+    <string name="dns_crypt_empty_state_desc" translatable="true">Προσθέστε ένα τελικό σημείο DNSCrypt για να ξεκινήσετε.</string>
+    <string name="rethink_empty_state_title" translatable="true">Δεν βρέθηκαν λίστες αποκλεισμού</string>
+    <string name="rethink_empty_state_desc" translatable="true">Κατεβάστε ή διαμορφώστε μια λίστα αποκλεισμού για να ξεκινήσετε.</string>
+    <string name="settings_socks5_vpn_disabled_error" translatable="true">Εκκινήστε το Rethink για να συνεχίσετε.</string>
+    <string name="settings_orbot_notification_content" translatable="true">Αποτυχία εκκίνησης του Tor ως διακομιστή μεσολάβησης. Ανοίξτε την εφαρμογή Orbot για να το εκκινήσετε χειροκίνητα.</string>
+    <string name="settings_autostart_bootup_heading" translatable="true">Αυτόματη εκκίνηση κατά την ενεργοποίηση της συσκευής (πειραματικό)</string>
+    <string name="settings_autostart_bootup_desc" translatable="true">Κατά την ενεργοποίηση της συσκευής, εκκινείται το Rethink αν εκτελούνταν πριν από τον τερματισμό της.</string>
+    <string name="settings_default_dns_desc" translatable="true">Χρησιμοποιείται μόνο κατά την εκκίνηση για τον εντοπισμό της διεύθυνσης IP του κρυπτογραφημένου διακομιστή DNS.</string>
+    <string name="hsf_start_btn_state" translatable="true">Εκκίνηση</string>
+    <string name="hsf_vpn_lockdown_prepare_failure" translatable="true">Το Rethink δεν μπορεί να εκκινηθεί όσο μια άλλη εφαρμογή έχει οριστεί ως VPN πάντα ενεργό με ενεργοποιημένη τη ρύθμιση «Αποκλεισμός συνδέσεων χωρίς VPN» (κλείδωμα). Επεξεργαστείτε τις ρυθμίσεις VPN για να συνεχίσετε.</string>
+    <string name="hsf_start_dialog_header" translatable="true">Εκκίνηση %1$s</string>
+    <string name="hsf_start_dialog_message" translatable="true">Απέχετε μόλις ένα βήμα από ένα ασφαλέστερο Android: δείτε αμέσως τη δραστηριότητα δικτύου και αποκλείστε ιστότοπους, διευθύνσεις IP και εφαρμογές με ύποπτη συμπεριφορά.</string>
+    <string name="hsf_start_dialog_positive" translatable="true">Έναρξη</string>
+    <string name="update_complete_action_snack" translatable="true">ΕΠΑΝΕΚΚΙΝΗΣΗ</string>
+    <string name="rt_download_start" translatable="true">Λήψη λιστών αποκλεισμού…</string>
+    <string name="brbs_backup_dialog_message" translatable="true">Δημιουργεί αντίγραφο ασφαλείας των ρυθμίσεων της εφαρμογής και των αρχείων καταγραφής δικτύου και DNS σε ένα αρχείο. Αυτό θα επανεκκινήσει το VPN.</string>
+    <string name="brbs_restore_dialog_message" translatable="true">Επαναφέρει τις ρυθμίσεις της εφαρμογής και τα αρχεία καταγραφής δικτύου και DNS από ένα αντίγραφο ασφαλείας. Αυτό θα επανεκκινήσει την εφαρμογή.</string>
+    <string name="brbs_restore_complete_toast" translatable="true">Η επαναφορά ολοκληρώθηκε. Η εφαρμογή επανεκκινείται…</string>
+    <string name="ssv_toast_start_rethink" description="This label will appear on the stats screen as toast to start Rethink app" translatable="true">Εκκίνηση του Rethink</string>
+    <string name="wireguard_no_config_msg" translatable="true">Δεν υπάρχουν VPN WireGuard. Προσθέστε μερικά για να ξεκινήσετε.</string>
+    <string name="adv_tasker_dialog_msg" translatable="true">Εισαγάγετε ονόματα πακέτων, διαχωρισμένα με κόμμα, στα οποία επιτρέπεται να εκκινούν ή να διακόπτουν το Rethink.</string>
+    <string name="dns_crypt_custom_url_remove_dialog_title" translatable="true">Διαγραφή του επιλυτή DNSCrypt;</string>
+    <string name="dns_crypt_url_remove_dialog_message" translatable="true">Διαγραφή του επιλυτή DNSCrypt από την αποθηκευμένη διαμόρφωση.</string>
+    <string name="dns_crypt_url_remove_success" translatable="true">Ο επιλυτής DNSCrypt διαγράφηκε.</string>
+    <string name="dns_crypt_relay_remove_dialog_title" translatable="true">Διαγραφή αναμεταδότη DNSCrypt;</string>
+    <string name="dns_crypt_relay_remove_dialog_message" translatable="true">Διαγραφή του αναμεταδότη DNSCrypt από την αποθηκευμένη διαμόρφωση.</string>
+    <string name="dns_crypt_relay_remove_success" translatable="true">Ο αναμεταδότης DNSCrypt διαγράφηκε.</string>
+    <string name="dns_proxy_remove_dialog_title" translatable="true">Διαγράψτε DNS Proxy?</string>
+    <string name="dns_proxy_remove_dialog_message" translatable="true">Διαγραφή του διακομιστή μεσολάβησης DNS από την αποθηκευμένη διαμόρφωση.</string>
+    <string name="dns_proxy_remove_success" translatable="true">Ο διακομιστής μεσολάβησης DNS διαγράφηκε.</string>
+    <string name="local_blocklist_download" translatable="true">Λήψη λιστών αποκλεισμού</string>
+    <string name="local_blocklist_download_desc" translatable="true">Να γίνει λήψη των λιστών αποκλεισμού (περίπου 60 MB) για να χρησιμοποιήσετε αυτήν τη λειτουργία;</string>
+    <string name="local_blocklist_redownload" translatable="true">Ενημερωμένο!</string>
+    <string name="local_blocklist_redownload_desc" translatable="true">Οι λίστες αποκλεισμού στη συσκευή είναι ήδη ενημερωμένες στην πιο πρόσφατη έκδοση v%1$s.</string>
+    <string name="blocklist_update_check_failure" translatable="true">Κάτι πήγε στραβά. Δοκιμάστε ξανά αργότερα!</string>
+    <string name="blocklist_update_check_not_required" translatable="true">Οι λίστες αποκλεισμού είναι ήδη ενημερωμένες.</string>
+    <string name="refresh_complete" translatable="true"><!-- use dc_refresh_toast --> Ο επανασυγχρονισμός της λίστας εφαρμογών ολοκληρώθηκε.</string>
+    <string name="show_logs_disabled_network_message" translatable="true">Η καταγραφή συνδέσεων έχει απενεργοποιηθεί. Για να την ενεργοποιήσετε ξανά, μεταβείτε στις <i>Ρυθμίσεις</i> και ενεργοποιήστε την επιλογή <i>Ενεργοποίηση καταγραφής στη συσκευή.</i></string>
+    <string name="show_logs_disabled_dns_message" translatable="true">Η καταγραφή αιτημάτων DNS έχει απενεργοποιηθεί. Για να την ενεργοποιήσετε ξανά, μεταβείτε στις <i>Ρυθμίσεις</i> και ενεργοποιήστε την επιλογή <i>Ενεργοποίηση καταγραφής στη συσκευή.</i></string>
+    <string name="configure_dns_connected_doh_status" translatable="true">DNS μέσω HTTPS</string>
+    <string name="configure_dns_connected_dns_crypt_status" translatable="true">DNSCrypt</string>
+    <string name="configure_dns_connected_dns_proxy_status" translatable="true">DNS Proxy</string>
+    <string name="configure_dns_connection_name" translatable="true">Συνδέθηκε με %1$s</string>
+    <string name="configure_dns_crypt" translatable="true">DNSCrypt: %1$s επιλυτές</string>
+    <string name="http_proxy_dialog_heading" translatable="true">Ορισμός διακομιστή μεσολάβησης HTTP(S) CONNECT</string>
+    <string name="http_proxy_dialog_desc" translatable="true">Ορίστε μια διεύθυνση URL της μορφής &lt;protocol&gt;://&lt;username&gt;:&lt;password&gt;@&lt;domain-or-ip&gt;:&lt;port&gt;&lt;path&gt;. Παράδειγμα: http://proxy.example.com:8080/</string>
+    <string name="download_update_dialog_title" translatable="true">Νέα Ενημέρωση!</string>
+    <string name="download_update_dialog_message" translatable="true">Μια νέα έκδοση της εφαρμογής είναι διαθέσιμη για λήψη από την ιστοσελίδα. Θέλετε να προχωρήσετε?</string>
+    <string name="download_update_dialog_message_play" translatable="true">Μια νέα έκδοση της εφαρμογής είναι διαθέσιμη στο Google Play. Θέλετε να την ενημερώσετε;</string>
+    <string name="download_update_dialog_message_ok_title" translatable="true">Ενημερωμένο!</string>
+    <string name="download_update_dialog_message_ok" translatable="true">Είστε ήδη στην τελευταία έκδοση.</string>
+    <string name="download_update_dialog_message_success" translatable="true">Η λήψη της λίστας αποκλεισμού ολοκληρώθηκε με επιτυχία.</string>
+    <string name="download_update_dialog_failure_title" translatable="true">Κάτι πήγε στραβά!</string>
+    <string name="download_update_dialog_failure_message" translatable="true">Είτε οι διακομιστές μας δεν λειτουργούν είτε δεν ήταν δυνατή η σύνδεση. Δοκιμάστε ξανά αργότερα.</string>
+    <string name="download_update_dialog_trylater_title" translatable="true">Δεν μπορεί να ενημερωθεί αυτή τη στιγμή</string>
+    <string name="download_update_dialog_trylater_message" translatable="true">Η ενημέρωση δεν μπορεί να εκτελεστεί αυτή τη στιγμή, παρακαλώ δοκιμάστε ξανά αργότερα.</string>
+    <string name="search_firewall_network_log" translatable="true"><font size="12">Αναζήτηση εφαρμογών, διευθύνσεων IP και τομέων</font></string>
+    <string name="search_firewall_all_apps" translatable="true"><font size="12">Αναζήτηση εφαρμογών με UID ή όνομα</font></string>
+    <string name="search_dns_logs" translatable="true"><font size="12">Αναζήτηση ονομάτων τομέων ή διευθύνσεων IP</font></string>
+    <string name="search_universal_ips" translatable="true"><font size="12">Αναζήτηση διευθύνσεων IP</font></string>
+    <string name="search_custom_domains" translatable="true"><font size="12">Αναζήτηση ονομάτων τομέων</font></string>
+    <string name="search_rethinkplus_file_tag" translatable="true"><font size="12">Αναζήτηση λιστών αποκλεισμού</font></string>
+    <string name="search_proxy_add_apps" translatable="true">Αναζήτηση εφαρμογών με βάση το όνομα</string>
+    <string name="app_mode_dns_low_battery" translatable="true">DNS (εξοικονόμηση μπαταρίας)</string>
+    <string name="app_mode_dns" translatable="true">DNS</string>
+    <string name="app_mode_firewall" translatable="true">Τείχος προστασίας</string>
+    <string name="app_mode_dns_firewall" translatable="true">DNS και τείχος προστασίας (προεπιλογή)</string>
+    <string name="app_mode_wireguard" translatable="true">VPN</string>
+    <string name="settings_vpn_heading" translatable="true">vpn</string>
+    <string name="info_dialog_copy_toast_msg" translatable="true">Η διεύθυνση IP αντιγράφηκε.</string>
+    <string name="info_dialog_url_copy_toast_msg" translatable="true">Η διεύθυνση URL αντιγράφηκε</string>
+    <string name="public_key_copy_toast_msg" translatable="true">Το δημόσιο κλειδί αντιγράφηκε.</string>
+    <string name="info_dialog_rethink_toast_msg" translatable="true">Αντιγράφηκε ως διεύθυνση URL DNS-over-HTTPS του RDNS+</string>
+    <string name="settings_enable_logs_desc" translatable="true">Αποθήκευση των αρχείων καταγραφής DNS και τείχους προστασίας τοπικά στη συσκευή.</string>
+    <string name="settings_enable_logs" translatable="true">Ενεργοποίηση καταγραφής στη συσκευή</string>
+    <string name="app_mode_choose" translatable="true">Επιλογή λειτουργίας</string>
+    <string name="connection_http3" translatable="true">HTTP3</string>
+    <string name="relative_time_today" translatable="true">Σήμερα</string>
+    <string name="relative_time_yesterday" translatable="true">Χθές</string>
+    <string name="settings_ip_network_heading" translatable="true">Επιλέξτε έκδοση IP</string>
+    <string name="settings_ip_network_desc" translatable="true">Επιλέξτε ανάμεσα σε εκδόσεις του Πρωτοκόλλου Διαδικτύου.</string>
+    <string name="settings_ptrans_heading" translatable="true">Εξαναγκασμός εξερχόμενης κίνησης μέσω IPv4</string>
+    <string name="settings_ptrans_desc" translatable="true">Μετατροπή της εξερχόμενης κίνησης IPv6 σε IPv4 στη συσκευή. Ενεργοποιήστε τη λειτουργία αν είστε συνδεδεμένοι σε δίκτυο μόνο IPv4.</string>
+    <string name="settings_connectivity_checks" translatable="true">Εκτέλεση ελέγχων συνδεσιμότητας</string>
+    <string name="settings_connectivity_checks_desc" translatable="true">Οι έλεγχοι συνδεσιμότητας αποστέλλονται για να διαπιστωθεί αν είναι δυνατή η σύνδεση.</string>
+    <string name="settings_allow_lan_heading" translatable="true">Μη δρομολόγηση ιδιωτικών διευθύνσεων IP</string>
+    <string name="settings_allow_lan_desc" translatable="true">Εξαιρέστε τις διαδρομές LAN, loopback, broadcast και link-local από τη σήραγγα VPN του Rethink.</string>
+    <string name="settings_mobile_metered_heading" translatable="true">Ογκοχρέωση δικτύων κινητής τηλεφωνίας</string>
+    <string name="settings_mobile_metered_desc" translatable="true">Να θεωρούνται τα δίκτυα κινητής τηλεφωνίας ογκοχρεώσιμα και όλα τα υπόλοιπα μη ογκοχρεώσιμα.</string>
+    <string name="settings_exclude_proxy_apps_heading" translatable="true">Εφαρμογές προώθησης διακομιστή μεσολάβησης loopback</string>
+    <string name="settings_exclude_proxy_apps_desc" translatable="true">Όταν είναι απενεργοποιημένη, εξαιρεί από τη σήραγγα VPN του Rethink τις εφαρμογές προώθησης διακομιστών μεσολάβησης (SOCKS5, HTTP, DNS).</string>
+    <string name="settings_allow_bypass_heading" translatable="true">Ενεργοποίηση ορατότητας δικτύου</string>
+    <string name="settings_allow_bypass_desc" translatable="true">Να επιτρέπεται στις εφαρμογές που υποβάλλουν αιτήματα η πρόσβαση σε όλα τα διαθέσιμα δίκτυα. Αυτές οι εφαρμογές ενδέχεται να παρακάμπτουν τη σήραγγα VPN του Rethink κατ’ απαίτηση. Ορισμένες εφαρμογές για ηχητικές/βιντεοκλήσεις, όπως το Zoom και το Meet, ενδέχεται να χρειάζονται αυτήν τη ρύθμιση για να λειτουργούν σωστά.</string>
+    <string name="settings_lock_down_mode_desc" translatable="true">Ορισμένες επιλογές είναι απενεργοποιημένες όταν το VPN βρίσκεται σε λειτουργία κλειδώματος. <u>Δείτε τις ρυθμίσεις VPN</u>.</string>
+    <string name="settings_lock_down_proxy_desc" translatable="true">Δεν είναι δυνατή η ρύθμιση διακομιστών μεσολάβησης όταν το VPN εκτελείται σε λειτουργία μόνο DNS.</string>
+    <string name="settings_proxy_header" translatable="true">Διακομιστής μεσολάβησης</string>
+    <string name="settings_socks5_heading" translatable="true">Ρύθμιση διακομιστή μεσολάβησης SOCKS5</string>
+    <string name="settings_socks5_desc" translatable="true">Προώθηση συνδέσεων στο τελικό σημείο SOCKS5.</string>
+    <string name="settings_https_heading" translatable="true">Ρύθμιση διακομιστή μεσολάβησης HTTP(S) CONNECT</string>
+    <string name="settings_https_desc" translatable="true">Προώθηση συνδέσεων στο τελικό σημείο HTTP(S) CONNECT.</string>
+    <string name="orbot" translatable="true">Orbot</string>
+    <string name="orbot_socks5" translatable="true">Διακομιστής μεσολάβησης μόνο για TCP</string>
+    <string name="orbot_socks5_desc" translatable="true">Προωθεί όλες τις συνδέσεις TCP στο Orbot.</string>
+    <string name="orbot_http" translatable="true">Διακομιστής μεσολάβησης HTTP</string>
+    <string name="orbot_http_desc" translatable="true">Δημιουργεί σήραγγα HTTP CONNECT προς το Orbot.</string>
+    <string name="orbot_both" translatable="true">Διακομιστής μεσολάβησης TCP + HTTP</string>
+    <string name="orbot_both_desc" translatable="true">Όλα τα παραπάνω.</string>
+    <string name="orbot_none" translatable="true">Κανένα (προεπιλογή)</string>
+    <string name="orbot_none_desc" translatable="true">Κανένα από τα παραπάνω.</string>
+    <string name="orbot_bs_status_1" translatable="true">Προώθηση %1$s συνδέσεων στο Orbot.</string>
+    <string name="orbot_bs_status_2" translatable="true">Ο διακομιστής μεσολάβησης HTTP έχει ρυθμιστεί.</string>
+    <string name="orbot_bs_status_3" translatable="true">Προώθηση %1$s στο Orbot· έχει επίσης ρυθμιστεί διακομιστής μεσολάβησης HTTP.</string>
+    <string name="orbot_bs_status_4" translatable="true">Ρύθμιση του Tor ως διακομιστή μεσολάβησης (Orbot) με ένα πάτημα.</string>
+    <string name="orbot_status_arg_2" translatable="true">TCP</string>
+    <string name="orbot_status_arg_3" translatable="true">DNS και TCP</string>
+    <string name="orbot_app_issue" translatable="true">Δεν ήταν δυνατή η εκκίνηση του Orbot. Είναι εγκατεστημένο;</string>
+    <string name="orbot_bs_status_trying_connect" translatable="true">Ρύθμιση του Orbot…</string>
+    <string name="orbot_stop_dialog_title" translatable="true">Απαιτείται χειροκίνητη παρέμβαση</string>
+    <string name="orbot_stop_dialog_message" translatable="true">Το Rethink σταμάτησε να προωθεί συνδέσεις στο Orbot, αλλά το Orbot ενδέχεται να εξακολουθεί να εκτελείται στο παρασκήνιο.</string>
+    <string name="orbot_stop_dialog_dns_message" translatable="true">Το Rethink έχει ρυθμιστεί ώστε να προωθεί ερωτήματα DNS στο Orbot. Αλλάξτε τη ρύθμιση όπως απαιτείται.</string>
+    <string name="orbot_stop_dialog_negative" translatable="true">Σταματήστε το Orbot</string>
+    <string name="orbot_stop_dialog_neutral" translatable="true">Αλλαγή DNS</string>
+    <string name="orbot_title" translatable="true">Orbot και διακομιστές μεσολάβησης</string>
+    <string name="orbot_explanation" translatable="true">Το Orbot είναι μια δωρεάν εφαρμογή διακομιστή μεσολάβησης που επιτρέπει σε άλλες εφαρμογές να χρησιμοποιούν το διαδίκτυο με μεγαλύτερη &lt;u&gt;ασφάλεια&lt;/u&gt;.\nΤο Orbot χρησιμοποιεί το &lt;u&gt;Tor&lt;/u&gt; για να κρυπτογραφεί την κίνηση στο διαδίκτυο. Αυτό βοηθά στην &lt;u&gt;παράκαμψη της λογοκρισίας&lt;/u&gt; και στην προστασία από μορφές &lt;u&gt;παρακολούθησης δικτύου&lt;/u&gt; που απειλούν την προσωπική ελευθερία και ιδιωτικότητα.\n&lt;u&gt;Διακομιστής μεσολάβησης TCP&lt;/u&gt;: Το Rethink προωθεί στο Orbot μόνο τις συνδέσεις TCP των &lt;i&gt;συμπεριλαμβανόμενων&lt;/i&gt; εφαρμογών.\n&lt;u&gt;Διακομιστής μεσολάβησης HTTP&lt;/u&gt;: Το Rethink &lt;i&gt;δημιουργεί&lt;/i&gt; σήραγγα HTTP CONNECT προς το Orbot και προωθεί μόνο τις συνδέσεις TCP των &lt;i&gt;συμπεριλαμβανόμενων&lt;/i&gt; εφαρμογών.</string>
+    <string name="orbot_install_dialog_title" translatable="true">Εγκατάσταση του Orbot;</string>
+    <string name="orbot_install_dialog_message" translatable="true">Το Orbot φέρνει τις δυνατότητες και τις λειτουργίες του Tor στο Android.</string>
+    <string name="orbot_install_dialog_positive" translatable="true">Εγκατάσταση</string>
+    <string name="orbot_install_dialog_neutral" translatable="true">Ιστοτόπος</string>
 </resources>

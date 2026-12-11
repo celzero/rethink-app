@@ -168,7 +168,7 @@
     <string name="settings_notification_desc3">Aucun</string>
     <string name="settings_notification_dialog_option_1">\nPause / Arrêt (par défaut) :\n\nAffiche deux boutons, pour mettre rapidement en pause et arrêter Rethink.</string>
     <string name="settings_notification_dialog_option_3">\nAucun :\n\nN’affiche aucun bouton.\n</string>
-    <string name="firewall_status_excluded">exclue du DNS et du pare-feu</string>
+    <string name="firewall_status_excluded">exclus de DNS et pare-feu</string>
     <string name="dc_custom_dns_radio">Autres DNS</string>
     <string name="settings_protocol_translation_dns_inactive">Passez en mode DNS/DNS+Pare-feu pour activer ce paramètre</string>
     <string name="firewall_status_whitelisted">contourne les règles du pare-feu global</string>
@@ -488,7 +488,7 @@
     <string name="cd_dns_crypt_relay_heading">Relais</string>
     <string name="ctbs_dialog_negative_btn">Retour</string>
     <string name="about_settings_app_info">Infos sur l’appli</string>
-    <string name="dc_dns_website_desc">Récupère les icônes de sites Web à partir de <i>nextdns.io</i> et <i>duckduckgo.com</i>. Consomme jusqu’à 350 mb d’espace disque</string>
+    <string name="dc_dns_website_desc">Récupère les icônes de sites Web à partir de <i>nextdns.io</i> et <i>duckduckgo.com</i>. Consomme jusqu’à 350 mb d’espace disque.</string>
     <string name="dns_proxy_desc_no_app" translatable="false">%1$s:%2$s</string>
     <string name="orbot_toast_parameter">Tor-as-a-proxy</string>
     <string name="update_complete_snack_message">Nouvelle version téléchargée.</string>
@@ -507,7 +507,7 @@
     <string name="ci_no_rule_initial">N</string>
     <string name="settings_ip_network_heading">Choisir la version IP</string>
     <string name="orbot_stop_dialog_message_combo" translatable="false">%1$s \n \n%2$s</string>
-    <string name="dc_check_update_desc">Vérifier les mises à jour des listes de blocage tous les <i>trois</i> jours</string>
+    <string name="dc_check_update_desc">Vérifier les mises à jour des listes de blocage tous les <i>trois</i> jours.</string>
     <string name="about_bravedns_whoarewe">Rethink est un projet libre et gratuit, dirigé par d’anciens ingénieurs d’Amazon, d’IBM et de Scientific Games.</string>
     <string name="about_version_install_source" translatable="false">v%1$s (%2$s)</string>
     <string name="cd_dns_proxy_error_text_1">Adresse IP invalide</string>
@@ -583,7 +583,7 @@
     <string name="ada_app_status_whitelist">contournera les règles du pare-feu global</string>
     <string name="lbl_advanced">avancé</string>
     <string name="cd_dns_crypt_dialog_stamp">Tampon</string>
-    <string name="dc_dns_leaks_desc">Si activé, Rethink capturera tous les paquets sur le port 53 et les transmettra à un point de terminaison DNS défini par l’utilisateur</string>
+    <string name="dc_dns_leaks_desc">Si activé, Rethink capturera tous les paquets sur le port 53 et les transmettra à un point de terminaison DNS défini par l’utilisateur.</string>
     <string name="dns_crypt_relay_remove_dialog_title">Supprimer le relais DNSCrypt ?</string>
     <string name="settings_socks5_heading">Configuration du proxy SOCKS5</string>
     <string name="orbot_socks5">Proxy en mode TCP uniquement</string>
@@ -632,7 +632,7 @@
     <string name="rt_edit_dialog_positive">Éditer</string>
     <string name="rethink_sky_desc">280+ emplacements ; uptime plus élevé ; ébauche de résolveur fonctionnant sur cloudflare.com</string>
     <string name="dc_dns_crypt" translatable="false">DNSCrypt</string>
-    <string name="settings_custom_downloader_desc">Si désactivé, le <i>Gestionnaire de téléchargement</i> d’Android sera utilisé</string>
+    <string name="settings_custom_downloader_desc">Si désactivé, le <i>Gestionnaire de téléchargement</i> d’Android sera utilisé.</string>
     <string name="hsf_start_dialog_header">Commencer %1$s</string>
     <string name="build__flavor_play_store">play</string>
     <string name="dns_proxy_remove_success">Proxy DNS supprimé.</string>
@@ -770,7 +770,7 @@
     <string name="firewall_rule_block_domain_desc" translatable="true"><![CDATA[Une règle de pare-feu définie par l’utilisateur a bloqué le <i>domaine</i>.<br/><br/> Pour la modifier, accédez à l’écran <i>Pare-feu de l’application</i>.]]></string>
     <string name="lbl_rules" translatable="true">règles</string>
     <string name="lbl_configure" translatable="true">Configurer</string>
-    <string name="lbl_logs" translatable="true">journaux</string>
+    <string name="lbl_logs" translatable="true">Journaux</string>
     <string name="bypass_dns_firewall" translatable="true">Contourner le DNS et le pare-feu</string>
     <string name="bsct_block_domain" translatable="true">Bloquer, faire confiance à &lt;u&gt; ce domaine&lt;/u&gt; pour &lt;u&gt;cette application&lt;/u&gt;</string>
     <string name="settings_lock_down_proxy_desc" translatable="true">Impossible de configurer les proxies lorsque le VPN fonctionne en mode DNS uniquement.</string>
@@ -809,7 +809,7 @@
     <string name="firewall_rule_dns_blocked_desc" translatable="true"><![CDATA[Cette connexion a été bloquée parce que le domaine <i/> est bloqué par le DNS préféré de l\'utilisateur.<br/><br/> Pour modifier ce comportement, allez sur l\'onglet <i>Configure DNS</i>.]]></string>
     <string name="firewall_rule_domain_trusted_univ_desc" translatable="true"><![CDATA[Cette connexion a été bloquée parce que le domaine <i/> est défini comme étant de confiance dans les règles du domaine universel.<br/><br/> Pour modifier ce comportement, allez sur l\'onglet <i>Configure DNS</i>.]]></string>
     <string name="ada_app_status_bypass_dns_firewall" translatable="true">contournera les règles universelles de DNS et de pare-feu</string>
-    <string name="lbl_network" translatable="true">réseau</string>
+    <string name="lbl_network" translatable="true">Réseau</string>
     <string name="lbl_maybe_blocked" translatable="true">Peut-être bloqués</string>
     <string name="settings_allow_lan_heading" translatable="true">Ne pas acheminer les IP privées (expérimental)</string>
     <string name="settings_allow_lan_desc" translatable="true">Exclure les routes LAN, loopback, multicast, link-local du tunnel VPN de Rethink.</string>
@@ -1178,4 +1178,58 @@
     <string name="settings_rinr_btmsht_title" translatable="true">Rebouclage (expérimental)</string>
     <string name="settings_rinr_btmsht_desc" translatable="true">En mode Rebouclage, Rethink peut rediriger son propre trafic réseau. Cela signifie que Rethink peut appliquer des règles IP et de domaine, des règles de pare-feu universelles et des règles de proxy au trafic de Rethink, comme s’il s’agissait d’une application ordinaire. Même si le mode Rebouclage offre davantage de contrôle, le comportement qui en résulte n’est pas toujours souhaitable.\n\n\nIl est recommandé d\'exempter Rethink des règles de pare-feu, de DNS et de proxy. Cela n\'affecte pas la surveillance ni la journalisation du réseau, mais uniquement les règles.\n\n\nEn mode Rebouclage, le confinement proxy ne sera pas appliqué, pour l\'instant.</string>
     <string name="app_info_rethink_warning_title" translatable="true">Attention</string>
+    <string name="lbl_unknown" translatable="true">Inconnu</string>
+    <string name="lbl_on" translatable="true">Actif</string>
+    <string name="lbl_off" translatable="true">Inactif</string>
+    <string name="log_activity_conn_count" translatable="true">%1$d connections</string>
+    <string name="log_activity_interval_empty" translatable="true">Pas d\'activité enregistré sur cette période</string>
+    <string name="logs_card_grid_desc" translatable="true">Grille d\'activité, appuyez pour afficher les détails</string>
+    <string name="lbl_enable" translatable="true">Activer</string>
+    <string name="restore_defaults_dialog_title" translatable="true">Rétablir les paramètres par défaut ?</string>
+    <string name="restore_defaults_dialog_message" translatable="true">Tous les paramètres de cet écran seront réinitialisés à leurs valeurs par défaut. Cette action est irréversible.</string>
+    <string name="restore_defaults_success_toast" translatable="true">Paramètres rétablis par défaut</string>
+    <string name="lbl_app_rules" translatable="true">Règles d\'application</string>
+    <string name="ctbs_note_char_counter" translatable="true">%1$d/%2$d</string>
+    <string name="lbl_unselect_all" translatable="true">tout désélectionner</string>
+    <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
+    <string name="proxy_app_routed_via" translatable="true">Routé par %1$s</string>
+    <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s est déjà routé via %2$s. Supprimez-le d\'abord.</string>
+    <string name="settings_socks5_status" translatable="true">%1$s:%2$s ·%3$s</string>
+    <string name="settings_socks5_no_apps_hint" translatable="true">Aucune application sélectionnée. SOCKS5 n\'achemine que les applications que vous choisissez.</string>
+    <string name="socks5_enable_cd" translatable="true">Utiliser le proxy SOCKS5</string>
+    <string name="settings_socks5_heading_on" translatable="true">Proxy SOCKS5 activé</string>
+    <plurals name="settings_wireguard_heading_on">
+        <item quantity="one">%1$d configuration WireGuard active</item>
+        <item quantity="many">%1$d configurations WireGuard actives</item>
+    </plurals>
+    <string name="socks5_server_title" translatable="true">Serveur</string>
+    <string name="socks5_auth_title" translatable="true">Authentification (facultatif)</string>
+    <string name="socks5_auth_none" translatable="true">Pas d\'authentification</string>
+    <string name="socks5_auth_user" translatable="true">Nom d\'utilisateur : %1$s</string>
+    <string name="socks5_options_title" translatable="true">Options</string>
+    <string name="socks5_apps_desc" translatable="true">Seules les applications que vous choisissez utilisent SOCKS5. Les applications déjà acheminées via une configuration WireGuard sont grisées.</string>
+    <string name="socks5_forwarder_desc" translatable="true">L\'application qui exécute le serveur SOCKS5 sur cet appareil. Son propre trafic n\'est jamais renvoyé dans SOCKS5.</string>
+    <string name="socks5_unsaved" translatable="true">Modifications non-enregistrées</string>
+    <string name="socks5_revert" translatable="true">Revenir</string>
+    <string name="odoh_empty_state_title" translatable="true">Pas de points de terminaison ODoH</string>
+    <string name="odoh_empty_state_desc" translatable="true">Ajoutez un point de terminaison Oblivious DNS-over-HTTPS pour commencer.</string>
+    <string name="dot_empty_state_title" translatable="true">Pas de points de terminaison DoT</string>
+    <string name="dot_empty_state_desc" translatable="true">Ajoutez un point de terminaison DNS-over-TLS pour commencer.</string>
+    <string name="dns_proxy_empty_state_title" translatable="true">Pas de points de terminaison DNS Proxy</string>
+    <string name="dns_proxy_empty_state_desc" translatable="true">Ajoutez un point de terminaison DNS Proxy pour commencer.</string>
+    <string name="settings_log_lifespan_dialog_option_1" translatable="true">3 heures</string>
+    <string name="settings_log_lifespan_dialog_option_2" translatable="true">6 heures</string>
+    <string name="settings_log_lifespan_dialog_option_3" translatable="true">12 heures</string>
+    <string name="settings_log_lifespan_dialog_option_4" translatable="true">1 jour</string>
+    <string name="settings_log_lifespan_dialog_option_5" translatable="true">3 jours</string>
+    <string name="settings_log_lifespan_dialog_option_6" translatable="true">7 jours</string>
+    <string name="logs_card_heatmap_window" translatable="true">Dernières 24 heures</string>
+    <string name="logs_card_apps_hint_allowed" translatable="true">Données utilisées par vos applications les plus actives · dernières 24 heures</string>
+    <string name="logs_card_apps_hint_blocked" translatable="true">Applications avec le plus de tentatives bloquées · dernières 24 heures</string>
+    <string name="logs_card_apps_count_label_allowed" translatable="true">données utilisées</string>
+    <string name="logs_card_apps_count_label_blocked" translatable="true">bloqué</string>
+    <string name="logs_card_apps_totals" translatable="true">%1$s Wi-Fi ·%2$s mobile</string>
+    <string name="logs_card_apps_empty" translatable="true">Rien à montrer pour l\'instant</string>
+    <string name="logs_card_apps_legend_wifi" translatable="true">Wi-Fi</string>
+    <string name="logs_card_disabled_logs_hint" translatable="true">Activez les journaux pour voir votre activité récente</string>
 </resources>
