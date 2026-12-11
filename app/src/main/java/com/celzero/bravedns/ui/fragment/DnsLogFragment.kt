@@ -34,6 +34,7 @@ import com.celzero.bravedns.database.DnsLogRepository
 import com.celzero.bravedns.databinding.FragmentDnsLogsBinding
 import com.celzero.bravedns.service.LogActivityAggregator
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.ui.activity.NetworkLogsActivity.Companion.RULES_SEARCH_ID_PROXY
 import com.celzero.bravedns.ui.activity.NetworkLogsActivity.Companion.RULES_SEARCH_ID_RPN
 import com.celzero.bravedns.ui.activity.NetworkLogsActivity.Companion.RULES_SEARCH_ID_WIREGUARD
 import com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity
@@ -66,6 +67,7 @@ class DnsLogFragment : Fragment(R.layout.fragment_dns_logs), SearchView.OnQueryT
 
     private var fromWireGuardScreen: Boolean = false
     private var fromRpnScreen: Boolean = false
+    private var fromProxyScreen: Boolean = false
 
     private val dnsLogRepository by inject<DnsLogRepository>()
     private val persistentState by inject<PersistentState>()
@@ -99,6 +101,7 @@ class DnsLogFragment : Fragment(R.layout.fragment_dns_logs), SearchView.OnQueryT
             val query = arguments?.getString(Constants.SEARCH_QUERY) ?: ""
             fromWireGuardScreen = query.contains(RULES_SEARCH_ID_WIREGUARD)
             fromRpnScreen = query.contains(RULES_SEARCH_ID_RPN)
+            fromProxyScreen = query.contains(RULES_SEARCH_ID_PROXY)
             if (fromWireGuardScreen) {
                 val wgId = query.substringAfter(RULES_SEARCH_ID_WIREGUARD)
                 hideSearchLayout()
@@ -107,6 +110,10 @@ class DnsLogFragment : Fragment(R.layout.fragment_dns_logs), SearchView.OnQueryT
                 val rpnId = query.substringAfter(RULES_SEARCH_ID_RPN)
                 hideSearchLayout()
                 viewModel.setIsRpnLogs(true, rpnId)
+            } else if (fromProxyScreen) {
+                val proxyId = query.substringAfter(RULES_SEARCH_ID_PROXY)
+                hideSearchLayout()
+                viewModel.setIsProxyLogs(true, proxyId)
             } else {
                 if (query.isEmpty()) return
                 if (query.contains(UniversalFirewallSettingsActivity.RULES_SEARCH_ID)) {
