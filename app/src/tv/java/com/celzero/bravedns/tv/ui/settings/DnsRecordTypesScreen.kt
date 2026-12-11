@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +39,7 @@ import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.util.ResourceRecordTypes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /**
@@ -56,7 +58,7 @@ fun DnsRecordTypesScreen() {
     var selected by remember { mutableStateOf(persistentState.getAllowedDnsRecordTypes()) }
 
     TvScreenScaffold(
-        title = "Allowed DNS record types",
+        title = stringResource(R.string.cd_allowed_dns_record_types_heading),
         subtitle = stringResource(R.string.cd_allowed_dns_record_types_desc),
     ) {
         Column(
@@ -65,44 +67,55 @@ fun DnsRecordTypesScreen() {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            SettingSectionHeader("Mode")
+            SettingSectionHeader(stringResource(R.string.tv_dns_records_mode))
+            val autoLabel = stringResource(R.string.settings_ip_text_ipv46)
+            val manualLabel = stringResource(R.string.lbl_manual)
             TvChipRow(
                 options = listOf(false, true),
                 selected = autoMode,
-                label = { if (it) "Auto" else "Manual" },
+                label = { if (it) autoLabel else manualLabel },
                 onSelect = { next ->
                     autoMode = next
-                    scope.launch(Dispatchers.IO) { persistentState.dnsRecordTypesAutoMode = next }
+                    scope.launch {
+                        val refreshed = withContext(Dispatchers.IO) {
+                            persistentState.dnsRecordTypesAutoMode = next
+                            persistentState.getAllowedDnsRecordTypes()
+                        }
+                        selected = refreshed
+                    }
                 },
             )
             Text(
                 text = if (autoMode) {
                     stringResource(R.string.dns_record_types_auto_mode_status)
                 } else {
-                    "Choose which DNS resource record types to allow."
+                    stringResource(R.string.cd_allowed_dns_record_types_desc)
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
 
-            SettingSectionHeader("Record types")
+            SettingSectionHeader(stringResource(R.string.tv_dns_records_header))
             ResourceRecordTypes.entries
                 .filter { it != ResourceRecordTypes.UNKNOWN }
-                .sortedWith(compareByDescending<ResourceRecordTypes> { it.name in selected }.thenBy { it.name })
+                .sortedBy { it.name }
                 .forEach { type ->
-                    SettingToggleRow(
-                        title = type.name,
-                        description = type.desc,
-                        checked = type.name in selected,
-                        enabled = !autoMode,
-                        onCheckedChange = { on ->
-                            selected = if (on) selected + type.name else selected - type.name
-                            scope.launch(Dispatchers.IO) {
-                                persistentState.setAllowedDnsRecordTypes(selected)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    key(type.name) {
+                        SettingToggleRow(
+                            title = type.name,
+                            description = type.desc,
+                            checked = type.name in selected,
+                            enabled = !autoMode,
+                            onCheckedChange = { on ->
+                                val nextSelected = if (on) selected + type.name else selected - type.name
+                                selected = nextSelected
+                                scope.launch(Dispatchers.IO) {
+                                    persistentState.setAllowedDnsRecordTypes(nextSelected)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
         }
     }

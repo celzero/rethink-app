@@ -10,12 +10,17 @@
 package com.celzero.bravedns.tv.ui.settings
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,12 +34,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.Pause
@@ -47,11 +52,11 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,13 +75,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import androidx.work.WorkManager
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.EventSource
@@ -93,8 +103,10 @@ import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.SettingToggleRow
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvButton
+import com.celzero.bravedns.tv.ui.common.TvQrDialog
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSheetDialog
+import com.celzero.bravedns.tv.ui.common.canResolveNonStubActivity
 import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
@@ -108,6 +120,7 @@ import com.celzero.bravedns.util.FirebaseErrorReporting
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.LogLifespan
 import com.celzero.bravedns.util.Logger
+import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastR
 import kotlinx.coroutines.CoroutineScope
@@ -138,12 +151,24 @@ private const val POLICY_FIXED = 3
 @Composable
 fun SettingsScreen(navController: NavController? = null) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val persistentState = koinInject<PersistentState>()
     val appConfig = koinInject<AppConfig>()
     val eventLogger = koinInject<EventLogger>()
+    val workScheduler = koinInject<WorkScheduler>()
     val scope = rememberCoroutineScope()
 
     var reloadVersion by remember { mutableIntStateOf(0) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val backStackEntry = navController?.currentBackStackEntryAsState()?.value
 
     // Tunnel / Network state
@@ -175,7 +200,6 @@ fun SettingsScreen(navController: NavController? = null) {
     var logLevel by remember { mutableIntStateOf(persistentState.goLoggerLevel.toInt()) }
     var pauseDurationMinutes by remember { mutableIntStateOf(persistentState.pauseDurationMinutes) }
     var downloadIpInfo by remember { mutableStateOf(persistentState.downloadIpInfo) }
-    var checkForAppUpdate by remember { mutableStateOf(persistentState.checkForAppUpdate) }
     var firebaseReporting by remember { mutableStateOf(persistentState.firebaseErrorReportingEnabled) }
     val logSerial = remember { Dispatchers.IO.limitedParallelism(1) }
 
@@ -188,6 +212,7 @@ fun SettingsScreen(navController: NavController? = null) {
     var showRestoreTunnelDialog by remember { mutableStateOf(false) }
     var showLogLifespanDialog by remember { mutableStateOf(false) }
     var showLogLevelDialog by remember { mutableStateOf(false) }
+    var showPrivacyQr by remember { mutableStateOf(false) }
     var pendingLockdownChecks by remember { mutableStateOf<List<LockdownCheckItem>?>(null) }
 
     fun syncFromPersistentState() {
@@ -211,13 +236,12 @@ fun SettingsScreen(navController: NavController? = null) {
         logLevel = persistentState.goLoggerLevel.toInt()
         pauseDurationMinutes = persistentState.pauseDurationMinutes
         downloadIpInfo = persistentState.downloadIpInfo
-        checkForAppUpdate = persistentState.checkForAppUpdate
         firebaseReporting = persistentState.firebaseErrorReportingEnabled
         reloadVersion++
     }
 
-    LaunchedEffect(backStackEntry) {
-        if (backStackEntry != null) {
+    LaunchedEffect(backStackEntry, resumeTick) {
+        if (backStackEntry != null || resumeTick > 0) {
             currentMode = AppConfig.BraveMode.getMode(persistentState.braveMode)
             pauseDurationMinutes = persistentState.pauseDurationMinutes
             logLevel = persistentState.goLoggerLevel.toInt()
@@ -233,8 +257,8 @@ fun SettingsScreen(navController: NavController? = null) {
     val maxMtuEnabled = !routeRethinkInRethink && vpnBuilderPolicy != POLICY_FIXED
 
     TvScreenScaffold(
-        title = "Settings",
-        subtitle = "Protection, tunnel, network, DNS, and diagnostics options.",
+        title = stringResource(R.string.title_settings),
+        subtitle = stringResource(R.string.tv_settings_subtitle),
     ) {
         Column(
             modifier = Modifier
@@ -242,22 +266,22 @@ fun SettingsScreen(navController: NavController? = null) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            SettingSectionHeader("General")
+            SettingSectionHeader(stringResource(R.string.settings_general_header))
             SettingNavRow(
-                title = "Protection mode",
-                description = protectionModeSummary(currentMode),
+                title = stringResource(R.string.tv_settings_protection_mode),
+                description = protectionModeSummary(context, currentMode),
                 leadingIcon = Icons.Filled.Shield,
                 onClick = { showProtectionModeDialog = true },
             )
             SettingNavRow(
-                title = "Pause duration",
-                description = pauseDurationSummary(pauseDurationMinutes),
+                title = stringResource(R.string.tv_settings_pause_duration),
+                description = pauseDurationSummary(context, pauseDurationMinutes),
                 leadingIcon = Icons.Filled.Pause,
                 onClick = { showPauseDurationDialog = true },
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("Tunnel & Network")
+            SettingSectionHeader(stringResource(R.string.tv_settings_section_tunnel))
             SettingNavRow(
                 title = stringResource(R.string.settings_ip_dialog_title),
                 description = internetProtocolSummary(context, internetProtocolId),
@@ -292,8 +316,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Allow apps to bypass the VPN",
-                description = "Lets apps that explicitly opt out (e.g. some VPN clients) skip Rethink.",
+                title = stringResource(R.string.settings_allow_bypass_heading),
+                description = stringResource(R.string.settings_allow_bypass_desc),
                 leadingIcon = Icons.AutoMirrored.Filled.AltRoute,
                 checked = allowBypass,
                 enabled = !isSystemLockdown,
@@ -306,8 +330,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Allow LAN traffic",
-                description = "Permits direct connections to RFC1918 addresses (printer / NAS / Chromecast on the same network).",
+                title = stringResource(R.string.settings_allow_lan_heading),
+                description = stringResource(R.string.settings_allow_lan_desc),
                 leadingIcon = Icons.Filled.Lan,
                 checked = privateIps,
                 onCheckedChange = { next ->
@@ -319,8 +343,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Use all available networks",
-                description = "Carries traffic across every active network simultaneously, not just the default. Useful when Wi-Fi and Ethernet are both connected.",
+                title = stringResource(R.string.settings_network_all_networks),
+                description = stringResource(R.string.settings_network_all_networks_desc),
                 leadingIcon = Icons.Filled.WifiTethering,
                 checked = useMultipleNetworks,
                 onCheckedChange = { next ->
@@ -332,8 +356,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Protocol translation (NAT64 / 6to4)",
-                description = "Translates between IPv4 and IPv6 when the network only carries one of them.",
+                title = stringResource(R.string.settings_ptrans_new_heading),
+                description = stringResource(R.string.settings_ptrans_new_desc),
                 leadingIcon = Icons.Filled.Translate,
                 checked = protocolTranslation,
                 onCheckedChange = { next ->
@@ -355,7 +379,7 @@ fun SettingsScreen(navController: NavController? = null) {
             )
             SettingNavRow(
                 title = stringResource(R.string.restore_defaults_dialog_title),
-                description = "Reset tunnel, network policy, WireGuard global, and reliability options to defaults.",
+                description = stringResource(R.string.tv_settings_restore_tunnel_desc),
                 leadingIcon = Icons.Filled.Restore,
                 onClick = { showRestoreTunnelDialog = true },
             )
@@ -372,10 +396,10 @@ fun SettingsScreen(navController: NavController? = null) {
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("WireGuard")
+            SettingSectionHeader(stringResource(R.string.lbl_wireguard))
             SettingToggleRow(
-                title = "Global lockdown",
-                description = "Drop traffic when no WireGuard tunnel is active. Use with caution — there is no fall-back path.",
+                title = stringResource(R.string.settings_wireguard_lockdown_mode),
+                description = stringResource(R.string.settings_wireguard_lockdown_mode_desc),
                 leadingIcon = Icons.Filled.PublicOff,
                 checked = wgGlobalLockdown,
                 onCheckedChange = { next ->
@@ -396,8 +420,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Smart persistent keep-alive",
-                description = "Adjusts WG keep-alive based on tunnel idle time. Lowers power / CPU when the TV is idle.",
+                title = stringResource(R.string.settings_smart_persistent_keepalive),
+                description = stringResource(R.string.settings_smart_persistent_keepalive_desc),
                 leadingIcon = Icons.Filled.Repeat,
                 checked = smartKeepalive,
                 onCheckedChange = { next ->
@@ -410,10 +434,10 @@ fun SettingsScreen(navController: NavController? = null) {
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("Reliability")
+            SettingSectionHeader(stringResource(R.string.tv_settings_section_reliability))
             SettingToggleRow(
-                title = "Endpoint-independent mapping",
-                description = "Improves NAT traversal for peer-to-peer protocols (game-streaming, VoIP, …).",
+                title = stringResource(R.string.endpoint_independent_mapping_title),
+                description = stringResource(R.string.endpoint_independent_mapping_desc),
                 leadingIcon = Icons.Filled.SettingsEthernet,
                 checked = endpointIndependence,
                 onCheckedChange = { next ->
@@ -426,8 +450,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "TCP keep-alive",
-                description = "Sends periodic probes on idle TCP connections so flaky NAT routers don't time them out.",
+                title = stringResource(R.string.tcp_keep_alive_title),
+                description = stringResource(R.string.tcp_keep_alive_desc),
                 leadingIcon = Icons.Filled.Tune,
                 checked = tcpKeepAlive,
                 onCheckedChange = { next ->
@@ -439,9 +463,9 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Use maximum MTU",
-                description = "Maximises tunnel MTU. Faster on stable networks, can break on flaky ones.",
-                leadingIcon = Icons.Filled.AccessibilityNew,
+                title = stringResource(R.string.settings_jumbo_packets),
+                description = stringResource(R.string.settings_jumbo_packets_desc),
+                leadingIcon = Icons.Filled.SettingsEthernet,
                 checked = useMaxMtu,
                 enabled = maxMtuEnabled,
                 onCheckedChange = { next ->
@@ -453,8 +477,8 @@ fun SettingsScreen(navController: NavController? = null) {
                 },
             )
             SettingToggleRow(
-                title = "Stall on no network",
-                description = "Pause traffic until a network is back online, instead of failing connections.",
+                title = stringResource(R.string.fail_open_network_title),
+                description = stringResource(R.string.fail_open_network_desc),
                 leadingIcon = Icons.Filled.PowerSettingsNew,
                 checked = stallOnNoNetwork,
                 onCheckedChange = { next ->
@@ -467,7 +491,7 @@ fun SettingsScreen(navController: NavController? = null) {
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("Logs, Updates & Diagnostics")
+            SettingSectionHeader(stringResource(R.string.tv_settings_section_logs))
             SettingToggleRow(
                 title = stringResource(R.string.settings_enable_logs),
                 description = stringResource(R.string.settings_enable_logs_desc),
@@ -490,7 +514,7 @@ fun SettingsScreen(navController: NavController? = null) {
                 onClick = { showLogLifespanDialog = true },
             )
             SettingNavRow(
-                title = "Log level",
+                title = stringResource(R.string.settings_go_log_heading),
                 description = logLevelSummary(context, logLevel),
                 leadingIcon = Icons.Filled.Tune,
                 onClick = { showLogLevelDialog = true },
@@ -511,21 +535,6 @@ fun SettingsScreen(navController: NavController? = null) {
                     }
                 },
             )
-            if (!Utilities.isFdroidFlavour()) {
-                SettingToggleRow(
-                    title = stringResource(R.string.settings_check_update_heading),
-                    description = stringResource(R.string.settings_check_update_desc),
-                    leadingIcon = Icons.Filled.SystemUpdateAlt,
-                    checked = checkForAppUpdate,
-                    onCheckedChange = { next ->
-                        checkForAppUpdate = next
-                        scope.launch(Dispatchers.IO) {
-                            persistentState.checkForAppUpdate = next
-                            logEvent("Check for app update set to $next")
-                        }
-                    },
-                )
-            }
             if (Utilities.isPlayStoreFlavour()) {
                 SettingToggleRow(
                     title = stringResource(R.string.settings_firebase_error_reporting_heading),
@@ -558,10 +567,10 @@ fun SettingsScreen(navController: NavController? = null) {
             }
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("Boot")
+            SettingSectionHeader(stringResource(R.string.tv_settings_section_boot))
             SettingToggleRow(
-                title = "Auto-start on boot",
-                description = "Re-enable protection automatically when the TV powers on.",
+                title = stringResource(R.string.settings_autostart_bootup_heading),
+                description = stringResource(R.string.settings_autostart_bootup_desc),
                 leadingIcon = Icons.Filled.PlayCircleOutline,
                 checked = autoStartBoot,
                 onCheckedChange = { next ->
@@ -573,22 +582,76 @@ fun SettingsScreen(navController: NavController? = null) {
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("Advanced")
+            SettingSectionHeader(stringResource(R.string.lbl_advanced))
             SettingNavRow(
-                title = "Anti-censorship",
-                description = "Pick the dial-strategy + retry behaviour used to bypass DPI on hostile networks.",
+                title = stringResource(R.string.anti_censorship_title),
+                description = stringResource(R.string.ac_desc),
                 leadingIcon = Icons.Filled.Shield,
                 onClick = { navController?.navigate("settings/anti-censorship") },
             )
             SettingNavRow(
-                title = "Console log",
-                description = "Rolling app diagnostics. Helpful when something looks broken — useful for bug reports.",
+                title = stringResource(R.string.console_log_title),
+                description = stringResource(R.string.tv_settings_console_log_desc),
                 leadingIcon = Icons.Filled.BugReport,
                 onClick = { navController?.navigate("settings/console-log") },
             )
 
+            Spacer(Modifier.height(TvSpacing.GroupGap))
+            SettingSectionHeader(stringResource(R.string.title_about))
+            val versionLabel = remember(context) {
+                val pInfo = Utilities.getPackageMetadata(context.packageManager, context.packageName)
+                val vName = pInfo?.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+                "$vName (${BuildConfig.FLAVOR})"
+            }
+            SettingNavRow(
+                title = stringResource(
+                    R.string.about_version_install_source,
+                    versionLabel,
+                    stringResource(R.string.tv_settings_install_source_tv),
+                ),
+                description = stringResource(R.string.tv_settings_version_copy_fmt, BuildConfig.BASE_VERSION_CODE),
+                leadingIcon = Icons.Filled.Info,
+                onClick = {
+                    val copied = UIUtils.clipboardCopy(context, versionLabel, "version")
+                    Toast.makeText(
+                        context,
+                        context.getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+            SettingNavRow(
+                title = stringResource(R.string.about_privacy_policy),
+                description = stringResource(R.string.about_privacy_policy_link),
+                leadingIcon = Icons.Filled.Policy,
+                onClick = { showPrivacyQr = true },
+            )
+
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (showPrivacyQr) {
+        val privacyUrl = stringResource(R.string.about_privacy_policy_link)
+        val canOpenTv = remember(privacyUrl, context) {
+            canResolveNonStubActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(privacyUrl)))
+        }
+        TvQrDialog(
+            title = stringResource(R.string.about_privacy_policy),
+            subtitle = stringResource(R.string.tv_qr_privacy_subtitle),
+            qrPayload = privacyUrl,
+            displayValue = privacyUrl,
+            onDismiss = { showPrivacyQr = false },
+            secondaryLabel = if (canOpenTv) stringResource(R.string.tv_open_on_tv) else null,
+            onSecondaryAction = if (canOpenTv) {
+                {
+                    showPrivacyQr = false
+                    UIUtils.openUrl(context, privacyUrl)
+                }
+            } else {
+                null
+            },
+        )
     }
 
     if (showProtectionModeDialog) {
@@ -725,7 +788,7 @@ fun SettingsScreen(navController: NavController? = null) {
                 logLifespan = nextId
                 scope.launch(Dispatchers.IO) {
                     persistentState.logLifespan = nextId
-                    WorkScheduler(context, persistentState).schedulePurgeConnectionsLog()
+                    workScheduler.schedulePurgeConnectionsLog()
                     logEvent("Log lifespan set to $label")
                 }
             },
@@ -871,6 +934,38 @@ private fun SettingNavRow(
     }
 }
 
+/**
+ * Maps each DNS setting row on TV to the same vector drawable resource used in
+ * the full variant (`fragment_dns_configure.xml`).
+ */
+internal object TvDnsSettingIcons {
+    val dnsAlg = R.drawable.ic_adv_dns_filter
+    val splitDns = R.drawable.ic_split_dns
+    val dnsCache = R.drawable.ic_auto_start
+    val preventDnsLeaks = R.drawable.ic_prevent_dns_leaks
+    val proxyDns = R.drawable.ic_prevent_dns_proxy
+    val blockUnknownDns = R.drawable.ic_block_unknown_dns
+    val sysDnsUndelegated = R.drawable.ic_undelegated_domain
+    val sysDnsCaptive = R.drawable.ic_captive_portal_setting
+    val periodicBlocklistCheck = R.drawable.ic_blocklist_update_check
+    val allowedDnsRecordTypes = R.drawable.ic_allow_dns_records
+    val dnsBypass = R.drawable.ic_use_fallback_bypass
+
+    val all: List<Int> = listOf(
+        dnsAlg,
+        splitDns,
+        dnsCache,
+        preventDnsLeaks,
+        proxyDns,
+        blockUnknownDns,
+        sysDnsUndelegated,
+        sysDnsCaptive,
+        periodicBlocklistCheck,
+        allowedDnsRecordTypes,
+        dnsBypass,
+    )
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DnsSection(
@@ -882,6 +977,7 @@ private fun DnsSection(
     eventLogger: EventLogger,
     reloadVersion: Int,
 ) {
+    val workScheduler = koinInject<WorkScheduler>()
     var dnsAlg by remember(reloadVersion) { mutableStateOf(persistentState.enableDnsAlg) }
     var splitDns by remember(reloadVersion) { mutableStateOf(persistentState.splitDns) }
     var dnsCache by remember(reloadVersion) { mutableStateOf(persistentState.enableDnsCache) }
@@ -903,8 +999,13 @@ private fun DnsSection(
     LaunchedEffect(reloadVersion) {
         val (proxyLocked, leaksLocked) = withContext(Dispatchers.IO) {
             runCatching {
+                val proxyApp = appConfig.getSelectedDnsProxyDetails()?.proxyAppName
+                val defaultApp = context.getString(R.string.cd_custom_dns_proxy_default_app)
                 val isAppDnsProxy = appConfig.isDnsProxyActive() &&
-                    !appConfig.getSelectedDnsProxyDetails()?.proxyAppName.isNullOrBlank()
+                    !proxyApp.isNullOrBlank() &&
+                    proxyApp != defaultApp &&
+                    !proxyApp.equals("None", ignoreCase = true) &&
+                    !proxyApp.equals("Nobody", ignoreCase = true)
                 val leaksLock = isAppDnsProxy && !persistentState.excludeAppsInProxy
                 isAppDnsProxy to leaksLock
             }.getOrDefault(false to false)
@@ -917,17 +1018,18 @@ private fun DnsSection(
         eventLogger.log(EventType.UI_SETTING_CHANGED, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
-    fun blockFreeDnsLabel(mode: BlockFreeDnsModeBottomSheet.BlockFreeDnsMode): String = when (mode) {
-        BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.FALLBACK -> "Use Bootstrap DNS"
-        BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.GLOBAL -> "Use Global DNS"
-        BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.AUTO -> "Automatic"
+    @StringRes
+    fun blockFreeDnsLabelRes(mode: BlockFreeDnsModeBottomSheet.BlockFreeDnsMode): Int = when (mode) {
+        BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.FALLBACK -> R.string.bfdm_option_bootstrap_label
+        BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.GLOBAL -> R.string.bfdm_option_global_label
+        BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.AUTO -> R.string.bfdm_option_auto_label
     }
 
-    SettingSectionHeader("DNS")
+    SettingSectionHeader(stringResource(R.string.dns_mode_info_title))
     SettingToggleRow(
-        title = "Advanced DNS filtering (experimental)",
-        description = "Assign unique IP per DNS request.",
-        leadingIconRes = R.drawable.ic_adv_dns_filter,
+        title = stringResource(R.string.cd_dns_alg_heading),
+        description = stringResource(R.string.cd_dns_alg_desc),
+        leadingIconRes = TvDnsSettingIcons.dnsAlg,
         checked = dnsAlg,
         onCheckedChange = { next ->
             dnsAlg = next
@@ -944,9 +1046,9 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "Split DNS (experimental)",
-        description = "Forward DNS queries from proxied apps to the proxy's DNS servers.",
-        leadingIconRes = R.drawable.ic_split_dns,
+        title = stringResource(R.string.cd_split_dns_heading),
+        description = stringResource(R.string.cd_split_dns_desc),
+        leadingIconRes = TvDnsSettingIcons.splitDns,
         checked = splitDns,
         onCheckedChange = { next ->
             splitDns = next
@@ -963,9 +1065,9 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "DNS booster",
-        description = "Coalesce requests, cache responses, resilient error handling.",
-        leadingIconRes = R.drawable.ic_auto_start,
+        title = stringResource(R.string.dc_setting_dns_cache_heading),
+        description = stringResource(R.string.dc_setting_dns_cache_desc),
+        leadingIconRes = TvDnsSettingIcons.dnsCache,
         checked = dnsCache,
         onCheckedChange = { next ->
             dnsCache = next
@@ -974,13 +1076,12 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "Prevent DNS leaks",
-        description = if (preventDnsLeaksLocked) {
-            "Unavailable while an app is set as the DNS proxy without proxy exclusion."
-        } else {
-            "When enabled, Rethink captures all packets on port 53 and forwards it to a user-set DNS endpoint."
-        },
-        leadingIconRes = R.drawable.ic_prevent_dns_leaks,
+        title = stringResource(R.string.dc_dns_leaks_heading),
+        description = stringResource(
+            if (preventDnsLeaksLocked) R.string.tv_settings_prevent_leaks_locked_desc
+            else R.string.tv_settings_prevent_leaks_desc,
+        ),
+        leadingIconRes = TvDnsSettingIcons.preventDnsLeaks,
         checked = preventDnsLeaks,
         enabled = !preventDnsLeaksLocked,
         onCheckedChange = { next ->
@@ -989,26 +1090,27 @@ private fun DnsSection(
             logEvent("prevent dns leaks? $next", "User changed prevent dns leaks setting to $next")
         },
     )
-    val bypassDesc = remember(reloadVersion, splitDns) {
+    val bypassDesc = remember(reloadVersion, splitDns, context) {
         if (splitDns) {
-            blockFreeDnsLabel(BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.fromMode(persistentState.blockFreeDnsMode))
+            context.getString(
+                blockFreeDnsLabelRes(BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.fromMode(persistentState.blockFreeDnsMode)),
+            )
         } else {
             val defaultMode = if (isAtleastR()) {
                 BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.AUTO
             } else {
                 BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.FALLBACK
             }
-            "Split DNS is disabled. ${blockFreeDnsLabel(defaultMode)}"
+            context.getString(R.string.tv_settings_split_disabled_fmt, context.getString(blockFreeDnsLabelRes(defaultMode)))
         }
     }
     SettingToggleRow(
-        title = "Never proxy DNS",
-        description = if (proxyDnsLocked) {
-            "Unavailable while an app is set as the DNS proxy."
-        } else {
-            "Do not proxy DNS over Always-on WireGuard, SOCKS5, HTTP proxies."
-        },
-        leadingIconRes = R.drawable.ic_prevent_dns_proxy,
+        title = stringResource(R.string.dc_proxy_dns_heading),
+        description = stringResource(
+            if (proxyDnsLocked) R.string.tv_settings_never_proxy_dns_locked_desc
+            else R.string.dc_proxy_dns_desc,
+        ),
+        leadingIconRes = TvDnsSettingIcons.proxyDns,
         checked = proxyDns,
         enabled = !proxyDnsLocked,
         onCheckedChange = { next ->
@@ -1018,9 +1120,9 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "Block DNS from Unknown source",
-        description = "Block all DNS requests originating from unknown applications.",
-        leadingIconRes = R.drawable.ic_unknown_app,
+        title = stringResource(R.string.dc_block_unknown_heading),
+        description = stringResource(R.string.dc_block_unknown_desc),
+        leadingIconRes = TvDnsSettingIcons.blockUnknownDns,
         checked = blockUnknownDns,
         onCheckedChange = { next ->
             blockUnknownDns = next
@@ -1029,9 +1131,9 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "Use System DNS for undelegated domains",
-        description = "Use System DNS for undelegated domains like .lan, .internal, etc.",
-        leadingIconRes = R.drawable.ic_undelegated_domain,
+        title = stringResource(R.string.dc_use_sys_dns_undelegated_heading),
+        description = stringResource(R.string.dc_use_sys_dns_undelegated_desc),
+        leadingIconRes = TvDnsSettingIcons.sysDnsUndelegated,
         checked = sysDnsUndelegated,
         onCheckedChange = { next ->
             sysDnsUndelegated = next
@@ -1039,9 +1141,9 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "Use System DNS on captive portals",
-        description = "Use System DNS to resolve domains until captive portal sign-in is complete.",
-        leadingIconRes = R.drawable.ic_captive_portal_setting,
+        title = stringResource(R.string.dc_use_sys_dns_captive_heading),
+        description = stringResource(R.string.dc_use_sys_dns_captive_desc),
+        leadingIconRes = TvDnsSettingIcons.sysDnsCaptive,
         checked = sysDnsCaptive,
         onCheckedChange = { next ->
             sysDnsCaptive = next
@@ -1049,16 +1151,16 @@ private fun DnsSection(
         },
     )
     SettingToggleRow(
-        title = "Prompt on blocklist updates",
-        description = "Check for blocklist updates once every three days.",
-        leadingIconRes = R.drawable.ic_blocklist_update_check,
+        title = stringResource(R.string.dc_check_update_heading),
+        description = stringResource(R.string.dc_check_update_desc),
+        leadingIconRes = TvDnsSettingIcons.periodicBlocklistCheck,
         checked = periodicCheck,
         onCheckedChange = { next ->
             periodicCheck = next
             scope.launch(Dispatchers.IO) {
                 persistentState.periodicallyCheckBlocklistUpdate = next
                 if (next) {
-                    WorkScheduler(context, persistentState).scheduleBlocklistUpdateCheckJob()
+                    workScheduler.scheduleBlocklistUpdateCheckJob()
                 } else {
                     WorkManager.getInstance(context)
                         .cancelAllWorkByTag(WorkScheduler.BLOCKLIST_UPDATE_CHECK_JOB_TAG)
@@ -1067,30 +1169,27 @@ private fun DnsSection(
             logEvent("periodic blocklist check? $next", "User changed periodic blocklist check to $next")
         },
     )
-    val recordSummary = remember(reloadVersion) {
+    val recordSummary = remember(reloadVersion, context) {
         if (persistentState.dnsRecordTypesAutoMode) {
-            "Auto (All types)"
+            context.getString(R.string.dns_record_types_auto_mode_status)
         } else {
-            "${persistentState.getAllowedDnsRecordTypes().size} selected"
+            context.getString(
+                R.string.tv_rpn_detail_selected_fmt,
+                persistentState.getAllowedDnsRecordTypes().size,
+            )
         }
     }
     SettingNavRow(
-        title = "Allowed DNS record types",
+        title = stringResource(R.string.cd_allowed_dns_record_types_heading),
         description = recordSummary,
-        leadingIconRes = R.drawable.ic_allow_dns_records,
+        leadingIconRes = TvDnsSettingIcons.allowedDnsRecordTypes,
         onClick = { navController?.navigate("settings/dns-record-types") },
     )
     SettingNavRow(
-        title = "DNS for bypass",
+        title = stringResource(R.string.bfdm_heading),
         description = bypassDesc,
-        leadingIconRes = R.drawable.ic_use_fallback_bypass,
+        leadingIconRes = TvDnsSettingIcons.dnsBypass,
         onClick = { navController?.navigate("settings/dns-bypass") },
-    )
-    SettingNavRow(
-        title = "Block-free DNS",
-        description = "Choose the DNS endpoint used for bypassed queries.",
-        leadingIconRes = R.drawable.ic_use_fallback_bypass,
-        onClick = { navController?.navigate("settings/block-free-dns") },
     )
 }
 
@@ -1105,29 +1204,29 @@ internal fun ProtectionModeDialog(
     val options = listOf(
         Triple(
             AppConfig.BraveMode.DNS,
-            "DNS",
-            "Filters ad, tracker, and malware hostnames at the DNS layer while allowing direct app connections.",
+            R.string.dns_mode_info_title,
+            R.string.tv_settings_mode_dns_desc,
         ),
         Triple(
             AppConfig.BraveMode.FIREWALL,
-            "Firewall",
-            "Enforces per-app, IP, and domain firewall rules without overriding system DNS resolution.",
+            R.string.firewall_mode_info_title,
+            R.string.tv_settings_mode_firewall_desc,
         ),
         Triple(
             AppConfig.BraveMode.DNS_FIREWALL,
-            "DNS + Firewall",
-            "Full protection — filters DNS queries and enforces per-app and custom firewall rules.",
+            R.string.hybrid_mode_info_title,
+            R.string.tv_settings_mode_dns_fw_desc,
         ),
     )
     TvSheetDialog(
-        title = "Protection mode",
+        title = stringResource(R.string.tv_settings_protection_mode),
         onDismiss = onDismiss,
         dismissLabel = stringResource(R.string.lbl_cancel),
     ) {
-        options.forEach { (mode, title, desc) ->
+        options.forEach { (mode, titleRes, descRes) ->
             OptionPickerRow(
-                title = title,
-                description = desc,
+                title = stringResource(titleRes),
+                description = stringResource(descRes),
                 selected = currentMode == mode,
                 onClick = { onSelect(mode) },
             )
@@ -1142,20 +1241,20 @@ internal fun PauseDurationDialog(
     onDismiss: () -> Unit,
 ) {
     val options = listOf(
-        Triple(5, "5 minutes", "Quick snooze for testing a single app or sign-in flow."),
-        Triple(15, "15 minutes (default)", "Standard temporary pause before protection automatically resumes."),
-        Triple(30, "30 minutes", "Extended pause for troubleshooting local network or streaming issues."),
-        Triple(60, "60 minutes", "One-hour snooze; protection resumes automatically when the timer ends."),
+        Triple(5, R.string.tv_settings_pause_5_title, R.string.tv_settings_pause_5_desc),
+        Triple(15, R.string.tv_settings_pause_15_title, R.string.tv_settings_pause_15_desc),
+        Triple(30, R.string.tv_home_range_30m, R.string.tv_settings_pause_30_desc),
+        Triple(60, R.string.tv_settings_pause_60_title, R.string.tv_settings_pause_60_desc),
     )
     TvSheetDialog(
-        title = "Pause duration",
+        title = stringResource(R.string.tv_settings_pause_duration),
         onDismiss = onDismiss,
         dismissLabel = stringResource(R.string.lbl_cancel),
     ) {
-        options.forEach { (minutes, title, desc) ->
+        options.forEach { (minutes, titleRes, descRes) ->
             OptionPickerRow(
-                title = title,
-                description = desc,
+                title = stringResource(titleRes),
+                description = stringResource(descRes),
                 selected = currentMinutes == minutes,
                 onClick = { onSelect(minutes) },
             )
@@ -1180,14 +1279,14 @@ internal fun LogLevelDialog(
         R.string.settings_gologger_dialog_option_7,
     )
     TvSheetDialog(
-        title = "Log level",
+        title = stringResource(R.string.settings_go_log_heading),
         onDismiss = onDismiss,
         dismissLabel = stringResource(R.string.lbl_cancel),
     ) {
         levelLabelRes.forEachIndexed { level, labelRes ->
             OptionPickerRow(
                 title = stringResource(labelRes),
-                description = logLevelDescription(level),
+                description = stringResource(logLevelDescriptionRes(level)),
                 selected = currentLevel == level,
                 onClick = { onSelect(level) },
             )
@@ -1223,7 +1322,7 @@ private fun OptionPickerRow(
                     Text(
                         text = description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        color = if (selected) LocalContentColor.current.copy(alpha = 0.8f)
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1303,7 +1402,7 @@ private fun VpnPolicyDialog(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun RethinkInRethinkDialog(
     onExemptAndEnable: () -> Unit,
@@ -1320,9 +1419,9 @@ private fun RethinkInRethinkDialog(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
             TvButton(
                 text = stringResource(R.string.settings_rinr_exempt_btn),
@@ -1331,14 +1430,14 @@ private fun RethinkInRethinkDialog(
             TvButton(
                 text = stringResource(R.string.app_info_rethink_warning_proceed),
                 onClick = onEnableAnyway,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                containerColor = TvColors.SurfaceContainerHighest,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             )
             TvButton(
                 text = stringResource(R.string.lbl_cancel),
                 onClick = onCancel,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = TvColors.SurfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -1386,7 +1485,7 @@ private data class LockdownCheckItem(
     val type: LockdownCheckType,
 )
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LockdownCompatibilityDialog(
     checks: List<LockdownCheckItem>,
@@ -1464,9 +1563,9 @@ private fun LockdownCompatibilityDialog(
             )
         }
 
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
             TvButton(
                 text = stringResource(R.string.lockdown_check_apply),
@@ -1477,15 +1576,15 @@ private fun LockdownCompatibilityDialog(
                 TvButton(
                     text = stringResource(R.string.lbl_proceed),
                     onClick = { onApply(false) },
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    containerColor = TvColors.SurfaceContainerHighest,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 )
             }
             TvButton(
                 text = stringResource(R.string.lockdown_check_cancel),
                 onClick = onCancel,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = TvColors.SurfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -1574,7 +1673,8 @@ private suspend fun collectLockdownChecks(
     val dialStrategy = persistentState.dialStrategy
     val retryStrategy = persistentState.retryStrategy
     val isAcDisabled = dialStrategy == AntiCensorshipActivity.DialStrategies.NEVER_SPLIT.mode
-    val isHybridDial = dialStrategy == AntiCensorshipActivity.DialStrategies.TCP_PROXY.mode
+    val isHybridDial =
+        dialStrategy == AntiCensorshipActivity.DialStrategies.TCP_PROXY.mode && persistentState.autoProxyEnabled
     val isNeverRetry = retryStrategy == AntiCensorshipActivity.RetryStrategies.RETRY_NEVER.mode
     checks.add(
         LockdownCheckItem(
@@ -1634,10 +1734,13 @@ private suspend fun disableConflictingOptions(
                 }
             }
             LockdownCheckType.HTTP_PROXY -> {
+                appConfig.removeProxy(AppConfig.ProxyType.HTTP, AppConfig.ProxyProvider.CUSTOM)
                 if (!proxiesRemoved) {
                     val pt = AppConfig.ProxyType.valueOf(appConfig.getProxyType())
                     val pp = AppConfig.ProxyProvider.valueOf(appConfig.getProxyProvider())
-                    appConfig.removeProxy(pt, pp)
+                    if (pt != AppConfig.ProxyType.HTTP || pp != AppConfig.ProxyProvider.CUSTOM) {
+                        appConfig.removeProxy(pt, pp)
+                    }
                     proxiesRemoved = true
                 }
             }
@@ -1676,25 +1779,29 @@ private fun vpnPolicySummary(context: Context, policy: Int): String = when (poli
     else -> context.getString(R.string.settings_ip_text_ipv46)
 }
 
-internal fun protectionModeSummary(mode: AppConfig.BraveMode): String = when (mode) {
-    AppConfig.BraveMode.DNS -> "DNS — Filters hostnames without blocking per-app connections"
-    AppConfig.BraveMode.FIREWALL -> "Firewall — Enforces per-app and custom connection rules"
-    AppConfig.BraveMode.DNS_FIREWALL -> "DNS + Firewall — Full DNS and per-app connection filtering"
+private fun protectionModeSummary(context: Context, mode: AppConfig.BraveMode): String = when (mode) {
+    AppConfig.BraveMode.DNS -> context.getString(R.string.tv_settings_mode_dns_summary)
+    AppConfig.BraveMode.FIREWALL -> context.getString(R.string.tv_settings_mode_firewall_summary)
+    AppConfig.BraveMode.DNS_FIREWALL -> context.getString(R.string.tv_settings_mode_dns_fw_summary)
 }
 
 internal fun pauseDurationSummary(minutes: Int): String =
     "$minutes minutes · Used when pausing protection from Home"
 
-internal fun logLevelDescription(level: Int): String = when (level) {
-    0 -> "Captures packet-level trace output; high volume, use only during active debugging."
-    1 -> "Detailed engine and UI lifecycle events for diagnosing subtle connection issues."
-    2 -> "Recommended when reproducing an issue or preparing a bug report."
-    3 -> "Standard operational milestones without noisy per-request traces."
-    4 -> "Logs recoverable anomalies, timeouts, and degraded network states."
-    5 -> "Logs only tunnel, DNS, proxy, and database errors."
-    6 -> "Logs fatal failures and full stacktraces only."
-    7 -> "Disables diagnostic logging completely."
-    else -> "Standard operational diagnostics."
+private fun pauseDurationSummary(context: Context, minutes: Int): String =
+    context.getString(R.string.tv_settings_pause_summary_fmt, minutes)
+
+@StringRes
+private fun logLevelDescriptionRes(level: Int): Int = when (level) {
+    0 -> R.string.tv_settings_log_desc_0
+    1 -> R.string.tv_settings_log_desc_1
+    2 -> R.string.tv_settings_log_desc_2
+    3 -> R.string.tv_settings_log_desc_3
+    4 -> R.string.tv_settings_log_desc_4
+    5 -> R.string.tv_settings_log_desc_5
+    6 -> R.string.tv_settings_log_desc_6
+    7 -> R.string.tv_settings_log_desc_7
+    else -> R.string.tv_settings_log_desc_default
 }
 
 private fun logLevelSummary(context: Context, level: Int): String {
@@ -1709,5 +1816,9 @@ private fun logLevelSummary(context: Context, level: Int): String {
         7 -> R.string.settings_gologger_dialog_option_7
         else -> R.string.settings_gologger_dialog_option_3
     }
-    return "${context.getString(labelRes)} · ${logLevelDescription(level)}"
+    return context.getString(
+        R.string.two_argument_dot,
+        context.getString(labelRes),
+        context.getString(logLevelDescriptionRes(level)),
+    )
 }

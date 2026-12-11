@@ -1,6 +1,11 @@
 package com.celzero.bravedns.tv.ui.settings
 
 import android.content.Context
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorGroup
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,6 +17,8 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.tv.ui.createTvComposeRule
 import com.celzero.bravedns.tv.ui.theme.RethinkTvTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,5 +105,72 @@ class SettingsDialogsUiTest {
         composeRule.onNodeWithText(veryVerbose).assertIsDisplayed()
         composeRule.onNodeWithText(noneLabel).performScrollTo().assertIsDisplayed().performClick()
         assertEquals(7, selectedLevel)
+    }
+
+    @Test
+    fun dnsSettingIconsMatchFullVariantMapping() {
+        assertEquals(R.drawable.ic_adv_dns_filter, TvDnsSettingIcons.dnsAlg)
+        assertEquals(R.drawable.ic_split_dns, TvDnsSettingIcons.splitDns)
+        assertEquals(R.drawable.ic_auto_start, TvDnsSettingIcons.dnsCache)
+        assertEquals(R.drawable.ic_prevent_dns_leaks, TvDnsSettingIcons.preventDnsLeaks)
+        assertEquals(R.drawable.ic_prevent_dns_proxy, TvDnsSettingIcons.proxyDns)
+        assertEquals(R.drawable.ic_block_unknown_dns, TvDnsSettingIcons.blockUnknownDns)
+        assertEquals(R.drawable.ic_undelegated_domain, TvDnsSettingIcons.sysDnsUndelegated)
+        assertEquals(R.drawable.ic_captive_portal_setting, TvDnsSettingIcons.sysDnsCaptive)
+        assertEquals(R.drawable.ic_blocklist_update_check, TvDnsSettingIcons.periodicBlocklistCheck)
+        assertEquals(R.drawable.ic_allow_dns_records, TvDnsSettingIcons.allowedDnsRecordTypes)
+        assertEquals(R.drawable.ic_use_fallback_bypass, TvDnsSettingIcons.dnsBypass)
+        assertEquals(11, TvDnsSettingIcons.all.size)
+    }
+
+    @Test
+    fun dnsSettingIconsResolveDrawableBrushesUnderTvTheme() {
+        val vectors = mutableMapOf<Int, ImageVector>()
+        composeRule.setContent {
+            RethinkTvTheme {
+                TvDnsSettingIcons.all.forEach { iconRes ->
+                    vectors[iconRes] = ImageVector.vectorResource(iconRes)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(TvDnsSettingIcons.all.size, vectors.size)
+        val strokedOnlyIcons = setOf(
+            R.drawable.ic_prevent_dns_leaks,
+            R.drawable.ic_prevent_dns_proxy,
+        )
+
+        TvDnsSettingIcons.all.forEach { iconRes ->
+            val vector = vectors.getValue(iconRes)
+            val paths = collectVectorPaths(vector.root)
+            assertTrue("Expected non-empty paths for drawable $iconRes", paths.isNotEmpty())
+
+            val hasVisibleBrush = paths.any { path ->
+                val fillVisible = (path.fill as? SolidColor)?.value?.alpha?.let { it > 0f } == true
+                val strokeVisible = (path.stroke as? SolidColor)?.value?.alpha?.let { it > 0f } == true
+                fillVisible || strokeVisible
+            }
+            assertTrue("Drawable $iconRes has no visible fill or stroke brush", hasVisibleBrush)
+
+            if (iconRes in strokedOnlyIcons) {
+                paths.forEach { path ->
+                    assertNull("Stroked drawable $iconRes should keep fill null", path.fill)
+                    val strokeAlpha = (path.stroke as? SolidColor)?.value?.alpha ?: 0f
+                    assertTrue("Stroked drawable $iconRes must resolve stroke brush", strokeAlpha > 0f)
+                }
+            }
+        }
+    }
+
+    private fun collectVectorPaths(group: VectorGroup): List<VectorPath> {
+        val result = mutableListOf<VectorPath>()
+        for (node in group) {
+            when (node) {
+                is VectorPath -> result.add(node)
+                is VectorGroup -> result.addAll(collectVectorPaths(node))
+            }
+        }
+        return result
     }
 }

@@ -9,11 +9,13 @@
  */
 package com.celzero.bravedns.tv.ui.settings
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.runtime.Composable
@@ -33,9 +37,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.MutableLiveData
+import com.celzero.bravedns.R
+import com.celzero.bravedns.service.BraveVPNService
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
@@ -71,24 +79,36 @@ import java.util.concurrent.TimeUnit
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PauseVpnScreen() {
+    val context = LocalContext.current
     val persistentState = koinInject<PersistentState>()
     val scope = rememberCoroutineScope()
     var preferredMinutes by remember {
         mutableIntStateOf(persistentState.pauseDurationMinutes.coerceAtLeast(1))
     }
-    val pauseObserver = remember { VpnController.getPauseCountDownObserver() }
+    val connectionStatus by rememberAsImmutableState(
+        liveData = VpnController.connectionStatus,
+        initial = null,
+    ) { it }
+    val pauseObserver = remember {
+        VpnController.getPauseCountDownObserver() ?: PauseTimer.getPauseCountDownObserver()
+    }
     val remaining by rememberAsImmutableState(
-        liveData = pauseObserver ?: MutableLiveData(0L),
+        liveData = pauseObserver,
         initial = 0L,
     ) { it ?: 0L }
-    val paused = VpnController.isAppPaused() && remaining > 0L
+    val paused = VpnController.hasTunnel() && (
+        connectionStatus == BraveVPNService.State.PAUSED ||
+            (remaining > 0L && VpnController.isAppPaused())
+        )
 
     TvScreenScaffold(
-        title = "Pause protection",
-        subtitle = "Temporarily stop applying DNS and firewall rules — the tunnel itself stays up.",
+        title = stringResource(R.string.tv_pause_title),
+        subtitle = stringResource(R.string.tv_pause_subtitle),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (paused) {
@@ -97,6 +117,14 @@ fun PauseVpnScreen() {
                 PausePicker(
                     preferredMinutes = preferredMinutes,
                     onSelectMinutes = { mins ->
+                        if (!VpnController.hasTunnel()) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.settings_socks5_vpn_disabled_error),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return@PausePicker
+                        }
                         preferredMinutes = mins
                         scope.launch(Dispatchers.IO) {
                             persistentState.pauseDurationMinutes = mins
@@ -109,8 +137,7 @@ fun PauseVpnScreen() {
 
             Spacer(Modifier.height(TvSpacing.RowGap))
             Text(
-                text = "While paused, traffic flows directly without any blocking. " +
-                    "Use this for short-term debugging of an app that needs an unfiltered network.",
+                text = stringResource(R.string.tv_pause_body),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -126,10 +153,15 @@ private fun PausePicker(
 ) {
     val presets = remember { listOf(5, 15, 30, 60) }
     Text(
-        text = "Choose pause duration",
+        text = stringResource(R.string.tv_pause_choose_duration),
         style = MaterialTheme.typography.titleMedium,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+    ) {
         presets.forEach { mins ->
             val selected = mins == preferredMinutes
             Surface(
@@ -140,7 +172,7 @@ private fun PausePicker(
             ) {
                 Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp)) {
                     Text(
-                        text = "$mins min",
+                        text = stringResource(R.string.tv_time_mins_short_fmt, mins),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     )
@@ -179,7 +211,7 @@ private fun PausedCountdown(remainingMs: Long) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 TvStatusPill(
-                    text = "PROTECTION PAUSED",
+                    text = stringResource(R.string.tv_pause_pill),
                     active = true,
                     severity = PillSeverity.WARNING,
                 )
@@ -196,20 +228,27 @@ private fun PausedCountdown(remainingMs: Long) {
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AdjustButton(label = "−1 min") {
+                    AdjustButton(
+                        label = stringResource(R.string.tv_pause_minus_1m),
+                        enabled = remainingMs > PauseTimer.PAUSE_VPN_EXTRA_MILLIS,
+                    ) {
                         PauseTimer.subtractDuration(PauseTimer.PAUSE_VPN_EXTRA_MILLIS)
                     }
-                    AdjustButton(label = "+1 min") {
+                    AdjustButton(
+                        label = stringResource(R.string.tv_pause_plus_1m),
+                        enabled = true,
+                    ) {
                         PauseTimer.addDuration(PauseTimer.PAUSE_VPN_EXTRA_MILLIS)
                     }
                     Spacer(Modifier.width(TvSpacing.RowGap))
                     TvButton(
-                        text = "Resume now",
+                        text = stringResource(R.string.tv_pause_resume_now),
                         leadingIcon = Icons.Filled.PlayCircleOutline,
-                        destructive = true,
+                        destructive = false,
                         onClick = {
                             PauseTimer.stop()
                             VpnController.resumeApp()
@@ -223,9 +262,10 @@ private fun PausedCountdown(remainingMs: Long) {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun AdjustButton(label: String, onClick: () -> Unit) {
+private fun AdjustButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
         colors = TvSurfaceStyles.rowColors(
             container = TvColors.SurfaceContainer,
