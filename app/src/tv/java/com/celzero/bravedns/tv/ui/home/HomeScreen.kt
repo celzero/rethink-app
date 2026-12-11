@@ -9,30 +9,25 @@
  */
 package com.celzero.bravedns.tv.ui.home
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.VpnService
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,16 +35,18 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +56,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -66,13 +64,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.net.doh.Transaction
@@ -85,6 +88,7 @@ import com.celzero.bravedns.database.DnsLog
 import com.celzero.bravedns.database.DnsLogDAO
 import com.celzero.bravedns.database.DnsLogRepository
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.PauseTimer
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
@@ -98,6 +102,7 @@ import com.celzero.bravedns.tv.ui.common.TvEventRow
 import com.celzero.bravedns.tv.ui.common.TvQuickActionCard
 import com.celzero.bravedns.tv.ui.common.TvSectionHeader
 import com.celzero.bravedns.tv.ui.common.TvStatusModule
+import com.celzero.bravedns.tv.ui.common.rememberTvVpnStarter
 import com.celzero.bravedns.tv.ui.common.TvStatusPill
 import com.celzero.bravedns.tv.ui.common.TvWaveLegend
 import com.celzero.bravedns.tv.ui.common.TvActivityWave
@@ -134,20 +139,28 @@ private const val FOCUS_REQUEST_RETRY_MS = 50L
  * [segments] is the number of wave buckets the window is sliced
  * into; the bucket size is [windowMs] / [segments].
  */
-internal enum class TimeRange(val label: String, val windowMs: Long, val segments: Int) {
-    M30("30 minutes", 30L * 60L * 1000L, 10),
+internal enum class TimeRange(
+    val label: String,
+    @androidx.annotation.StringRes val labelRes: Int,
+    val windowMs: Long,
+    val segments: Int,
+) {
+    M30("30 minutes", R.string.tv_home_range_30m, 30L * 60L * 1000L, 10),
 }
 
 /**
  * Protection status of the tunnel, computed from real engine state —
  * never hard-coded. Drives the hero pill and the headline tint.
  */
-private enum class ProtectionState(val label: String, val severity: PillSeverity) {
-    OFF("PROTECTION OFF", PillSeverity.NEUTRAL),
-    PAUSED("PAUSED", PillSeverity.WARNING),
-    PARTIAL("PARTIALLY PROTECTED", PillSeverity.WARNING),
-    ATTENTION("ATTENTION NEEDED", PillSeverity.WARNING),
-    PROTECTED("PROTECTED", PillSeverity.SUCCESS),
+internal enum class ProtectionState(
+    @androidx.annotation.StringRes val labelRes: Int,
+    val severity: PillSeverity,
+) {
+    OFF(R.string.tv_home_state_off, PillSeverity.NEUTRAL),
+    PAUSED(R.string.lbl_paused, PillSeverity.WARNING),
+    PARTIAL(R.string.tv_home_state_partial, PillSeverity.WARNING),
+    ATTENTION(R.string.tv_home_state_attention, PillSeverity.WARNING),
+    PROTECTED(R.string.tv_home_state_protected, PillSeverity.SUCCESS),
 }
 
 /**
@@ -219,13 +232,27 @@ fun HomeScreen(navController: NavController? = null) {
         initial = null,
     ) { it }
     val isOn = remember(connectionStatus) { VpnController.hasTunnel() }
-    val pauseObserver = remember { VpnController.getPauseCountDownObserver() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val pauseObserver = remember {
+        VpnController.getPauseCountDownObserver() ?: PauseTimer.getPauseCountDownObserver()
+    }
     val pauseRemainingMs by rememberAsImmutableState(
-        liveData = pauseObserver ?: MutableLiveData(0L),
+        liveData = pauseObserver,
         initial = 0L,
     ) { it ?: 0L }
-    val isPaused = remember(connectionStatus, isOn, pauseRemainingMs) {
-        isOn && VpnController.isAppPaused() && pauseRemainingMs > 0L
+    val isPaused = remember(connectionStatus, isOn, pauseRemainingMs, resumeTick) {
+        isOn && (
+            connectionStatus == BraveVPNService.State.PAUSED ||
+                (VpnController.isAppPaused() && pauseRemainingMs > 0L)
+            )
     }
 
     val modeOrdinal by rememberAsImmutableState(
@@ -236,30 +263,37 @@ fun HomeScreen(navController: NavController? = null) {
 
     val connectedDns by rememberAsImmutableState(
         liveData = appConfig.getConnectedDnsObservable(),
-        initial = persistentState.connectedDnsName,
-    ) { it ?: persistentState.connectedDnsName }
+        initial = persistentState.connectedDnsName.substringBefore(","),
+    ) { (it ?: persistentState.connectedDnsName).substringBefore(",") }
 
     // DNS status poll: same transport-id rule as the phone hero
     // (System / Plus / Preferred), plus the RDNS blocklist count.
     var dnsStatusId by remember { mutableStateOf<Int?>(null) }
     var dnsP50 by remember { mutableStateOf<Long?>(null) }
     var dnsBlocklistCount by remember { mutableStateOf(0) }
-    LaunchedEffect(isOn, connectedDns, modeOrdinal) {
-        while (true) {
-            val id = when {
-                appConfig.isSystemDns() -> com.celzero.firestack.backend.Backend.System
-                appConfig.isSmartDnsEnabled() -> com.celzero.firestack.backend.Backend.Plus
-                else -> com.celzero.firestack.backend.Backend.Preferred
+    LaunchedEffect(lifecycleOwner, isOn, connectedDns, modeOrdinal) {
+        if (!isOn) {
+            dnsStatusId = null
+            dnsP50 = null
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val id = when {
+                    appConfig.isSystemDns() -> com.celzero.firestack.backend.Backend.System
+                    appConfig.isSmartDnsEnabled() -> com.celzero.firestack.backend.Backend.Plus
+                    else -> com.celzero.firestack.backend.Backend.Preferred
+                }
+                val status = withContext(Dispatchers.IO) {
+                    runCatching { VpnController.getDnsStatus(id) }.getOrNull()
+                }
+                val p50 = withContext(Dispatchers.IO) {
+                    runCatching { VpnController.p50(id) }.getOrDefault(-1L)
+                }
+                if (p50 >= 0) dnsP50 = p50
+                dnsStatusId = status
+                delay(5_000)
             }
-            val status = withContext(Dispatchers.IO) {
-                runCatching { VpnController.getDnsStatus(id) }.getOrNull()
-            }
-            val p50 = withContext(Dispatchers.IO) {
-                runCatching { VpnController.p50(id) }.getOrDefault(-1L)
-            }
-            if (p50 >= 0) dnsP50 = p50
-            dnsStatusId = status
-            delay(5_000)
         }
     }
     LaunchedEffect(connectedDns) {
@@ -284,40 +318,44 @@ fun HomeScreen(navController: NavController? = null) {
     val rpnSupported = remember { TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour() }
     var proxySnapshot by remember { mutableStateOf(ProxyRuntimeSnapshot()) }
 
-    LaunchedEffect(isOn, isPaused, backStackEntry, connectedProxyName) {
-        while (true) {
-            proxySnapshot = withContext(Dispatchers.IO) {
-                runCatching {
-                    val wgActive = if (appConfig.isWireGuardEnabled()) {
-                        WireguardManager.getActiveConfigs().map { cfg ->
-                            cfg.getName().ifBlank { "WG #${cfg.getId()}" }
+    LaunchedEffect(lifecycleOwner, isOn, isPaused, backStackEntry, connectedProxyName, resumeTick) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do {
+                proxySnapshot = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val wgActive = if (appConfig.isWireGuardEnabled()) {
+                            WireguardManager.getActiveConfigs().map { cfg ->
+                                cfg.getName().ifBlank {
+                                    context.getString(R.string.tv_wg_fallback_name_fmt, cfg.getId())
+                                }
+                            }
+                        } else {
+                            emptyList()
                         }
-                    } else {
-                        emptyList()
-                    }
-                    val rpnActive = rpnSupported && RpnProxyManager.isRpnActive()
-                    val rpnSub = rpnSupported && RpnProxyManager.hasValidSubscription()
-                    val rpnLocations = if (rpnActive) {
-                        runCatching {
-                            RpnProxyManager.getSelectedCCs()
-                                .map { it.city.capitalizeWords().ifBlank { it.cc.uppercase() } }
-                                .filter { it.isNotBlank() }
-                        }.getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-                    ProxyRuntimeSnapshot(
-                        rpnActive = rpnActive,
-                        rpnSubscribed = rpnSub,
-                        rpnLocations = rpnLocations,
-                        wgNames = wgActive,
-                        socks5Active = appConfig.isCustomSocks5Enabled(),
-                        httpActive = appConfig.isCustomHttpProxyEnabled(),
-                        orbotActive = appConfig.isOrbotProxyEnabled(),
-                    )
-                }.getOrDefault(ProxyRuntimeSnapshot())
-            }
-            delay(5_000)
+                        val rpnActive = rpnSupported && RpnProxyManager.isRpnActive()
+                        val rpnSub = rpnSupported && RpnProxyManager.hasValidSubscription()
+                        val rpnLocations = if (rpnActive) {
+                            runCatching {
+                                RpnProxyManager.getSelectedCCs()
+                                    .map { it.city.capitalizeWords().ifBlank { it.cc.uppercase() } }
+                                    .filter { it.isNotBlank() }
+                            }.getOrDefault(emptyList())
+                        } else {
+                            emptyList()
+                        }
+                        ProxyRuntimeSnapshot(
+                            rpnActive = rpnActive,
+                            rpnSubscribed = rpnSub,
+                            rpnLocations = rpnLocations,
+                            wgNames = wgActive,
+                            socks5Active = appConfig.isCustomSocks5Enabled(),
+                            httpActive = appConfig.isCustomHttpProxyEnabled(),
+                            orbotActive = appConfig.isOrbotProxyEnabled(),
+                        )
+                    }.getOrDefault(ProxyRuntimeSnapshot())
+                }
+                if (isOn) delay(5_000)
+            } while (isOn)
         }
     }
 
@@ -328,15 +366,7 @@ fun HomeScreen(navController: NavController? = null) {
     var events by remember { mutableStateOf<List<HomeEvent>?>(null) }
     val timeRange = TimeRange.M30
 
-    val vpnConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            // user-initiated: autoAttempt=true would drop the start request
-            // when the service is alive without a tunnel
-            VpnController.start(context)
-        }
-    }
+    val startVpn = rememberTvVpnStarter()
 
     val onboarding = rememberOnboardingState()
     // Mark the welcome banner seen as soon as the user actually
@@ -349,35 +379,37 @@ fun HomeScreen(navController: NavController? = null) {
 
     // Execute all Room DAO/Repository dashboard queries off the main thread
     // in a single IO snapshot so frames never drop during periodic refreshes.
-    LaunchedEffect(timeRange) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            val (loadedUsage, loadedSlots, loadedEvents) = withContext(Dispatchers.IO) {
-                val u = runCatching {
-                    connTrackDao.getTotalUsages(
-                        now - timeRange.windowMs,
-                        ConnectionTracker.ConnType.METERED.value,
-                    )
-                }.getOrNull()
-                val s = runCatching {
-                    loadActivitySlots(
-                        connTrackRepo,
-                        dnsLogRepo,
-                        now,
-                        timeRange.windowMs,
-                        timeRange.segments,
-                    )
-                }.getOrNull()
-                val ev = runCatching {
-                    loadRecentEvents(connTrackDao, dnsLogDao, now)
-                }.getOrNull()
-                Triple(u, s, ev)
+    LaunchedEffect(lifecycleOwner, timeRange) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                val (loadedUsage, loadedSlots, loadedEvents) = withContext(Dispatchers.IO) {
+                    val u = runCatching {
+                        connTrackDao.getTotalUsages(
+                            now - timeRange.windowMs,
+                            ConnectionTracker.ConnType.METERED.value,
+                        )
+                    }.getOrNull()
+                    val s = runCatching {
+                        loadActivitySlots(
+                            connTrackRepo,
+                            dnsLogRepo,
+                            now,
+                            timeRange.windowMs,
+                            timeRange.segments,
+                        )
+                    }.getOrNull()
+                    val ev = runCatching {
+                        loadRecentEvents(context, connTrackDao, dnsLogDao, now)
+                    }.getOrNull()
+                    Triple(u, s, ev)
+                }
+                usage = loadedUsage
+                slots = loadedSlots
+                blockedCount = loadedSlots?.sumOf { it.blocked }
+                events = loadedEvents
+                delay(REFRESH_INTERVAL_MILLIS)
             }
-            usage = loadedUsage
-            slots = loadedSlots
-            blockedCount = loadedSlots?.sumOf { it.blocked }
-            events = loadedEvents
-            delay(REFRESH_INTERVAL_MILLIS)
         }
     }
 
@@ -437,25 +469,11 @@ fun HomeScreen(navController: NavController? = null) {
                 firewallActive = firewallActive,
                 proxyStatus = proxyStatus,
                 onToggle = {
-                    onToggleVpnClicked(
-                        isOn = isOn,
-                        context = context,
-                        onNeedsConsent = { consentIntent ->
-                            try {
-                                vpnConsentLauncher.launch(consentIntent)
-                            } catch (_: ActivityNotFoundException) {
-                                // OEM stripped the VPN-consent UI from
-                                // their TV image. Tell the user instead
-                                // of silently failing.
-                                Toast.makeText(
-                                    context,
-                                    "This device can't show the VPN consent screen. " +
-                                        "Sideloading a stock VpnDialogs APK usually fixes it.",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            }
-                        },
-                    )
+                    if (isOn) {
+                        VpnController.stop(reason = "tv-home", context = context, userInitiated = true)
+                    } else {
+                        startVpn()
+                    }
                 },
                 onPauseDirect = {
                     val minutes = persistentState.pauseDurationMinutes.coerceIn(1, 240)
@@ -477,7 +495,18 @@ fun HomeScreen(navController: NavController? = null) {
         }
 
         Box(modifier = Modifier.tvStaggeredEntrance(1)) {
-            ShortcutsSection(onNavigate = { dest -> navController?.navigate(dest.route) })
+            ShortcutsSection(
+                onNavigate = { dest ->
+                    navController?.navigate(dest.route) {
+                        popUpTo(TvDestination.Home.route) {
+                            inclusive = false
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+            )
         }
 
         Box(modifier = Modifier.tvStaggeredEntrance(2)) {
@@ -516,6 +545,7 @@ internal data class HomeProxyStatus(
     val value: String,
     val detail: String?,
     val dotColor: Color,
+    @androidx.annotation.StringRes val valueRes: Int = R.string.tv_state_standby,
 )
 
 internal fun resolveHomeProxyStatus(
@@ -554,13 +584,16 @@ internal fun resolveHomeProxyStatus(
             value = "Standby",
             detail = null,
             dotColor = TvColors.DisabledContent,
+            valueRes = R.string.tv_state_standby,
         )
     }
     if (isPaused) {
+        val hasLabels = activeLabels.isNotEmpty()
         return HomeProxyStatus(
-            value = if (activeLabels.isNotEmpty()) "Paused" else "Standby",
+            value = if (hasLabels) "Paused" else "Standby",
             detail = activeLabels.joinToString(" · ").ifBlank { null },
-            dotColor = if (activeLabels.isNotEmpty()) TvColors.Warning else TvColors.DisabledContent,
+            dotColor = if (hasLabels) TvColors.Warning else TvColors.DisabledContent,
+            valueRes = if (hasLabels) R.string.lbl_paused else R.string.tv_state_standby,
         )
     }
     if (activeLabels.isNotEmpty()) {
@@ -569,6 +602,7 @@ internal fun resolveHomeProxyStatus(
             value = "Connected",
             detail = activeLabels.joinToString(" · "),
             dotColor = if (primaryTunnel) TvColors.Success else TvColors.Info,
+            valueRes = R.string.dns_connected_no_count,
         )
     }
     if (snapshot.rpnSubscribed) {
@@ -576,12 +610,14 @@ internal fun resolveHomeProxyStatus(
             value = "Stopped",
             detail = "RPN",
             dotColor = TvColors.DisabledContent,
+            valueRes = R.string.lbl_stopped,
         )
     }
     return HomeProxyStatus(
         value = "Standby",
         detail = null,
         dotColor = TvColors.DisabledContent,
+        valueRes = R.string.tv_state_standby,
     )
 }
 
@@ -593,7 +629,7 @@ internal fun resolveHomeProxyStatus(
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ProtectionHero(
+internal fun ProtectionHero(
     isOn: Boolean,
     isPaused: Boolean,
     pauseRemainingMs: Long,
@@ -612,12 +648,18 @@ private fun ProtectionHero(
     onResume: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
+    var initialFocusDone by rememberSaveable { mutableStateOf(false) }
     // First request throws mid-transition; retry until it lands.
     LaunchedEffect(Unit) {
+        if (initialFocusDone) return@LaunchedEffect
         repeat(FOCUS_REQUEST_ATTEMPTS) {
-            if (runCatching { focusRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+            if (runCatching { focusRequester.requestFocus() }.isSuccess) {
+                initialFocusDone = true
+                return@LaunchedEffect
+            }
             delay(FOCUS_REQUEST_RETRY_MS)
         }
+        initialFocusDone = true
     }
     Surface(
         shape = TvShapes.Hero,
@@ -628,7 +670,7 @@ private fun ProtectionHero(
         border = TvSurfaceStyles.cardBorder(TvShapes.Hero),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             // Layered gradient washes, clipped to the hero shape:
             // the indigo bloom from the top-right, the teal
             // counterweight from the bottom-left.
@@ -647,157 +689,194 @@ private fun ProtectionHero(
                     .matchParentSize()
                     .background(brush = TvGradients.tealAccent(), shape = TvShapes.Hero),
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.SectionGap),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(TvSpacing.SectionGap),
+                    .padding(horizontal = TvSpacing.SectionGap, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    AnimatedProtectionState(targetState = protectionState.name) { stateName ->
-                        val state = ProtectionState.valueOf(stateName)
-                        TvStatusPill(
-                            text = state.label,
-                            active = state != ProtectionState.OFF,
-                            severity = state.severity,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.SectionGap),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        AnimatedProtectionState(targetState = protectionState.name) { stateName ->
+                            val state = ProtectionState.valueOf(stateName)
+                            TvStatusPill(
+                                text = stringResource(state.labelRes).uppercase(),
+                                active = state != ProtectionState.OFF,
+                                severity = state.severity,
+                            )
+                        }
+                        Spacer(Modifier.height(TvSpacing.GroupGap))
+                        Text(
+                            text = when {
+                                isPaused -> stringResource(
+                                    R.string.tv_home_protection_paused_fmt,
+                                    formatPauseCountdown(pauseRemainingMs),
+                                )
+                                isOn -> stringResource(R.string.tv_home_protection_on)
+                                else -> stringResource(R.string.tv_home_protection_off)
+                            },
+                            style = MaterialTheme.typography.displaySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(TvSpacing.HeaderGap))
+                        val modeText = stringResource(R.string.tv_home_mode_suffix_fmt, mode.label())
+                        val dnsSuffix = if (connectedDns.isNotEmpty()) {
+                            stringResource(R.string.tv_home_dns_suffix_fmt, connectedDns)
+                        } else {
+                            null
+                        }
+                        Text(
+                            text = buildString {
+                                append(modeText)
+                                if (dnsSuffix != null) append(" · ").append(dnsSuffix)
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.height(TvSpacing.GroupGap + 4.dp))
-                    Text(
-                        text = when {
-                            isPaused -> "Protection paused (${formatPauseCountdown(pauseRemainingMs)})"
-                            isOn -> "Protection is on"
-                            else -> "Protection is off"
-                        },
-                        style = MaterialTheme.typography.displaySmall,
-                    )
-                    Spacer(Modifier.height(TvSpacing.HeaderGap))
-                    Text(
-                        text = buildString {
-                            append(mode.label())
-                            append(" mode")
-                            if (connectedDns.isNotEmpty()) append(" · DNS $connectedDns")
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(TvSpacing.GroupGap))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                    // Right rail of semantic status modules.
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.width(244.dp),
                     ) {
-                        TvButton(
-                            text = if (isOn) "Stop protection" else "Start protection",
-                            leadingIcon = if (isOn) Icons.Filled.PowerSettingsNew else Icons.Filled.Shield,
-                            onClick = onToggle,
-                            containerColor = if (isOn) TvColors.SurfaceContainerHighest else TvColors.Primary,
-                            contentColor = if (isOn) TvColors.OnSurface else TvColors.OnPrimary,
-                            focusedContainerColor = if (isOn) TvColors.Error else TvColors.PrimaryBright,
-                            focusedContentColor = if (isOn) TvColors.OnError else TvColors.OnPrimaryBright,
-                            textStyle = MaterialTheme.typography.titleMedium
-                                .copy(fontWeight = FontWeight.Bold),
-                            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
-                            modifier = Modifier.focusRequester(focusRequester),
+                        // DNS status word mirrors the phone hero:
+                        // starting / connected / no internet / dns error / failing.
+                        TvStatusModule(
+                            label = stringResource(R.string.dns_mode_info_title),
+                            value = if (dnsActive) {
+                                stringResource(UIUtils.getDnsStatusStringRes(dnsStatusId))
+                                    .replaceFirstChar(Char::titlecaseChar)
+                            } else {
+                                stringResource(R.string.lbl_off)
+                            },
+                            dotColor = when {
+                                !dnsActive -> TvColors.DisabledContent
+                                dnsStatusId == null -> TvColors.Error
+                                Transaction.Status.fromId(dnsStatusId) in setOf(
+                                    Transaction.Status.COMPLETE,
+                                    Transaction.Status.START,
+                                ) -> TvColors.Success
+                                else -> TvColors.Error
+                            },
+                            detail = buildString {
+                                append(connectedDns)
+                                if (blocklistCount > 0) {
+                                    append(" · ")
+                                    append(stringResource(R.string.blocklist_count_home_screen, blocklistCount.toString()))
+                                }
+                                if (dnsP50 != null && dnsP50 > 0) {
+                                    append(" · ")
+                                    append(UIUtils.formatLatency(dnsP50))
+                                }
+                            },
                         )
-                        if (isOn) {
-                            TvButton(
-                                text = if (isPaused) {
-                                    "Resume · ${formatPauseCountdown(pauseRemainingMs)}"
-                                } else {
-                                    "Pause"
-                                },
-                                leadingIcon = if (isPaused) {
-                                    Icons.Filled.PlayCircleOutline
-                                } else {
-                                    Icons.Filled.Pause
-                                },
-                                onClick = if (isPaused) onResume else onPauseDirect,
-                                containerColor = if (isPaused) {
-                                    TvColors.WarningContainer
-                                } else {
-                                    TvColors.SurfaceContainer
-                                },
-                                contentColor = if (isPaused) {
-                                    TvColors.OnWarningContainer
-                                } else {
-                                    TvColors.OnSurfaceVariant
-                                },
-                                focusedContainerColor = if (isPaused) {
-                                    TvColors.Warning
-                                } else {
-                                    TvColors.SurfaceFocused
-                                },
-                                focusedContentColor = if (isPaused) {
-                                    TvColors.OnWarning
-                                } else {
-                                    TvColors.OnSurface
-                                },
-                                textStyle = MaterialTheme.typography.labelLarge
-                                    .copy(fontWeight = FontWeight.SemiBold),
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                            )
-                            if (isPaused) {
+                        TvStatusModule(
+                            label = stringResource(R.string.firewall_mode_info_title),
+                            value = stringResource(
+                                if (firewallActive) R.string.lbl_active else R.string.lbl_off,
+                            ),
+                            dotColor = if (firewallActive) TvColors.Success else TvColors.DisabledContent,
+                        )
+                        TvStatusModule(
+                            label = stringResource(R.string.settings_proxy_header),
+                            value = stringResource(proxyStatus.valueRes),
+                            dotColor = proxyStatus.dotColor,
+                            detail = proxyStatus.detail,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TvButton(
+                        text = stringResource(
+                            if (isOn) R.string.tv_home_stop_protection else R.string.tv_home_start_protection,
+                        ),
+                        leadingIcon = if (isOn) Icons.Filled.PowerSettingsNew else Icons.Filled.Shield,
+                        onClick = onToggle,
+                        containerColor = if (isOn) TvColors.SurfaceContainerHighest else TvColors.Primary,
+                        contentColor = if (isOn) TvColors.OnSurface else TvColors.OnPrimary,
+                        focusedContainerColor = if (isOn) TvColors.Error else TvColors.PrimaryBright,
+                        focusedContentColor = if (isOn) TvColors.OnError else TvColors.OnPrimaryBright,
+                        textStyle = MaterialTheme.typography.titleMedium
+                            .copy(fontWeight = FontWeight.Bold),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusRequester(focusRequester),
+                    )
+                    if (isOn) {
+                        TvButton(
+                            text = if (isPaused) {
+                                stringResource(R.string.notif_dialog_pause_dialog_positive)
+                            } else {
+                                stringResource(R.string.notification_action_pause_vpn)
+                                    .lowercase()
+                                    .replaceFirstChar(Char::titlecaseChar)
+                            },
+                            leadingIcon = if (isPaused) {
+                                Icons.Filled.PlayCircleOutline
+                            } else {
+                                Icons.Filled.Pause
+                            },
+                            onClick = if (isPaused) onResume else onPauseDirect,
+                            containerColor = if (isPaused) {
+                                TvColors.WarningContainer
+                            } else {
+                                TvColors.SurfaceContainer
+                            },
+                            contentColor = if (isPaused) {
+                                TvColors.OnWarningContainer
+                            } else {
+                                TvColors.OnSurfaceVariant
+                            },
+                            focusedContainerColor = if (isPaused) {
+                                TvColors.Warning
+                            } else {
+                                TvColors.SurfaceFocused
+                            },
+                            focusedContentColor = if (isPaused) {
+                                TvColors.OnWarning
+                            } else {
+                                TvColors.OnSurface
+                            },
+                            textStyle = MaterialTheme.typography.labelLarge
+                                .copy(fontWeight = FontWeight.SemiBold),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp),
+                        )
+                        if (isPaused) {
+                            Row(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .background(TvColors.SurfaceContainerLow, TvShapes.Medium)
+                                    .border(1.dp, TvColors.BorderVariant, TvShapes.Medium)
+                                    .padding(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 PauseAdjustPill(
-                                    label = "−1m",
+                                    label = stringResource(R.string.tv_home_pause_minus_1m),
                                     enabled = pauseRemainingMs > PauseTimer.PAUSE_VPN_EXTRA_MILLIS,
                                     onClick = { onAdjustPauseMs(-PauseTimer.PAUSE_VPN_EXTRA_MILLIS) },
                                 )
                                 PauseAdjustPill(
-                                    label = "+1m",
+                                    label = stringResource(R.string.tv_home_pause_plus_1m),
                                     enabled = true,
                                     onClick = { onAdjustPauseMs(PauseTimer.PAUSE_VPN_EXTRA_MILLIS) },
                                 )
                             }
                         }
                     }
-                }
-                // Right rail of semantic status modules.
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
-                    modifier = Modifier.width(244.dp),
-                ) {
-                    // DNS status word mirrors the phone hero:
-                    // starting / connected / no internet / dns error / failing.
-                    TvStatusModule(
-                        label = "DNS",
-                        value = if (dnsActive) {
-                            stringResource(UIUtils.getDnsStatusStringRes(dnsStatusId))
-                                .replaceFirstChar(Char::titlecaseChar)
-                        } else {
-                            "Off"
-                        },
-                        dotColor = when {
-                            !dnsActive -> TvColors.DisabledContent
-                            dnsStatusId == null -> TvColors.Error
-                            Transaction.Status.fromId(dnsStatusId) in setOf(
-                                Transaction.Status.COMPLETE,
-                                Transaction.Status.START,
-                            ) -> TvColors.Success
-                            else -> TvColors.Error
-                        },
-                        detail = buildString {
-                            append(connectedDns)
-                            if (blocklistCount > 0) append(" · $blocklistCount lists")
-                            if (dnsP50 != null && dnsP50 > 0) {
-                                append(" · ")
-                                append(UIUtils.formatLatency(dnsP50))
-                            }
-                        },
-                    )
-                    TvStatusModule(
-                        label = "Firewall",
-                        value = if (firewallActive) "Active" else "Off",
-                        dotColor = if (firewallActive) TvColors.Success else TvColors.DisabledContent,
-                    )
-                    TvStatusModule(
-                        label = "Proxy",
-                        value = proxyStatus.value,
-                        dotColor = proxyStatus.dotColor,
-                        detail = proxyStatus.detail,
-                    )
                 }
             }
         }
@@ -810,23 +889,39 @@ internal fun PauseAdjustPill(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.rowColors(
             container = TvColors.SurfaceContainer,
-            content = MaterialTheme.colorScheme.onSurfaceVariant,
+            content = TvColors.OnSurface,
         ),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+        border = TvSurfaceStyles.interactiveBorder(
+            shape = TvShapes.Small,
+            restingColor = TvColors.BorderVariant,
+        ),
+        modifier = modifier
+            .height(40.dp)
+            .widthIn(min = 56.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxHeight()
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -863,7 +958,7 @@ internal fun NetworkActivitySection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Network activity",
+                    text = stringResource(R.string.tv_home_network_activity),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -873,7 +968,10 @@ internal fun NetworkActivitySection(
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "Last ${timeRange.label}",
+                        text = stringResource(
+                            R.string.tv_home_last_range_fmt,
+                            stringResource(timeRange.labelRes),
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -920,19 +1018,26 @@ internal fun NetworkActivitySection(
  * headline and waves can never disagree. Null blocked (still loading)
  * renders as "—".
  */
-private fun activityStatLine(usage: DataUsageSummary?, blocked: Long?) = buildAnnotatedString {
-    withStyle(SpanStyle(color = TvColors.TrafficReceived)) {
-        append(formatBytes(usage?.totalDownload))
+@Composable
+private fun activityStatLine(usage: DataUsageSummary?, blocked: Long?): androidx.compose.ui.text.AnnotatedString {
+    val context = LocalContext.current
+    val receivedSep = stringResource(R.string.tv_home_stat_received_sep)
+    val sentSep = stringResource(R.string.tv_home_stat_sent_sep)
+    val blockedSuffix = stringResource(R.string.tv_home_stat_blocked_suffix)
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = TvColors.TrafficReceived)) {
+            append(formatBytes(context, usage?.totalDownload))
+        }
+        append(receivedSep)
+        withStyle(SpanStyle(color = TvColors.TrafficSent)) {
+            append(formatBytes(context, usage?.totalUpload))
+        }
+        append(sentSep)
+        withStyle(SpanStyle(color = TvColors.TrafficBlocked)) {
+            append(blocked?.let(::formatCount) ?: "—")
+        }
+        append(blockedSuffix)
     }
-    append(" received · ")
-    withStyle(SpanStyle(color = TvColors.TrafficSent)) {
-        append(formatBytes(usage?.totalUpload))
-    }
-    append(" sent · ")
-    withStyle(SpanStyle(color = TvColors.TrafficBlocked)) {
-        append(blocked?.let(::formatCount) ?: "—")
-    }
-    append(" blocked")
 }
 
 /**
@@ -940,19 +1045,21 @@ private fun activityStatLine(usage: DataUsageSummary?, blocked: Long?) = buildAn
  * range ("30 min ago · 20 min · 10 min · Now"). Purely decorative —
  * no axis, no ticks.
  */
+@Composable
 private fun timeLabels(range: TimeRange): List<String> {
+    val context = LocalContext.current
     val totalMinutes = range.windowMs / 60_000L
     val step = totalMinutes / 3
     fun fmt(minutes: Long): String = when {
-        minutes >= 60L && minutes % 60L == 0L -> "${minutes / 60L} h"
-        minutes >= 60L -> "${minutes / 60L} h ${minutes % 60L} m"
-        else -> "$minutes min"
+        minutes >= 60L && minutes % 60L == 0L -> context.getString(R.string.tv_time_hours_short_fmt, minutes / 60L)
+        minutes >= 60L -> context.getString(R.string.tv_time_hours_mins_short_fmt, minutes / 60L, minutes % 60L)
+        else -> context.getString(R.string.tv_time_mins_short_fmt, minutes)
     }
     return listOf(
-        "${fmt(totalMinutes)} ago",
+        context.getString(R.string.tv_time_ago_fmt, fmt(totalMinutes)),
         fmt(totalMinutes - step),
         fmt(totalMinutes - 2 * step),
-        "Now",
+        stringResource(R.string.tv_time_now),
     )
 }
 
@@ -971,30 +1078,30 @@ private fun formatPauseCountdown(remainingMs: Long): String {
 @Composable
 internal fun ShortcutsSection(onNavigate: (TvDestination) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.HeaderGap)) {
-        TvSectionHeader(text = "Shortcuts")
+        TvSectionHeader(text = stringResource(R.string.tv_home_shortcuts))
         Row(
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
             modifier = Modifier.fillMaxWidth(),
         ) {
             TvQuickActionCard(
-                icon = Icons.Filled.Dns,
-                title = "DNS",
+                icon = painterResource(R.drawable.tv_rail_dns),
+                title = stringResource(R.string.dns_mode_info_title),
                 accent = TvColors.OnSecondaryContainer,
                 accentContainer = TvColors.SecondaryContainer,
                 onClick = { onNavigate(TvDestination.Dns) },
                 modifier = Modifier.weight(1f),
             )
             TvQuickActionCard(
-                icon = Icons.Filled.Shield,
-                title = "Firewall",
+                icon = painterResource(R.drawable.tv_rail_firewall),
+                title = stringResource(R.string.firewall_mode_info_title),
                 accent = TvColors.OnTertiaryContainer,
                 accentContainer = TvColors.TertiaryContainer,
                 onClick = { onNavigate(TvDestination.Firewall) },
                 modifier = Modifier.weight(1f),
             )
             TvQuickActionCard(
-                icon = Icons.Filled.Hub,
-                title = "Proxy",
+                icon = painterResource(R.drawable.tv_rail_proxy),
+                title = stringResource(R.string.settings_proxy_header),
                 accent = TvColors.OnPrimaryContainer,
                 accentContainer = TvColors.PrimaryContainer,
                 onClick = { onNavigate(TvDestination.Proxy) },
@@ -1002,7 +1109,7 @@ internal fun ShortcutsSection(onNavigate: (TvDestination) -> Unit) {
             )
             TvQuickActionCard(
                 icon = Icons.Filled.Apps,
-                title = "Apps",
+                title = stringResource(R.string.apps_info_title),
                 accent = TvColors.OnSuccessContainer,
                 accentContainer = TvColors.SuccessContainer,
                 onClick = { onNavigate(TvDestination.Apps) },
@@ -1022,7 +1129,7 @@ private fun RecentActivitySection(
     events: List<HomeEvent>?,
     onViewAll: () -> Unit,
 ) {
-    TvSectionHeader(text = "Recent activity") {
+    TvSectionHeader(text = stringResource(R.string.tv_home_recent_activity)) {
         Surface(
             onClick = onViewAll,
             shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
@@ -1033,7 +1140,7 @@ private fun RecentActivitySection(
             border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
         ) {
             Text(
-                text = "View all logs →",
+                text = stringResource(R.string.recent_routed_view_logs),
                 color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1056,14 +1163,15 @@ private fun RecentActivitySection(
             ),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
+            val context = LocalContext.current
             when {
                 events == null -> Text(
-                    text = "Loading recent activity…",
+                    text = stringResource(R.string.tv_home_loading_activity),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 events.isEmpty() -> Text(
-                    text = "Nothing recorded yet",
+                    text = stringResource(R.string.tv_home_nothing_recorded),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -1072,7 +1180,7 @@ private fun RecentActivitySection(
                         kind = event.kind,
                         primary = event.primary,
                         secondary = event.secondary,
-                        time = relativeTime(event.timestamp),
+                        time = relativeTime(context, event.timestamp),
                         kindColor = event.kindColor,
                         kindIcon = event.kindIcon,
                     )
@@ -1121,15 +1229,19 @@ private suspend fun loadActivitySlots(
  * app, and IP context.
  */
 private suspend fun loadRecentEvents(
+    context: android.content.Context,
     connDao: ConnectionTrackerDAO,
     dnsDao: DnsLogDAO,
     now: Long,
 ): List<HomeEvent> {
     val windowStart = now - DAY_MILLIS
+    val blockedLabel = context.getString(R.string.lbl_blocked)
+    val allowedLabel = context.getString(R.string.lbl_allowed)
+    val dnsQueryLabel = context.getString(R.string.tv_home_event_dns_query)
     val connections = connDao.getConnectionsInWindow(windowStart, now, 6).map { conn ->
         HomeEvent(
             timestamp = conn.timeStamp,
-            kind = if (conn.isBlocked) "Blocked" else "Allowed",
+            kind = if (conn.isBlocked) blockedLabel else allowedLabel,
             primary = conn.dnsQuery?.takeIf { it.isNotBlank() } ?: conn.ipAddress,
             secondary = listOfNotNull(
                 conn.appName.takeIf { it.isNotBlank() },
@@ -1142,7 +1254,7 @@ private suspend fun loadRecentEvents(
     val queries = dnsDao.getDnsLogsInWindow(windowStart, now, 6).map { log ->
         HomeEvent(
             timestamp = log.time,
-            kind = if (log.isBlocked) "Blocked" else "DNS query",
+            kind = if (log.isBlocked) blockedLabel else dnsQueryLabel,
             primary = log.queryStr,
             secondary = log.appName.takeIf { it.isNotBlank() },
             kindColor = if (log.isBlocked) TvColors.TrafficBlocked else TvColors.Info,
@@ -1158,12 +1270,13 @@ private suspend fun loadRecentEvents(
  * Time-aware greeting — small personal touch that costs nothing and
  * makes the dashboard feel alive even before any traffic flows.
  */
+@Composable
 private fun greeting(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when (hour) {
-        in 5..11 -> "Good morning"
-        in 12..16 -> "Good afternoon"
-        else -> "Good evening"
+        in 5..11 -> stringResource(R.string.tv_home_greeting_morning)
+        in 12..16 -> stringResource(R.string.tv_home_greeting_afternoon)
+        else -> stringResource(R.string.tv_home_greeting_evening)
     }
 }
 
@@ -1172,27 +1285,42 @@ private fun greeting(): String {
  * [buildAnnotatedString]: success-tinted while protected, neutral
  * (variant tone) whenever the device is not fully protected.
  */
-private fun headline(state: ProtectionState) = buildAnnotatedString {
-    when (state) {
-        ProtectionState.PROTECTED -> {
-            append("Your device is ")
-            withStyle(SpanStyle(color = TvColors.Success)) { append("protected") }
-        }
-        ProtectionState.PAUSED -> {
-            append("Protection is ")
-            withStyle(SpanStyle(color = TvColors.Warning)) { append("paused") }
-        }
-        ProtectionState.PARTIAL -> {
-            append("Your device is ")
-            withStyle(SpanStyle(color = TvColors.Warning)) { append("partially protected") }
-        }
-        ProtectionState.ATTENTION -> {
-            append("Protection needs ")
-            withStyle(SpanStyle(color = TvColors.Warning)) { append("attention") }
-        }
-        ProtectionState.OFF -> {
-            append("Your device is ")
-            withStyle(SpanStyle(color = TvColors.OnSurfaceVariant)) { append("unprotected") }
+@Composable
+private fun headline(state: ProtectionState): androidx.compose.ui.text.AnnotatedString {
+    val yourDevicePrefix = stringResource(R.string.tv_home_headline_your_device_prefix)
+    val protectionIsPrefix = stringResource(R.string.tv_home_headline_protection_is_prefix)
+    val protectionNeedsPrefix = stringResource(R.string.tv_home_headline_protection_needs_prefix)
+    val word = stringResource(
+        when (state) {
+            ProtectionState.PROTECTED -> R.string.tv_home_headline_protected_word
+            ProtectionState.PAUSED -> R.string.tv_home_headline_paused_word
+            ProtectionState.PARTIAL -> R.string.tv_home_headline_partial_word
+            ProtectionState.ATTENTION -> R.string.tv_home_headline_attention_word
+            ProtectionState.OFF -> R.string.tv_home_headline_unprotected_word
+        },
+    )
+    return buildAnnotatedString {
+        when (state) {
+            ProtectionState.PROTECTED -> {
+                append(yourDevicePrefix)
+                withStyle(SpanStyle(color = TvColors.Success)) { append(word) }
+            }
+            ProtectionState.PAUSED -> {
+                append(protectionIsPrefix)
+                withStyle(SpanStyle(color = TvColors.Warning)) { append(word) }
+            }
+            ProtectionState.PARTIAL -> {
+                append(yourDevicePrefix)
+                withStyle(SpanStyle(color = TvColors.Warning)) { append(word) }
+            }
+            ProtectionState.ATTENTION -> {
+                append(protectionNeedsPrefix)
+                withStyle(SpanStyle(color = TvColors.Warning)) { append(word) }
+            }
+            ProtectionState.OFF -> {
+                append(yourDevicePrefix)
+                withStyle(SpanStyle(color = TvColors.OnSurfaceVariant)) { append(word) }
+            }
         }
     }
 }
@@ -1201,9 +1329,9 @@ private fun headline(state: ProtectionState) = buildAnnotatedString {
  * Pretty-print a byte count for the dashboard tiles ('1.2 GB' rather
  * than '1288490188').
  */
-private fun formatBytes(bytes: Long?): String = when {
+private fun formatBytes(context: android.content.Context, bytes: Long?): String = when {
     bytes == null || bytes < 0L -> "—"
-    bytes < 1024L -> "$bytes B"
+    bytes < 1024L -> context.getString(R.string.tv_bytes_fmt, bytes)
     bytes < 1024L * 1024L -> String.format("%.1f KB", bytes / 1024.0)
     bytes < 1024L * 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
     else -> String.format("%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
@@ -1223,64 +1351,19 @@ private fun formatCount(n: Long): String = when {
 }
 
 /** Coarse relative time for event rows (now / 5 m / 2 h / 3 d). */
-private fun relativeTime(then: Long): String {
+private fun relativeTime(context: android.content.Context, then: Long): String {
     val diffMinutes = ((System.currentTimeMillis() - then) / 60_000L).coerceAtLeast(0L)
     return when {
-        diffMinutes < 1L -> "just now"
-        diffMinutes < 60L -> "$diffMinutes m ago"
-        diffMinutes < 24L * 60L -> "${diffMinutes / 60L} h ago"
-        else -> "${diffMinutes / (24L * 60L)} d ago"
+        diffMinutes < 1L -> context.getString(R.string.bubble_time_just_now)
+        diffMinutes < 60L -> context.getString(R.string.bubble_time_minutes_ago, diffMinutes)
+        diffMinutes < 24L * 60L -> context.getString(R.string.bubble_time_hours_ago, diffMinutes / 60L)
+        else -> context.getString(R.string.tv_time_rel_days_ago_fmt, diffMinutes / (24L * 60L))
     }
 }
 
+@Composable
 private fun AppConfig.BraveMode.label(): String = when (this) {
-    AppConfig.BraveMode.DNS -> "DNS"
-    AppConfig.BraveMode.FIREWALL -> "Firewall"
-    AppConfig.BraveMode.DNS_FIREWALL -> "DNS + Firewall"
-}
-
-/**
- * Mirrors the upstream phone fragment's start/stop flow:
- *
- *  * if already on → just stop (with `userInitiated=true` so the
- *    notification is dismissed too);
- *  * else → call [VpnService.prepare]. If it returns an Intent (= the
- *    user hasn't granted VPN consent yet, or it expired), launch it
- *    via the consent launcher. If it returns null, the user already
- *    consented at some point — start immediately.
- *
- * Kept as a top-level function (not a method on a ViewModel) so the
- * Composable above stays trivially previewable. Phase J introduces a
- * `HomeViewModel` if cross-tab state turns out to need sharing.
- */
-private fun onToggleVpnClicked(
-    isOn: Boolean,
-    context: Context,
-    onNeedsConsent: (Intent) -> Unit,
-) {
-    if (isOn) {
-        VpnController.stop(reason = "tv-home", context = context, userInitiated = true)
-        return
-    }
-    // Defensive try/catch: some Android builds throw NPE here when the
-    // device doesn't actually support system-wide VPN. Upstream catches
-    // this too — see HomeScreenFragment.prepareVpnService.
-    // IllegalStateException is thrown when another VPN app is set as
-    // Always-on VPN with "Block connections without VPN" (lockdown).
-    val consentIntent: Intent? = try {
-        VpnService.prepare(context)
-    } catch (_: NullPointerException) {
-        return
-    } catch (_: IllegalStateException) {
-        return
-    } catch (_: SecurityException) {
-        return
-    }
-    if (consentIntent == null) {
-        // user-initiated: autoAttempt=true would drop the start request
-        // when the service is alive without a tunnel
-        VpnController.start(context)
-    } else {
-        onNeedsConsent(consentIntent)
-    }
+    AppConfig.BraveMode.DNS -> stringResource(R.string.dns_mode_info_title)
+    AppConfig.BraveMode.FIREWALL -> stringResource(R.string.firewall_mode_info_title)
+    AppConfig.BraveMode.DNS_FIREWALL -> stringResource(R.string.hybrid_mode_info_title)
 }

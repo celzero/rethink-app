@@ -24,10 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.celzero.bravedns.R
+import androidx.paging.LoadState
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -84,14 +87,15 @@ fun StatsDetailScreen(value: String, kind: StatsDetailKind) {
     val items = pager.flow.collectAsLazyPagingItems()
 
     TvScreenScaffold(
-        title = value.ifBlank { kind.fallbackTitle },
-        subtitle = "Recent connections — ${kind.subtitle}.",
+        title = value.ifBlank { stringResource(kind.fallbackTitleRes) },
+        subtitle = stringResource(R.string.tv_stats_detail_subtitle_fmt, stringResource(kind.subtitleRes)),
     ) {
         // Column keeps the banner from stacking over the content Box
         Column(modifier = Modifier.fillMaxSize()) {
             BackHintBanner()
 
-            if (items.itemCount == 0) {
+            val isLoading = items.loadState.refresh is LoadState.Loading
+            if (items.itemCount == 0 && !isLoading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -100,7 +104,24 @@ fun StatsDetailScreen(value: String, kind: StatsDetailKind) {
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Text(
-                        text = "No connections logged for this ${kind.noun} yet.",
+                        text = stringResource(
+                            R.string.tv_stats_detail_empty_fmt,
+                            stringResource(kind.nounRes),
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            } else if (items.itemCount == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(top = 32.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Text(
+                        text = stringResource(R.string.tv_stats_detail_loading),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -125,15 +146,26 @@ fun StatsDetailScreen(value: String, kind: StatsDetailKind) {
 }
 
 enum class StatsDetailKind(
-    val fallbackTitle: String,
-    val subtitle: String,
-    val noun: String,
+    @androidx.annotation.StringRes val fallbackTitleRes: Int,
+    @androidx.annotation.StringRes val subtitleRes: Int,
+    @androidx.annotation.StringRes val nounRes: Int,
 ) {
-    DOMAIN("(unknown domain)", "newest first", "domain"),
-    IP("(unknown ip)", "newest first", "address"),
+    DOMAIN(
+        R.string.tv_unknown_domain,
+        R.string.tv_stats_detail_newest_first,
+        R.string.tv_rules_noun_domain,
+    ),
+    IP(
+        R.string.tv_unknown_ip,
+        R.string.tv_stats_detail_newest_first,
+        R.string.tv_stats_detail_noun_address,
+    ),
 }
 
-private val ConnTimeFmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
+private val ConnTimeFmt = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
+}
 
 /** Tag-style reminder that Back exits the drill-down (same family as RulesScreen's scope tag). */
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -149,7 +181,7 @@ private fun BackHintBanner() {
         modifier = Modifier.padding(bottom = TvSpacing.RowGap),
     ) {
         Text(
-            text = "Press back to return to Stats",
+            text = stringResource(R.string.tv_stats_detail_back_hint),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )
@@ -178,7 +210,7 @@ private fun ConnRow(c: ConnectionTracker) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = ConnTimeFmt.format(Date(c.timeStamp)),
+                    text = requireNotNull(ConnTimeFmt.get()).format(Date(c.timeStamp)),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.width(132.dp),
@@ -193,7 +225,9 @@ private fun ConnRow(c: ConnectionTracker) {
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = if (blocked) "BLOCKED" else "ALLOWED",
+                        text = stringResource(
+                            if (blocked) R.string.lbl_blocked else R.string.lbl_allowed,
+                        ).uppercase(),
                         color = if (blocked) TvColors.OnErrorContainer else TvColors.OnSuccessContainer,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
@@ -201,7 +235,7 @@ private fun ConnRow(c: ConnectionTracker) {
                 }
                 Spacer(Modifier.width(TvSpacing.GroupGap))
                 Text(
-                    text = c.appName.ifBlank { "uid ${c.uid}" },
+                    text = c.appName.ifBlank { stringResource(R.string.app_id_uid_only, c.uid) },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
