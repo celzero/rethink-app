@@ -59,6 +59,7 @@
     <string name="import_rules_err_file" translatable="true">Could not read plain-text rules from the selected file.</string>
     <string name="import_rules_err_file_too_large" translatable="true">Selected file exceeds the maximum supported size (up to %1$s universal rules allowed).</string>
     <string name="import_rules_err_no_valid_rules" translatable="true">No valid rules found in file (skipped: %1$s).</string>
+    <string name="import_rules_non_ascii_notice" translatable="true">Non-ASCII domains: %1$s converted to ASCII, %2$s skipped</string>
     <string name="lbl_wireguard" translatable="true">WireGuard</string>
     <string name="lbl_public_key" translatable="true">Public Key</string>
     <string name="lbl_addresses" translatable="true">Addresses</string>
@@ -95,8 +96,6 @@
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s is already routed via %2$s. Remove it there first.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Apps (%1$s)</string>
     <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">No apps selected. SOCKS5 routes only the apps you pick.</string>
-    <string name="socks5_enable_cd" translatable="true">Use SOCKS5 proxy</string>
     <string name="settings_socks5_heading_on" translatable="true">SOCKS5 proxy is on</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d WireGuard config is on</item>
@@ -107,34 +106,40 @@
     <string name="socks5_auth_none" translatable="true">No authentication</string>
     <string name="socks5_auth_user" translatable="true">Username: %1$s</string>
     <string name="socks5_options_title" translatable="true">Options</string>
-    <string name="socks5_apps_desc" translatable="true">Only the apps you pick use SOCKS5.</string>
     <string name="socks5_forwarder_title" translatable="true">Forwarder app</string>
     <string name="socks5_forwarder_desc" translatable="true">The app that runs the SOCKS5 server on this device. Its own traffic is never sent back into SOCKS5.</string>
-    <string name="socks5_forwarder_value" translatable="true">Forwarder app: %1$s</string>
-    <string name="socks5_unsaved" translatable="true">Unsaved changes</string>
     <string name="socks5_revert" translatable="true">Revert</string>
     <string name="socks5_saved_toast" translatable="true">SOCKS5 settings saved</string>
     <string name="socks5_discard_title" translatable="true">Discard unsaved changes?</string>
     <string name="socks5_discard" translatable="true">Discard</string>
-    <string name="socks5_simple_desc" translatable="true">All apps use SOCKS5.</string>
     <string name="socks5_all_apps_label" translatable="true">All apps</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard is currently routing all apps. Turn off WireGuard\'s all-apps routing first.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 is routing all apps. Switch SOCKS5 to Advanced first.</string>
     <string name="socks5_uptime" translatable="true">%1$s · up %2$s</string>
     <string name="socks5_lockdown_loopback" translatable="true">Always on while Android\'s \"Block connections without VPN\" is on: Android blocks apps outside the VPN, so the forwarder app\'s traffic goes through Rethink. <u>See VPN settings</u>.</string>
     <string name="proxy_route_all_apps_title" translatable="true">Route all apps</string>
     <string name="socks5_route_all_apps_desc" translatable="true">Forward connections from all apps through this SOCKS5 proxy.</string>
-    <string name="http_route_all_apps_desc" translatable="true">Forward connections from all apps through this HTTP(S) proxy.</string>
-    <string name="http_proxy_enable_cd" translatable="true">Use HTTP(S) proxy</string>
-    <string name="settings_http_proxy_heading_on" translatable="true">HTTP(S) proxy is on</string>
+    <string name="http_route_all_apps_desc" translatable="true">Forward connections from all apps through this HTTP proxy.</string>
+    <string name="settings_http_proxy_heading_on" translatable="true">HTTP proxy is on</string>
     <string name="settings_http_proxy_status" translatable="true">%1$s · %2$s</string>
-    <string name="settings_http_no_apps_hint" translatable="true">No apps selected. HTTP(S) proxy routes only the apps you pick.</string>
-    <string name="http_proxy_apps_desc" translatable="true">Only the apps you pick use this HTTP(S) proxy.</string>
-    <string name="http_proxy_all_apps_desc" translatable="true">All apps use this HTTP(S) proxy.</string>
-    <string name="http_proxy_protocol_label" translatable="true">Protocol</string>
-    <string name="lbl_https" translatable="false">HTTPS</string>
-    <string name="http_proxy_forwarder_desc" translatable="true">The app that runs the HTTP(S) proxy server on this device. Its own traffic is never sent back into this HTTP(S) proxy.</string>
-    <string name="http_proxy_saved_toast" translatable="true">HTTP(S) proxy settings saved</string>
+    <string name="http_proxy_forwarder_desc" translatable="true">The app that runs the HTTP proxy server on this device. Its own traffic is never sent back into this HTTP proxy.</string>
+    <string name="http_proxy_saved_toast" translatable="true">HTTP proxy settings saved</string>
+
+    <string name="proxy_list_subtitle_single_active" translatable="true">Only one proxy can be active at a time</string>
+    <string name="proxy_list_empty_title" translatable="true">No %1$s proxies added</string>
+    <string name="proxy_list_empty_desc" translatable="true">Add a proxy endpoint to route selected apps or all traffic.</string>
+    <string name="proxy_list_add_btn" translatable="true">Add proxy</string>
+    <string name="proxy_list_switched_toast" translatable="true">Switched to %1$s</string>
+    <string name="proxy_list_active_no_apps_warning" translatable="true">No apps selected — tap to pick apps or enable Route all apps</string>
+    <string name="proxy_list_chip_auth" translatable="true">Auth</string>
+    <string name="proxy_list_chip_forwarder" translatable="true">Via %1$s</string>
+
+    <string name="proxy_editor_server_tip" translatable="true">Leave name blank to use the server address. Valid ports: 1–65535 (1024–65535 for LAN).</string>
+    <string name="proxy_editor_err_host_invalid" translatable="true">Enter a valid hostname or IP address</string>
+    <string name="proxy_editor_save_activate" translatable="true">Save &amp; Activate</string>
+    <string name="proxy_editor_delete_msg_active" translatable="true">This proxy is currently active. Deleting it will turn it off and remove its app routing list.</string>
+    <string name="proxy_editor_delete_msg" translatable="true">This will remove the saved proxy profile and its app routing list.</string>
+    <string name="proxy_editor_https_not_supported" translatable="true">Only http:// endpoints are supported for new proxies</string>
+    <string name="proxy_editor_save_before_apps" translatable="true">Enter a valid host and port first</string>
     <string name="lbl_fast" translatable="true">fast</string>
     <string name="lbl_slow" translatable="true">slow</string>
     <string name="lbl_very" translatable="true">very</string>
@@ -611,10 +616,10 @@
     <string name="settings_lock_down_mode_desc" translatable="true">Certain options disabled when VPN is in lockdown mode. <u>See VPN settings</u>.</string>
     <string name="settings_lock_down_proxy_desc" translatable="true">Cannot setup proxies when VPN is running in DNS only mode.</string>
     <string name="settings_proxy_header" translatable="true">Proxy</string>
-    <string name="settings_socks5_heading" translatable="true">Setup SOCKS5 Proxy</string>
+    <string name="settings_socks5_heading" translatable="true">SOCKS5 Proxy</string>
     <string name="settings_socks5_desc" translatable="true">Forward connections to SOCKS5 endpoint.</string>
-    <string name="settings_https_heading" translatable="true">Setup HTTP(S) CONNECT Proxy</string>
-    <string name="settings_https_desc" translatable="true">Forward connections to HTTP(S) CONNECT endpoint.</string>
+    <string name="settings_https_heading" translatable="true">HTTP Proxy</string>
+    <string name="settings_https_desc" translatable="true">Forward connections via an HTTP proxy.</string>
 
     <string name="orbot" translatable="true">Orbot</string>
     <string name="orbot_socks5" translatable="true">TCP-only Proxy</string>
@@ -913,7 +918,6 @@ re
     <string name="logs_card_pager_desc" translatable="true">Swipe to switch between activity, top apps, and traffic history</string>
     <string name="logs_card_disabled_logs_hint" translatable="true">Enable logs to see your recent activity</string>
 
-    <string name="logs_card_traffic_legend_range" translatable="true">min–avg</string>
     <string name="logs_card_traffic_stat_min" translatable="true">min</string>
     <string name="logs_card_traffic_stat_avg" translatable="true">avg</string>
     <string name="logs_card_traffic_stat_max" translatable="true">max</string>
@@ -1568,6 +1572,8 @@ re
     <string name="cd_dialog_edittext_hint" translatable="true">Enter %1$s</string>
     <string name="cd_dialog_error_invalid_domain" translatable="true">Invalid URL or domain name</string>
     <string name="cd_dialog_error_invalid_wildcard" translatable="true">Invalid wildcard URL or domain</string>
+    <string name="cd_dialog_error_non_ascii" translatable="true">Contains non-ASCII characters. Use standard ASCII characters (e.g., * and .).</string>
+    <string name="cd_dialog_idn_converted_hint" translatable="true">Non-ASCII domain will be saved as %1$s</string>
 
     <string name="cd_blocked_initial" translatable="true">B</string>
 
@@ -3064,7 +3070,6 @@ re
     <string name="rpn_remote_service_caption_http" translatable="true">HTTP/HTTPS proxy for browsers and apps</string>
     <string name="rpn_remote_service_caption_both" translatable="true">Run the SOCKS5 and HTTP proxies together</string>
     <string name="rpn_remote_service_hero_stopped" translatable="true">Service stopped</string>
-    <string name="rpn_remote_service_hero_stopped_hint" translatable="true">Turn on a server below, then enter its proxy address on your other device.</string>
     <string name="rpn_remote_service_hero_starting" translatable="true">Starting…</string>
     <string name="rpn_remote_service_hero_stopping" translatable="true">Stopping…</string>
     <string name="rpn_remote_service_hero_listening" translatable="true">Listening</string>
@@ -3082,8 +3087,6 @@ re
     <string name="rpn_remote_service_info_title" translatable="true">How remote proxy works</string>
     <string name="rpn_remote_service_info_body" translatable="true">Share Auto and up to 5 added RPN servers simultaneously with other devices on the same Wi-Fi.\n\nWhat works\n• SOCKS5: Routes TCP and UDP traffic for most apps, browsers, and CLI tools.\n• HTTP: Routes HTTP and HTTPS (CONNECT) web traffic for browsers and HTTP-only tools.\n• Both: Runs SOCKS5 and HTTP proxies side by side on separate ports.\n\nRequirements\n• Rethink VPN and RPN must stay active.\n• Both devices must be on the same Wi-Fi network (router client/AP isolation must allow local connections). The service stops automatically if Wi-Fi drops, and stopping or removing a server stops sharing it.\n\nHow to connect\n1. Configure optional global sign-in or per-server ports before starting.\n2. Pick SOCKS5, HTTP, or Both on any server and enable its switch.\n3. Copy the shown Wi-Fi proxy address and enter it on your other device.</string>
     <string name="rpn_remote_service_no_addr" translatable="true">Could not determine address</string>
-    <string name="rpn_remote_service_hint_socks5" translatable="false">curl --proxy %1$s https://example.com</string>
-    <string name="rpn_remote_service_hint_http" translatable="false">curl -x %1$s https://example.com</string>
     <string name="rpn_remote_service_settings_locked_hint" translatable="true">Stop the service to change settings</string>
     <string name="rpn_remote_service_error_same_port" translatable="true">SOCKS5 and HTTP cannot use the same port</string>
     <string name="rpn_remote_service_error_credentials" translatable="true">Enter both username and password, or leave both empty</string>
@@ -3091,7 +3094,6 @@ re
     <string name="rpn_remote_service_notif_stopped_title" translatable="true">Remote service stopped</string>
     <string name="rpn_remote_service_notif_stopped_wifi" translatable="true">Wi-Fi is no longer active. Reconnect to Wi-Fi to start the remote service again.</string>
     <string name="rpn_remote_service_logs_subtitle" translatable="true">Inspect remote device connections</string>
-    <string name="rpn_remote_service_logs_active_subtitle" translatable="true">%1$d active · Tap to inspect</string>
     <string name="rpn_remote_service_logs_screen_title" translatable="true">Remote service logs</string>
     <string name="rpn_remote_service_logs_search_hint" translatable="true">Search IP, host, proxy, or ID</string>
     <string name="rpn_remote_service_logs_empty" translatable="true">No remote service logs</string>
@@ -3200,7 +3202,7 @@ re
     <string name="tv_open_action" translatable="true">Open ›</string>
     <string name="tv_rpn_stats_title" translatable="true">RPN stats</string>
     <string name="tv_rpn_stats_subtitle_fmt" translatable="true">Last %1$dh of RPN-routed traffic.</string>
-    <string name="tv_rpn_stats_top_apps_fmt" translatable="true">Top apps · last %1$dh</string>
+    <string name="tv_rpn_stats_top_apps_fmt" translatable="true">Top apps (last %1$dh)</string>
     <string name="tv_rpn_stats_empty_fmt" translatable="true">No RPN traffic recorded in the last %1$dh.</string>
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">View individual RPN connections.</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
