@@ -31,18 +31,22 @@ import com.celzero.bravedns.net.go.TrafficQuantiles
 import com.celzero.bravedns.util.Daemons
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
@@ -70,7 +74,7 @@ internal data class TxRxSample(
     companion object {
         private const val UNSUPPORTED = TrafficStats.UNSUPPORTED.toLong()
 
-        fun now(vpnInterfaceProvider: () -> String? = { null }): TxRxSample {
+        fun now(vpnInterfaceProvider: ((forceRefresh: Boolean) -> String?)? = null): TxRxSample {
             val at = SystemClock.elapsedRealtime()
             val totalTx = TrafficStats.getTotalTxBytes()
             val totalRx = TrafficStats.getTotalRxBytes()
@@ -78,20 +82,16 @@ internal data class TxRxSample(
                 return TxRxSample(0L, 0L, at)
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val iface = vpnInterfaceProvider()?.takeIf { it.isNotBlank() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && vpnInterfaceProvider != null) {
+                val iface = vpnInterfaceProvider(false)?.takeIf { it.isNotBlank() }
                 if (iface != null) {
-                    val tunTx = Api31TrafficStats.getTxBytes(iface)
-                    val tunRx = Api31TrafficStats.getRxBytes(iface)
-                    if (tunTx != UNSUPPORTED && tunRx != UNSUPPORTED && tunTx >= 0L && tunRx >= 0L) {
-                        return TxRxSample(
-                            tx = totalTx,
-                            rx = totalRx,
-                            at = at,
-                            deductTx = tunTx,
-                            deductRx = tunRx,
-                            deductKey = "iface:$iface"
-                        )
+                    val sample = readApi31InterfaceSample(iface, totalTx, totalRx, at)
+                    if (sample != null) return sample
+                    val refreshed = vpnInterfaceProvider(true)
+                        ?.takeIf { it.isNotBlank() && it != iface }
+                    if (refreshed != null) {
+                        val refreshedSample = readApi31InterfaceSample(refreshed, totalTx, totalRx, at)
+                        if (refreshedSample != null) return refreshedSample
                     }
                 }
             }
@@ -111,6 +111,28 @@ internal data class TxRxSample(
             } else {
                 TxRxSample(tx = totalTx, rx = totalRx, at = at)
             }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.S)
+        private fun readApi31InterfaceSample(
+            iface: String,
+            totalTx: Long,
+            totalRx: Long,
+            at: Long
+        ): TxRxSample? {
+            val tunTx = Api31TrafficStats.getTxBytes(iface)
+            val tunRx = Api31TrafficStats.getRxBytes(iface)
+            if (tunTx == UNSUPPORTED || tunRx == UNSUPPORTED || tunTx < 0L || tunRx < 0L) {
+                return null
+            }
+            return TxRxSample(
+                tx = totalTx,
+                rx = totalRx,
+                at = at,
+                deductTx = tunTx,
+                deductRx = tunRx,
+                deductKey = "iface:$iface"
+            )
         }
     }
 }
@@ -265,7 +287,8 @@ data class TrafficPulseState(
 class TrafficStatsAggregator(
     private val trafficStatsRepository: TrafficStatsRepository,
     private val quantiles: TrafficQuantiles,
-    private val clock: Clock = Clock.systemDefaultZone()
+    private val clock: Clock = Clock.systemDefaultZone(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     companion object {
@@ -282,6 +305,10 @@ class TrafficStatsAggregator(
         // push cadence of device-wide TrafficStats deltas to the Go
         // accumulator; tunable per the firestack contract (2-10s)
         const val PUSH_INTERVAL_MS = 5_000L
+
+        internal const val IDLE_POLL_INTERVAL_MEDIUM_MS = 15_000L
+        internal const val IDLE_POLL_INTERVAL_LONG_MS = 30_000L
+        internal const val SCREEN_OFF_POLL_INTERVAL_MS = 30_000L
 
         // keep 7 days of buckets; the chart renders only the trailing 24h
         const val RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
@@ -348,19 +375,17 @@ class TrafficStatsAggregator(
             )
         }
 
-        private fun systemVpnInterfaceProvider(context: Context): () -> String? {
-            val appContext = context.applicationContext
-            var cachedIface: String? = null
-            var cachedAtMs = 0L
-            return provider@{
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@provider null
+        private class VpnInterfaceCache(context: Context) {
+            private val appContext = context.applicationContext
+            private var cachedIface: String? = null
+            private var cachedAtMs = 0L
+
+            fun get(forceRefresh: Boolean): String? {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
                 val now = SystemClock.elapsedRealtime()
                 val current = cachedIface
-                if (current != null &&
-                    now - cachedAtMs < VPN_IFACE_CACHE_TTL_MS &&
-                    Api31TrafficStats.getRxBytes(current) >= 0L
-                ) {
-                    return@provider current
+                if (!forceRefresh && current != null && now - cachedAtMs < VPN_IFACE_CACHE_TTL_MS) {
+                    return current
                 }
                 val resolved =
                     try {
@@ -384,15 +409,18 @@ class TrafficStatsAggregator(
                     }
                 cachedIface = resolved
                 cachedAtMs = now
-                resolved
+                return resolved
             }
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Daemons.make("trafficPulse"))
+    private val lifecycleLock = Any()
     private val mutex = Mutex()
     private val retentionCleanupMutex = Mutex()
     private var samplerJob: Job? = null
+    private val screenInteractive = AtomicBoolean(true)
+    private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var lastRetentionCleanupMs = Long.MIN_VALUE
 
     private var currentBucketStart: Long = bucketFloor(clock.millis())
@@ -428,11 +456,39 @@ class TrafficStatsAggregator(
         )
     }
 
-    fun start(context: Context? = null) {
-        if (samplerJob?.isActive == true) return
-        val ifaceProvider = context?.let { systemVpnInterfaceProvider(it) } ?: { null }
-        samplerJob = scope.launch { sampleLoop(ifaceProvider) }
+    fun start(context: Context? = null, screenInteractive: Boolean = true) {
+        synchronized(lifecycleLock) {
+            this.screenInteractive.set(screenInteractive)
+            if (samplerJob?.isActive == true) return
+            val cache = context?.let { VpnInterfaceCache(it) }
+            val ifaceProvider: ((Boolean) -> String?)? = cache?.let { c -> { force -> c.get(force) } }
+            samplerJob = scope.launch { sampleLoop(ifaceProvider) }
+        }
         Logger.i(LOG_TAG_VPN, "$TAG sampler started")
+    }
+
+    /**
+     * Updates interactive screen state so sampling drops to [SCREEN_OFF_POLL_INTERVAL_MS]
+     * when the display turns off and immediately wakes back to [PUSH_INTERVAL_MS] on unlock.
+     */
+    fun setScreenInteractive(interactive: Boolean) {
+        val previous = screenInteractive.getAndSet(interactive)
+        if (!previous && interactive) {
+            val active = synchronized(lifecycleLock) { samplerJob?.isActive == true }
+            if (active) wakeSignal.trySend(Unit)
+        }
+    }
+
+    internal fun computePollIntervalMs(
+        consecutiveZeroCycles: Int,
+        isScreenInteractive: Boolean = screenInteractive.get()
+    ): Long {
+        if (!isScreenInteractive) return SCREEN_OFF_POLL_INTERVAL_MS
+        return when {
+            consecutiveZeroCycles >= 12 -> IDLE_POLL_INTERVAL_LONG_MS
+            consecutiveZeroCycles >= 4 -> IDLE_POLL_INTERVAL_MEDIUM_MS
+            else -> PUSH_INTERVAL_MS
+        }
     }
 
     /**
@@ -441,8 +497,11 @@ class TrafficStatsAggregator(
      * reset, so a restart within the same bucket continues the same window.
      */
     suspend fun stopWithFinalDrain() {
-        val job = samplerJob
-        samplerJob = null
+        val job = synchronized(lifecycleLock) {
+            val current = samplerJob
+            samplerJob = null
+            current
+        }
         withTimeoutOrNull(STOP_DRAIN_TIMEOUT_MS.milliseconds) {
             job?.cancelAndJoin()
             val pct = quantiles.all() ?: return@withTimeoutOrNull
@@ -454,43 +513,53 @@ class TrafficStatsAggregator(
         Logger.i(LOG_TAG_VPN, "$TAG sampler stopped")
     }
 
-    private suspend fun sampleLoop(vpnInterfaceProvider: () -> String?) {
+    /** Non-blocking cancellation safety net for service teardown when stop drain did not run. */
+    fun stopNow() {
+        val job = synchronized(lifecycleLock) {
+            val current = samplerJob
+            samplerJob = null
+            current
+        }
+        if (job != null) {
+            job.cancel()
+            Logger.i(LOG_TAG_VPN, "$TAG sampler cancelled")
+        }
+    }
+
+    private suspend fun sampleLoop(vpnInterfaceProvider: ((Boolean) -> String?)?) {
+        while (wakeSignal.tryReceive().isSuccess) {
+            // drain any stale wake signal from an earlier session
+        }
         if (!restoreFromDatabase()) return
         resetStaleWindow()
-        var baseline = TxRxSample.now(vpnInterfaceProvider)
-        var seeded = false
+        var baseline: TxRxSample? = null
         var consecutiveZeroCycles = 0
         while (true) {
-            val pollIntervalMs = if (consecutiveZeroCycles >= 12) {
-                30_000L
-            } else if (consecutiveZeroCycles >= 4) {
-                15_000L
-            } else {
-                PUSH_INTERVAL_MS
+            val pollIntervalMs = computePollIntervalMs(consecutiveZeroCycles)
+            val wokenEarly = withTimeoutOrNull(pollIntervalMs.milliseconds) {
+                wakeSignal.receive()
+            } != null
+            if (wokenEarly) {
+                consecutiveZeroCycles = 0
             }
-            delay(pollIntervalMs.milliseconds)
-            val curr = TxRxSample.now(vpnInterfaceProvider)
 
             try {
-                if (!seeded) {
+                val curr = TxRxSample.now(vpnInterfaceProvider)
+                val previous = baseline
+                if (previous == null) {
                     // first tick after start only anchors the baseline
-                    seeded = true
                     baseline = curr
                     advanceTo(bucketFloor(clock.millis()))
                     continue
                 }
 
-                val previous = baseline
                 baseline = curr
-
-                val (deltaTx, deltaRx) = computeDeltas(curr, previous)
+                val (deltaTx, deltaRx) = processSample(curr, previous, pollIntervalMs)
                 if (deltaTx == 0L && deltaRx == 0L) {
                     consecutiveZeroCycles++
                 } else {
                     consecutiveZeroCycles = 0
                 }
-
-                processSample(curr, previous)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -506,20 +575,27 @@ class TrafficStatsAggregator(
      * [stopWithFinalDrain]). A late tick (deep sleep, stall) spreads its bytes
      * across the buckets the gap overlaps without a rate sample.
      */
-    internal suspend fun processSample(current: TxRxSample, baseline: TxRxSample) {
+    internal suspend fun processSample(
+        current: TxRxSample,
+        baseline: TxRxSample,
+        expectedIntervalMs: Long = PUSH_INTERVAL_MS
+    ): Pair<Long, Long> {
         val elapsedMs = current.at - baseline.at
-        val (deltaTx, deltaRx) = computeDeltas(current, baseline)
+        val deltas = computeDeltas(current, baseline)
+        val (deltaTx, deltaRx) = deltas
         val nowMs = clock.millis()
         cleanupRetentionIfDue(nowMs)
-        val onTime = elapsedMs in 1..MAX_RATE_WINDOW_MS
+        val maxRateWindowMs =
+            maxOf(MAX_RATE_WINDOW_MS, expectedIntervalMs.coerceAtLeast(PUSH_INTERVAL_MS) * 2L)
+        val onTime = elapsedMs in 1..maxRateWindowMs
 
-        if (elapsedMs > MAX_RATE_WINDOW_MS) {
+        if (elapsedMs > maxRateWindowMs) {
             attributeGap(deltaTx, deltaRx, nowMs - elapsedMs, nowMs)
             Logger.d(
                 LOG_TAG_VPN,
                 "$TAG gap tx=$deltaTx rx=$deltaRx ms=$elapsedMs spread, no rate sample"
             )
-            return
+            return deltas
         }
 
         advanceTo(bucketFloor(nowMs))
@@ -536,6 +612,7 @@ class TrafficStatsAggregator(
         } else {
             Logger.d(LOG_TAG_VPN, "$TAG tick skipped ms=$elapsedMs tx=$deltaTx rx=$deltaRx")
         }
+        return deltas
     }
 
     // restarts the estimator when its window began in an earlier bucket
@@ -817,28 +894,56 @@ class TrafficStatsAggregator(
      * wall-clock hour labels after VPN-off gaps.
      */
     suspend fun reanchor() {
-        if (!restoreFromDatabase()) return
+        withContext(ioDispatcher) {
+            if (!restoreFromDatabase()) return@withContext
+            advanceTo(bucketFloor(clock.millis()))
+        }
+    }
+
+    /**
+     * Returns an immutable 24h snapshot with the current in-flight 10-minute
+     * bucket overlaid with live percentiles from Go [TrafficQuantiles.all]
+     * (read-only: does not reset Go, write to Room, or emit on [pulse]).
+     */
+    suspend fun liveSnapshot(): TrafficPulseState = withContext(ioDispatcher) {
+        if (!restoreFromDatabase()) return@withContext _pulse.value
         advanceTo(bucketFloor(clock.millis()))
+        val hasLiveSamples = mutex.withLock { windowSamples > 0 }
+        val livePct = if (hasLiveSamples) quantiles.all() else null
+        mutex.withLock {
+            val applicablePct =
+                livePct?.takeIf {
+                    windowSamples > 0 && belongsToBucket(it, currentBucketStart)
+                }
+            TrafficPulseState(currentBucketStart + BUCKET_MS, buildSlotsLocked(applicablePct))
+        }
     }
 
     // caller holds [mutex]
-    private fun publishLocked() {
-        val slots = List(TOTAL_SLOTS) { i ->
+    private fun buildSlotsLocked(liveLastPct: TrafficPercentiles? = null): List<TrafficPulseSlot> {
+        val last = TOTAL_SLOTS - 1
+        return List(TOTAL_SLOTS) { i ->
+            val pct = if (i == last) liveLastPct else null
             TrafficPulseSlot(
                 startMs = slotStart(currentBucketStart, i),
                 txBytes = txBytes[i],
                 rxBytes = rxBytes[i],
-                txP25 = txP25[i],
-                txP50 = txP50[i],
-                txP75 = txP75[i],
-                txP99 = txP99[i],
-                rxP25 = rxP25[i],
-                rxP50 = rxP50[i],
-                rxP75 = rxP75[i],
-                rxP99 = rxP99[i],
+                txP25 = pct?.txP25 ?: txP25[i],
+                txP50 = pct?.txP50 ?: txP50[i],
+                txP75 = pct?.txP75 ?: txP75[i],
+                txP99 = pct?.txP99 ?: txP99[i],
+                rxP25 = pct?.rxP25 ?: rxP25[i],
+                rxP50 = pct?.rxP50 ?: rxP50[i],
+                rxP75 = pct?.rxP75 ?: rxP75[i],
+                rxP99 = pct?.rxP99 ?: rxP99[i],
                 sampleCount = sampleCounts[i]
             )
         }
+    }
+
+    // caller holds [mutex]
+    private fun publishLocked() {
+        val slots = buildSlotsLocked()
         unflushedTxBytes.set(0L)
         unflushedRxBytes.set(0L)
         _pulse.value = TrafficPulseState(currentBucketStart + BUCKET_MS, slots)

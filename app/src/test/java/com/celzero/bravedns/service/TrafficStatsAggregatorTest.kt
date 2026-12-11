@@ -110,14 +110,17 @@ class TrafficStatsAggregatorTest {
         var rxSinceMs: Long = 0L
         var snap: TrafficPercentiles? = null
         var resets = 0
+        var allCalls = 0
         val added = mutableListOf<Pair<Long, Long>>()
 
         override fun add(txRate: Long, rxRate: Long) {
             added += txRate to rxRate
         }
 
-        override fun all(): TrafficPercentiles? =
-            snap?.copy(txSinceMs = sinceMs, rxSinceMs = rxSinceMs)
+        override fun all(): TrafficPercentiles? {
+            allCalls++
+            return snap?.copy(txSinceMs = sinceMs, rxSinceMs = rxSinceMs)
+        }
 
         override fun since(): Long = minOf(sinceMs, rxSinceMs)
 
@@ -719,5 +722,143 @@ class TrafficStatsAggregatorTest {
         assertEquals(1_500L, afterMidBucketDrain.txP99)
         assertEquals(21_000L, afterMidBucketDrain.rxBytes24h)
         assertEquals(5_500L, afterMidBucketDrain.txBytes24h)
+    }
+
+    @Test
+    fun `liveSnapshot overlays live Go percentiles without writing Room, resetting Go, emitting pulse, or clearing unflushed bytes`() = runTest {
+        val agg = aggregator()
+        agg.restoreFromDatabase()
+        agg.onSample(6_000, 12_000, nowMs)
+        quantiles.sinceMs = nowMs
+        quantiles.rxSinceMs = nowMs
+        quantiles.snap = TrafficPercentiles(
+            txP25 = 100, txP50 = 500, txP75 = 900, txP99 = 2_000,
+            rxP25 = 200, rxP50 = 1_000, rxP75 = 2_500, rxP99 = 8_000
+        )
+
+        val pulseBefore = agg.pulse.value
+        val resetsBefore = quantiles.resets
+        val live = agg.liveSnapshot()
+
+        assertEquals(1, quantiles.allCalls)
+        assertEquals(resetsBefore, quantiles.resets)
+        assertTrue(upsertedRows.isEmpty())
+        assertEquals(pulseBefore, agg.pulse.value)
+
+        val last = live.slots.last()
+        assertEquals(6_000L, last.txBytes)
+        assertEquals(12_000L, last.rxBytes)
+        assertEquals(1, last.sampleCount)
+        assertEquals(100L, last.txP25)
+        assertEquals(500L, last.txP50)
+        assertEquals(900L, last.txP75)
+        assertEquals(2_000L, last.txP99)
+        assertEquals(200L, last.rxP25)
+        assertEquals(1_000L, last.rxP50)
+        assertEquals(2_500L, last.rxP75)
+        assertEquals(8_000L, last.rxP99)
+
+        val summary = agg.notificationSummary(nowMs)
+        assertNotNull(summary)
+        assertEquals(6_000L, summary!!.txBytes24h)
+        assertEquals(12_000L, summary.rxBytes24h)
+    }
+
+    @Test
+    fun `liveSnapshot skips Go all when windowSamples is zero and ignores stale bucket window`() = runTest {
+        val currentStart = TrafficStatsAggregator.bucketFloor(nowMs)
+        coEvery { repo.getBuckets(any(), any()) } returns listOf(
+            bucketRow(
+                currentStart,
+                tx = 1_000,
+                rx = 2_000,
+                txP50 = 40,
+                rxP50 = 80,
+                samples = 3
+            )
+        )
+
+        val agg = aggregator()
+        agg.restoreFromDatabase()
+
+        // No new samples in this process yet: must preserve restored percentiles without calling Go all()
+        val initialLive = agg.liveSnapshot()
+        assertEquals(0, quantiles.allCalls)
+        assertEquals(40L, initialLive.slots.last().txP50)
+        assertEquals(80L, initialLive.slots.last().rxP50)
+        assertEquals(3, initialLive.slots.last().sampleCount)
+
+        // New sample arrives, but Go window timestamp belongs to an older bucket: ignore stale snapshot
+        agg.onSample(500, 1_000, nowMs)
+        quantiles.sinceMs = nowMs - BUCKET_MS
+        quantiles.rxSinceMs = nowMs - BUCKET_MS
+        quantiles.snap = TrafficPercentiles(
+            txP25 = 999, txP50 = 999, txP75 = 999, txP99 = 999,
+            rxP25 = 999, rxP50 = 999, rxP75 = 999, rxP99 = 999
+        )
+
+        val staleLive = agg.liveSnapshot()
+        assertEquals(1, quantiles.allCalls)
+        assertEquals(40L, staleLive.slots.last().txP50)
+        assertEquals(80L, staleLive.slots.last().rxP50)
+        assertEquals(1_500L, staleLive.slots.last().txBytes)
+        assertEquals(3_000L, staleLive.slots.last().rxBytes)
+        assertEquals(4, staleLive.slots.last().sampleCount)
+    }
+
+    @Test
+    fun `processSample accepts backed-off idle intervals as rate samples and rejects genuine stalls`() = runTest {
+        val agg = aggregator()
+        agg.restoreFromDatabase()
+
+        mutableClock.setMillis(nowMs + 15_000L)
+        agg.processSample(
+            TxRxSample(15_000, 30_000, 30_000L),
+            TxRxSample(0, 0, 15_000L),
+            expectedIntervalMs = TrafficStatsAggregator.IDLE_POLL_INTERVAL_MEDIUM_MS
+        )
+        assertEquals(1_000L to 2_000L, quantiles.added.last())
+        assertEquals(1, agg.liveSnapshot().slots.last().sampleCount)
+
+        mutableClock.setMillis(nowMs + 45_000L)
+        agg.processSample(
+            TxRxSample(45_000, 90_000, 60_000L),
+            TxRxSample(15_000, 30_000, 30_000L),
+            expectedIntervalMs = TrafficStatsAggregator.IDLE_POLL_INTERVAL_LONG_MS
+        )
+        assertEquals(1_000L to 2_000L, quantiles.added.last())
+        assertEquals(2, agg.liveSnapshot().slots.last().sampleCount)
+
+        // Genuine 90s Doze stall exceeds 2x the 30s backoff window -> spread bytes without rate sample
+        mutableClock.setMillis(nowMs + 135_000L)
+        agg.processSample(
+            TxRxSample(54_000, 108_000, 150_000L),
+            TxRxSample(45_000, 90_000, 60_000L),
+            expectedIntervalMs = TrafficStatsAggregator.IDLE_POLL_INTERVAL_LONG_MS
+        )
+        assertEquals(2, quantiles.added.size)
+        val last = agg.liveSnapshot().slots.last()
+        assertEquals(2, last.sampleCount)
+        assertEquals(54_000L, last.txBytes)
+        assertEquals(108_000L, last.rxBytes)
+        assertTrue(upsertedRows.isEmpty())
+    }
+
+    @Test
+    fun `computePollIntervalMs throttles on screen-off and idle backoff and stopNow is safe when idle`() {
+        val agg = aggregator()
+        assertEquals(TrafficStatsAggregator.PUSH_INTERVAL_MS, agg.computePollIntervalMs(0))
+        assertEquals(TrafficStatsAggregator.PUSH_INTERVAL_MS, agg.computePollIntervalMs(3))
+        assertEquals(TrafficStatsAggregator.IDLE_POLL_INTERVAL_MEDIUM_MS, agg.computePollIntervalMs(4))
+        assertEquals(TrafficStatsAggregator.IDLE_POLL_INTERVAL_LONG_MS, agg.computePollIntervalMs(12))
+
+        agg.setScreenInteractive(false)
+        assertEquals(TrafficStatsAggregator.SCREEN_OFF_POLL_INTERVAL_MS, agg.computePollIntervalMs(0))
+        assertEquals(TrafficStatsAggregator.SCREEN_OFF_POLL_INTERVAL_MS, agg.computePollIntervalMs(4))
+
+        agg.setScreenInteractive(true)
+        assertEquals(TrafficStatsAggregator.PUSH_INTERVAL_MS, agg.computePollIntervalMs(0))
+
+        agg.stopNow()
     }
 }
