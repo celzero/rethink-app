@@ -243,8 +243,15 @@ object InAppBillingHandler : KoinComponent {
      * Active transitions that occur during extend-mode purchases where the subscription state
      * does not change.
      */
-    private val _oneTimePurchaseCompletedFlow = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    private val _oneTimePurchaseCompletedFlow = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
     val oneTimePurchaseCompletedFlow: SharedFlow<Unit> = _oneTimePurchaseCompletedFlow.asSharedFlow()
+
+    /**
+     * Emits when an unacknowledged INAPP (one-time) purchase is recorded as pending below
+     * the server-ack escalation threshold so extend-mode observers start Play status polling.
+     */
+    private val _oneTimePurchasePendingFlow = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    val oneTimePurchasePendingFlow: SharedFlow<Unit> = _oneTimePurchasePendingFlow.asSharedFlow()
 
     private val subscriptionStateMachine: SubscriptionStateMachineV2 by inject()
 
@@ -752,13 +759,6 @@ object InAppBillingHandler : KoinComponent {
                                 "completed",
                                 "count=${purchasesList?.size ?: 0}"
                             )
-
-                            // Emit so extend-mode observers can detect INAPP purchase success
-                            // even when the subscription state machine stays in Active (no StateFlow
-                            // re-emission for same-state Active → Active transitions).
-                            if (purchasesList?.any { getProductType(it) == ProductType.INAPP } == true) {
-                                _oneTimePurchaseCompletedFlow.tryEmit(Unit)
-                            }
                         }
 
                         response.isAlreadyOwned -> {
@@ -1196,12 +1196,24 @@ object InAppBillingHandler : KoinComponent {
                     loge(mname, "err processing one-time purchase ${purchase.purchaseToken.take(8)}: ${e.message}", e)
                 }
             }
+
+            // Expire any DB rows that are past their access window or absent from Play.
+            // Consumed one-time tokens are not returned by Play on a new device, so
+            // validate absent rows with the server before allowing the sweep to expire them.
             val oneTimePlayTokens = oneTimePurchases.map { it.purchaseToken }.toSet()
             val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
-            val candidateRowVersions = activeInAppRows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-            val missingRows = activeInAppRows.filter { it.purchaseToken !in oneTimePlayTokens }
-            // Consumed/restored tokens can be absent from Play. Only a server expiry
-            // confirmation allows expiring an omitted row, even after its local window.
+            val missingRows = activeInAppRows.filter { sub ->
+                sub.purchaseToken !in oneTimePlayTokens &&
+                    sub.status in listOf(
+                        SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+                        SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,
+                        SubscriptionStatus.SubscriptionState.STATE_PURCHASED.id,
+                        SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
+                    )
+            }
+            val candidateRowVersions = (missingRows + activeInAppRows
+                .filter { it.purchaseToken in oneTimePlayTokens })
+                .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
             val validation = validateInAppRowsMissingFromPlay(missingRows, candidateRowVersions, requireConfirmedExpiry = true)
             val preservedRowIds = validation.preservedRowIds
             try {
@@ -1477,7 +1489,9 @@ object InAppBillingHandler : KoinComponent {
             },
             onAckSuccess = onInAppAckSuccessFn,
             reconcileCidDid = ::reconcileCidDidFromPurchase,
-            validatePayloadAndFetchIfRequired = ::validatePayloadAndFetchIfRequired
+            validatePayloadAndFetchIfRequired = ::validatePayloadAndFetchIfRequired,
+            onPurchaseSucceeded = { _oneTimePurchaseCompletedFlow.tryEmit(Unit) },
+            onPurchasePending = { _oneTimePurchasePendingFlow.tryEmit(Unit) }
         )
         logd("setupProcessors", "SubscriptionPurchaseProcessor and InAppPurchaseProcessor created")
     }

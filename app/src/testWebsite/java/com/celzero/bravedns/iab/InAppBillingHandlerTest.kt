@@ -2250,6 +2250,142 @@ class InAppBillingHandlerTest : KoinTest {
         }
     }
 
+    @Test
+    fun `oneTimePurchaseCompletedFlow has zero replay so late collectors do not see stale completions`() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        val backingFlow = getPrivateField<kotlinx.coroutines.flow.MutableSharedFlow<Unit>>(
+            InAppBillingHandler,
+            "_oneTimePurchaseCompletedFlow"
+        )
+        val liveEvents = mutableListOf<Unit>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchaseCompletedFlow.collect { liveEvents.add(it) }
+        }
+
+        assertTrue(backingFlow.tryEmit(Unit))
+        assertEquals(1, liveEvents.size)
+        assertTrue(InAppBillingHandler.oneTimePurchaseCompletedFlow.replayCache.isEmpty())
+
+        val lateEvents = mutableListOf<Unit>()
+        val lateJob = launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchaseCompletedFlow.collect { lateEvents.add(it) }
+        }
+        assertTrue(lateEvents.isEmpty())
+
+        job.cancel()
+        lateJob.cancel()
+    }
+
+    @Test
+    fun `oneTimePurchasePendingFlow has zero replay and emits to active collectors without replaying to late ones`() = runTest {
+        var observedCount = 0
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchasePendingFlow.collect { observedCount++ }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val flow = getPrivateField<kotlinx.coroutines.flow.MutableSharedFlow<Unit>>(
+            InAppBillingHandler, "_oneTimePurchasePendingFlow"
+        )
+        flow.emit(Unit)
+
+        assertEquals(1, observedCount)
+
+        // Late subscriber arriving after emit must NOT receive a stale replay (replay = 0),
+        // preventing extend mode from spuriously starting pending polling.
+        var lateCount = 0
+        val lateJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchasePendingFlow.collect { lateCount++ }
+        }
+        assertEquals(0, lateCount)
+
+        job.cancel()
+        lateJob.cancel()
+    }
+
+    @Test
+    fun `wrongly consumed local DB master INAPP row with future expiry stays preserved across empty Play snapshots`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 30L * 86_400_000L
+        val consumedMasterRow = SubscriptionStatus().apply {
+            id = 91
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-consumed-local-master"
+            accountId = "cid-master"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = futureExpiry
+            developerPayload = "master-payload"
+        }
+        val snapshotVersion = SubscriptionStateMachineV2.InAppRowVersion(consumedMasterRow)
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(consumedMasterRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-master") } returns "did-master"
+        coEvery {
+            mockBillingBackendClient.queryEntitlement(
+                "cid-master",
+                "did-master",
+                any(),
+                consumedMasterRow.purchaseToken
+            )
+        } answers {
+            QueryEntitlementResult.Transient(thirdArg())
+        }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf(consumedMasterRow.purchaseToken),
+                setOf(consumedMasterRow.id),
+                mapOf(consumedMasterRow.id to snapshotVersion),
+                emptySet()
+            )
+        }
+    }
+
+    @Test
+    fun `wrongly consumed local DB master INAPP row confirmed valid on server stays preserved across empty Play snapshots`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 60L * 86_400_000L
+        val consumedMasterRow = SubscriptionStatus().apply {
+            id = 92
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-consumed-server-valid"
+            accountId = "cid-master"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = futureExpiry
+            developerPayload = "master-payload"
+        }
+        val snapshotVersion = SubscriptionStateMachineV2.InAppRowVersion(consumedMasterRow)
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(consumedMasterRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-master") } returns "did-master"
+        coEvery { RpnProxyManager.getExpiryFromPayload(any()) } returns futureExpiry
+        coEvery {
+            mockBillingBackendClient.queryEntitlement(
+                "cid-master",
+                "did-master",
+                any(),
+                consumedMasterRow.purchaseToken
+            )
+        } answers {
+            QueryEntitlementResult.Success(thirdArg<PurchaseDetail>().copy(expiryTime = futureExpiry))
+        }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf(consumedMasterRow.purchaseToken),
+                setOf(consumedMasterRow.id),
+                mapOf(consumedMasterRow.id to snapshotVersion),
+                setOf(consumedMasterRow.id)
+            )
+        }
+    }
+
     /** Invokes the private, non-suspend calculateExpiryTimeInline via reflection. */
     private fun callPrivateCalculateExpiryTimeInline(
         purchase: Purchase,

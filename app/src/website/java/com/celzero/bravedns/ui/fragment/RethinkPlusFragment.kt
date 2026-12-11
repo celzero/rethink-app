@@ -216,7 +216,13 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
     }
 
     private fun setupProductTypeToggle() {
-        updateToggleState(RethinkPlusViewModel.ProductTypeFilter.ONE_TIME)
+        updateToggleState(
+            if (viewModel.extendMode) {
+                RethinkPlusViewModel.ProductTypeFilter.ONE_TIME
+            } else {
+                viewModel.selectedProductType.value
+            }
+        )
 
         if (!viewModel.extendMode) {
             b.btnSubscription.setOnClickListener {

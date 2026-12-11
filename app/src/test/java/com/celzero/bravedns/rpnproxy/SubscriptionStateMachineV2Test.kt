@@ -1275,6 +1275,66 @@ class SubscriptionStateMachineV2Test : KoinTest {
     }
 
     @Test
+    fun `wrongly consumed local DB master INAPP row stays Active when Play snapshot is empty and preserved`() = runBlocking {
+        val machine = createMachine()
+        transitionToActive(machine)
+
+        val now = System.currentTimeMillis()
+        val consumedInApp = makeActiveSub(purchaseToken = "tok-wrongly-consumed", productId = INAPP_2YRS).apply {
+            id = 41
+            billingExpiry = now + 365L * 24 * 60 * 60 * 1000L
+        }
+        val versions = mapOf(consumedInApp.id to SubscriptionStateMachineV2.InAppRowVersion(consumedInApp))
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(consumedInApp)
+
+        // Play returns empty snapshot (playTokens = emptySet()), while server validation preserves the local DB row.
+        machine.expireStaleInAppFromDb(
+            playTokens = emptySet(),
+            preservedRowIds = setOf(consumedInApp.id),
+            candidateRowVersions = versions,
+            confirmedValidRowIds = emptySet()
+        )
+
+        coVerify(exactly = 0) { mockRepository.upsert(match { it.id == consumedInApp.id }) }
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, consumedInApp.status)
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+    }
+
+    @Test
+    fun `extending wrongly consumed INAPP purchase with new INAPP token preserves both active rows`() = runBlocking {
+        val machine = createMachine()
+        transitionToActive(machine)
+
+        val now = System.currentTimeMillis()
+        val oldConsumed = makeActiveSub(purchaseToken = "tok-old-consumed", productId = INAPP_2YRS).apply {
+            id = 42
+            billingExpiry = now + 180L * 24 * 60 * 60 * 1000L
+        }
+        val newExtend = makeActiveSub(purchaseToken = "tok-new-extend", productId = INAPP_2YRS).apply {
+            id = 43
+            billingExpiry = now + 2L * 365 * 24 * 60 * 60 * 1000L
+        }
+        val versions = listOf(oldConsumed, newExtend)
+            .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(oldConsumed, newExtend)
+
+        // Play returns only the new unconsumed extend token while server preserves the old wrongly-consumed token.
+        machine.expireStaleInAppFromDb(
+            playTokens = setOf("tok-new-extend"),
+            preservedRowIds = setOf(oldConsumed.id),
+            candidateRowVersions = versions,
+            confirmedValidRowIds = setOf(oldConsumed.id)
+        )
+
+        coVerify(exactly = 0) {
+            mockRepository.upsert(match { it.id == oldConsumed.id || it.id == newExtend.id })
+        }
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, oldConsumed.status)
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, newExtend.status)
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+    }
+
+    @Test
     fun `expireStaleInAppFromDb locally-expired INAPP row is marked EXPIRED`() = runBlocking {
         val machine   = createMachine()
         transitionToActive(machine)

@@ -65,7 +65,9 @@ internal class OneTimePurchaseProcessor(
     /** Called after a successful server acknowledgement. */
     private val onAckSuccess: (suspend (purchase: Purchase) -> Unit)? = null,
     private val reconcileCidDid: suspend (accountId: String) -> Unit,
-    private val validatePayloadAndFetchIfRequired: suspend (purchaseDtl: PurchaseDetail) -> PurchaseDetail
+    private val validatePayloadAndFetchIfRequired: suspend (purchaseDtl: PurchaseDetail) -> PurchaseDetail,
+    private val onPurchaseSucceeded: ((purchase: Purchase) -> Unit)? = null,
+    private val onPurchasePending: ((purchase: Purchase) -> Unit)? = null
 ) {
 
     companion object {
@@ -391,6 +393,7 @@ internal class OneTimePurchaseProcessor(
                 // paymentSuccessful -> handlePaymentSuccessful handles DB upsert
                 // and RPN activation (including its dedup guard).
                 subscriptionStateMachine.paymentSuccessful(pd)
+                onPurchaseSucceeded?.invoke(purchase)
             } catch (e: Exception) {
                 loge(mname, "error processing acknowledged INAPP: ${e.message}", e)
                 safeNotifyFailed("Error processing acknowledged INAPP: ${e.message}", null)
@@ -408,6 +411,7 @@ internal class OneTimePurchaseProcessor(
                 val pd = buildPurchaseDetail(purchase)
                 if (pd != null) {
                     subscriptionStateMachine.completePurchase(pd) // stays PurchasePending
+                    onPurchasePending?.invoke(purchase)
                 } else {
                     logd(mname, "INAPP purchase access window expired before ack; firing subscriptionExpired")
                     subscriptionStateMachine.subscriptionExpired(purchase.purchaseToken)
@@ -463,6 +467,7 @@ internal class OneTimePurchaseProcessor(
                 // Skip completePurchase to prevent a redundant DB write + the
                 // transient PurchasePending state between the two calls.
                 subscriptionStateMachine.paymentSuccessful(pdWithPayload)
+                onPurchaseSucceeded?.invoke(purchase)
                 try { onAckSuccess?.invoke(purchase) } catch (e: Exception) {
                     loge(mname, "onAckSuccess callback failed (non-fatal): ${e.message}", e)
                 }

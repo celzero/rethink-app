@@ -66,7 +66,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
     private var allProducts: List<ProductDetail> = emptyList()
 
     // Product type selection
-    private val _selectedProductType = MutableStateFlow(ProductTypeFilter.ONE_TIME)
+    private val _selectedProductType = MutableStateFlow(ProductTypeFilter.SUBSCRIPTION)
     val selectedProductType: StateFlow<ProductTypeFilter> = _selectedProductType.asStateFlow()
 
     // Filtered products based on type
@@ -163,6 +163,14 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
      */
     @Volatile var extendMode: Boolean = false
 
+    /**
+     * When true, the user entered this screen to resubscribe while a cancelled
+     * subscription is still inside its remaining access window.
+     */
+    @Volatile var resubscribeMode: Boolean = false
+
+    private fun shouldBypassAlreadySubscribed(): Boolean = extendMode || resubscribeMode
+
     enum class ProductTypeFilter {
         SUBSCRIPTION,
         ONE_TIME
@@ -220,9 +228,9 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                     return@launch
                 }
 
-                // Check if already subscribed, skipped in extend mode so the user can
-                // purchase an additional one-time plan while their current one is active.
-                if (!extendMode && InAppBillingHandler.hasValidSubscription()) {
+                // Check if already subscribed, skipped in extend or resubscribe mode so the user can
+                // purchase an additional plan while their current one is active or cancelled.
+                if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
                     cancelLoadingWatchdog()
                     isBillingInitializing.set(false)
                     setUi(SubscriptionUiState.AlreadySubscribed(
@@ -350,9 +358,9 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
 
         // If user already has a valid subscription, navigate to dashboard instead
         // of showing the purchase UI.
-        // In extend mode this check is intentionally skipped.
+        // In extend or resubscribe mode this check is intentionally skipped.
         val currentState = InAppBillingHandler.getSubscriptionState()
-        if (!extendMode && !currentState.canMakePurchase) {
+        if (!shouldBypassAlreadySubscribed() && !currentState.canMakePurchase) {
             Logger.i(LOG_IAB, "$TAG: Cannot make purchase in state: ${currentState.name}, " +
                     "hasValid=${currentState.hasValidSubscription}")
             if (currentState.hasValidSubscription) {
@@ -367,8 +375,8 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
             }
             return
         }
-
-        setUi(SubscriptionUiState.Ready(_filteredProducts.value, false, PipKeyManager.getAvailabilityData()))
+        val isResub = resubscribeMode || currentState.isExpired || currentState.isCancelled
+        setUi(SubscriptionUiState.Ready(_filteredProducts.value, isResub, PipKeyManager.getAvailabilityData()))
     }
 
     /**
@@ -451,7 +459,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         ) {
             val subState = InAppBillingHandler.getSubscriptionState()
             showPaymentScreenOrFetchProducts(
-                isResubscribe = subState.isExpired || subState.isCancelled
+                isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled
             )
         }
     }
@@ -461,21 +469,33 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         setUi(SubscriptionUiState.Processing("Initializing purchase..."))
         Logger.d(LOG_IAB, "$TAG: purchaseFlowActive set manually (extend mode)")
 
-        // Watch InAppBillingHandler.oneTimePurchaseCompletedFlow so we can detect success even
-        // when the state machine stays in Active (Active → Active is de-duplicated by StateFlow
-        // and therefore never re-emitted to our regular subscription state observer).
+        // Watch InAppBillingHandler.oneTimePurchasePendingFlow / oneTimePurchaseCompletedFlow
+        // so extend-mode purchases surface PendingPurchase polling and Success even when
+        // the state machine stays in Active (Active → Active is de-duplicated by StateFlow).
         extendObserverJob?.cancel()
         extendObserverJob = viewModelScope.launch {
-            InAppBillingHandler.oneTimePurchaseCompletedFlow.collect {
-                if (purchaseFlowActive && extendMode) {
-                    Logger.i(LOG_IAB, "$TAG: extend-mode INAPP purchase completed, emitting Success")
-                    purchaseFlowActive = false
-                    extendObserverJob = null
-                    setUi(SubscriptionUiState.Success(
-                        productId = RpnProxyManager.getRpnProductId(),
-                        isExtend = true
-                    ))
-                    return@collect
+            launch {
+                InAppBillingHandler.oneTimePurchasePendingFlow.collect {
+                    if (purchaseFlowActive && (extendMode || resubscribeMode)) {
+                        Logger.d(LOG_IAB, "$TAG: extend/resubscribe INAPP purchase pending, starting polling")
+                        startPendingPurchasePolling()
+                    }
+                }
+            }
+            launch {
+                InAppBillingHandler.oneTimePurchaseCompletedFlow.collect {
+                    if (purchaseFlowActive && (extendMode || resubscribeMode)) {
+                        Logger.i(LOG_IAB, "$TAG: extend-mode INAPP purchase completed, emitting Success")
+                        stopPendingPurchasePolling()
+                        purchaseFlowActive = false
+                        val job = extendObserverJob
+                        extendObserverJob = null
+                        setUi(SubscriptionUiState.Success(
+                            productId = RpnProxyManager.getRpnProductId(),
+                            isExtend = extendMode
+                        ))
+                        job?.cancel()
+                    }
                 }
             }
         }
@@ -519,6 +539,97 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /** Cancels an active checkout/extend spinner (e.g., billing launch failed or timed out) and returns to the plan picker. */
+    fun resetInFlightPurchase() {
+        resetPurchaseFlow()
+        stopPendingPurchasePolling()
+        val products = _filteredProducts.value
+        if (products.isNotEmpty()) {
+            val subState = InAppBillingHandler.getSubscriptionState()
+            setUi(
+                SubscriptionUiState.Ready(
+                    products = products,
+                    isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled,
+                    availabilityData = PipKeyManager.getAvailabilityData()
+                )
+            )
+        } else if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
+            setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
+        } else {
+            val subState = InAppBillingHandler.getSubscriptionState()
+            showPaymentScreenOrFetchProducts(
+                isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled
+            )
+        }
+    }
+
+    /** Re-queries Google Play for subscriptions and one-time purchases to restore entitlements. */
+    fun restorePurchases(onComplete: (foundValid: Boolean) -> Unit = {}) {
+        Logger.i(LOG_IAB, "$TAG: restorePurchases requested")
+        _lastUnresolved.value = null
+        InAppBillingHandler.setAckFailureState(null)
+        purchaseFlowActive = false
+        extendObserverJob?.cancel()
+        extendObserverJob = null
+        stopPendingPurchasePolling()
+        val ctx = getApplication<Application>()
+        if (isOffline()) {
+            setUi(SubscriptionUiState.NoInternet())
+            onComplete(false)
+            return
+        }
+        if (!InAppBillingHandler.isBillingClientSetup()) {
+            setUi(
+                SubscriptionUiState.Error(
+                    title = "Connection Failed",
+                    message = ctx.getString(R.string.billing_err_service_unavailable),
+                    isRetryable = true
+                )
+            )
+            _retryConnectionEvent.tryEmit(Unit)
+            onComplete(false)
+            return
+        }
+        setUi(
+            SubscriptionUiState.PendingPurchase(
+                message = ctx.resources.getString(R.string.verifying_with_play_store)
+            )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val queried = InAppBillingHandler.refreshPurchasesAwait(
+                listOf(ProductType.SUBS, ProductType.INAPP),
+                timeoutMs = POLLING_TIMEOUT_MS
+            )
+            val hasValid = InAppBillingHandler.hasValidSubscription()
+            withContext(Dispatchers.Main) {
+                if (_uiState.value !is SubscriptionUiState.PendingPurchase) return@withContext
+                if (!queried) {
+                    setUi(
+                        if (isOffline()) {
+                            SubscriptionUiState.NoInternet()
+                        } else {
+                            SubscriptionUiState.Error(
+                                title = "Connection Timeout",
+                                message = ctx.getString(R.string.billing_err_service_timeout),
+                                isRetryable = true
+                            )
+                        }
+                    )
+                    return@withContext
+                }
+                onComplete(hasValid)
+                if (!shouldBypassAlreadySubscribed() && hasValid) {
+                    setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
+                } else {
+                    val subState = InAppBillingHandler.getSubscriptionState()
+                    showPaymentScreenOrFetchProducts(
+                        isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled
+                    )
+                }
+            }
+        }
+    }
+
     /** Clears the in-flight purchase markers so a future flow can start cleanly. */
     private fun resetPurchaseFlow() {
         purchaseFlowActive = false
@@ -557,7 +668,11 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                 productId = RpnProxyManager.getRpnProductId(),
                 isExtend = false
             ))
-        } else if (billingInitCalled && !extendMode && _uiState.value is SubscriptionUiState.Loading) {
+        } else if (
+            billingInitCalled &&
+            !shouldBypassAlreadySubscribed() &&
+            (_uiState.value is SubscriptionUiState.Loading || _uiState.value is SubscriptionUiState.NoInternet)
+        ) {
             setUi(SubscriptionUiState.AlreadySubscribed(
                 RpnProxyManager.getRpnProductId()
             ))
@@ -612,13 +727,26 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                 isResubscribe = isResubscribe,
                 availabilityData = PipKeyManager.getAvailabilityData()
             ))
+        } else if (isOffline()) {
+            setUi(SubscriptionUiState.NoInternet())
+        } else if (!InAppBillingHandler.isBillingClientSetup()) {
+            setUi(
+                SubscriptionUiState.Error(
+                    title = "Connection Failed",
+                    message = getApplication<Application>().getString(R.string.billing_err_service_unavailable),
+                    isRetryable = true
+                )
+            )
+            _retryConnectionEvent.tryEmit(Unit)
         } else {
             // Products not fetched yet; setProducts() will update the UI once loaded.
             Logger.d(LOG_IAB, "$TAG: no products loaded, triggering fetch")
+            if (_uiState.value is SubscriptionUiState.PendingPurchase) {
+                setUi(SubscriptionUiState.Loading)
+                startLoadingWatchdog()
+            }
             viewModelScope.launch(Dispatchers.IO) {
-                if (InAppBillingHandler.isBillingClientSetup()) {
-                    InAppBillingHandler.queryProductDetailsWithTimeout()
-                }
+                InAppBillingHandler.queryProductDetailsWithTimeout()
             }
         }
     }
@@ -726,9 +854,8 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
 
             viewModelScope.launch(Dispatchers.IO) {
                 // Re-check subscription state first; if already active, skip product query.
-                // Skip this check in extend mode, the user is here to buy additional time
-                // while their existing subscription is still active.
-                if (!extendMode && InAppBillingHandler.hasValidSubscription()) {
+                // Skip this check in extend or resubscribe mode.
+                if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
                     cancelLoadingWatchdog()
                     isBillingInitializing.set(false)
                     withContext(Dispatchers.Main) {
@@ -831,24 +958,54 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         extendObserverJob?.cancel()
         extendObserverJob = null
         stopPendingPurchasePolling()
+        val ctx = getApplication<Application>()
+        if (isOffline()) {
+            setUi(SubscriptionUiState.NoInternet())
+            return
+        }
+        if (!InAppBillingHandler.isBillingClientSetup()) {
+            setUi(
+                SubscriptionUiState.Error(
+                    title = "Connection Failed",
+                    message = ctx.getString(R.string.billing_err_service_unavailable),
+                    isRetryable = true
+                )
+            )
+            _retryConnectionEvent.tryEmit(Unit)
+            return
+        }
         setUi(
             SubscriptionUiState.PendingPurchase(
-                message = getApplication<Application>().resources.getString(R.string.verifying_with_play_store)
+                message = ctx.resources.getString(R.string.verifying_with_play_store)
             )
         )
         viewModelScope.launch(Dispatchers.IO) {
-            InAppBillingHandler.refreshPurchasesAwait(
+            val queried = InAppBillingHandler.refreshPurchasesAwait(
                 listOf(ProductType.SUBS, ProductType.INAPP),
                 timeoutMs = POLLING_TIMEOUT_MS
             )
             withContext(Dispatchers.Main) {
                 if (_uiState.value !is SubscriptionUiState.PendingPurchase) return@withContext
-                if (!extendMode && InAppBillingHandler.hasValidSubscription()) {
+                if (!queried) {
+                    setUi(
+                        if (isOffline()) {
+                            SubscriptionUiState.NoInternet()
+                        } else {
+                            SubscriptionUiState.Error(
+                                title = "Connection Timeout",
+                                message = ctx.getString(R.string.billing_err_service_timeout),
+                                isRetryable = true
+                            )
+                        }
+                    )
+                    return@withContext
+                }
+                if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
                     setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
                 } else {
                     val subState = InAppBillingHandler.getSubscriptionState()
                     showPaymentScreenOrFetchProducts(
-                        isResubscribe = subState.isExpired || subState.isCancelled
+                        isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled
                     )
                 }
             }

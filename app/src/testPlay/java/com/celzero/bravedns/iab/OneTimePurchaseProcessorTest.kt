@@ -21,11 +21,13 @@ import com.android.billingclient.api.Purchase
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.coEvery
 import io.mockk.slot
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -240,6 +242,124 @@ class OneTimePurchaseProcessorTest {
         coVerify(exactly = 0) { machine.paymentSuccessful(any()) }
     }
 
+    @Test
+    fun `onPurchaseSucceeded fires after paymentSuccessful on acknowledged and server-acked paths`() = runBlocking {
+        val now = System.currentTimeMillis()
+        val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        val calls = mutableListOf<String>()
+        coEvery { machine.paymentSuccessful(any()) } answers {
+            calls += "paymentSuccessful"
+        }
+
+        val acked = mockPurchase("token-acked", "cid-1", now - 60_000L).also {
+            every { it.isAcknowledged } returns true
+        }
+        val ackedProcessor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            onPurchaseSucceeded = { calls += "callback:${it.purchaseToken}" }
+        )
+        ackedProcessor.process(acked, shouldEscalateToServer = false)
+
+        val unacked = mockPurchase("token-server-ack", "cid-1", now - 60_000L)
+        val serverAckProcessor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            acknowledgePurchase = { _, _, _, _ -> true to "server-payload" },
+            onPurchaseSucceeded = { calls += "callback:${it.purchaseToken}" }
+        )
+        serverAckProcessor.process(unacked, shouldEscalateToServer = true)
+
+        assertEquals(
+            listOf(
+                "paymentSuccessful",
+                "callback:token-acked",
+                "paymentSuccessful",
+                "callback:token-server-ack",
+            ),
+            calls
+        )
+        coVerifyOrder {
+            machine.paymentSuccessful(any())
+        }
+    }
+
+    @Test
+    fun `onPurchaseSucceeded does not fire on transient server ack failure`() = runTest {
+        val now = System.currentTimeMillis()
+        val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        var succeededCount = 0
+        val processor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            acknowledgePurchase = { _, _, _, _ -> false to "No response from server" },
+            onPurchaseSucceeded = { succeededCount++ }
+        )
+
+        processor.process(
+            mockPurchase("token-transient-fail", "cid-1", now - 60_000L),
+            shouldEscalateToServer = true
+        )
+
+        assertEquals(0, succeededCount)
+        coVerify(exactly = 1) { machine.completePurchase(any()) }
+        coVerify(exactly = 0) { machine.paymentSuccessful(any()) }
+    }
+
+    @Test
+    fun `onPurchasePending fires below escalation threshold without firing onPurchaseSucceeded`() = runTest {
+        val now = System.currentTimeMillis()
+        val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        var pendingCount = 0
+        var succeededCount = 0
+        val processor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            onPurchaseSucceeded = { succeededCount++ },
+            onPurchasePending = { pendingCount++ }
+        )
+
+        processor.process(
+            mockPurchase("token-pending-extend", "cid-1", now - 60_000L),
+            shouldEscalateToServer = false
+        )
+
+        assertEquals(1, pendingCount)
+        assertEquals(0, succeededCount)
+        coVerify(exactly = 1) { machine.completePurchase(any()) }
+        coVerify(exactly = 0) { machine.paymentSuccessful(any()) }
+    }
+
+    @Test
+    fun `onPurchaseSucceeded does not fire on permanent server ack failure`() = runTest {
+        val now = System.currentTimeMillis()
+        val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        var succeededCount = 0
+        var pendingCount = 0
+        val processor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            acknowledgePurchase = { _, _, _, _ -> false to "Server error: PlayErr(http=400, msg=invalid)" },
+            onPurchaseSucceeded = { succeededCount++ },
+            onPurchasePending = { pendingCount++ }
+        )
+
+        processor.process(
+            mockPurchase("token-perm-fail", "cid-1", now - 60_000L),
+            shouldEscalateToServer = true
+        )
+
+        assertEquals(0, succeededCount)
+        assertEquals(0, pendingCount)
+        coVerify(exactly = 1) { machine.serverAckFailed(any()) }
+        coVerify(exactly = 0) { machine.paymentSuccessful(any()) }
+    }
+
     private fun processor(
         cachedPlanId: String,
         storedDetail: PurchaseDetail? = null,
@@ -249,7 +369,9 @@ class OneTimePurchaseProcessorTest {
         acknowledgePurchase: suspend (String, String, String, String) -> Pair<Boolean, String> =
             { _, _, _, _ -> false to "" },
         mintDeviceId: suspend (String) -> String = { "did-purchase" },
-        validatePayload: suspend (PurchaseDetail) -> PurchaseDetail = { it }
+        validatePayload: suspend (PurchaseDetail) -> PurchaseDetail = { it },
+        onPurchaseSucceeded: ((Purchase) -> Unit)? = null,
+        onPurchasePending: ((Purchase) -> Unit)? = null
     ): OneTimePurchaseProcessor {
         if (storedDetails == null) {
             coEvery { machine.getPersistedInAppPurchaseDetail(any()) } returns storedDetail
@@ -280,7 +402,9 @@ class OneTimePurchaseProcessorTest {
             mintDeviceId = mintDeviceId,
             fetchRecentOneTimeOrder = fetchOrder,
             reconcileCidDid = {},
-            validatePayloadAndFetchIfRequired = validatePayload
+            validatePayloadAndFetchIfRequired = validatePayload,
+            onPurchaseSucceeded = onPurchaseSucceeded,
+            onPurchasePending = onPurchasePending
         )
     }
 
