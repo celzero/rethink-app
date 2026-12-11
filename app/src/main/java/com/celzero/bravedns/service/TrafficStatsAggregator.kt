@@ -51,13 +51,57 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 
+internal interface TrafficCounters {
+    val sdkInt: Int
+    fun elapsedRealtime(): Long
+    fun myUid(): Int
+    fun totalTxBytes(): Long
+    fun totalRxBytes(): Long
+    fun uidTxBytes(uid: Int): Long
+    fun uidRxBytes(uid: Int): Long
+    fun ifaceTxBytes(iface: String): Long
+    fun ifaceRxBytes(iface: String): Long
+}
+
+private object SystemTrafficCounters : TrafficCounters {
+    override val sdkInt: Int
+        get() = Build.VERSION.SDK_INT
+
+    override fun elapsedRealtime(): Long = SystemClock.elapsedRealtime()
+
+    override fun myUid(): Int = Process.myUid()
+
+    override fun totalTxBytes(): Long = TrafficStats.getTotalTxBytes()
+
+    override fun totalRxBytes(): Long = TrafficStats.getTotalRxBytes()
+
+    override fun uidTxBytes(uid: Int): Long = TrafficStats.getUidTxBytes(uid)
+
+    override fun uidRxBytes(uid: Int): Long = TrafficStats.getUidRxBytes(uid)
+
+    override fun ifaceTxBytes(iface: String): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Api31TrafficStats.getTxBytes(iface)
+        } else {
+            TxRxSample.UNSUPPORTED
+        }
+
+    override fun ifaceRxBytes(iface: String): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Api31TrafficStats.getRxBytes(iface)
+        } else {
+            TxRxSample.UNSUPPORTED
+        }
+}
+
 /**
  * One device-wide TrafficStats reading: cumulative byte counters plus the
  * VPN-duplication deduction counter so tunneled traffic is counted 1x across
  * Android 6.0 (API 23) through Android 17 (API 37):
  * - API 31+ (Android 12+): deducts the active VPN `tun` interface counters
  *   ([TrafficStats.getTxBytes]/[TrafficStats.getRxBytes] on `tunX`), with
- *   UID fallback while `LinkProperties` is transitioning.
+ *   UID fallback while `LinkProperties` is transitioning or if interface stats
+ *   are unsupported/denied.
  * - API 23-30 (Android 6-11): deducts Rethink's own UID socket counters
  *   ([TrafficStats.getUidTxBytes]/[TrafficStats.getUidRxBytes]), removing the
  *   duplicate physical-socket vs `tun0` count in `getTotal*` without root or
@@ -69,59 +113,135 @@ internal data class TxRxSample(
     val at: Long,
     val deductTx: Long = 0L,
     val deductRx: Long = 0L,
-    val deductKey: String = ""
+    val deductKey: String = "",
+    val fallbackUidTx: Long = UNSUPPORTED,
+    val fallbackUidRx: Long = UNSUPPORTED
 ) {
     companion object {
-        private const val UNSUPPORTED = TrafficStats.UNSUPPORTED.toLong()
+        internal const val UNSUPPORTED = TrafficStats.UNSUPPORTED.toLong()
+        internal const val IFACE_DEDUCT_PREFIX = "iface:"
+        internal const val UID_DEDUCT_PREFIX = "uid:"
 
-        fun now(vpnInterfaceProvider: ((forceRefresh: Boolean) -> String?)? = null): TxRxSample {
-            val at = SystemClock.elapsedRealtime()
-            val totalTx = TrafficStats.getTotalTxBytes()
-            val totalRx = TrafficStats.getTotalRxBytes()
-            if (totalTx < 0L || totalRx < 0L) {
-                return TxRxSample(0L, 0L, at)
+        fun now(vpnInterfaceProvider: ((forceRefresh: Boolean) -> String?)? = null): TxRxSample? =
+            read(SystemTrafficCounters, vpnInterfaceProvider)
+
+        internal fun read(
+            counters: TrafficCounters,
+            vpnInterfaceProvider: ((forceRefresh: Boolean) -> String?)? = null,
+            forceRefreshIface: Boolean = false,
+            ifaceStatsDenied: AtomicBoolean? = null
+        ): TxRxSample? {
+            val at = counters.elapsedRealtime()
+            val (totalTx, totalRx) =
+                try {
+                    counters.totalTxBytes() to counters.totalRxBytes()
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_VPN, "TrafficStatsAggregator; err total counters: ${e.message}")
+                    return null
+                }
+            if (totalTx == UNSUPPORTED || totalRx == UNSUPPORTED || totalTx < 0L || totalRx < 0L) {
+                return null
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && vpnInterfaceProvider != null) {
-                val iface = vpnInterfaceProvider(false)?.takeIf { it.isNotBlank() }
+            val myUid = counters.myUid()
+            val (uidTx, uidRx) = readOwnUidCounters(counters, myUid)
+            val hasValidUid =
+                uidTx != UNSUPPORTED && uidRx != UNSUPPORTED && uidTx >= 0L && uidRx >= 0L
+            val safeUidTx = if (hasValidUid) uidTx else UNSUPPORTED
+            val safeUidRx = if (hasValidUid) uidRx else UNSUPPORTED
+
+            if (counters.sdkInt >= Build.VERSION_CODES.S &&
+                vpnInterfaceProvider != null &&
+                ifaceStatsDenied?.get() != true
+            ) {
+                val iface = vpnInterfaceProvider(forceRefreshIface)?.takeIf { it.isNotBlank() }
                 if (iface != null) {
-                    val sample = readApi31InterfaceSample(iface, totalTx, totalRx, at)
+                    val sample =
+                        readApi31InterfaceSample(
+                            counters = counters,
+                            iface = iface,
+                            totalTx = totalTx,
+                            totalRx = totalRx,
+                            at = at,
+                            fallbackUidTx = safeUidTx,
+                            fallbackUidRx = safeUidRx,
+                            ifaceStatsDenied = ifaceStatsDenied
+                        )
                     if (sample != null) return sample
-                    val refreshed = vpnInterfaceProvider(true)
-                        ?.takeIf { it.isNotBlank() && it != iface }
-                    if (refreshed != null) {
-                        val refreshedSample = readApi31InterfaceSample(refreshed, totalTx, totalRx, at)
-                        if (refreshedSample != null) return refreshedSample
+                    if (!forceRefreshIface && ifaceStatsDenied?.get() != true) {
+                        val refreshed =
+                            vpnInterfaceProvider(true)?.takeIf { it.isNotBlank() && it != iface }
+                        if (refreshed != null) {
+                            val refreshedSample =
+                                readApi31InterfaceSample(
+                                    counters = counters,
+                                    iface = refreshed,
+                                    totalTx = totalTx,
+                                    totalRx = totalRx,
+                                    at = at,
+                                    fallbackUidTx = safeUidTx,
+                                    fallbackUidRx = safeUidRx,
+                                    ifaceStatsDenied = ifaceStatsDenied
+                                )
+                            if (refreshedSample != null) return refreshedSample
+                        }
                     }
                 }
             }
 
-            val myUid = Process.myUid()
-            val uidTx = TrafficStats.getUidTxBytes(myUid)
-            val uidRx = TrafficStats.getUidRxBytes(myUid)
-            return if (uidTx != UNSUPPORTED && uidRx != UNSUPPORTED && uidTx >= 0L && uidRx >= 0L) {
+            return if (hasValidUid) {
                 TxRxSample(
                     tx = totalTx,
                     rx = totalRx,
                     at = at,
                     deductTx = uidTx,
                     deductRx = uidRx,
-                    deductKey = "uid:$myUid"
+                    deductKey = "$UID_DEDUCT_PREFIX$myUid",
+                    fallbackUidTx = uidTx,
+                    fallbackUidRx = uidRx
                 )
             } else {
                 TxRxSample(tx = totalTx, rx = totalRx, at = at)
             }
         }
 
-        @RequiresApi(Build.VERSION_CODES.S)
+        private fun readOwnUidCounters(counters: TrafficCounters, myUid: Int): Pair<Long, Long> {
+            return try {
+                counters.uidTxBytes(myUid) to counters.uidRxBytes(myUid)
+            } catch (e: Exception) {
+                Logger.d(LOG_TAG_VPN, "TrafficStatsAggregator; err uid counters: ${e.message}")
+                UNSUPPORTED to UNSUPPORTED
+            }
+        }
+
         private fun readApi31InterfaceSample(
+            counters: TrafficCounters,
             iface: String,
             totalTx: Long,
             totalRx: Long,
-            at: Long
+            at: Long,
+            fallbackUidTx: Long,
+            fallbackUidRx: Long,
+            ifaceStatsDenied: AtomicBoolean?
         ): TxRxSample? {
-            val tunTx = Api31TrafficStats.getTxBytes(iface)
-            val tunRx = Api31TrafficStats.getRxBytes(iface)
+            val (tunTx, tunRx) =
+                try {
+                    counters.ifaceTxBytes(iface) to counters.ifaceRxBytes(iface)
+                } catch (e: SecurityException) {
+                    if (ifaceStatsDenied == null || ifaceStatsDenied.compareAndSet(false, true)) {
+                        Logger.w(
+                            LOG_TAG_VPN,
+                            "TrafficStatsAggregator; iface stats denied for $iface: ${e.message}"
+                        )
+                    }
+                    return null
+                } catch (e: Exception) {
+                    Logger.d(
+                        LOG_TAG_VPN,
+                        "TrafficStatsAggregator; err iface stats for $iface: ${e.message}"
+                    )
+                    return null
+                }
             if (tunTx == UNSUPPORTED || tunRx == UNSUPPORTED || tunTx < 0L || tunRx < 0L) {
                 return null
             }
@@ -131,7 +251,9 @@ internal data class TxRxSample(
                 at = at,
                 deductTx = tunTx,
                 deductRx = tunRx,
-                deductKey = "iface:$iface"
+                deductKey = "$IFACE_DEDUCT_PREFIX$iface",
+                fallbackUidTx = fallbackUidTx,
+                fallbackUidRx = fallbackUidRx
             )
         }
     }
@@ -345,9 +467,11 @@ class TrafficStatsAggregator(
         /**
          * Clamped 1x physical network deltas of one sampling window:
          * - Clamps to zero if boot counters reset.
-         * - Subtracts the VPN `tun` / UID duplicate delta only when the
-         *   deduction source matches and did not reset across a tunnel rebuild,
-         *   preventing false spikes when `tun0` is recreated.
+         * - Subtracts the VPN `tun` / UID duplicate delta when the primary
+         *   deduction source matches and both directions are non-decreasing;
+         *   on source transitions or tunnel recreation resets, falls back to the
+         *   monotonic process UID delta so single transition ticks are not
+         *   double-counted.
          */
         internal fun computeDeltas(current: TxRxSample, baseline: TxRxSample): Pair<Long, Long> {
             if (current.tx < baseline.tx || current.rx < baseline.rx) {
@@ -357,17 +481,29 @@ class TrafficStatsAggregator(
             val rawRx = current.rx - baseline.rx
             val sameDeduct =
                 current.deductKey.isNotEmpty() && current.deductKey == baseline.deductKey
-            val dedTx =
-                if (sameDeduct && baseline.deductTx >= 0L && current.deductTx >= baseline.deductTx) {
-                    current.deductTx - baseline.deductTx
+            val canUsePrimary =
+                sameDeduct &&
+                    baseline.deductTx >= 0L &&
+                    current.deductTx >= baseline.deductTx &&
+                    baseline.deductRx >= 0L &&
+                    current.deductRx >= baseline.deductRx
+            val (dedTx, dedRx) =
+                if (canUsePrimary) {
+                    Pair(current.deductTx - baseline.deductTx, current.deductRx - baseline.deductRx)
                 } else {
-                    0L
-                }
-            val dedRx =
-                if (sameDeduct && baseline.deductRx >= 0L && current.deductRx >= baseline.deductRx) {
-                    current.deductRx - baseline.deductRx
-                } else {
-                    0L
+                    val canUseFallbackUid =
+                        baseline.fallbackUidTx >= 0L &&
+                            current.fallbackUidTx >= baseline.fallbackUidTx &&
+                            baseline.fallbackUidRx >= 0L &&
+                            current.fallbackUidRx >= baseline.fallbackUidRx
+                    if (canUseFallbackUid) {
+                        Pair(
+                            current.fallbackUidTx - baseline.fallbackUidTx,
+                            current.fallbackUidRx - baseline.fallbackUidRx
+                        )
+                    } else {
+                        Pair(0L, 0L)
+                    }
                 }
             return Pair(
                 max(0L, rawTx - dedTx),
@@ -375,42 +511,93 @@ class TrafficStatsAggregator(
             )
         }
 
-        private class VpnInterfaceCache(context: Context) {
-            private val appContext = context.applicationContext
+        internal fun isLikelyStaleVpnInterface(
+            current: TxRxSample,
+            baseline: TxRxSample
+        ): Boolean {
+            if (!current.deductKey.startsWith(TxRxSample.IFACE_DEDUCT_PREFIX)) return false
+            if (current.deductKey != baseline.deductKey) return false
+            val totalAdvanced = current.tx > baseline.tx || current.rx > baseline.rx
+            if (!totalAdvanced) return false
+            val ifaceFrozen =
+                current.deductTx == baseline.deductTx && current.deductRx == baseline.deductRx
+            if (!ifaceFrozen) return false
+            val uidTxAdvanced =
+                baseline.fallbackUidTx >= 0L && current.fallbackUidTx > baseline.fallbackUidTx
+            val uidRxAdvanced =
+                baseline.fallbackUidRx >= 0L && current.fallbackUidRx > baseline.fallbackUidRx
+            return uidTxAdvanced || uidRxAdvanced
+        }
+
+        internal class VpnInterfaceCache(
+            private val sdkIntProvider: () -> Int,
+            private val clockMs: () -> Long,
+            private val resolveInterface: () -> String?
+        ) {
+            constructor(context: Context) : this(
+                sdkIntProvider = { Build.VERSION.SDK_INT },
+                clockMs = { SystemClock.elapsedRealtime() },
+                resolveInterface = { resolveActiveVpnInterface(context.applicationContext) }
+            )
+
+            private val lock = Any()
+            private val generation = AtomicLong(0L)
             private var cachedIface: String? = null
             private var cachedAtMs = 0L
 
-            fun get(forceRefresh: Boolean): String? {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-                val now = SystemClock.elapsedRealtime()
-                val current = cachedIface
-                if (!forceRefresh && current != null && now - cachedAtMs < VPN_IFACE_CACHE_TTL_MS) {
-                    return current
+            fun invalidate() {
+                synchronized(lock) {
+                    generation.incrementAndGet()
+                    cachedIface = null
+                    cachedAtMs = 0L
                 }
+            }
+
+            fun get(forceRefresh: Boolean): String? {
+                if (sdkIntProvider() < Build.VERSION_CODES.S) return null
+                val genBefore: Long
+                synchronized(lock) {
+                    val now = clockMs()
+                    val current = cachedIface
+                    if (!forceRefresh && current != null && now - cachedAtMs < VPN_IFACE_CACHE_TTL_MS) {
+                        return current
+                    }
+                    genBefore = generation.get()
+                }
+
                 val resolved =
                     try {
-                        val cm =
-                            appContext.getSystemService(Context.CONNECTIVITY_SERVICE)
-                                as? ConnectivityManager
-                        fun vpnIfaceOrNull(net: android.net.Network?): String? {
-                            if (net == null || cm == null) return null
-                            val caps = cm.getNetworkCapabilities(net)
-                            return if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
-                                cm.getLinkProperties(net)?.interfaceName?.takeIf { it.isNotBlank() }
-                            } else {
-                                null
-                            }
-                        }
-                        @Suppress("DEPRECATION")
-                        vpnIfaceOrNull(cm?.activeNetwork)
-                            ?: cm?.allNetworks?.firstNotNullOfOrNull { vpnIfaceOrNull(it) }
+                        resolveInterface()?.takeIf { it.isNotBlank() }
                     } catch (_: Exception) {
                         null
                     }
-                cachedIface = resolved
-                cachedAtMs = now
+
+                synchronized(lock) {
+                    if (generation.get() == genBefore) {
+                        cachedIface = resolved
+                        cachedAtMs = clockMs()
+                    }
+                }
                 return resolved
             }
+        }
+
+        private fun resolveActiveVpnInterface(appContext: Context): String? {
+            val cm =
+                appContext.getSystemService(Context.CONNECTIVITY_SERVICE)
+                    as? ConnectivityManager ?: return null
+            fun vpnIfaceOrNull(net: android.net.Network?): String? {
+                if (net == null) return null
+                val caps = cm.getNetworkCapabilities(net)
+                return if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                    cm.getLinkProperties(net)?.interfaceName?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+            @Suppress("DEPRECATION")
+            return vpnIfaceOrNull(cm.activeNetwork)
+                ?: cm.allNetworks.firstNotNullOfOrNull { vpnIfaceOrNull(it) }
         }
     }
 
@@ -419,6 +606,9 @@ class TrafficStatsAggregator(
     private val mutex = Mutex()
     private val retentionCleanupMutex = Mutex()
     private var samplerJob: Job? = null
+    @Volatile
+    private var vpnInterfaceCache: VpnInterfaceCache? = null
+    private val ifaceStatsDenied = AtomicBoolean(false)
     private val screenInteractive = AtomicBoolean(true)
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var lastRetentionCleanupMs = Long.MIN_VALUE
@@ -459,12 +649,21 @@ class TrafficStatsAggregator(
     fun start(context: Context? = null, screenInteractive: Boolean = true) {
         synchronized(lifecycleLock) {
             this.screenInteractive.set(screenInteractive)
-            if (samplerJob?.isActive == true) return
+            if (samplerJob?.isActive == true) {
+                vpnInterfaceCache?.invalidate()
+                return
+            }
             val cache = context?.let { VpnInterfaceCache(it) }
+            vpnInterfaceCache = cache
             val ifaceProvider: ((Boolean) -> String?)? = cache?.let { c -> { force -> c.get(force) } }
             samplerJob = scope.launch { sampleLoop(ifaceProvider) }
         }
         Logger.i(LOG_TAG_VPN, "$TAG sampler started")
+    }
+
+    /** Invalidates any cached VPN interface name after tunnel creation, rebuild, or teardown. */
+    fun invalidateVpnInterface() {
+        vpnInterfaceCache?.invalidate()
     }
 
     /**
@@ -500,6 +699,7 @@ class TrafficStatsAggregator(
         val job = synchronized(lifecycleLock) {
             val current = samplerJob
             samplerJob = null
+            vpnInterfaceCache = null
             current
         }
         withTimeoutOrNull(STOP_DRAIN_TIMEOUT_MS.milliseconds) {
@@ -518,12 +718,40 @@ class TrafficStatsAggregator(
         val job = synchronized(lifecycleLock) {
             val current = samplerJob
             samplerJob = null
+            vpnInterfaceCache = null
             current
         }
         if (job != null) {
             job.cancel()
             Logger.i(LOG_TAG_VPN, "$TAG sampler cancelled")
         }
+    }
+
+    internal fun readSample(
+        counters: TrafficCounters,
+        vpnInterfaceProvider: ((Boolean) -> String?)?,
+        previous: TxRxSample?
+    ): TxRxSample? {
+        val curr =
+            TxRxSample.read(
+                counters = counters,
+                vpnInterfaceProvider = vpnInterfaceProvider,
+                forceRefreshIface = false,
+                ifaceStatsDenied = ifaceStatsDenied
+            ) ?: return null
+
+        if (previous != null &&
+            vpnInterfaceProvider != null &&
+            isLikelyStaleVpnInterface(curr, previous)
+        ) {
+            return TxRxSample.read(
+                counters = counters,
+                vpnInterfaceProvider = vpnInterfaceProvider,
+                forceRefreshIface = true,
+                ifaceStatsDenied = ifaceStatsDenied
+            ) ?: curr
+        }
+        return curr
     }
 
     private suspend fun sampleLoop(vpnInterfaceProvider: ((Boolean) -> String?)?) {
@@ -544,7 +772,11 @@ class TrafficStatsAggregator(
             }
 
             try {
-                val curr = TxRxSample.now(vpnInterfaceProvider)
+                val curr = readSample(SystemTrafficCounters, vpnInterfaceProvider, baseline)
+                if (curr == null) {
+                    Logger.w(LOG_TAG_VPN, "$TAG traffic stats unavailable; keeping baseline")
+                    continue
+                }
                 val previous = baseline
                 if (previous == null) {
                     // first tick after start only anchors the baseline

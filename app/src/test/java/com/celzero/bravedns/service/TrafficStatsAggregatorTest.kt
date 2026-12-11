@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.service
 
+import android.os.Build
 import android.util.Log
 import com.celzero.bravedns.database.TrafficStatsBucket
 import com.celzero.bravedns.database.TrafficStatsRepository
@@ -32,6 +33,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,6 +43,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @ExperimentalCoroutinesApi
 class TrafficStatsAggregatorTest {
@@ -132,6 +136,39 @@ class TrafficStatsAggregatorTest {
             rxSinceMs = sinceMs
             return previous
         }
+    }
+
+    private class FakeTrafficCounters(
+        override var sdkInt: Int = Build.VERSION_CODES.S,
+        var nowElapsedMs: Long = 1_000L,
+        var uid: Int = 10123,
+        var totalTx: () -> Long = { 0L },
+        var totalRx: () -> Long = { 0L },
+        var uidTx: (Int) -> Long = { 0L },
+        var uidRx: (Int) -> Long = { 0L },
+        var ifaceTx: (String) -> Long = { TxRxSample.UNSUPPORTED },
+        var ifaceRx: (String) -> Long = { TxRxSample.UNSUPPORTED }
+    ) : TrafficCounters {
+        val ifaceQueries = mutableListOf<String>()
+
+        override fun elapsedRealtime(): Long = nowElapsedMs
+
+        override fun myUid(): Int = uid
+
+        override fun totalTxBytes(): Long = totalTx()
+
+        override fun totalRxBytes(): Long = totalRx()
+
+        override fun uidTxBytes(uid: Int): Long = uidTx(uid)
+
+        override fun uidRxBytes(uid: Int): Long = uidRx(uid)
+
+        override fun ifaceTxBytes(iface: String): Long {
+            ifaceQueries += iface
+            return ifaceTx(iface)
+        }
+
+        override fun ifaceRxBytes(iface: String): Long = ifaceRx(iface)
     }
 
     @Before
@@ -248,12 +285,340 @@ class TrafficStatsAggregatorTest {
         )
         assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(resetTun, currTun))
 
-        // Interface switch (tun0 -> tun1): skip cross-source deduction for that single transition tick
+        // Interface switch (tun0 -> tun1) without fallback UID counters stays bounded to raw delta
         val switchedTun = currTun.copy(
             tx = 26_000L, rx = 130_000L, at = 11_000L,
             deductTx = 15_000L, deductRx = 70_000L, deductKey = "iface:tun1"
         )
         assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(switchedTun, currTun))
+    }
+
+    @Test
+    fun `computeDeltas uses UID fallback across transitions and tunnel resets to avoid 2x spikes`() {
+        // Every sample carries monotonic UID counters alongside primary iface/uid counters
+        val uidBaseline = TxRxSample(
+            tx = 20_000L, rx = 100_000L, at = 1_000L,
+            deductTx = 10_000L, deductRx = 50_000L, deductKey = "uid:10123",
+            fallbackUidTx = 10_000L, fallbackUidRx = 50_000L
+        )
+        // 1) Startup transition: uid:10123 -> iface:tun0 while 2k tx / 10k rx traversed tun0 (total grew 2x)
+        val startupTun = TxRxSample(
+            tx = 24_000L, rx = 120_000L, at = 6_000L,
+            deductTx = 12_000L, deductRx = 60_000L, deductKey = "iface:tun0",
+            fallbackUidTx = 12_000L, fallbackUidRx = 60_000L
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(startupTun, uidBaseline))
+
+        // 2) Fallback transition: iface:tun0 -> uid:10123 with 2x total growth
+        val fallbackUid = TxRxSample(
+            tx = 28_000L, rx = 140_000L, at = 11_000L,
+            deductTx = 14_000L, deductRx = 70_000L, deductKey = "uid:10123",
+            fallbackUidTx = 14_000L, fallbackUidRx = 70_000L
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(fallbackUid, startupTun))
+
+        // 3) Interface switch: iface:tun0 -> iface:tun1 with 2x total growth
+        val switchedTun = TxRxSample(
+            tx = 28_000L, rx = 140_000L, at = 11_000L,
+            deductTx = 2_000L, deductRx = 10_000L, deductKey = "iface:tun1",
+            fallbackUidTx = 14_000L, fallbackUidRx = 70_000L
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(switchedTun, startupTun))
+
+        // 4) Same-name tunnel recreation (full reset of tun0 counters) with 2x total growth
+        val fullResetTun = TxRxSample(
+            tx = 28_000L, rx = 140_000L, at = 11_000L,
+            deductTx = 2_000L, deductRx = 10_000L, deductKey = "iface:tun0",
+            fallbackUidTx = 14_000L, fallbackUidRx = 70_000L
+        )
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(fullResetTun, startupTun))
+
+        // 5) Single-direction reset: TX on new tun0 already exceeded old baseline, while RX is below baseline
+        val singleDirResetTun = TxRxSample(
+            tx = 52_000L, rx = 140_000L, at = 11_000L,
+            deductTx = 14_000L, deductRx = 10_000L, deductKey = "iface:tun0",
+            fallbackUidTx = 26_000L, fallbackUidRx = 70_000L
+        )
+        assertEquals(
+            Pair(14_000L, 10_000L),
+            TrafficStatsAggregator.computeDeltas(singleDirResetTun, startupTun)
+        )
+    }
+
+    @Test
+    fun `TxRxSample read returns null when total counters are unsupported, negative, or throw`() {
+        val unsupportedTx = FakeTrafficCounters(
+            totalTx = { TxRxSample.UNSUPPORTED },
+            totalRx = { 10_000L }
+        )
+        assertNull(TxRxSample.read(unsupportedTx))
+
+        val negativeRx = FakeTrafficCounters(
+            totalTx = { 10_000L },
+            totalRx = { -5L }
+        )
+        assertNull(TxRxSample.read(negativeRx))
+
+        val throwingTotal = FakeTrafficCounters(
+            totalTx = { throw IllegalStateException("netstats unavailable") },
+            totalRx = { 10_000L }
+        )
+        assertNull(TxRxSample.read(throwingTotal))
+
+        // Recovery after a skipped null tick preserves the pre-outage baseline without a multi-GB spike
+        val baseline = TxRxSample.read(
+            FakeTrafficCounters(
+                sdkInt = Build.VERSION_CODES.R,
+                totalTx = { 5_000_000_000L },
+                totalRx = { 8_000_000_000L },
+                uidTx = { 2_000_000_000L },
+                uidRx = { 3_000_000_000L }
+            )
+        )
+        assertNotNull(baseline)
+        val recovered = TxRxSample.read(
+            FakeTrafficCounters(
+                sdkInt = Build.VERSION_CODES.R,
+                nowElapsedMs = 11_000L,
+                totalTx = { 5_000_004_000L },
+                totalRx = { 8_000_020_000L },
+                uidTx = { 2_000_002_000L },
+                uidRx = { 3_000_010_000L }
+            )
+        )
+        assertNotNull(recovered)
+        assertEquals(
+            Pair(2_000L, 10_000L),
+            TrafficStatsAggregator.computeDeltas(recovered!!, baseline!!)
+        )
+    }
+
+    @Test
+    fun `TxRxSample read handles SecurityException, transient iface errors, and uid exceptions`() {
+        // SecurityException latches ifaceStatsDenied and falls back to UID without future iface calls
+        val deniedFlag = AtomicBoolean(false)
+        val deniedCounters = FakeTrafficCounters(
+            sdkInt = Build.VERSION_CODES.S,
+            totalTx = { 20_000L },
+            totalRx = { 100_000L },
+            uidTx = { 10_000L },
+            uidRx = { 50_000L },
+            ifaceTx = { throw SecurityException("denied") },
+            ifaceRx = { 0L }
+        )
+        val afterDeny = TxRxSample.read(
+            counters = deniedCounters,
+            vpnInterfaceProvider = { "tun0" },
+            ifaceStatsDenied = deniedFlag
+        )
+        assertNotNull(afterDeny)
+        assertTrue(deniedFlag.get())
+        assertEquals("uid:10123", afterDeny!!.deductKey)
+        assertEquals(10_000L, afterDeny.deductTx)
+        assertEquals(50_000L, afterDeny.deductRx)
+        assertEquals(1, deniedCounters.ifaceQueries.size)
+
+        // Subsequent ticks with latched flag do not query iface counters again
+        val secondTick = TxRxSample.read(
+            counters = deniedCounters,
+            vpnInterfaceProvider = { "tun0" },
+            ifaceStatsDenied = deniedFlag
+        )
+        assertNotNull(secondTick)
+        assertEquals("uid:10123", secondTick!!.deductKey)
+        assertEquals(1, deniedCounters.ifaceQueries.size)
+
+        // Transient non-SecurityException falls back for one tick without latching
+        val transientFlag = AtomicBoolean(false)
+        var failIface = true
+        val transientCounters = FakeTrafficCounters(
+            sdkInt = Build.VERSION_CODES.S,
+            totalTx = { 20_000L },
+            totalRx = { 100_000L },
+            uidTx = { 10_000L },
+            uidRx = { 50_000L },
+            ifaceTx = {
+                if (failIface) throw RuntimeException("binder timeout")
+                10_000L
+            },
+            ifaceRx = { 50_000L }
+        )
+        val transientSample = TxRxSample.read(
+            counters = transientCounters,
+            vpnInterfaceProvider = { "tun0" },
+            ifaceStatsDenied = transientFlag
+        )
+        assertNotNull(transientSample)
+        assertFalse(transientFlag.get())
+        assertEquals("uid:10123", transientSample!!.deductKey)
+
+        failIface = false
+        val recoveredIfaceSample = TxRxSample.read(
+            counters = transientCounters,
+            vpnInterfaceProvider = { "tun0" },
+            ifaceStatsDenied = transientFlag
+        )
+        assertNotNull(recoveredIfaceSample)
+        assertEquals("iface:tun0", recoveredIfaceSample!!.deductKey)
+        assertEquals(10_000L, recoveredIfaceSample.fallbackUidTx)
+
+        // UID exception on API 31+ still allows iface sample (with UNSUPPORTED fallback UID)
+        val uidFailApi31 = FakeTrafficCounters(
+            sdkInt = Build.VERSION_CODES.S,
+            totalTx = { 20_000L },
+            totalRx = { 100_000L },
+            uidTx = { throw IllegalStateException("uid fail") },
+            uidRx = { 0L },
+            ifaceTx = { 10_000L },
+            ifaceRx = { 50_000L }
+        )
+        val api31Sample = TxRxSample.read(uidFailApi31, vpnInterfaceProvider = { "tun0" })
+        assertNotNull(api31Sample)
+        assertEquals("iface:tun0", api31Sample!!.deductKey)
+        assertEquals(TxRxSample.UNSUPPORTED, api31Sample.fallbackUidTx)
+        assertEquals(TxRxSample.UNSUPPORTED, api31Sample.fallbackUidRx)
+
+        // UID exception on API < 31 gracefully falls back to un-deducted total sample
+        val uidFailApi30 = FakeTrafficCounters(
+            sdkInt = Build.VERSION_CODES.R,
+            totalTx = { 20_000L },
+            totalRx = { 100_000L },
+            uidTx = { throw IllegalStateException("uid fail") },
+            uidRx = { 0L }
+        )
+        val api30Sample = TxRxSample.read(uidFailApi30)
+        assertNotNull(api30Sample)
+        assertEquals("", api30Sample!!.deductKey)
+        assertEquals(20_000L, api30Sample.tx)
+        assertEquals(100_000L, api30Sample.rx)
+    }
+
+    @Test
+    fun `VpnInterfaceCache respects TTL, never caches null, honors invalidate and generation guard`() {
+        var nowMs = 1_000L
+        var sdk = Build.VERSION_CODES.S
+        val resolvedValues = ArrayDeque(listOf(null, "tun0", "tun1", "tun2"))
+        val resolverCalls = AtomicInteger(0)
+        lateinit var cache: TrafficStatsAggregator.Companion.VpnInterfaceCache
+        var invalidateDuringResolve = false
+
+        cache = TrafficStatsAggregator.Companion.VpnInterfaceCache(
+            sdkIntProvider = { sdk },
+            clockMs = { nowMs },
+            resolveInterface = {
+                resolverCalls.incrementAndGet()
+                val next = resolvedValues.removeFirstOrNull()
+                if (invalidateDuringResolve) {
+                    invalidateDuringResolve = false
+                    cache.invalidate()
+                }
+                next
+            }
+        )
+
+        // null result must NOT be cached
+        assertNull(cache.get(false))
+        assertEquals(1, resolverCalls.get())
+
+        // resolves tun0 and serves from cache within 30s TTL
+        assertEquals("tun0", cache.get(false))
+        assertEquals(2, resolverCalls.get())
+        nowMs += 10_000L
+        assertEquals("tun0", cache.get(false))
+        assertEquals(2, resolverCalls.get())
+
+        // forceRefresh bypasses cache
+        assertEquals("tun1", cache.get(true))
+        assertEquals(3, resolverCalls.get())
+
+        // explicit invalidate clears cache before TTL
+        cache.invalidate()
+        assertEquals("tun2", cache.get(false))
+        assertEquals(4, resolverCalls.get())
+
+        // TTL expiry triggers refresh
+        resolvedValues.addLast("tun3")
+        nowMs += 30_000L
+        assertEquals("tun3", cache.get(false))
+        assertEquals(5, resolverCalls.get())
+
+        // Generation guard: concurrent invalidate() while resolveInterface() is in-flight prevents caching stale iface
+        cache.invalidate()
+        resolvedValues.addLast("tun_stale")
+        resolvedValues.addLast("tun_fresh")
+        invalidateDuringResolve = true
+        assertEquals("tun_stale", cache.get(false))
+        assertEquals(6, resolverCalls.get())
+        // Because invalidate() bumped generation mid-flight, tun_stale was NOT cached:
+        assertEquals("tun_fresh", cache.get(false))
+        assertEquals(7, resolverCalls.get())
+
+        // Pre-API 31 always returns null without resolving
+        sdk = Build.VERSION_CODES.R
+        assertNull(cache.get(true))
+        assertEquals(7, resolverCalls.get())
+    }
+
+    @Test
+    fun `readSample refreshes frozen cached tun interface when uid advances, and skips refresh for bypassed traffic`() {
+        val agg = aggregator()
+        var nowMs = 1_000L
+        var activeIface = "tun0"
+        val cache = TrafficStatsAggregator.Companion.VpnInterfaceCache(
+            sdkIntProvider = { Build.VERSION_CODES.S },
+            clockMs = { nowMs },
+            resolveInterface = { activeIface }
+        )
+        val provider: (Boolean) -> String? = { force -> cache.get(force) }
+
+        var totalTx = 20_000L
+        var totalRx = 100_000L
+        var uidTx = 10_000L
+        var uidRx = 50_000L
+        var tun0Tx = 10_000L
+        var tun0Rx = 50_000L
+        var tun1Tx = 0L
+        var tun1Rx = 0L
+        val counters = FakeTrafficCounters(
+            sdkInt = Build.VERSION_CODES.S,
+            nowElapsedMs = nowMs,
+            totalTx = { totalTx },
+            totalRx = { totalRx },
+            uidTx = { uidTx },
+            uidRx = { uidRx },
+            ifaceTx = { iface -> if (iface == "tun0") tun0Tx else tun1Tx },
+            ifaceRx = { iface -> if (iface == "tun0") tun0Rx else tun1Rx }
+        )
+
+        val baseline = agg.readSample(counters, provider, previous = null)!!
+        assertEquals("iface:tun0", baseline.deductKey)
+
+        // Bypassed / paused traffic: total grows while tun0 AND uid remain flat -> must NOT force refresh
+        nowMs = 6_000L
+        counters.nowElapsedMs = nowMs
+        totalTx += 3_000L
+        totalRx += 7_000L
+        activeIface = "tun_unexpected_if_refreshed"
+        val bypassed = agg.readSample(counters, provider, baseline)!!
+        assertEquals("iface:tun0", bypassed.deductKey)
+        assertEquals(Pair(3_000L, 7_000L), TrafficStatsAggregator.computeDeltas(bypassed, baseline))
+
+        // Now tunnel silently rebuilt to tun1 while cache still points to frozen tun0, and UID advances
+        nowMs = 11_000L
+        counters.nowElapsedMs = nowMs
+        activeIface = "tun1"
+        totalTx += 4_000L
+        totalRx += 20_000L
+        uidTx += 2_000L
+        uidRx += 10_000L
+        tun1Tx += 2_000L
+        tun1Rx += 10_000L
+
+        val recovered = agg.readSample(counters, provider, bypassed)!!
+        assertEquals("iface:tun1", recovered.deductKey)
+        assertEquals(2_000L, recovered.deductTx)
+        assertEquals(10_000L, recovered.deductRx)
+        assertEquals(Pair(2_000L, 10_000L), TrafficStatsAggregator.computeDeltas(recovered, bypassed))
     }
 
     @Test
