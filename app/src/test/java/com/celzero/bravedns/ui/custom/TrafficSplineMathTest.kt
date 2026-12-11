@@ -145,29 +145,34 @@ class TrafficSplineMathTest {
     }
 
     @Test
-    fun `formatCompactRate formats B, K, M, G with optional per-second suffix`() {
-        assertEquals("0B/s", formatCompactRate(0L))
-        assertEquals("512B/s", formatCompactRate(512L))
-        assertEquals("12K/s", formatCompactRate(12L * 1024L))
-        assertEquals("2.5M/s", formatCompactRate((2.5 * 1024 * 1024).toLong()))
-        assertEquals("1.5G/s", formatCompactRate((1.5 * 1024 * 1024 * 1024).toLong()))
-        assertEquals("12K", formatCompactRate(12L * 1024L, includePerSec = false))
+    fun `formatCompactRate formats bps, Kbps, Mbps, Gbps with optional ps suffix`() {
+        assertEquals("0bps", formatCompactRate(0L))
+        assertEquals("0bps", formatCompactRate(-10L))
+        assertEquals("512bps", formatCompactRate(64L))
+        assertEquals("96Kbps", formatCompactRate(12_000L))
+        assertEquals("999Kbps", formatCompactRate(124_937L))
+        assertEquals("1.0Mbps", formatCompactRate(124_938L))
+        assertEquals("2.5Mbps", formatCompactRate(312_500L))
+        assertEquals("1.0Gbps", formatCompactRate(124_993_750L))
+        assertEquals("1.2Gbps", formatCompactRate(150_000_000L))
+        assertEquals("96Kb", formatCompactRate(12_000L, includePerSec = false))
+        assertEquals("2.5Mb", formatCompactRate(312_500L, includePerSec = false))
     }
 
     @Test
-    fun `formatCompactRateRange formats distinct ranges and collapses equal rounded values`() {
-        assertEquals("0B/s", formatCompactRateRange(0L, 0L))
-        assertEquals("0B", formatCompactRateRange(0L, 0L, includePerSec = false))
-        assertEquals("48K–180K/s", formatCompactRateRange(48L * 1024L, 180L * 1024L))
-        assertEquals("48K–180K", formatCompactRateRange(48L * 1024L, 180L * 1024L, includePerSec = false))
-        assertEquals("512B–2.5M/s", formatCompactRateRange(512L, (2.5 * 1024 * 1024).toLong()))
-        assertEquals("48K/s", formatCompactRateRange(48L * 1024L, 48L * 1024L + 100L))
-        assertEquals("200K/s", formatCompactRateRange(200L * 1024L, 100L * 1024L))
-        assertEquals("0B/s", formatCompactRateRange(-10L, -2L))
+    fun `formatCompactRateRange formats distinct bit-rate ranges and collapses equal values`() {
+        assertEquals("0bps", formatCompactRateRange(0L, 0L))
+        assertEquals("0b", formatCompactRateRange(0L, 0L, includePerSec = false))
+        assertEquals("48Kb–180Kbps", formatCompactRateRange(6_000L, 22_500L))
+        assertEquals("48Kb–180Kb", formatCompactRateRange(6_000L, 22_500L, includePerSec = false))
+        assertEquals("512b–2.5Mbps", formatCompactRateRange(64L, 312_500L))
+        assertEquals("48Kbps", formatCompactRateRange(6_000L, 6_010L))
+        assertEquals("200Kbps", formatCompactRateRange(25_000L, 12_500L))
+        assertEquals("0bps", formatCompactRateRange(-10L, -2L))
     }
 
     @Test
-    fun `ensureContrastColor guarantees WCAG AA for blue upload and reddish download across all six Rethink themes`() {
+    fun `ensureContrastColor guarantees WCAG AA for sky-blue upload and plum-violet download across all six Rethink themes`() {
         data class ThemePalette(
             val name: String,
             val cardBg: Int,
@@ -179,12 +184,12 @@ class TrafficSplineMathTest {
         )
 
         val themes = listOf(
-            ThemePalette("Dark", 0xFF24262A.toInt(), 0xFFFDFDFD.toInt(), 0xFFCAC4D0.toInt(), 0xFF64B5F6.toInt(), 0xFFFF4081.toInt(), false),
-            ThemePalette("Light", 0xFFF3F3F3.toInt(), 0xFF1C1B1F.toInt(), 0xFF49454F.toInt(), 0xFF1565C0.toInt(), 0xFFD12600.toInt(), true),
-            ThemePalette("TrueBlack", 0xFF1E1E1E.toInt(), 0xFFF2F2F2.toInt(), 0xFFFDFDFD.toInt(), 0xFF64B5F6.toInt(), 0xFFFF4081.toInt(), false),
-            ThemePalette("LightPlus", 0xFFEAF7F5.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF1565C0.toInt(), 0xFFFF4B5C.toInt(), true),
-            ThemePalette("DarkPlus", 0xFF16242C.toInt(), 0xFFD0E1F2.toInt(), 0xFFBAC7D3.toInt(), 0xFF64B5F6.toInt(), 0xFFFF5A5E.toInt(), false),
-            ThemePalette("DarkFrost", 0xFF111216.toInt(), 0xFFF2F2F2.toInt(), 0xFFFDFDFD.toInt(), 0xFF64B5F6.toInt(), 0xFFFF4081.toInt(), false)
+            ThemePalette("Dark", 0xFF1F2227.toInt(), 0xFFECEFF4.toInt(), 0xFFA8B0BC.toInt(), 0xFF6FA6D8.toInt(), 0xFFA994DC.toInt(), false),
+            ThemePalette("Light", 0xFFEFEFF3.toInt(), 0xFF1A1C20.toInt(), 0xFF4B505B.toInt(), 0xFF2478D6.toInt(), 0xFF8B4FD1.toInt(), true),
+            ThemePalette("TrueBlack", 0xFF15171A.toInt(), 0xFFEEF0F3.toInt(), 0xFFA6ACB5.toInt(), 0xFF74ACD9.toInt(), 0xFFAD98E0.toInt(), false),
+            ThemePalette("LightPlus", 0xFFE6F4F2.toInt(), 0xFF122120.toInt(), 0xFF3F5956.toInt(), 0xFF2279C9.toInt(), 0xFF894EC9.toInt(), true),
+            ThemePalette("DarkPlus", 0xFF13222B.toInt(), 0xFFDCE8F2.toInt(), 0xFF9EB3C4.toInt(), 0xFF6DA6D4.toInt(), 0xFFA595D8.toInt(), false),
+            ThemePalette("DarkFrost", 0xFF121419.toInt(), 0xFFF2F4F7.toInt(), 0xFFB4BAC4.toInt(), 0xFF82B6E6.toInt(), 0xFFBBA8E8.toInt(), false)
         )
 
         for (t in themes) {

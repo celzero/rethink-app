@@ -28,11 +28,9 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.icu.text.CompactDecimalFormat
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -45,13 +43,11 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.transition.TransitionManager
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
-import android.widget.GridLayout
 import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
@@ -59,6 +55,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -69,7 +66,11 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.data.FIREWALL_ASSIST_HOME_ICON_LIMIT
+import com.celzero.bravedns.data.FirewallAssistSnapshot
+import com.celzero.bravedns.data.loadFirewallAssistSnapshot
 import com.celzero.bravedns.database.AppInfo
+import com.celzero.bravedns.database.AppInfoRepository
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.DnsLogRepository
 import com.celzero.bravedns.database.EventSource
@@ -89,7 +90,6 @@ import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.service.LogActivityAggregator
-import com.celzero.bravedns.service.LogActivityInterval
 import com.celzero.bravedns.service.LogActivityState
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
@@ -113,10 +113,13 @@ import com.celzero.bravedns.ui.activity.PauseActivity
 import com.celzero.bravedns.ui.activity.ProxySettingsActivity
 import com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity
 import com.celzero.bravedns.ui.activity.WgMainActivity
+import com.celzero.bravedns.ui.bottomsheet.FirewallAssistBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.HomeScreenSettingBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.LogActivityIntervalBottomSheet
+import com.celzero.bravedns.ui.custom.ACTIVITY_HEATMAP_SLOTS
 import com.celzero.bravedns.ui.custom.AppHistogramView
 import com.celzero.bravedns.ui.custom.TrafficSplineView
+import com.celzero.bravedns.ui.custom.computeActivityIntensityLevel
 import com.celzero.bravedns.ui.custom.formatCompactRate
 import com.celzero.bravedns.ui.custom.formatCompactRateRange
 import com.celzero.bravedns.ui.custom.summarizeQuantileRates
@@ -156,17 +159,15 @@ import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
-import java.util.Calendar
 import java.util.Locale
 import java.util.Locale.getDefault
 import java.util.concurrent.TimeUnit
-import kotlin.math.log10
-import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
 
 class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
@@ -180,6 +181,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private val trafficStatsAggregator by inject<TrafficStatsAggregator>()
     private val connectionTrackerRepository by inject<ConnectionTrackerRepository>()
     private val dnsLogRepository by inject<DnsLogRepository>()
+    private val appInfoRepository by inject<AppInfoRepository>()
 
     private var isVpnActivated: Boolean = false
 
@@ -200,22 +202,22 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     // re-render without waiting for a new emission
     private var lastActivityState: LogActivityState? = null
     // intensity levels of the last rendered activity wall, and the display
-    // mode it was rendered for; used to skip rebuilding the 144-cell grid
-    // when a published snapshot does not change the rendered output
+    // mode it was rendered for; used to skip submitting identical snapshots
+    // to the heatmap view
     private var lastGridSignature: IntArray? = null
     private var lastGridSignatureMode: ActivityDisplayMode? = null
 
-    // last tap coordinates on the activity grid, used to resolve the exact
-    // cell (row == hour, column == day) the user tapped; zeroed on
-    // non-touch activation (keyboard), which falls back to the latest window
-    private var lastGridTouchX = 0f
-    private var lastGridTouchY = 0f
+    // pre-inflated pages of the logs card pager; created once per view,
+    // (re)attached by LogsPagesAdapter on bind, and cleared in onDestroyView()
+    private var _logsPage: ViewHomeLogsActivityBinding? = null
+    private var _topAppsPage: ViewHomeLogsAppsBinding? = null
+    private var _trafficPage: ViewHomeLogsTrafficBinding? = null
+    private val logsPage get() = _logsPage!!
+    private val topAppsPage get() = _topAppsPage!!
+    private val trafficPage get() = _trafficPage!!
 
-    // pre-inflated pages of the logs card pager; created once per view and
-    // (re)attached by LogsPagesAdapter on bind
-    private lateinit var logsPage: ViewHomeLogsActivityBinding
-    private lateinit var topAppsPage: ViewHomeLogsAppsBinding
-    private lateinit var trafficPage: ViewHomeLogsTrafficBinding
+    private fun isLogsPagerInitialized(): Boolean =
+        _logsPage != null && _topAppsPage != null && _trafficPage != null
 
     // top-apps histogram state: blocked mode re-ranks by blocked attempts
     // (dns-log + connection-tracker rows), allowed mode by total data usage
@@ -246,6 +248,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     // latest published traffic snapshot + pending revert after a wave tap
     private var lastTrafficPulseState: TrafficPulseState? = null
     private var trafficInspectRevertJob: Job? = null
+    private var trafficLiveRefreshJob: Job? = null
 
     // swipeable rules card: one page per universal rule type (firewall, IP,
     // domain); counts are pushed in by the rule-count LiveData observers
@@ -299,12 +302,8 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         private const val MIN_POLL_DELAY_MS = 5000L
         private const val MAX_PROXY_POLL_DELAY_MS = 10_000L
         private const val TEXT_FADE_DURATION_MS = 150L
-
-        // Traffic display rotation
-        private const val TRAFFIC_DISPLAY_CYCLE_MODULO = 3
-        private const val TRAFFIC_DISPLAY_STATS_RATE = 0
-        private const val TRAFFIC_DISPLAY_BANDWIDTH = 1
-        private const val TRAFFIC_DISPLAY_DELAY_MS = 5000L
+        private const val UPTIME_REFRESH_INTERVAL_MS = 60_000L
+        private const val ASSIST_WIDGET_REFRESH_MIN_INTERVAL_MS = 5_000L
 
         // Byte conversion constants (KB, MB, GB, TB)
         private const val BYTES_PER_KB = 1024.0
@@ -344,18 +343,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         private const val BLOCKLIST_COUNT_SUFFIX_SCALE = 0.8f
         private const val BLOCKLIST_COUNT_SUFFIX_ALPHA = 153  // 0.6
 
-        // activity grid intensity levels (empty + 4 logarithmic levels)
-        private const val HEATMAP_INTENSITY_LEVELS = 5
-
-        private const val HEATMAP_GRID_ROWS = 6
-        private const val HEATMAP_GRID_HEIGHT_DP = 60
-
-        // fraction of the max cell size per intensity level
-        private val HEATMAP_CELL_SIZE_FRACTION = floatArrayOf(0.30f, 0.78f, 0.78f, 1f, 1f)
-
         // alpha of the unselected allowed/blocked header block; the block
         // matching the active toggle mode renders at full opacity
-        private const val LOGS_HEADER_UNSELECTED_ALPHA = 0.7f
+        private const val LOGS_HEADER_UNSELECTED_ALPHA = 0.58f
 
         // top-apps histogram page of the logs card
         private const val TOP_APPS_COUNT = 20
@@ -420,16 +410,15 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         updateLogsToggleUi(savedLogsDisplayMode == ActivityDisplayMode.BLOCKED)
         observeLogActivity()
         observeTrafficPulse()
-        // one listener on the grid container itself: every tap anywhere inside
-        logsPage.fhsLogsGrid.isClickable = true
-        logsPage.fhsLogsGrid.contentDescription = getString(R.string.logs_card_grid_desc)
-        // record tap position; returning false lets the click event fire
-        logsPage.fhsLogsGrid.setOnTouchListener { _, event ->
-            lastGridTouchX = event.x
-            lastGridTouchY = event.y
-            false
+        parentFragmentManager.setFragmentResultListener(
+            FirewallAssistBottomSheet.RESULT_KEY,
+            viewLifecycleOwner
+        ) { _, _ ->
+            if (!isAdded || view == null) return@setFragmentResultListener
+            syncDnsStatus()
+            enableLogsCardIfNeeded()
+            refreshFirewallAssistWidget(force = true)
         }
-        logsPage.fhsLogsGrid.setOnClickListener { openIntervalDetails(it) }
         // the activity wall is reconciled with the databases when
         // BraveVPNService is created, not on every home-screen resume
         syncDnsStatus()
@@ -500,13 +489,19 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             )
         }
 
-        b.fhsThroughputLl.setOnClickListener {
-            Logger.v(LOG_TAG_UI, "$TAG: click event on throughput card")
-            openBottomSheet()
+        b.fhsCardAssistLl.setOnClickListener {
+            Logger.v(LOG_TAG_UI, "$TAG: click event on firewall assist card")
+            b.fhsCardAssistLl.isEnabled = false
+            openFirewallAssistBottomSheet()
+            delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), viewLifecycleOwner.lifecycleScope) {
+                if (isAdded && view != null) {
+                    b.fhsCardAssistLl.isEnabled = true
+                }
+            }
             logEvent(
                 EventType.UI_NAVIGATION,
-                "HomeScreen: Throughput card clicked",
-                "Opening HomeScreen settings bottom sheet from HomeScreenFragment"
+                "HomeScreen: Firewall Assist card clicked",
+                "Opening FirewallAssistBottomSheet from HomeScreenFragment"
             )
         }
 
@@ -556,6 +551,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             // the top-apps page is firewall-only; rebuild the pager pages so
             // DNS-only mode shows a single (activity wall) page
             refreshLogsPagerMode()
+            refreshFirewallAssistWidget(force = true)
         }
 
         b.fhsCardLogsLl.setOnClickListener { openNetworkLogs() }
@@ -576,6 +572,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 // its disabled state, now without the enable chip
                 disableLogsCard()
             }
+            refreshFirewallAssistWidget(force = true)
         }
 
         b.fhsCardProxyLl.setOnClickListener {
@@ -691,7 +688,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             syncDnsStatus()
             handleRethinkAppStatus()
             handleShimmer()
-            startTrafficStats()
+            startUptimeRefresh()
+            syncTrafficLiveRefresh()
+            refreshFirewallAssistWidget(force = true)
         }
 
         VpnController.connectionStatus.observe(viewLifecycleOwner) {
@@ -1424,13 +1423,16 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun disableLogsCard(animateTransition: Boolean = true) {
-        if (view == null || !isAdded) return
+        if (view == null || !isAdded || !isLogsPagerInitialized()) return
+
+        stopTrafficLiveRefresh()
 
         logsPage.fhsCardAllowedLogsCount.visibility = View.GONE
         logsPage.fhsCardAllowedLogsLabel.text = getString(R.string.lbl_disabled)
         logsPage.fhsCardBlockedLogsCount.visibility = View.GONE
         logsPage.fhsCardBlockedLogsLabel.visibility = View.GONE
-        logsPage.fhsCardLogsDuration.visibility = View.GONE
+        logsPage.fhsLogsAllowedDot.visibility = View.GONE
+        logsPage.fhsLogsBlockedDot.visibility = View.GONE
         // heatmap (grid + its hour axis) carries no data when logging is off
         logsPage.fhsLogsHourAxis.visibility = View.GONE
         logsPage.fhsLogsGrid.visibility = View.GONE
@@ -1607,21 +1609,75 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     /**
-     * Dims the logs-card header block that does not match the active toggle
-     * mode so the emphasized (full-opacity) count always tracks the selected
-     * allowed/blocked chip. Idempotent; safe to call on every toggle and
-     * re-render.
+     * Styles the Allowed (blue) and Blocked (red) header badges and toggle chips
+     * from the heatmap's WCAG-verified palette so active/inactive emphasis stays
+     * cohesive across all six phone themes. Idempotent; safe to call on every
+     * toggle and re-render.
      */
     private fun updateLogsHeaderEmphasis(blocked: Boolean) {
-        if (view == null || !isAdded) return
+        if (view == null || !isAdded || _logsPage == null) return
+        val ctx = context ?: return
+
+        val grid = logsPage.fhsLogsGrid
+        val onSurface = UIUtils.fetchColor(ctx, R.attr.colorOnSurface)
+        val onSurfaceVariant = UIUtils.fetchColor(ctx, R.attr.colorOnSurfaceVariant)
+        val neutralChipBg = UIUtils.fetchColor(ctx, R.attr.homeScreenBtnBackground)
+
+        logsPage.fhsLogsAllowedDot.backgroundTintList =
+            ColorStateList.valueOf(grid.allowedDotAccentColor())
+        logsPage.fhsLogsBlockedDot.backgroundTintList =
+            ColorStateList.valueOf(grid.blockedDotAccentColor())
 
         logsPage.fhsLogsAllowedHeader.alpha =
             if (blocked) LOGS_HEADER_UNSELECTED_ALPHA else 1f
         logsPage.fhsLogsBlockedHeader.alpha =
             if (blocked) 1f else LOGS_HEADER_UNSELECTED_ALPHA
+
+        logsPage.fhsCardAllowedLogsCount.setTextColor(if (blocked) onSurfaceVariant else onSurface)
+        logsPage.fhsCardAllowedLogsLabel.setTextColor(
+            if (blocked) onSurfaceVariant else grid.allowedTextAccentColor()
+        )
+        logsPage.fhsCardBlockedLogsCount.setTextColor(if (blocked) onSurface else onSurfaceVariant)
+        logsPage.fhsCardBlockedLogsLabel.setTextColor(
+            if (blocked) grid.blockedTextAccentColor() else onSurfaceVariant
+        )
+
+        styleLogsModeChip(
+            chip = logsPage.fhsLogsAllowedChip,
+            selected = !blocked,
+            selectedFill = grid.allowedChipFillColor(),
+            selectedStroke = grid.allowedChipStrokeColor(),
+            selectedText = grid.allowedTextAccentColor(),
+            neutralBg = neutralChipBg,
+            unselectedText = onSurfaceVariant
+        )
+        styleLogsModeChip(
+            chip = logsPage.fhsLogsBlockedChip,
+            selected = blocked,
+            selectedFill = grid.blockedChipFillColor(),
+            selectedStroke = grid.blockedChipStrokeColor(),
+            selectedText = grid.blockedTextAccentColor(),
+            neutralBg = neutralChipBg,
+            unselectedText = onSurfaceVariant
+        )
+    }
+
+    private fun styleLogsModeChip(
+        chip: com.google.android.material.chip.Chip,
+        selected: Boolean,
+        selectedFill: Int,
+        selectedStroke: Int,
+        selectedText: Int,
+        neutralBg: Int,
+        unselectedText: Int
+    ) {
+        chip.chipBackgroundColor = ColorStateList.valueOf(if (selected) selectedFill else neutralBg)
+        chip.chipStrokeColor = ColorStateList.valueOf(if (selected) selectedStroke else Color.TRANSPARENT)
+        chip.setTextColor(if (selected) selectedText else unselectedText)
     }
 
     private fun updateLogsToggleUi(blocked: Boolean) {
+        if (view == null || !isAdded || _logsPage == null) return
         displayMode = if (blocked) ActivityDisplayMode.BLOCKED else ActivityDisplayMode.ALLOWED
         if (blocked) {
             logsPage.fhsLogsBlockedChip.isChecked = true
@@ -1640,9 +1696,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
      * dots.
      */
     private fun setupLogsPager() {
-        logsPage = ViewHomeLogsActivityBinding.inflate(layoutInflater)
-        topAppsPage = ViewHomeLogsAppsBinding.inflate(layoutInflater)
-        trafficPage = ViewHomeLogsTrafficBinding.inflate(layoutInflater)
+        _logsPage = ViewHomeLogsActivityBinding.inflate(layoutInflater)
+        _topAppsPage = ViewHomeLogsAppsBinding.inflate(layoutInflater)
+        _trafficPage = ViewHomeLogsTrafficBinding.inflate(layoutInflater)
 
         // restore the histogram chip selection before wiring listeners so the
         // initial check state matches without triggering a redundant reload
@@ -1669,7 +1725,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 // and the traffic chart trails last (DNS-only mode has no
                 // histogram page, so its last page is the chart at position 1)
                 if (position == 1 && pagerPageCount() > 2) refreshTopAppsHistogram()
-                if (position == pagerPageCount() - 1) refreshTrafficChart()
+                syncTrafficLiveRefresh()
             }
         }
         b.fhsLogsPager.registerOnPageChangeCallback(logsPagerCallback!!)
@@ -1689,6 +1745,15 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         topAppsPage.root.setOnClickListener { openNetworkLogs() }
         trafficPage.root.setOnClickListener { openNetworkLogs() }
 
+        logsPage.fhsLogsGrid.setLightTheme(isLightTheme())
+        logsPage.fhsLogsGrid.onSlotSelected = { slotIndex -> openIntervalDetails(slotIndex) }
+        logsPage.fhsLogsAllowedHeader.setOnClickListener {
+            logsPage.fhsLogsAllowedChip.isChecked = true
+        }
+        logsPage.fhsLogsBlockedHeader.setOnClickListener {
+            logsPage.fhsLogsBlockedChip.isChecked = true
+        }
+
         topAppsPage.fhsTopAppsHistogram.setLightTheme(isLightTheme())
         topAppsPage.fhsTopAppsHistogram.onEntrySelected = { entry ->
             showTopAppsEntry(entry)
@@ -1698,7 +1763,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         trafficPage.fhsTrafficChart.onSlotSelected = { index ->
             showTrafficSlotInspection(index)
         }
-        bindTrafficLegend()
 
         topAppsPage.fhsTopAppsToggleGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val blocked = checkedIds.contains(R.id.fhs_top_apps_blocked_chip)
@@ -1718,20 +1782,22 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     /** Re-applies the page rule after a brave-mode change. */
     private fun refreshLogsPagerMode() {
-        if (!this::logsPage.isInitialized ||
-            !this::topAppsPage.isInitialized ||
-            !this::trafficPage.isInitialized
-        ) return
+        if (!isLogsPagerInitialized()) return
         // re-assigning the adapter rebuilds the page list; position 0 is the
         // activity wall (heatmap) in both layouts, the histogram trails at
         // position 1 in the three-page layout, the traffic chart trails last.
         // The user's last page is restored when it still exists.
+        val maxPos = pagerPageCount() - 1
+        if (savedLogsPagePosition > maxPos) {
+            savedLogsPagePosition = maxPos
+        }
         b.fhsLogsPager.adapter = LogsPagesAdapter(pageViews())
         updateLogsDotsVisibility()
         if (savedLogsPagePosition in 1 until pagerPageCount()) {
             b.fhsLogsPager.setCurrentItem(savedLogsPagePosition, false)
         }
         updatePagerDots(b.fhsLogsPager.currentItem)
+        syncTrafficLiveRefresh()
     }
 
     /**
@@ -1788,6 +1854,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private fun updatePagerDots(position: Int) {
         if (view == null || !isAdded) return
 
+        b.fhsLogsDot2.isVisible = pagerPageCount() > 2
         // the dot keeps its circular shape at all times; selection is shown
         // purely by filling the color (full opacity vs dimmed)
         listOf(b.fhsLogsDot0, b.fhsLogsDot1, b.fhsLogsDot2).forEachIndexed { index, dot ->
@@ -1867,8 +1934,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                     .sortedByDescending { it.value.second }
                     .map {
                         AppHistogramView.Entry(
-                            it.key.first, it.key.second, 0L, 0L, it.value.first,
-                            iconForUid(ctx, it.key.first)
+                            uid = it.key.first,
+                            appName = it.key.second,
+                            unmeteredUploadBytes = 0L,
+                            meteredUploadBytes = 0L,
+                            unmeteredDownloadBytes = 0L,
+                            meteredDownloadBytes = 0L,
+                            blockedCount = it.value.first,
+                            icon = iconForUid(ctx, it.key.first)
                         )
                     }
             } else {
@@ -1879,9 +1952,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                     .sortedByDescending { it.lastSeen }
                     .map {
                         AppHistogramView.Entry(
-                            it.uid, it.appName,
-                            it.unmeteredTotalBytes(), it.meteredTotalBytes(), 0L,
-                            iconForUid(ctx, it.uid)
+                            uid = it.uid,
+                            appName = it.appName,
+                            unmeteredUploadBytes = it.unmeteredUploadBytes,
+                            meteredUploadBytes = it.meteredUploadBytes,
+                            unmeteredDownloadBytes = it.unmeteredDownloadBytes,
+                            meteredDownloadBytes = it.meteredDownloadBytes,
+                            blockedCount = 0L,
+                            icon = iconForUid(ctx, it.uid)
                         )
                     }
             }
@@ -1910,44 +1988,123 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     /**
-     * Updates the header blocks above the histogram, mirroring the activity
-     * wall's header: two value-over-label stacks (Wi-Fi, Mobile data) in
-     * allowed mode, a single total stack in blocked mode. With no selection
-     * the values are the window totals; a tapped slot temporarily swaps in
-     * that app's values and names it in the window caption.
+     * Updates the header blocks above the histogram: Upload (↑) and Download (↓)
+     * rows with totals and Wi-Fi / Mobile swatches in allowed mode, or a single
+     * red-accented total stack in blocked mode. With no selection the values
+     * are the window totals; a tapped slot temporarily swaps in that app's
+     * values and names it in the window caption.
      */
     private fun renderTopAppsHeader(entry: AppHistogramView.Entry?) {
-        if (view == null || !isAdded) return
+        if (view == null || !isAdded || _topAppsPage == null) return
 
-        val wifiValue = topAppsPage.fhsTopAppsWifiValue
-        val wifiLabel = topAppsPage.fhsTopAppsWifiLabel
-        val mobileHeader = topAppsPage.fhsTopAppsMobileHeader
-        val mobileValue = topAppsPage.fhsTopAppsMobileValue
-
-        // the tapped app is named in the window caption for as long as its
-        // values are shown; otherwise the caption carries the window text
         val windowCaption = topAppsPage.fhsTopAppsWindow
-        windowCaption.text =
-            if (entry == null) getString(R.string.logs_card_heatmap_window)
-            else entry.appName
+        if (entry == null) {
+            windowCaption.text = ""
+            windowCaption.visibility = View.INVISIBLE
+        } else {
+            windowCaption.text = entry.appName
+            windowCaption.setTextColor(
+                UIUtils.fetchColor(requireContext(), R.attr.colorOnSurface)
+            )
+            windowCaption.visibility = View.VISIBLE
+        }
+
+        val histogram = topAppsPage.fhsTopAppsHistogram
 
         if (topAppsBlockedMode) {
-            // blocked has no connection-type split: one total, one block
-            mobileHeader.isVisible = false
-            wifiValue.text =
-                formatDecimal(entry?.blockedCount ?: topAppsEntries.sumOf { it.blockedCount })
-            wifiLabel.setText(R.string.logs_card_apps_count_label_blocked)
+            topAppsPage.fhsTopAppsAllowedHeader.isVisible = false
+            topAppsPage.fhsTopAppsBlockedHeader.isVisible = true
+            val blockedTotal = entry?.blockedCount ?: topAppsEntries.sumOf { it.blockedCount }
+            topAppsPage.fhsTopAppsBlockedValue.text = formatDecimal(blockedTotal)
+            topAppsPage.fhsTopAppsBlockedLabel.setTextColor(histogram.blockedTextAccentColor())
+            histogram.contentDescription = getString(
+                R.string.logs_card_apps_chart_blocked_desc,
+                formatDecimal(blockedTotal)
+            )
             return
         }
 
-        mobileHeader.isVisible = true
-        wifiValue.text = formatBytesCompact(
-            entry?.unmeteredBytes ?: topAppsEntries.sumOf { it.unmeteredBytes }
+        topAppsPage.fhsTopAppsAllowedHeader.isVisible = true
+        topAppsPage.fhsTopAppsBlockedHeader.isVisible = false
+
+        val upWifi = entry?.unmeteredUploadBytes ?: topAppsEntries.sumOf { it.unmeteredUploadBytes }
+        val upMob = entry?.meteredUploadBytes ?: topAppsEntries.sumOf { it.meteredUploadBytes }
+        val downWifi = entry?.unmeteredDownloadBytes ?: topAppsEntries.sumOf { it.unmeteredDownloadBytes }
+        val downMob = entry?.meteredDownloadBytes ?: topAppsEntries.sumOf { it.meteredDownloadBytes }
+
+        topAppsPage.fhsTopAppsUploadArrow.setTextColor(histogram.uploadTextAccentColor())
+        topAppsPage.fhsTopAppsUploadValue.text = formatBytesCompact(upWifi + upMob)
+        topAppsPage.fhsTopAppsUploadDetail.text = buildSplitBreakdownSpan(
+            upWifi,
+            upMob,
+            histogram.uploadUnmeteredColor(),
+            histogram.uploadMeteredColor()
         )
-        mobileValue.text = formatBytesCompact(
-            entry?.meteredBytes ?: topAppsEntries.sumOf { it.meteredBytes }
+
+        topAppsPage.fhsTopAppsDownloadArrow.setTextColor(histogram.downloadTextAccentColor())
+        topAppsPage.fhsTopAppsDownloadValue.text = formatBytesCompact(downWifi + downMob)
+        topAppsPage.fhsTopAppsDownloadDetail.text = buildSplitBreakdownSpan(
+            downWifi,
+            downMob,
+            histogram.downloadUnmeteredColor(),
+            histogram.downloadMeteredColor()
         )
-        wifiLabel.setText(R.string.logs_card_apps_legend_wifi)
+
+        histogram.contentDescription =
+            if (topAppsEntries.isNotEmpty()) {
+                getString(
+                    R.string.logs_card_apps_chart_summary_desc,
+                    formatBytesCompact(upWifi + upMob),
+                    getString(
+                        R.string.logs_card_apps_totals,
+                        formatBytesCompact(upWifi),
+                        formatBytesCompact(upMob)
+                    ),
+                    formatBytesCompact(downWifi + downMob),
+                    getString(
+                        R.string.logs_card_apps_totals,
+                        formatBytesCompact(downWifi),
+                        formatBytesCompact(downMob)
+                    )
+                )
+            } else {
+                getString(R.string.logs_card_apps_chart_desc)
+            }
+    }
+
+    private fun buildSplitBreakdownSpan(
+        wifiBytes: Long,
+        mobileBytes: Long,
+        wifiColor: Int,
+        mobileColor: Int
+    ): CharSequence {
+        val ssb = SpannableStringBuilder()
+        val wifiStart = ssb.length
+        ssb.append("●")
+        ssb.setSpan(
+            ForegroundColorSpan(wifiColor),
+            wifiStart,
+            ssb.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        ssb.append(" ")
+        ssb.append(formatBytesCompact(wifiBytes))
+        ssb.append(" ")
+        ssb.append(getString(R.string.logs_card_apps_legend_wifi))
+        ssb.append("  ")
+        val mobStart = ssb.length
+        ssb.append("●")
+        ssb.setSpan(
+            ForegroundColorSpan(mobileColor),
+            mobStart,
+            ssb.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        ssb.append(" ")
+        ssb.append(formatBytesCompact(mobileBytes))
+        ssb.append(" ")
+        ssb.append(getString(R.string.logs_card_apps_legend_mobile))
+        return ssb
     }
 
     /**
@@ -1964,9 +2121,12 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         renderTopAppsHeader(entry)
         if (entry == null) return
 
-        topAppsHeaderRevertJob = lifecycleScope.launch {
+        topAppsHeaderRevertJob = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(TOP_APPS_HEADER_REVERT_MS.milliseconds)
-            if (isAdded && view != null) renderTopAppsHeader(null)
+            if (isAdded && view != null) {
+                topAppsPage.fhsTopAppsHistogram.clearSelection()
+                renderTopAppsHeader(null)
+            }
         }
     }
 
@@ -2079,46 +2239,75 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 activityAggregator.activity.collect { state ->
                     lastActivityState = state
                     buildLogsHeatmap(state, displayMode)
+                    refreshFirewallAssistWidget(force = false)
                 }
             }
         }
     }
 
-    private fun renderLogsHourAxisLabels() {
-        val startHour =
-            Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-
-        val labels = listOf(0, 6, 12, 18).map { offset ->
-            "%02d".format(Locale.getDefault(), (startHour + offset) % 24)
-        }
-
-        logsPage.fhsLogsHourStart.text = labels[0]
-        logsPage.fhsLogsHourStartPlus6.text = labels[1]
-        logsPage.fhsLogsHourStartPlus12.text = labels[2]
-        logsPage.fhsLogsHourStartPlus18.text = labels[3]
-    }
-
     /**
-     * Collects [TrafficStatsAggregator.pulse]; the fragment never queries the
-     * traffic database nor samples TrafficStats itself. Re-anchors the
-     * in-memory window before collecting so the chart stays aligned with its
-     * trailing-24h axis after VPN-off gaps.
+     * Collects [TrafficStatsAggregator.pulse] for background/off-page updates,
+     * and drives live Go-backed snapshots via [syncTrafficLiveRefresh] strictly
+     * while the traffic chart page is visible to the user.
      */
     private fun observeTrafficPulse() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                trafficStatsAggregator.reanchor()
+                syncTrafficLiveRefresh()
+                launch {
+                    trafficStatsAggregator.reanchor()
+                }
                 trafficStatsAggregator.pulse.collect { state ->
-                    renderTrafficPulse(state)
+                    if (!isTrafficPageVisible() || !isVpnActivated) {
+                        renderTrafficPulse(state)
+                    }
                 }
             }
         }
     }
 
-    /** Swiping to the chart page re-anchors the window; the collector picks up any change. */
-    private fun refreshTrafficChart() {
-        if (!this::trafficPage.isInitialized) return
-        io { trafficStatsAggregator.reanchor() }
+    private fun isTrafficPageVisible(): Boolean {
+        if (view == null || !isAdded || isHidden || !logsCardActive || _trafficPage == null) {
+            return false
+        }
+        if (!viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            return false
+        }
+        return b.fhsLogsPager.currentItem == pagerPageCount() - 1
+    }
+
+    private fun startTrafficLiveRefresh() {
+        if (trafficLiveRefreshJob?.isActive == true) return
+        if (!isTrafficPageVisible()) return
+
+        trafficLiveRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive && isTrafficPageVisible()) {
+                val snapshot = trafficStatsAggregator.liveSnapshot()
+                if (!isTrafficPageVisible()) break
+                renderTrafficPulse(snapshot)
+                if (!isVpnActivated) break
+                kotlinx.coroutines.delay(TrafficStatsAggregator.PUSH_INTERVAL_MS.milliseconds)
+            }
+        }
+    }
+
+    private fun stopTrafficLiveRefresh() {
+        trafficLiveRefreshJob?.cancel()
+        trafficLiveRefreshJob = null
+    }
+
+    private fun syncTrafficLiveRefresh() {
+        if (!isTrafficPageVisible()) {
+            stopTrafficLiveRefresh()
+            return
+        }
+        if (!isVpnActivated) {
+            // VPN off: ensure no periodic ticker lingers, but still render a one-shot snapshot.
+            stopTrafficLiveRefresh()
+            startTrafficLiveRefresh()
+            return
+        }
+        startTrafficLiveRefresh()
     }
 
     /**
@@ -2127,7 +2316,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
      * hour-axis labels (24h–now), tap-to-inspect support, and empty state.
      */
     private fun renderTrafficPulse(state: TrafficPulseState) {
-        if (view == null || !isAdded) return
+        if (view == null || !isAdded || _trafficPage == null) return
 
         lastTrafficPulseState = state
 
@@ -2160,7 +2349,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         }
 
         renderTrafficHud(state, chart.selectedSlotIndex())
-        bindTrafficLegend()
     }
 
     private fun showTrafficSlotInspection(index: Int?) {
@@ -2182,12 +2370,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun renderTrafficHud(state: TrafficPulseState, selectedIndex: Int?) {
-        if (view == null || !isAdded) return
+        if (view == null || !isAdded || _trafficPage == null) return
 
-        val rxTag = "RX"
-        val txTag = "TX"
         val selectedSlot = selectedIndex?.let { state.slots.getOrNull(it) }
-
+        val inspectedWindow: String?
         val rxHud: TrafficSplineView.LaneHud
         val txHud: TrafficSplineView.LaneHud
         if (selectedSlot != null) {
@@ -2196,14 +2382,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 selectedSlot.startMs + TrafficStatsAggregator.BUCKET_MS,
                 TRAFFIC_BUCKET_TIME_TEMPLATE
             )
-            trafficPage.fhsTrafficWindow.text =
-                getString(R.string.single_argument, "$startLabel–$endLabel")
-            trafficPage.fhsTrafficWindow.setTextColor(
-                UIUtils.fetchColor(requireContext(), R.attr.colorOnSurface)
-            )
+            inspectedWindow = "$startLabel–$endLabel"
 
             rxHud = TrafficSplineView.LaneHud(
-                tag = rxTag,
                 totalLabel = formatBytesCompact(selectedSlot.rxBytes),
                 p25 = selectedSlot.rxP25,
                 p50 = selectedSlot.rxP50,
@@ -2211,7 +2392,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 p99 = selectedSlot.rxP99
             )
             txHud = TrafficSplineView.LaneHud(
-                tag = txTag,
                 totalLabel = formatBytesCompact(selectedSlot.txBytes),
                 p25 = selectedSlot.txP25,
                 p50 = selectedSlot.txP50,
@@ -2219,10 +2399,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 p99 = selectedSlot.txP99
             )
         } else {
-            trafficPage.fhsTrafficWindow.setText(R.string.logs_card_heatmap_window)
-            trafficPage.fhsTrafficWindow.setTextColor(
-                UIUtils.fetchColor(requireContext(), R.attr.colorOnSurfaceVariant)
-            )
+            inspectedWindow = null
 
             val n = state.slots.size
             val rxP25 = LongArray(n)
@@ -2254,7 +2431,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             val txSummary = summarizeQuantileRates(txP25, txP50, txP75, txP99, sampled)
 
             rxHud = TrafficSplineView.LaneHud(
-                tag = rxTag,
                 totalLabel = formatBytesCompact(rxTotal),
                 p25 = rxSummary.p25,
                 p50 = rxSummary.p50,
@@ -2262,7 +2438,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 p99 = rxSummary.p99
             )
             txHud = TrafficSplineView.LaneHud(
-                tag = txTag,
                 totalLabel = formatBytesCompact(txTotal),
                 p25 = txSummary.p25,
                 p50 = txSummary.p50,
@@ -2272,7 +2447,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         }
 
         val chart = trafficPage.fhsTrafficChart
-        chart.setLaneHuds(rxHud, txHud)
+        chart.setLaneHuds(rxHud, txHud, inspectedWindow)
         chart.contentDescription =
             if (state.slots.any { it.sampleCount > 0 }) {
                 getString(
@@ -2291,40 +2466,27 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             }
     }
 
-    private fun bindTrafficLegend() {
-        val chart = trafficPage.fhsTrafficChart
-        trafficPage.fhsTrafficLegendRangeDot.backgroundTintList =
-            ColorStateList.valueOf(chart.rangeColor())
-        trafficPage.fhsTrafficLegendAvgLine.backgroundTintList =
-            ColorStateList.valueOf(chart.waveColor())
-        trafficPage.fhsTrafficLegendMaxLine.backgroundTintList =
-            ColorStateList.valueOf(chart.peakColor())
-    }
-
     /**
      * Renders the blocked/allowed activity wall: 24 columns (one per hour
      * over the trailing 24 hours, oldest left, latest right) x 6 rows (one
      * per 10-minute bucket within each hour, :00 at top, :50 at bottom). The
      * newest bucket (now) is the bottom-right cell. Cell intensity is a
-        * deterministic logarithmic level of the real aggregated count; a count
-        * of zero renders a negligible placeholder dot (far smaller and fainter
-        * than the lowest real level) while the cell itself stays reserved so
-        * the grid geometry is unaffected. Tapping a cell opens the
-        * detail sheet on that exact 10-minute interval.
+     * deterministic logarithmic level of the real aggregated count rendered by
+     * [com.celzero.bravedns.ui.custom.ActivityDotHeatmapView] in theme-aware
+     * Allowed blue or Blocked red. Tapping a dot opens the detail sheet on
+     * that exact 10-minute interval.
      */
     private fun buildLogsHeatmap(
         state: LogActivityState,
         mode: ActivityDisplayMode = displayMode,
         force: Boolean = false
     ) {
-        renderLogsHourAxisLabels()
-        val grid = logsPage.fhsLogsGrid
+        if (_logsPage == null) return
 
         // the aggregator publishes an immutable snapshot even when the
         // rendered wall is unchanged (counts may shift within a log level);
-        // rebuilding the grid is expensive (removal + 144 view/drawable
-        // allocations), so skip it when the rendered output would be
-        // identical and only refresh the header counts
+        // skip submitting to the heatmap view when nothing changed and only
+        // refresh the header counts
         val signature = gridSignature(state, mode)
         if (!force && mode == lastGridSignatureMode && signature.contentEquals(lastGridSignature)) {
             renderLogsHeaderCount(state)
@@ -2333,69 +2495,13 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         lastGridSignature = signature
         lastGridSignatureMode = mode
 
-        grid.removeAllViews()
-
-        val ctx = context ?: return
         val blockedMode = mode == ActivityDisplayMode.BLOCKED
-        val base = UIUtils.fetchColor(ctx, R.attr.primaryLightColorText)
-        val alphas =
-            if (isLightTheme()) intArrayOf(0x40, 0x80, 0x80, 0xB3, 0xE6)
-            else intArrayOf(0x24, 0x52, 0x52, 0x85, 0xCC)
-        val gap = (2f * resources.displayMetrics.density).toInt()
-        val designPitch =
-            (HEATMAP_GRID_HEIGHT_DP * resources.displayMetrics.density -
-                HEATMAP_GRID_ROWS * gap * 2f) / HEATMAP_GRID_ROWS
-        val gridWidthPx =
-            if (grid.width > 0) grid.width.toFloat()
-            else resources.displayMetrics.widthPixels - 48f * resources.displayMetrics.density
-        val cellPitch = min(designPitch, gridWidthPx / LogActivityAggregator.HOURS_IN_WINDOW)
-
-        // iterate hour-major so each visual column holds one hour: cells are
-        // added bucket-by-bucket across the columns (GridLayout auto-places
-        // children row-major), giving column = hour index (oldest left,
-        // latest right) and row = 10-min bucket within the hour (:00 top,
-        // :50 bottom); the newest bucket (now) lands in the bottom-right cell
-        for (row in 0 until LogActivityAggregator.BUCKETS_PER_HOUR) {
-            for (col in 0 until LogActivityAggregator.HOURS_IN_WINDOW) {
-                val interval =
-                    state.intervals[col * LogActivityAggregator.BUCKETS_PER_HOUR + row]
-                val count = if (blockedMode) interval.blocked else interval.allowed
-                val lvl = intensityLevel(count)
-                // empty buckets render a negligible placeholder dot instead of
-                // the lowest real level: far smaller and fainter, so "no
-                // activity" reads as near-nothing without leaving the wall
-                // looking gappy
-                /*val frac =
-                    if (lvl == 0) HEATMAP_EMPTY_CELL_FRACTION
-                    else HEATMAP_CELL_SIZE_FRACTION[lvl]
-                val cellAlpha = if (lvl == 0) HEATMAP_EMPTY_CELL_ALPHA else alphas[lvl]*/
-                val frac = HEATMAP_CELL_SIZE_FRACTION[lvl]
-                val cellAlpha = alphas[lvl]
-                val cell = View(ctx)
-                cell.background =
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(ColorUtils.setAlphaComponent(base, cellAlpha))
-                    }
-                cell.isClickable = false
-                cell.isFocusable = false
-                // alternative treatment: hide the circle entirely (keeps the
-                // cell slot reserved, but leaves visible gaps in the wall)
-                // if (lvl == 0) cell.visibility = View.GONE
-
-                val lp =
-                    GridLayout.LayoutParams().apply {
-                        width = (cellPitch * frac).toInt()
-                        height = (cellPitch * frac).toInt()
-                        columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                        rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                        setMargins(gap, gap, gap, gap)
-                        setGravity(Gravity.CENTER)
-                    }
-                cell.layoutParams = lp
-                grid.addView(cell)
-            }
-        }
+        val grid = logsPage.fhsLogsGrid
+        grid.submit(signature, blockedMode)
+        ViewCompat.setStateDescription(
+            grid,
+            getString(if (blockedMode) R.string.lbl_blocked else R.string.lbl_allowed)
+        )
 
         renderLogsHeaderCount(state)
     }
@@ -2414,49 +2520,16 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsPage.fhsCardAllowedLogsCount.isSelected = true
         logsPage.fhsCardBlockedLogsCount.text = formatDecimal(blocked)
         logsPage.fhsCardBlockedLogsCount.isSelected = true
-
-        logsPage.fhsCardLogsDuration.visibility = View.VISIBLE
-    }
-
-    /**
-     * Resolves the [LogActivityInterval] under the last tap on the activity
-     * grid. Columns and rows are evenly weighted, so the hour is proportional
-     * to the tap's x-position and the 10-minute bucket within that hour to
-     * its y-position. Returns null when the grid has no data or was activated
-     * without a touch (keyboard/accessibility), which falls back to the
-     * latest window.
-     */
-    private fun tappedInterval(grid: View): LogActivityInterval? {
-        val state = lastActivityState ?: return null
-        if (state.intervals.size < LogActivityAggregator.TOTAL_SLOTS) return null
-        if (grid.width <= 0 || grid.height <= 0) return null
-        // handle layout RTL
-        val x =
-            if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
-                grid.width - lastGridTouchX
-            } else {
-                lastGridTouchX
-            }
-        // same pitch the grid uses to size cells: grid width per hour column
-        val col =
-            (x / (grid.width / LogActivityAggregator.HOURS_IN_WINDOW.toFloat())).toInt()
-                .coerceIn(0, LogActivityAggregator.HOURS_IN_WINDOW - 1)
-        val row =
-            ((lastGridTouchY / grid.height) * LogActivityAggregator.BUCKETS_PER_HOUR).toInt()
-                .coerceIn(0, LogActivityAggregator.BUCKETS_PER_HOUR - 1)
-        return state.intervals.getOrNull(
-            col * LogActivityAggregator.BUCKETS_PER_HOUR + row
-        )
     }
 
     /**
      * Opens the activity detail sheet without waiting on any aggregation or
-     * loading state. When [grid] is set and the tap resolves to a cell, the
-     * sheet opens on that cell's exact 10-minute window; otherwise it builds
-     * its own default (latest) window and renders its data asynchronously.
+     * loading state. When [slotIndex] resolves to a bucket, the sheet opens
+     * on that exact 10-minute window; otherwise it builds its own default
+     * (latest) window and renders its data asynchronously.
      */
-    private fun openIntervalDetails(grid: View?) {
-        val interval = grid?.let { tappedInterval(it) }
+    private fun openIntervalDetails(slotIndex: Int?) {
+        val interval = slotIndex?.let { lastActivityState?.intervals?.getOrNull(it) }
         val sheet =
             if (interval != null) {
                 LogActivityIntervalBottomSheet.newInstance(
@@ -2469,26 +2542,21 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         sheet.show(parentFragmentManager, LogActivityIntervalBottomSheet.TAG)
     }
 
-    // logarithmic scale so skewed traffic distributions stay visually
-    // distinguishable (1-9 -> 1, 10-99 -> 2, 100-999 -> 3, >=1000 -> 4);
-    // zero always maps to the empty/default cell
-    private fun intensityLevel(count: Long): Int {
-        if (count <= 0L) return 0
-        return minOf(alphasMaxIndex(), log10(count.toDouble()).toInt() + 1)
-    }
-
     // rendered-output fingerprint of the wall for [mode]: the log intensity
     // level of every bucket; two states with the same signature draw the
     // exact same grid
     private fun gridSignature(state: LogActivityState, mode: ActivityDisplayMode): IntArray {
         val blockedMode = mode == ActivityDisplayMode.BLOCKED
-        return IntArray(LogActivityAggregator.TOTAL_SLOTS) { i ->
-            val interval = state.intervals[i]
-            intensityLevel(if (blockedMode) interval.blocked else interval.allowed)
+        val count = minOf(state.intervals.size, ACTIVITY_HEATMAP_SLOTS)
+        return IntArray(ACTIVITY_HEATMAP_SLOTS) { i ->
+            if (i < count) {
+                val interval = state.intervals[i]
+                computeActivityIntensityLevel(if (blockedMode) interval.blocked else interval.allowed)
+            } else {
+                0
+            }
         }
     }
-
-    private fun alphasMaxIndex(): Int = HEATMAP_INTENSITY_LEVELS - 1
 
     private fun disableProxyCard() {
         proxyStateListenerJob?.cancel()
@@ -2690,7 +2758,8 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsPage.fhsCardAllowedLogsCount.visibility = View.VISIBLE
         logsPage.fhsCardBlockedLogsCount.visibility = View.VISIBLE
         logsPage.fhsCardBlockedLogsLabel.visibility = View.VISIBLE
-        logsPage.fhsCardLogsDuration.visibility = View.VISIBLE
+        logsPage.fhsLogsAllowedDot.visibility = View.VISIBLE
+        logsPage.fhsLogsBlockedDot.visibility = View.VISIBLE
         logsPage.fhsLogsGrid.visibility = View.VISIBLE
         logsPage.fhsLogsHourAxis.visibility = View.VISIBLE
         logsPage.fhsLogsToggleGroup.visibility = View.VISIBLE
@@ -2707,6 +2776,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         // because the grid was torn down with the card and must be rebuilt
         // even if the rendered output is unchanged
         lastActivityState?.let { buildLogsHeatmap(it, displayMode, force = true) }
+        syncTrafficLiveRefresh()
     }
 
     /**
@@ -3045,6 +3115,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         bottomSheetFragment.show(parentFragmentManager, bottomSheetFragment.tag)
     }
 
+    private fun openFirewallAssistBottomSheet() {
+        val fm = parentFragmentManager
+        if (fm.isStateSaved || fm.findFragmentByTag(FirewallAssistBottomSheet.TAG) != null) {
+            return
+        }
+        FirewallAssistBottomSheet().show(fm, FirewallAssistBottomSheet.TAG)
+    }
+
     private fun handleAlwaysOnVpn(): Boolean {
         if (isOtherVpnHasAlwaysOn(requireContext())) {
             showAlwaysOnDisableDialog()
@@ -3088,7 +3166,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         refreshTopAppsHistogram(force = true)
         syncDnsStatus()
         handleLockdownModeIfNeeded()
-        startTrafficStats()
+        startUptimeRefresh()
+        syncTrafficLiveRefresh()
+        refreshFirewallAssistWidget(force = true)
         //maybeShowGracePeriodDialog()
         handleRethinkAppStatus()
     }
@@ -3101,7 +3181,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 Logger.d(LOG_TAG_UI, "canRethinkBlockItself = true, showing warning")
                 uiCtx {
                     val color = ColorUtils.setAlphaComponent(
-                        ContextCompat.getColor(requireContext(), R.color.accentBad),
+                        UIUtils.fetchColor(requireContext(), R.attr.accentBad),
                         128 // 0-255 (128 = 50% opacity)
                     )
                     b.fhsCardAppsCv.strokeColor = color
@@ -3121,63 +3201,205 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         }
     }
 
-    @Volatile
-    private var trafficStatsTicker: Job? = null
+    private var uptimeRefreshJob: Job? = null
+    private var assistWidgetJob: Job? = null
+    private var assistWidgetRequestGen: Int = 0
+    private var lastAssistFetchAt: Long = 0L
 
-    private fun startTrafficStats() {
-        // onResume() restarts this ticker; cancel the previous job first so
-        // multiple tickers never stack up
-        stopTrafficStats()
-        // traffic-rate and protocol values only exist while the VPN tunnels
-        // traffic; with the VPN off show a static placeholder instead of
-        // polling TrafficStats every 5 s
+    private fun startUptimeRefresh() {
+        stopUptimeRefresh()
         if (!isVpnActivated) {
-            showTrafficPlaceholder()
+            updateActiveSinceUi()
             return
         }
-        trafficStatsTicker =
-            ui("trafficStatsTicker") {
-                var counter = 0
-                while (true) {
-                    // make it as 3 options and add the protos
-                    if (!isAdded) return@ui
-
-                    if (!isVpnActivated) {
-                        showTrafficPlaceholder()
-                        return@ui
-                    }
-
-                    if (counter % TRAFFIC_DISPLAY_CYCLE_MODULO == TRAFFIC_DISPLAY_STATS_RATE) {
-                        displayTrafficStatsRate()
-                    } else if (counter % TRAFFIC_DISPLAY_CYCLE_MODULO == TRAFFIC_DISPLAY_BANDWIDTH) {
-                        displayTrafficStatsBW()
-                    } else {
-                        displayProtos()
-                    }
-                    // show protos
-                    kotlinx.coroutines.delay(TRAFFIC_DISPLAY_DELAY_MS.milliseconds)
-                    counter++
+        uptimeRefreshJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                while (isActive && isAdded && view != null && isVpnActivated) {
+                    updateActiveSinceUi()
+                    kotlinx.coroutines.delay(UPTIME_REFRESH_INTERVAL_MS.milliseconds)
                 }
             }
     }
 
-    /**
-     * Static VPN-off state for the throughput card: both labels carry a
-     * neutral placeholder so the card never looks broken, without any
-     * recurring updates while the VPN is not running.
-     */
-    private fun showTrafficPlaceholder() {
-        if (view == null || !isAdded) return
-        txRx = TxRx()
-        b.fhsInternetSpeed.text = getString(R.string.lbl_inactive)
-        b.fhsInternetSpeedUnit.text = ""
+    private fun stopUptimeRefresh() {
+        uptimeRefreshJob?.cancel()
+        uptimeRefreshJob = null
     }
 
-    private fun displayProtos() {
-        b.fhsInternetSpeed.text = VpnController.protocols()
-        b.fhsInternetSpeedUnit.text = getString(R.string.lbl_protos)
-        // refresh the active-since label on the protection bar as well
-        updateActiveSinceUi()
+    private fun stopAssistWidgetRefresh() {
+        assistWidgetJob?.cancel()
+        assistWidgetJob = null
+    }
+
+    private fun refreshFirewallAssistWidget(force: Boolean = false) {
+        if (view == null || !isAdded) return
+        if (!isVpnActivated) {
+            stopAssistWidgetRefresh()
+            assistWidgetRequestGen++
+            lastAssistFetchAt = 0L
+            renderAssistWidgetVpnOff()
+            return
+        }
+        if (!persistentState.logsEnabled) {
+            stopAssistWidgetRefresh()
+            assistWidgetRequestGen++
+            lastAssistFetchAt = 0L
+            renderAssistWidgetLogsOff()
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (!force && (assistWidgetJob?.isActive == true || now - lastAssistFetchAt < ASSIST_WIDGET_REFRESH_MIN_INTERVAL_MS)) {
+            return
+        }
+        lastAssistFetchAt = now
+        val gen = ++assistWidgetRequestGen
+        val ctx = requireContext()
+        val unknownLabel = getString(R.string.lbl_unknown)
+
+        assistWidgetJob?.cancel()
+        assistWidgetJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val snapshot =
+                        loadFirewallAssistSnapshot(
+                            connectionTrackerRepository = connectionTrackerRepository,
+                            dnsLogRepository = dnsLogRepository,
+                            appInfoRepository = appInfoRepository,
+                            unknownAppLabel = unknownLabel
+                        )
+                    val previewPairs =
+                        if (snapshot.blockedApps.isNotEmpty()) {
+                            snapshot.blockedApps
+                                .take(FIREWALL_ASSIST_HOME_ICON_LIMIT)
+                                .map { it.packageName to it.appName }
+                        } else {
+                            snapshot.allowedApps
+                                .take(FIREWALL_ASSIST_HOME_ICON_LIMIT)
+                                .map { it.packageName to it.appName }
+                        }
+                    val previewDrawables =
+                        withContext(Dispatchers.IO) {
+                            previewPairs.map { (pkg, appName) ->
+                                Utilities.getIcon(ctx, pkg, appName) ?: Utilities.getDefaultIcon(ctx)
+                            }
+                        }
+                    if (view == null || !isAdded || gen != assistWidgetRequestGen) return@launch
+                    renderAssistWidgetSnapshot(snapshot, previewDrawables)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_UI, "$TAG: err refreshing assist widget: ${e.message}")
+                }
+            }
+    }
+
+    private fun renderAssistWidgetVpnOff() {
+        val ctx = context ?: return
+        val mutedAlpha = if (isLightTheme()) 0.7f else INACTIVE_ELEMENT_ALPHA
+        val mutedColor = UIUtils.fetchColor(ctx, R.attr.primaryLightColorText)
+        b.fhsAssistIconStack.visibility = View.GONE
+        b.fhsAssistFallbackIcon.visibility = View.VISIBLE
+        b.fhsAssistFallbackIcon.setColorFilter(mutedColor)
+        b.fhsAssistFallbackIcon.alpha = mutedAlpha
+        b.fhsAssistLabelTxt.text = getString(R.string.firewall_mode_info_title)
+        b.fhsAssistLabelTxt.setTextColor(mutedColor)
+        b.fhsAssistLabelTxt.alpha = mutedAlpha
+        b.fhsCardAssistLl.contentDescription =
+            getString(
+                R.string.two_argument_comma,
+                getString(R.string.firewall_bubble_title),
+                getString(R.string.lbl_inactive)
+            )
+    }
+
+    private fun renderAssistWidgetLogsOff() {
+        val ctx = context ?: return
+        val mutedColor = UIUtils.fetchColor(ctx, R.attr.primaryLightColorText)
+        b.fhsAssistIconStack.visibility = View.GONE
+        b.fhsAssistFallbackIcon.visibility = View.VISIBLE
+        b.fhsAssistFallbackIcon.setColorFilter(mutedColor)
+        b.fhsAssistFallbackIcon.alpha = 0.85f
+        b.fhsAssistLabelTxt.text = getString(R.string.bubble_quick_fixes_title)
+        b.fhsAssistLabelTxt.setTextColor(mutedColor)
+        b.fhsAssistLabelTxt.alpha = 0.85f
+        b.fhsCardAssistLl.contentDescription =
+            getString(
+                R.string.two_argument_comma,
+                getString(R.string.firewall_bubble_title),
+                getString(R.string.logs_card_disabled_logs_hint)
+            )
+    }
+
+    private fun renderAssistWidgetSnapshot(
+        snapshot: FirewallAssistSnapshot,
+        previewIcons: List<Drawable?>
+    ) {
+        val ctx = context ?: return
+        val totalBlockedCount = snapshot.totalBlockedAppsCount
+        val allowedCount = snapshot.allowedApps.size
+
+        if (totalBlockedCount == 0 && allowedCount == 0) {
+            b.fhsAssistIconStack.visibility = View.GONE
+            b.fhsAssistFallbackIcon.visibility = View.VISIBLE
+            b.fhsAssistFallbackIcon.setColorFilter(UIUtils.fetchColor(ctx, R.attr.accentGood))
+            b.fhsAssistFallbackIcon.alpha = 1f
+            b.fhsAssistLabelTxt.text = getString(R.string.bubble_quick_fixes_title)
+            b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.primaryLightColorText))
+            b.fhsAssistLabelTxt.alpha = 1f
+            b.fhsCardAssistLl.contentDescription =
+                getString(
+                    R.string.two_argument_comma,
+                    getString(R.string.firewall_bubble_title),
+                    getString(R.string.bubble_empty_state_title)
+                )
+            return
+        }
+
+        b.fhsAssistFallbackIcon.visibility = View.GONE
+        b.fhsAssistIconStack.visibility = View.VISIBLE
+
+        val iconViews = arrayOf(b.fhsAssistIcon0, b.fhsAssistIcon1, b.fhsAssistIcon2)
+        for (i in iconViews.indices) {
+            if (i < previewIcons.size) {
+                iconViews[i].visibility = View.VISIBLE
+                iconViews[i].setImageDrawable(previewIcons[i] ?: Utilities.getDefaultIcon(ctx))
+            } else {
+                iconViews[i].visibility = View.GONE
+            }
+        }
+
+        val stackTotal = if (totalBlockedCount > 0) totalBlockedCount else allowedCount
+        val overflow = stackTotal - FIREWALL_ASSIST_HOME_ICON_LIMIT
+        if (overflow > 0) {
+            b.fhsAssistOverflowTxt.visibility = View.VISIBLE
+            b.fhsAssistOverflowTxt.text =
+                getString(R.string.two_argument_no_space, "+", overflow.toString())
+        } else {
+            b.fhsAssistOverflowTxt.visibility = View.GONE
+        }
+
+        if (totalBlockedCount > 0) {
+            b.fhsAssistLabelTxt.text = getString(R.string.lbl_blocked)
+            b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.accentBad))
+        } else {
+            b.fhsAssistLabelTxt.text = getString(R.string.lbl_allowed)
+            b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.accentGood))
+        }
+        b.fhsAssistLabelTxt.alpha = 1f
+        val blockedDesc = getString(R.string.bubble_blocked_count, totalBlockedCount)
+        val allowedDesc =
+            getString(
+                R.string.two_argument_space,
+                allowedCount.toString(),
+                getString(R.string.lbl_allowed).lowercase(Locale.getDefault())
+            )
+        b.fhsCardAssistLl.contentDescription =
+            getString(
+                R.string.two_argument_comma,
+                getString(R.string.firewall_bubble_title),
+                getString(R.string.two_argument_comma, blockedDesc, allowedDesc)
+            )
     }
 
     /**
@@ -3206,74 +3428,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         b.fhsActiveSinceTxt.text = t
     }
 
-    private fun displayTrafficStatsBW() {
-        val txRx = convertToCommonUnit(txRx.tx, txRx.rx)
-
-        b.fhsInternetSpeed.text =
-            getString(
-                R.string.two_argument_space,
-                getString(
-                    R.string.two_argument_space,
-                    txRx.first,
-                    getString(R.string.symbol_black_up)
-                ),
-                getString(
-                    R.string.two_argument_space,
-                    txRx.second,
-                    getString(R.string.symbol_black_down)
-                )
-            )
-        b.fhsInternetSpeedUnit.text = getCommonUnit(this.txRx.tx, this.txRx.rx)
-    }
-
-    private fun stopTrafficStats() {
-        // null before the first startTrafficStats(); ?. avoids
-        // UninitializedPropertyAccessException on the initial onResume()
-        trafficStatsTicker?.cancel()
-        trafficStatsTicker = null
-    }
-
-    data class TxRx(
-        val tx: Long = TrafficStats.getTotalTxBytes(),
-        val rx: Long = TrafficStats.getTotalRxBytes(),
-        val time: Long = SystemClock.elapsedRealtime()
-    )
-
-    private var txRx = TxRx()
-
-    private fun displayTrafficStatsRate() {
-        val curr = TxRx()
-        val dur = (curr.time - txRx.time) / 1000L
-        if (txRx.time <= 0L || dur <= 0) {
-            // no measurable window yet (first tick after start, where the
-            // baseline was seeded moments ago): advance the baseline and show
-            // the cumulative counters immediately instead of hiding the row
-            // until the next cycle
-            txRx = curr
-            displayTrafficStatsBW()
-            return
-        }
-        val tx = curr.tx - txRx.tx
-        val rx = curr.rx - txRx.rx
-        txRx = curr
-        val txRx = convertToCommonUnit(tx/dur, rx/dur)
-        b.fhsInternetSpeed.text =
-            getString(
-                R.string.two_argument_space,
-                getString(
-                    R.string.two_argument_space,
-                    txRx.first,
-                    getString(R.string.symbol_black_up)
-                ),
-                getString(
-                    R.string.two_argument_space,
-                    txRx.second,
-                    getString(R.string.symbol_black_down)
-                )
-            )
-        b.fhsInternetSpeedUnit.text = getString(R.string.symbol_ps, getCommonUnit(tx/dur, rx/dur))
-    }
-
     // TODO: Move this to a common utility class
     private fun getCommonUnit(bytes1: Long, bytes2: Long): String {
         val maxBytes = maxOf(bytes1, bytes2)
@@ -3285,23 +3439,6 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             else -> "B"
         }
     }
-
-    private fun convertToCommonUnit(bytes1: Long, bytes2: Long): Pair<String, String> {
-        val unit = getCommonUnit(bytes1, bytes2)
-        val v = when (unit) {
-            "TB" -> Pair(bytesToTB(bytes1), bytesToTB(bytes2))
-            "GB" -> Pair(bytesToGB(bytes1), bytesToGB(bytes2))
-            "MB" -> Pair(bytesToMB(bytes1), bytesToMB(bytes2))
-            "KB" -> Pair(bytesToKB(bytes1), bytesToKB(bytes2))
-            else -> Pair(bytes1.toDouble(), bytes2.toDouble())
-        }
-        return Pair(String.format(Locale.ROOT, "%.2f", v.first), String.format(Locale.ROOT, "%.2f", v.second))
-    }
-
-    private fun bytesToKB(bytes: Long): Double = bytes / BYTES_PER_KB
-    private fun bytesToMB(bytes: Long): Double = bytes / BYTES_PER_MB
-    private fun bytesToGB(bytes: Long): Double = bytes / BYTES_PER_GB
-    private fun bytesToTB(bytes: Long): Double = bytes / BYTES_PER_TB
 
     /**
      * Issue fix - https://github.com/celzero/rethink-app/issues/57 When the application
@@ -3370,7 +3507,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         super.onPause()
         stopBorderAnimation()
         stopShimmer()
-        stopTrafficStats()
+        stopUptimeRefresh()
+        stopAssistWidgetRefresh()
+        stopTrafficLiveRefresh()
         proxyStateListenerJob?.cancel()
         dnsStateListenerJob?.cancel()
     }
@@ -3379,14 +3518,21 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         super.onHiddenChanged(hidden)
         if (hidden) {
             stopBorderAnimation()
-            stopTrafficStats()
+            stopUptimeRefresh()
+            stopAssistWidgetRefresh()
+            stopTrafficLiveRefresh()
         } else {
             updateMainButtonUi()
-            startTrafficStats()
+            startUptimeRefresh()
+            syncTrafficLiveRefresh()
+            refreshFirewallAssistWidget(force = true)
         }
     }
 
     override fun onDestroyView() {
+        stopUptimeRefresh()
+        stopAssistWidgetRefresh()
+        stopTrafficLiveRefresh()
         // Cancel any running jobs before the view is destroyed
         proxyStateListenerJob?.cancel()
         proxyStateListenerJob = null
@@ -3414,6 +3560,25 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         // swap; the lazy rulesPagesAdapter outlives the view, so detach it
         b.fhsFirewallRulesPager.adapter = null
         b.fhsLogsPager.adapter = null
+        _logsPage?.apply {
+            root.setOnClickListener(null)
+            fhsLogsGrid.onSlotSelected = null
+            fhsLogsAllowedHeader.setOnClickListener(null)
+            fhsLogsBlockedHeader.setOnClickListener(null)
+            fhsLogsToggleGroup.setOnCheckedStateChangeListener(null)
+        }
+        _topAppsPage?.apply {
+            root.setOnClickListener(null)
+            fhsTopAppsHistogram.onEntrySelected = null
+            fhsTopAppsToggleGroup.setOnCheckedStateChangeListener(null)
+        }
+        _trafficPage?.apply {
+            root.setOnClickListener(null)
+            fhsTrafficChart.onSlotSelected = null
+        }
+        _logsPage = null
+        _topAppsPage = null
+        _trafficPage = null
         super.onDestroyView()
     }
 

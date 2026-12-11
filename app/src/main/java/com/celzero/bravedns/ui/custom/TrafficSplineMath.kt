@@ -174,13 +174,17 @@ internal fun formatCompactBytes(bytes: Long): String {
 }
 
 internal fun formatCompactRate(bytesPerSec: Long, includePerSec: Boolean = true): String {
-    val v = bytesPerSec.coerceAtLeast(0L).toFloat()
-    val suffix = if (includePerSec) "/s" else ""
+    val bps = bytesPerSec.coerceAtLeast(0L).toDouble() * BITS_PER_BYTE
+    val perSec = if (includePerSec) "ps" else ""
     return when {
-        v >= GB -> String.format(Locale.US, "%.1fG%s", v / GB, suffix)
-        v >= MB -> String.format(Locale.US, "%.1fM%s", v / MB, suffix)
-        v >= KB -> String.format(Locale.US, "%.0fK%s", v / KB, suffix)
-        else -> String.format(Locale.US, "%.0fB%s", v, suffix)
+        bps >= GBPS_ROUND_THRESHOLD ->
+            String.format(Locale.US, "%.1fGb%s", bps / GBPS, perSec)
+        bps >= MBPS_ROUND_THRESHOLD ->
+            String.format(Locale.US, "%.1fMb%s", bps / MBPS, perSec)
+        bps >= KBPS ->
+            String.format(Locale.US, "%.0fKb%s", bps / KBPS, perSec)
+        else ->
+            String.format(Locale.US, "%.0fb%s", bps, perSec)
     }
 }
 
@@ -331,3 +335,10 @@ private const val KB = 1024f
 private const val MB = KB * 1024f
 private const val GB = MB * 1024f
 private const val TB = GB * 1024.0
+
+private const val BITS_PER_BYTE = 8.0
+private const val KBPS = 1_000.0
+private const val MBPS = 1_000_000.0
+private const val GBPS = 1_000_000_000.0
+private const val MBPS_ROUND_THRESHOLD = 999_500.0
+private const val GBPS_ROUND_THRESHOLD = 999_950_000.0

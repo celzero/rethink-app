@@ -30,6 +30,7 @@ import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import com.celzero.bravedns.R
 import com.celzero.bravedns.util.UIUtils
@@ -40,18 +41,20 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Dual-lane TX (top) and RX (bottom) quantile wave chart for the home-screen
- * traffic card. Both lanes grow upward from their own baseline on independent
- * logarithmic rate scales so quieter upload traffic remains clearly readable
- * alongside download bursts.
+ * Dual-lane Upload (top) and Download (bottom) quantile wave chart for the
+ * home-screen traffic card. Both lanes grow upward from their own baseline on
+ * independent logarithmic rate scales so quieter upload traffic remains
+ * clearly readable alongside download bursts.
  *
- * Each lane embeds its directional byte total and subtle min (P25), avg
- * (P50–P75), and max (P99) rate readouts along the upper edge of the wave.
- * Upload (TX) renders in the theme's info blue and download (RX) in the theme's
- * reddish accent. All four quantile curves share identical smoothing and
- * monotonic clamping so P50 never escapes P25-P75 and P75 never exceeds P99.
- * Sampled idle buckets rest continuously on the baseline while unsampled
- * (VPN-off) periods render as shaded vertical bands.
+ * Each lane embeds a directional up/down icon with its byte total (plus the
+ * inspected 10-minute window when tapped) and lane-colored pattern swatches
+ * mapped directly to min (P25–P75 band), avg (P50 spline), and max (dashed P99
+ * crest) rate readouts along the upper edge of the wave.
+ * Upload renders in the theme's sky blue upload accent and download in the
+ * theme's violet/plum download accent. All four quantile curves share identical
+ * smoothing and monotonic clamping so P50 never escapes P25-P75 and P75 never
+ * exceeds P99. Sampled idle buckets rest continuously on the baseline while
+ * unsampled (VPN-off) periods render as shaded vertical bands.
  *
  * Tapping any slot selects that 10-minute bucket (snapping within fingertip
  * radius to nearby sampled waves), draws a vertical inspection cursor across
@@ -81,7 +84,6 @@ class TrafficSplineView @JvmOverloads constructor(
     )
 
     data class LaneHud(
-        val tag: String,
         val totalLabel: String,
         val p25: Long,
         val p50: Long,
@@ -96,8 +98,9 @@ class TrafficSplineView @JvmOverloads constructor(
 
     private var slots: List<Slot> = emptyList()
     private var sampledFlags: BooleanArray = BooleanArray(0)
-    private var rxHud: LaneHud = LaneHud("RX", "", 0L, 0L, 0L, 0L)
-    private var txHud: LaneHud = LaneHud("TX", "", 0L, 0L, 0L, 0L)
+    private var rxHud: LaneHud = LaneHud("", 0L, 0L, 0L, 0L)
+    private var txHud: LaneHud = LaneHud("", 0L, 0L, 0L, 0L)
+    private var inspectedWindowLabel: String? = null
     private val hudStatLabels = arrayOf(
         context.getString(R.string.logs_card_traffic_stat_min),
         context.getString(R.string.logs_card_traffic_stat_avg),
@@ -160,20 +163,21 @@ class TrafficSplineView @JvmOverloads constructor(
     private val hudTotalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    private val hudTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-    }
     private val hudQuantLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
     private val hudQuantValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+    private val hudIconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hudScrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val splinePath = Path()
     private val bandPath = Path()
+    private val hudArrowPath = Path()
     private val scrimRect = RectF()
+    private val swatchRect = RectF()
+    private val singleBandRect = RectF()
 
     private var colorRxTextAccent = Color.TRANSPARENT
     private var colorTxTextAccent = Color.TRANSPARENT
@@ -185,9 +189,10 @@ class TrafficSplineView @JvmOverloads constructor(
     private var colorTxIqrBand = Color.TRANSPARENT
     private var colorRxBurstBand = Color.TRANSPARENT
     private var colorTxBurstBand = Color.TRANSPARENT
-    private var colorLegendRange = Color.TRANSPARENT
-    private var colorLegendWave = Color.TRANSPARENT
-    private var colorLegendPeak = Color.TRANSPARENT
+    private var colorRxBandSwatch = Color.TRANSPARENT
+    private var colorTxBandSwatch = Color.TRANSPARENT
+    private var colorRxPeakSwatch = Color.TRANSPARENT
+    private var colorTxPeakSwatch = Color.TRANSPARENT
     private var colorUnsampledBand = Color.TRANSPARENT
     private var colorBaseline = Color.TRANSPARENT
     private var colorMidGrid = Color.TRANSPARENT
@@ -207,16 +212,12 @@ class TrafficSplineView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setLaneHuds(rx: LaneHud, tx: LaneHud) {
+    fun setLaneHuds(rx: LaneHud, tx: LaneHud, inspectedWindow: String? = null) {
         rxHud = rx
         txHud = tx
+        inspectedWindowLabel = inspectedWindow?.takeIf { it.isNotBlank() }
         invalidate()
     }
-
-    /** Legend swatch colors, resolved even before the first submit. */
-    fun rangeColor(): Int = colorLegendRange
-    fun waveColor(): Int = colorLegendWave
-    fun peakColor(): Int = colorLegendPeak
 
     fun selectedSlotIndex(): Int? = selectedIndex.takeIf { it in slots.indices }
 
@@ -262,15 +263,24 @@ class TrafficSplineView @JvmOverloads constructor(
         val opaquePrimary = ColorUtils.setAlphaComponent(primaryText, 0xFF)
         val isFrostCard = Color.alpha(rawCardBg) < 0xFF
 
-        // Upload (TX) uses theme info blue; Download (RX) uses theme reddish accent.
-        val txHue = UIUtils.fetchColor(context, R.attr.accentInfo)
-        val rxHue = UIUtils.fetchColor(context, R.attr.accentBad)
+        // Upload (TX) uses theme sky blue; Download (RX) uses theme violet/plum.
+        val txHue = UIUtils.fetchColor(context, R.attr.accentUpload)
+            .takeIf { it != 0 }
+            ?: ContextCompat.getColor(
+                context,
+                if (lightTheme) R.color.accentUploadLight else R.color.accentUpload
+            )
+        val rxHue = UIUtils.fetchColor(context, R.attr.accentDownload)
+            .takeIf { it != 0 }
+            ?: ContextCompat.getColor(
+                context,
+                if (lightTheme) R.color.accentDownloadLight else R.color.accentDownload
+            )
         val rxOpaque = ColorUtils.setAlphaComponent(rxHue, 0xFF)
         val txOpaque = ColorUtils.setAlphaComponent(txHue, 0xFF)
 
         // Guarantee WCAG 2.2 AA (>= 4.5:1) for small embedded accent text
-        // (e.g., accentBadLightPlus on Light Plus cards) while preserving
-        // each theme's hue identity.
+        // while preserving each theme's hue identity.
         colorRxTextAccent = ensureContrastColor(
             ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK),
             opaqueCardBg,
@@ -308,23 +318,16 @@ class TrafficSplineView @JvmOverloads constructor(
             ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) BURST_ALPHA_LIGHT else BURST_ALPHA_DARK)
         colorTxBurstBand =
             ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) BURST_ALPHA_LIGHT else BURST_ALPHA_DARK)
+        colorRxBandSwatch =
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) SWATCH_BAND_ALPHA_LIGHT else SWATCH_BAND_ALPHA_DARK)
+        colorTxBandSwatch =
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) SWATCH_BAND_ALPHA_LIGHT else SWATCH_BAND_ALPHA_DARK)
+        colorRxPeakSwatch =
+            ColorUtils.setAlphaComponent(rxOpaque, if (lightTheme) SWATCH_PEAK_ALPHA_LIGHT else SWATCH_PEAK_ALPHA_DARK)
+        colorTxPeakSwatch =
+            ColorUtils.setAlphaComponent(txOpaque, if (lightTheme) SWATCH_PEAK_ALPHA_LIGHT else SWATCH_PEAK_ALPHA_DARK)
 
         val secondaryRgb = ColorUtils.setAlphaComponent(secondaryText, 0xFF)
-        colorLegendRange =
-            ColorUtils.setAlphaComponent(
-                secondaryRgb,
-                if (lightTheme) LEGEND_RANGE_ALPHA_LIGHT else LEGEND_RANGE_ALPHA_DARK
-            )
-        colorLegendWave =
-            ColorUtils.setAlphaComponent(
-                secondaryRgb,
-                if (lightTheme) LEGEND_WAVE_ALPHA_LIGHT else LEGEND_WAVE_ALPHA_DARK
-            )
-        colorLegendPeak =
-            ColorUtils.setAlphaComponent(
-                secondaryRgb,
-                if (lightTheme) LEGEND_PEAK_ALPHA_LIGHT else LEGEND_PEAK_ALPHA_DARK
-            )
         colorUnsampledBand =
             ColorUtils.setAlphaComponent(
                 secondaryRgb,
@@ -521,16 +524,24 @@ class TrafficSplineView @JvmOverloads constructor(
         drawLaneHud(
             canvas = canvas,
             hud = txHud,
-            arrow = ARROW_UP,
+            isUp = true,
             accentColor = colorTxTextAccent,
+            bandSwatchColor = colorTxBandSwatch,
+            avgSwatchColor = colorTxP50,
+            peakSwatchColor = colorTxPeakSwatch,
+            windowBadge = inspectedWindowLabel,
             laneTop = txLaneTop,
             laneHeight = txLaneBottom - txLaneTop
         )
         drawLaneHud(
             canvas = canvas,
             hud = rxHud,
-            arrow = ARROW_DOWN,
+            isUp = false,
             accentColor = colorRxTextAccent,
+            bandSwatchColor = colorRxBandSwatch,
+            avgSwatchColor = colorRxP50,
+            peakSwatchColor = colorRxPeakSwatch,
+            windowBadge = null,
             laneTop = rxLaneTop,
             laneHeight = rxLaneBottom - rxLaneTop
         )
@@ -601,8 +612,12 @@ class TrafficSplineView @JvmOverloads constructor(
     private fun drawLaneHud(
         canvas: Canvas,
         hud: LaneHud,
-        arrow: String,
+        isUp: Boolean,
         accentColor: Int,
+        bandSwatchColor: Int,
+        avgSwatchColor: Int,
+        peakSwatchColor: Int,
+        windowBadge: String?,
         laneTop: Float,
         laneHeight: Float
     ) {
@@ -622,8 +637,8 @@ class TrafficSplineView @JvmOverloads constructor(
         ).coerceAtMost(maxHudTextPx * 0.9f)
 
         val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
-        val leftPrefix = "$arrow ${hud.tag}"
         val leftValue = hud.totalLabel
+        val windowText = windowBadge?.let { " · $it" }
 
         val qLabels = hudStatLabels
         var qValues = arrayOf(
@@ -634,16 +649,28 @@ class TrafficSplineView @JvmOverloads constructor(
 
         val available = (width - inset * 2f).coerceAtLeast(1f)
         val minCenterGap = 8f * density
+        var scaleFactor = 1f
         var pairGap = 5.5f * density
-        val kvGap = 2f * density
-        val prefixGap = 3.5f * density
+        var kvGap = 2f * density
+        var prefixGap = 3f * density
+        var swatchW = HUD_SWATCH_WIDTH_DP * density
+        var swatchGap = HUD_SWATCH_GAP_DP * density
 
         fun measureStart(): Float {
-            hudTagPaint.textSize = totalTextSize * 0.92f
             hudTotalPaint.textSize = totalTextSize
-            val w1 = hudTagPaint.measureText(leftPrefix)
-            val w2 = if (leftValue.isNotEmpty()) prefixGap + hudTotalPaint.measureText(leftValue) else 0f
-            return w1 + w2
+            hudQuantLabelPaint.textSize = quantTextSize * 0.92f
+            val arrowW = totalTextSize * HUD_ARROW_SIZE_RATIO
+            var w = arrowW
+            if (leftValue.isNotEmpty() || windowText != null) {
+                w += prefixGap
+            }
+            if (leftValue.isNotEmpty()) {
+                w += hudTotalPaint.measureText(leftValue)
+            }
+            if (windowText != null) {
+                w += hudQuantLabelPaint.measureText(windowText)
+            }
+            return w
         }
 
         fun measureQuantiles(): Float {
@@ -652,13 +679,14 @@ class TrafficSplineView @JvmOverloads constructor(
             var total = 0f
             for (i in qLabels.indices) {
                 if (i > 0) total += pairGap
-                total += hudQuantLabelPaint.measureText(qLabels[i]) + kvGap +
+                total += swatchW + swatchGap +
+                    hudQuantLabelPaint.measureText(qLabels[i]) + kvGap +
                     hudQuantValuePaint.measureText(qValues[i])
             }
             return total
         }
 
-        // First compact pass: drop "/s" suffix if full strip is tight on narrow screens / large fonts
+        // First compact pass: drop "ps" suffix if full strip is tight on narrow screens / large fonts
         if (measureStart() + minCenterGap + measureQuantiles() > available) {
             pairGap = 4f * density
             qValues = arrayOf(
@@ -668,20 +696,24 @@ class TrafficSplineView @JvmOverloads constructor(
             )
         }
 
-        // Second pass: proportionally scale HUD font down cleanly if still wider than available
+        // Second pass: proportionally scale HUD font and swatches down cleanly if still wider than available
         val needed = measureStart() + minCenterGap + measureQuantiles()
         if (needed > available) {
-            val scaleFactor = (available / needed).coerceIn(0.65f, 1f)
+            scaleFactor = (available / needed).coerceIn(0.60f, 1f)
             totalTextSize *= scaleFactor
             quantTextSize *= scaleFactor
             pairGap *= scaleFactor
+            kvGap *= scaleFactor
+            prefixGap *= scaleFactor
+            swatchW *= scaleFactor
+            swatchGap *= scaleFactor
         }
 
         val startWidth = measureStart()
         val quantWidth = measureQuantiles()
+        val arrowSize = totalTextSize * HUD_ARROW_SIZE_RATIO
 
         hudTotalPaint.textSize = totalTextSize
-        hudTagPaint.textSize = totalTextSize * 0.92f
         hudQuantLabelPaint.textSize = quantTextSize * 0.92f
         hudQuantValuePaint.textSize = quantTextSize
 
@@ -693,8 +725,15 @@ class TrafficSplineView @JvmOverloads constructor(
         val pillPadH = HUD_PILL_PAD_H_DP * density
         val pillRadius = (pillBottom - pillTop) / 2f
 
-        val startX = if (isRtl) width - inset - startWidth else inset
-        val quantX = if (isRtl) inset else (width - inset - quantWidth).coerceAtLeast(startX + startWidth + 4f * density)
+        val startX: Float
+        val quantX: Float
+        if (isRtl) {
+            quantX = inset
+            startX = (width - inset - startWidth).coerceAtLeast(quantX + quantWidth + 4f * density)
+        } else {
+            startX = inset
+            quantX = (width - inset - quantWidth).coerceAtLeast(startX + startWidth + 4f * density)
+        }
 
         // Subtle surface scrim behind both HUD segments so tall max bursts
         // passing underneath never degrade text contrast.
@@ -715,27 +754,152 @@ class TrafficSplineView @JvmOverloads constructor(
         )
         canvas.drawRoundRect(scrimRect, pillRadius, pillRadius, hudScrimPaint)
 
-        // Draw start badge: "↓ RX 700 MB"
+        // Draw start badge: directional up/down icon + byte total (+ optional inspected window)
         var cursorX = startX
-        hudTagPaint.color = accentColor
-        canvas.drawText(leftPrefix, cursorX, baseline, hudTagPaint)
-        cursorX += hudTagPaint.measureText(leftPrefix) + prefixGap
+        val arrowCenterY = baseline - totalTextSize * 0.36f
+        drawDirectionArrow(canvas, cursorX, arrowCenterY, arrowSize, isUp, accentColor)
+        cursorX += arrowSize
+        if (leftValue.isNotEmpty() || windowText != null) {
+            cursorX += prefixGap
+        }
         if (leftValue.isNotEmpty()) {
             hudTotalPaint.color = colorHudTotal
             canvas.drawText(leftValue, cursorX, baseline, hudTotalPaint)
+            cursorX += hudTotalPaint.measureText(leftValue)
+        }
+        if (windowText != null) {
+            hudQuantLabelPaint.color = colorHudLabel
+            canvas.drawText(windowText, cursorX, baseline, hudQuantLabelPaint)
         }
 
-        // Draw end stat strip: "min 12K/s  avg 48K–180K/s  max 2.4M/s"
+        // Draw end stat strip with lane-colored pattern swatches:
+        // "[■] min 96Kbps  [—] avg 48Kb–180Kbps  [--] max 2.4Mbps"
         var qx = quantX
-        hudQuantLabelPaint.color = colorHudLabel
+        val swatchCenterY = baseline - quantTextSize * 0.34f
+        val bandH = (HUD_SWATCH_BAND_HEIGHT_DP * density * scaleFactor).coerceAtLeast(2f * density)
+        val bandCorner = 1f * density * scaleFactor
         for (i in qLabels.indices) {
             if (i > 0) qx += pairGap
+            drawQuantileSwatch(
+                canvas = canvas,
+                index = i,
+                left = qx,
+                centerY = swatchCenterY,
+                swatchWidth = swatchW,
+                bandHeight = bandH,
+                bandCorner = bandCorner,
+                scaleFactor = scaleFactor,
+                bandColor = bandSwatchColor,
+                avgColor = avgSwatchColor,
+                peakColor = peakSwatchColor
+            )
+            qx += swatchW + swatchGap
+            hudQuantLabelPaint.color = colorHudLabel
             canvas.drawText(qLabels[i], qx, baseline, hudQuantLabelPaint)
             qx += hudQuantLabelPaint.measureText(qLabels[i]) + kvGap
             // Subtle accent emphasis on avg value, calm primary text on min/max
             hudQuantValuePaint.color = if (i == 1) accentColor else colorHudValue
             canvas.drawText(qValues[i], qx, baseline, hudQuantValuePaint)
             qx += hudQuantValuePaint.measureText(qValues[i])
+        }
+    }
+
+    private fun drawDirectionArrow(
+        canvas: Canvas,
+        left: Float,
+        centerY: Float,
+        size: Float,
+        isUp: Boolean,
+        color: Int
+    ) {
+        val density = resources.displayMetrics.density
+        val cx = left + size / 2f
+        val halfShaft = size * 0.36f
+        val wingX = size * 0.28f
+        val topY = centerY - halfShaft
+        val bottomY = centerY + halfShaft
+        val wingY = if (isUp) topY + size * 0.28f else bottomY - size * 0.28f
+
+        hudIconPaint.style = Paint.Style.STROKE
+        hudIconPaint.strokeCap = Paint.Cap.ROUND
+        hudIconPaint.strokeJoin = Paint.Join.ROUND
+        hudIconPaint.strokeWidth = max(1.2f * density, size * 0.16f)
+        hudIconPaint.color = color
+
+        hudArrowPath.reset()
+        hudArrowPath.moveTo(cx, topY)
+        hudArrowPath.lineTo(cx, bottomY)
+        if (isUp) {
+            hudArrowPath.moveTo(cx - wingX, wingY)
+            hudArrowPath.lineTo(cx, topY)
+            hudArrowPath.lineTo(cx + wingX, wingY)
+        } else {
+            hudArrowPath.moveTo(cx - wingX, wingY)
+            hudArrowPath.lineTo(cx, bottomY)
+            hudArrowPath.lineTo(cx + wingX, wingY)
+        }
+        canvas.drawPath(hudArrowPath, hudIconPaint)
+    }
+
+    private fun drawQuantileSwatch(
+        canvas: Canvas,
+        index: Int,
+        left: Float,
+        centerY: Float,
+        swatchWidth: Float,
+        bandHeight: Float,
+        bandCorner: Float,
+        scaleFactor: Float,
+        bandColor: Int,
+        avgColor: Int,
+        peakColor: Int
+    ) {
+        val density = resources.displayMetrics.density
+        when (index) {
+            0 -> {
+                hudIconPaint.style = Paint.Style.FILL
+                hudIconPaint.color = bandColor
+                swatchRect.set(
+                    left,
+                    centerY - bandHeight / 2f,
+                    left + swatchWidth,
+                    centerY + bandHeight / 2f
+                )
+                canvas.drawRoundRect(swatchRect, bandCorner, bandCorner, hudIconPaint)
+            }
+            1 -> {
+                val stroke = (P50_STROKE_DP * density * scaleFactor).coerceAtLeast(density)
+                val capInset = stroke / 2f
+                hudIconPaint.style = Paint.Style.STROKE
+                hudIconPaint.strokeCap = Paint.Cap.ROUND
+                hudIconPaint.strokeWidth = stroke
+                hudIconPaint.color = avgColor
+                canvas.drawLine(
+                    left + capInset,
+                    centerY,
+                    (left + swatchWidth - capInset).coerceAtLeast(left + capInset),
+                    centerY,
+                    hudIconPaint
+                )
+            }
+            else -> {
+                val stroke = (HUD_SWATCH_PEAK_STROKE_DP * density * scaleFactor).coerceAtLeast(0.85f * density)
+                val capInset = stroke / 2f
+                hudIconPaint.style = Paint.Style.STROKE
+                hudIconPaint.strokeCap = Paint.Cap.ROUND
+                hudIconPaint.strokeWidth = stroke
+                hudIconPaint.color = peakColor
+                val dash1End = (left + swatchWidth * 0.34f).coerceAtLeast(left + capInset)
+                val dash2Start = (left + swatchWidth * 0.66f).coerceAtMost(left + swatchWidth - capInset)
+                canvas.drawLine(left + capInset, centerY, dash1End, centerY, hudIconPaint)
+                canvas.drawLine(
+                    dash2Start,
+                    centerY,
+                    (left + swatchWidth - capInset).coerceAtLeast(dash2Start),
+                    centerY,
+                    hudIconPaint
+                )
+            }
         }
     }
 
@@ -862,8 +1026,9 @@ class TrafficSplineView @JvmOverloads constructor(
             top = (center - minHeight / 2f).coerceAtLeast(plotTop)
             bottom = (center + minHeight / 2f).coerceAtMost(plotBottom)
         }
+        singleBandRect.set(x - halfWidth, top, x + halfWidth, bottom)
         canvas.drawRoundRect(
-            RectF(x - halfWidth, top, x + halfWidth, bottom),
+            singleBandRect,
             SINGLE_BAND_CORNER_DP * density,
             SINGLE_BAND_CORNER_DP * density,
             bandPaint
@@ -1078,9 +1243,6 @@ class TrafficSplineView @JvmOverloads constructor(
     }
 
     companion object {
-        private const val ARROW_DOWN = "↓"
-        private const val ARROW_UP = "↑"
-
         private const val P50_STROKE_DP = 2.0f
         private const val P99_STROKE_DP = 1.0f
         private const val TOP_PAD_DP = 1f
@@ -1092,6 +1254,11 @@ class TrafficSplineView @JvmOverloads constructor(
         private const val HUD_PILL_PAD_V_DP = 1f
         private const val HUD_TOTAL_SIZE_SP = 10f
         private const val HUD_QUANT_SIZE_SP = 8.75f
+        private const val HUD_ARROW_SIZE_RATIO = 0.85f
+        private const val HUD_SWATCH_WIDTH_DP = 8f
+        private const val HUD_SWATCH_BAND_HEIGHT_DP = 5f
+        private const val HUD_SWATCH_GAP_DP = 2.5f
+        private const val HUD_SWATCH_PEAK_STROKE_DP = 1.25f
 
         private const val ENDPOINT_HALO_DP = 4.75f
         private const val ENDPOINT_DOT_DP = 2.25f
@@ -1119,12 +1286,10 @@ class TrafficSplineView @JvmOverloads constructor(
         private const val IQR_ALPHA_DARK = 0x42
         private const val BURST_ALPHA_LIGHT = 0x22
         private const val BURST_ALPHA_DARK = 0x1D
-        private const val LEGEND_RANGE_ALPHA_LIGHT = 0x7A
-        private const val LEGEND_RANGE_ALPHA_DARK = 0x6E
-        private const val LEGEND_WAVE_ALPHA_LIGHT = 0xEB
-        private const val LEGEND_WAVE_ALPHA_DARK = 0xDB
-        private const val LEGEND_PEAK_ALPHA_LIGHT = 0xBA
-        private const val LEGEND_PEAK_ALPHA_DARK = 0xAD
+        private const val SWATCH_BAND_ALPHA_LIGHT = 0x7A
+        private const val SWATCH_BAND_ALPHA_DARK = 0x6E
+        private const val SWATCH_PEAK_ALPHA_LIGHT = 0xBA
+        private const val SWATCH_PEAK_ALPHA_DARK = 0xAD
         private const val UNSAMPLED_ALPHA_LIGHT = 0x14
         private const val UNSAMPLED_ALPHA_DARK = 0x1F
         private const val BASELINE_ALPHA_LIGHT = 0x33

@@ -10,74 +10,138 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginEnd="8dp"
-        android:gravity="bottom"
-        android:orientation="horizontal"
+        android:gravity="start"
+        android:orientation="vertical"
         app:layout_constraintEnd_toStartOf="@id/fhs_top_apps_toggle_group"
         app:layout_constraintHorizontal_bias="0"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
-            android:id="@+id/fhs_top_apps_wifi_header"
-            android:layout_width="wrap_content"
+            android:id="@+id/fhs_top_apps_allowed_header"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/fhs_top_apps_wifi_value"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:id="@+id/fhs_top_apps_upload_row"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:fontFamily="monospace"
-                android:maxLines="1"
-                android:textColor="?attr/primaryTextColor"
-                android:textSize="@dimen/heading_font_text_view"
-                tools:text="700 MB" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/fhs_top_apps_wifi_label"
-                android:layout_width="wrap_content"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_top_apps_upload_arrow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="↑"
+                    android:textColor="?attr/accentUpload"
+                    android:textSize="@dimen/large_font_text_view"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_top_apps_upload_value"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="@dimen/large_font_text_view"
+                    android:textStyle="bold"
+                    tools:text="148MB" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_top_apps_upload_detail"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/small_font_subheading_text"
+                    tools:text="● 116MB Wi-Fi · ● 32MB Mobile" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/fhs_top_apps_download_row"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:alpha="0.8"
-                android:ellipsize="end"
-                android:letterSpacing="0.15"
-                android:maxLines="1"
-                android:text="@string/logs_card_apps_legend_wifi"
-                android:textAllCaps="true"
-                android:textColor="?attr/primaryLightColorText"
-                android:textSize="@dimen/small_font_text_view" />
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_top_apps_download_arrow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="↓"
+                    android:textColor="?attr/accentDownload"
+                    android:textSize="@dimen/large_font_text_view"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_top_apps_download_value"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="@dimen/large_font_text_view"
+                    android:textStyle="bold"
+                    tools:text="1.2GB" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_top_apps_download_detail"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/small_font_subheading_text"
+                    tools:text="● 890MB Wi-Fi · ● 310MB Mobile" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/fhs_top_apps_mobile_header"
+            android:id="@+id/fhs_top_apps_blocked_header"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:visibility="gone">
 
             <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/fhs_top_apps_mobile_value"
+                android:id="@+id/fhs_top_apps_blocked_value"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:textColor="?attr/primaryTextColor"
+                android:textColor="?attr/colorOnSurface"
                 android:textSize="@dimen/heading_font_text_view"
-                tools:text="300 MB" />
+                tools:text="1.5K" />
 
             <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/fhs_top_apps_mobile_label"
+                android:id="@+id/fhs_top_apps_blocked_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:alpha="0.8"
                 android:ellipsize="end"
                 android:letterSpacing="0.15"
                 android:maxLines="1"
-                android:text="@string/logs_card_apps_legend_mobile"
+                android:text="@string/logs_card_apps_count_label_blocked"
                 android:textAllCaps="true"
-                android:textColor="?attr/primaryLightColorText"
-                android:textSize="@dimen/small_font_text_view" />
+                android:textColor="?attr/accentBad"
+                android:textSize="@dimen/small_font_subheading_text" />
         </LinearLayout>
 
     </LinearLayout>
@@ -130,19 +194,19 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:layout_marginEnd="4dp"
-        android:alpha="0.8"
         android:ellipsize="end"
         android:gravity="end"
         android:maxLines="1"
         android:singleLine="true"
-        android:text="@string/logs_card_heatmap_window"
-        android:textColor="?attr/primaryLightColorText"
-        android:textSize="@dimen/extra_small_font_text_view"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="@dimen/small_font_text_view"
+        android:visibility="invisible"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintHorizontal_bias="1"
         app:layout_constraintStart_toStartOf="@id/fhs_top_apps_toggle_group"
         app:layout_constraintTop_toBottomOf="@id/fhs_top_apps_toggle_group"
-        tools:text="Last 24 hours" />
+        tools:text="Browser"
+        tools:visibility="visible" />
 
     <androidx.constraintlayout.widget.Barrier
         android:id="@+id/fhs_top_apps_barrier"
@@ -156,6 +220,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="8dp"
+        android:contentDescription="@string/logs_card_apps_chart_desc"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintHeight_min="72dp"
         app:layout_constraintTop_toBottomOf="@id/fhs_top_apps_barrier"
@@ -165,9 +230,8 @@
         android:id="@+id/fhs_top_apps_empty"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:alpha="0.7"
         android:text="@string/logs_card_apps_empty"
-        android:textColor="?attr/primaryLightColorText"
+        android:textColor="?attr/colorOnSurfaceVariant"
         android:textSize="@dimen/default_font_text_view"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="@id/fhs_top_apps_histogram"
