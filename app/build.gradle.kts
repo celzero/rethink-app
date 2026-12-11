@@ -364,6 +364,7 @@ android {
         }
         create("tv") {
             dimension = "releaseType"
+            minSdk = 24
             versionCode = appVersionCode
             versionName = gitVersion
             buildConfigField("int", "BASE_VERSION_CODE", appVersionCode.toString())
@@ -430,14 +431,16 @@ androidComponents {
             variant.sources.java?.addStaticSourceDirectory("src/tvBilling/java")
             variant.sources.kotlin?.addStaticSourceDirectory("src/tvBilling/java")
         }
+        val isTvVariant = variant.productFlavors.any { it.second == "tv" }
+        val tvVersionOffset = if (isTvVariant) 100_000_000 else 0
         variant.outputs.forEach { output ->
             val abi =
                 output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
             if (abi != null) {
                 // ABI-specific output: assign the correct per-ABI version code
-                // e.g. for arm64-v8a: 3 * 10000000 + versionCode
+                // e.g. for arm64-v8a: 3 * 10000000 + versionCode (+ 100000000 for TV)
                 val multiplier = abiVersionCodes[abi] ?: 0
-                val v = multiplier * 10000000 + (output.versionCode.get())
+                val v = tvVersionOffset + multiplier * 10000000 + (output.versionCode.get())
                 output.versionCode.set(v)
             } else {
                 // universal APK: preserve existing production behaviour (arm64-v8a multiplier)
@@ -445,7 +448,7 @@ androidComponents {
                 // when splits are disabled (e.g. alpha builds), firstAbi is null; fall back to
                 // the arm64-v8a multiplier (3) so versionCode arithmetic still works
                 val multiplier = abiVersionCodes.getValue("arm64-v8a")
-                val v = multiplier * 10000000 + (output.versionCode.get())
+                val v = tvVersionOffset + multiplier * 10000000 + (output.versionCode.get())
                 output.versionCode.set(v)
             }
         }
@@ -633,7 +636,7 @@ dependencies {
     "tvImplementation"(libs.androidxComposeUiUiToolingPreview)
     "tvImplementation"(libs.androidxComposeFoundationFoundation)
     "tvImplementation"(libs.androidxComposeRuntimeRuntimeLivedata)
-    "tvImplementation"(libs.androidxComposeMaterial3Material3Expressive)
+    "tvImplementation"(libs.androidxComposeMaterial3Material3)
     "tvImplementation"(libs.androidxTvTvMaterial)
     "tvImplementation"(libs.androidxActivityActivityCompose)
     "tvImplementation"(libs.androidxLifecycleLifecycleRuntimeCompose)

@@ -2,9 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-sdk tools:overrideLibrary="androidx.compose.animation,androidx.compose.animation.core,androidx.compose.foundation,androidx.compose.foundation.layout,androidx.compose.material3,androidx.compose.material3.adaptive.navigationsuite,androidx.compose.material3.ripple,androidx.compose.runtime,androidx.compose.runtime.annotation,androidx.compose.runtime.livedata,androidx.compose.runtime.retain,androidx.compose.runtime.saveable,androidx.compose.ui,androidx.compose.ui.geometry,androidx.compose.ui.graphics,androidx.compose.ui.text,androidx.compose.ui.tooling,androidx.compose.ui.tooling.data,androidx.compose.ui.tooling.preview,androidx.compose.ui.unit,androidx.compose.ui.util" />
-
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -12,22 +17,59 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.faketouch"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.network"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        tools:node="remove" />
+    <uses-feature
+        android:name="android.hardware.camera.front"
+        tools:node="remove" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        tools:node="remove" />
+    <uses-feature
+        android:name="android.hardware.camera.flash"
+        tools:node="remove" />
 
     <application
         android:name=".RethinkDnsApplication"
-        android:theme="@style/AppThemeInitial">
+        android:banner="@drawable/tv_banner"
+        android:isGame="false"
+        android:theme="@style/AppThemeTv">
         <meta-data
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
 
         <activity
             android:name="com.celzero.bravedns.tv.ui.TvHomeActivity"
+            android:banner="@drawable/tv_banner"
             android:exported="true"
             android:launchMode="singleTask"
+            android:screenOrientation="landscape"
             android:taskAffinity=""
             android:label="@string/app_name"
             android:icon="@mipmap/ic_launcher"
-            android:theme="@style/AppThemeInitial">
+            android:theme="@style/AppThemeTv">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
@@ -36,153 +78,6 @@
         </activity>
 
         <activity
-            android:name=".ui.activity.FirewallActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.HomeScreenActivity"
-            android:launchMode="singleTask" />
-        <activity
-            android:name=".ui.activity.AppLockActivity"
-            android:exported="true"
-            android:launchMode="singleTask">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="*/*" />
-                <data android:pathPattern=".*\\.rbk" />
-                <data android:pathPattern=".*\\.rbka" />
-                <data android:host="*" />
-            </intent-filter>
-        </activity>
-        <activity-alias
-            android:name=".ui.activity.LauncherAliasAppLock"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:targetActivity=".ui.activity.AppLockActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name=".ui.LauncherAliasHome"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:targetActivity=".ui.HomeScreenActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity
-            android:name=".ui.activity.DnsDetailActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.WelcomeActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.AppInfoActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.PauseActivity"
-            android:launchMode="singleInstance" />
-        <activity
-            android:name=".ui.activity.DnsListActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.CustomRulesActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.ConfigureRethinkBasicActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.ProxySettingsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.MiscSettingsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.TunnelSettingsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.AppListActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.DetailedStatisticsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.NetworkLogsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.WgMainActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.WgConfigEditorActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.WgConfigDetailActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.CheckoutActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.PurchaseHistoryActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.ServerOrderHistoryActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.CustomerSupportActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.TcpProxyMainActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.WgIncludeAppsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.RpnBypassAppsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.UniversalFirewallSettingsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.ConfigureOtherDnsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.SmartDnsListActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.BlockFreeDnsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.ConnectionCheckActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.AppWiseIpLogsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.AppWiseDomainLogsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.ConsoleLogActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.ConnIdLogsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.EventsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
             android:name=".ui.NotificationHandlerActivity"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
@@ -190,41 +85,7 @@
             android:theme="@style/AppThemeDialog" />
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="fullSensor"
-            tools:replace="screenOrientation" />
-        <activity
-            android:name=".ui.activity.AlertsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.AntiCensorshipActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.TestDialogActivity"
-            android:exported="false" />
-        <activity
-            android:name=".ui.activity.AdvancedSettingActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.DomainConnectionsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity
-            android:name=".ui.activity.PingTestActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.FragmentHostActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.RpnWinProxyDetailsActivity"
-            android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.BubbleActivity"
-            android:allowEmbedded="true"
-            android:resizeableActivity="true"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:launchMode="standard"/>
-        <activity android:name=".ui.activity.RpnConfigDetailActivity"
-                    android:finishOnTaskLaunch="true" />
-        <activity android:name=".ui.activity.RemoteServiceLogsActivity"
-            android:finishOnTaskLaunch="true" />
+            tools:node="remove" />
 
         <receiver
             android:name=".receiver.BraveAutoStartReceiver"
@@ -262,10 +123,9 @@
                 <action android:name="android.intent.action.USER_PRESENT" />
             </intent-filter>
         </receiver>
-        <receiver
-            android:name=".receiver.BubbleDismissReceiver"
-            android:exported="false" />
-
+        <service
+            android:name=".service.BraveTileService"
+            tools:node="remove" />
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
             android:enabled="false"
@@ -273,20 +133,6 @@
             <meta-data
                 android:name="autoStoreLocales"
                 android:value="true" />
-        </service>
-
-        <service
-            android:name=".util.BackgroundAccessibilityService"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
         </service>
 
         <provider
