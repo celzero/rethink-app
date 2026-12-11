@@ -10,8 +10,6 @@
 package com.celzero.bravedns.tv.ui.rules
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,10 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
@@ -187,54 +189,63 @@ internal fun RulesConfirmDialog(
     onDismiss: () -> Unit,
     neutralLabel: String? = null,
     onNeutral: (() -> Unit)? = null,
-    dismissLabel: String = "Cancel",
+    dismissLabel: String? = null,
     confirmDestructive: Boolean = true,
 ) {
     val confirmFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { confirmFocus.requestFocus() } }
+    val dismissFocus = remember { FocusRequester() }
+    LaunchedEffect(confirmDestructive) {
+        runCatching {
+            if (confirmDestructive) dismissFocus.requestFocus() else confirmFocus.requestFocus()
+        }
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TvColors.Scrim.copy(alpha = 0.76f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        androidx.tv.material3.Surface(
-            shape = TvShapes.ExtraLarge,
-            colors = SurfaceDefaults.colors(
-                containerColor = TvColors.SurfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-            border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
-            modifier = Modifier.fillMaxWidth(0.52f),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TvColors.Scrim.copy(alpha = 0.76f))
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+            androidx.tv.material3.Surface(
+                shape = TvShapes.ExtraLarge,
+                colors = SurfaceDefaults.colors(
+                    containerColor = TvColors.SurfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
+                modifier = Modifier.fillMaxWidth(0.52f),
             ) {
-                Text(text = title, style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
-                    RulePrimaryButton(
-                        label = confirmLabel,
-                        destructive = confirmDestructive,
-                        onClick = onConfirm,
-                        modifier = Modifier.focusRequester(confirmFocus),
+                Column(
+                    modifier = Modifier.padding(28.dp),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+                ) {
+                    Text(text = title, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (neutralLabel != null && onNeutral != null) {
-                        RuleSecondaryButton(label = neutralLabel, onClick = onNeutral)
+                    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
+                        RulePrimaryButton(
+                            label = confirmLabel,
+                            destructive = confirmDestructive,
+                            onClick = onConfirm,
+                            modifier = Modifier.focusRequester(confirmFocus),
+                        )
+                        if (neutralLabel != null && onNeutral != null) {
+                            RuleSecondaryButton(label = neutralLabel, onClick = onNeutral)
+                        }
+                        RuleSecondaryButton(
+                            label = dismissLabel ?: stringResource(R.string.lbl_cancel),
+                            onClick = onDismiss,
+                            modifier = Modifier.focusRequester(dismissFocus),
+                        )
                     }
-                    RuleSecondaryButton(label = dismissLabel, onClick = onDismiss)
                 }
             }
         }

@@ -99,6 +99,9 @@ interface CustomIpDao {
     )
     fun observeRulesByUid(uid: Int): Flow<List<CustomIp>>
 
+    @Query("select * from CustomIp where isActive = 1 order by modifiedDateTime desc")
+    fun observeAllActiveRules(): Flow<List<CustomIp>>
+
     @Query("select count(*) from CustomIp where uid = $UID_EVERYBODY and isActive = 1")
     fun getBlockedConnectionsCount(): Int
 

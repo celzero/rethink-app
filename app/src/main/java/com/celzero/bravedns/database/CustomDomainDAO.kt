@@ -78,6 +78,9 @@ interface CustomDomainDAO {
     @Query("select * from CustomDomain where uid = :uid order by modifiedTs desc")
     fun observeDomainsByUID(uid: Int): Flow<List<CustomDomain>>
 
+    @Query("select * from CustomDomain order by modifiedTs desc")
+    fun observeAllDomains(): Flow<List<CustomDomain>>
+
     @Transaction
     fun updateUid(uid: Int, newUid: Int) {
         // Use INSERT OR REPLACE to handle conflicts properly

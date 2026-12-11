@@ -1,5 +1,6 @@
 package com.celzero.bravedns.tv.ui.apps
 
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -7,8 +8,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.FirewallManager
+import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.tv.ui.createTvComposeRule
+import com.celzero.bravedns.tv.ui.rules.DomainRuleRow
+import com.celzero.bravedns.tv.ui.rules.IpRuleRow
 import com.celzero.bravedns.tv.ui.theme.RethinkTvTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -99,5 +104,84 @@ class AppDetailUiTest {
                 FirewallManager.ConnectionStatus.ALLOW,
             ),
         ).assertIsDisplayed()
+    }
+
+    @Test
+    fun appCustomRulesItemsRendersDomainsAndIpsSwitchesTabsAndTriggersActions() {
+        var activeKind by mutableStateOf(AppRuleKind.DOMAINS)
+        var toggledDomain: String? = null
+        var deletedDomain: String? = null
+        var toggledIp: String? = null
+        var deletedIp: String? = null
+        var addClicks = 0
+
+        val domains = listOf(
+            DomainRuleRow(
+                domain = "tracker.app.example",
+                uid = 10042,
+                ips = "",
+                status = DomainRulesManager.Status.BLOCK,
+                type = DomainRulesManager.DomainType.DOMAIN,
+                proxyId = "",
+                proxyCC = "",
+                modifiedTs = 1L,
+                deletedTs = 0L,
+                version = 1L,
+            ),
+        )
+        val ips = listOf(
+            IpRuleRow(
+                uid = 10042,
+                ipAddress = "198.51.100.10",
+                port = 443,
+                protocol = "TCP",
+                isActive = true,
+                status = IpRulesManager.IpRuleStatus.TRUST,
+                ruleType = IpRulesManager.IPRuleType.IPV4.id,
+                wildcard = false,
+                proxyId = "",
+                proxyCC = "",
+                modifiedDateTime = 1L,
+            ),
+        )
+
+        composeRule.setContent {
+            RethinkTvTheme {
+                LazyColumn {
+                    appCustomRulesItems(
+                        activeKind = activeKind,
+                        domainRows = domains,
+                        ipRows = ips,
+                        onSelectKind = { activeKind = it },
+                        onAddRule = { addClicks++ },
+                        onToggleDomain = { toggledDomain = it.domain },
+                        onDeleteDomain = { deletedDomain = it.domain },
+                        onToggleIp = { toggledIp = it.ipAddress },
+                        onDeleteIp = { deletedIp = it.ipAddress },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("CUSTOM RULES").assertIsDisplayed()
+        composeRule.onNodeWithText("Domains (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("IPs (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("tracker.app.example").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Set Trust").performClick()
+        assertEquals("tracker.app.example", toggledDomain)
+
+        composeRule.onNodeWithText("Delete").performClick()
+        assertEquals("tracker.app.example", deletedDomain)
+
+        composeRule.onNodeWithText("+ Add rule").performClick()
+        assertEquals(1, addClicks)
+
+        composeRule.onNodeWithText("IPs (1)").performClick()
+        composeRule.onNodeWithText("198.51.100.10:443").assertIsDisplayed()
+        composeRule.onNodeWithText("Set None").performClick()
+        assertEquals("198.51.100.10", toggledIp)
+        composeRule.onNodeWithText("Delete").performClick()
+        assertEquals("198.51.100.10", deletedIp)
     }
 }

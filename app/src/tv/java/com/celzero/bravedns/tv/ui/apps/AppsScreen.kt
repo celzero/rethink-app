@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -116,11 +119,15 @@ fun AppsScreen(navController: NavController? = null) {
     }
 
     TvScreenScaffold(
-        title = "Apps",
+        title = stringResource(R.string.apps_info_title),
         subtitle = if (rows.isEmpty()) {
-            "Discovering installed apps…"
+            stringResource(R.string.tv_apps_discovering)
         } else {
-            "${rows.count { !it.isSystemApp }} user · ${rows.count { it.isSystemApp }} system apps. Open one to change its firewall rule."
+            stringResource(
+                R.string.tv_apps_subtitle_fmt,
+                rows.count { !it.isSystemApp },
+                rows.count { it.isSystemApp },
+            )
         },
     ) {
         if (rows.isEmpty()) {
@@ -131,7 +138,7 @@ fun AppsScreen(navController: NavController? = null) {
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Text(
-                    text = "No apps yet — the first refresh after install can take a few seconds.",
+                    text = stringResource(R.string.tv_apps_empty),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -175,11 +182,11 @@ private fun AppCard(row: AppRow, onClick: () -> Unit) {
         border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Large),
         modifier = Modifier
             .fillMaxWidth()
-            .height(114.dp),
+            .heightIn(min = 114.dp),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -196,7 +203,7 @@ private fun AppCard(row: AppRow, onClick: () -> Unit) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = row.packageName,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -242,24 +249,52 @@ internal data class StatusPillStyle(
 internal fun pillFor(
     firewallStatus: FirewallManager.FirewallStatus,
     connectionStatus: FirewallManager.ConnectionStatus,
-): StatusPillStyle = when (firewallStatus) {
-    FirewallManager.FirewallStatus.BYPASS_UNIVERSAL ->
-        StatusPillStyle("Bypass universal", TvColors.WarningContainer, TvColors.OnWarningContainer)
-    FirewallManager.FirewallStatus.BYPASS_DNS_FIREWALL ->
-        StatusPillStyle("Bypass DNS & FW", TvColors.SecondaryContainer, TvColors.OnSecondaryContainer)
-    FirewallManager.FirewallStatus.EXCLUDE ->
-        StatusPillStyle("Excluded", TvColors.SurfaceContainerHighest, TvColors.OnSurfaceVariant)
-    FirewallManager.FirewallStatus.ISOLATE ->
-        StatusPillStyle("Isolated", TvColors.TertiaryContainer, TvColors.OnTertiaryContainer)
-    FirewallManager.FirewallStatus.NONE -> when (connectionStatus) {
-        FirewallManager.ConnectionStatus.ALLOW ->
-            StatusPillStyle("Allow", TvColors.SuccessContainer, TvColors.OnSuccessContainer)
-        FirewallManager.ConnectionStatus.BOTH ->
-            StatusPillStyle("Block", TvColors.ErrorContainer, TvColors.OnErrorContainer)
-        FirewallManager.ConnectionStatus.METERED ->
-            StatusPillStyle("Block metered", TvColors.ErrorContainer, TvColors.OnErrorContainer)
-        FirewallManager.ConnectionStatus.UNMETERED ->
-            StatusPillStyle("Block Wi-Fi", TvColors.ErrorContainer, TvColors.OnErrorContainer)
+    context: android.content.Context? = null,
+): StatusPillStyle {
+    fun txt(resId: Int, fallback: String): String = context?.getString(resId) ?: fallback
+    return when (firewallStatus) {
+        FirewallManager.FirewallStatus.BYPASS_UNIVERSAL -> StatusPillStyle(
+            txt(R.string.bypass_universal, "Bypass Universal"),
+            TvColors.WarningContainer,
+            TvColors.OnWarningContainer,
+        )
+        FirewallManager.FirewallStatus.BYPASS_DNS_FIREWALL -> StatusPillStyle(
+            txt(R.string.tv_app_rule_bypass_dns_fw_short, "Bypass DNS & FW"),
+            TvColors.SecondaryContainer,
+            TvColors.OnSecondaryContainer,
+        )
+        FirewallManager.FirewallStatus.EXCLUDE -> StatusPillStyle(
+            txt(R.string.fapps_firewall_filter_excluded, "Excluded"),
+            TvColors.SurfaceContainerHighest,
+            TvColors.OnSurfaceVariant,
+        )
+        FirewallManager.FirewallStatus.ISOLATE -> StatusPillStyle(
+            txt(R.string.fapps_firewall_filter_isolate, "Isolated"),
+            TvColors.TertiaryContainer,
+            TvColors.OnTertiaryContainer,
+        )
+        FirewallManager.FirewallStatus.NONE -> when (connectionStatus) {
+            FirewallManager.ConnectionStatus.ALLOW -> StatusPillStyle(
+                txt(R.string.allow, "Allow"),
+                TvColors.SuccessContainer,
+                TvColors.OnSuccessContainer,
+            )
+            FirewallManager.ConnectionStatus.BOTH -> StatusPillStyle(
+                txt(R.string.block, "Block"),
+                TvColors.ErrorContainer,
+                TvColors.OnErrorContainer,
+            )
+            FirewallManager.ConnectionStatus.METERED -> StatusPillStyle(
+                txt(R.string.fapps_metered_block_dialog_title, "Block metered"),
+                TvColors.ErrorContainer,
+                TvColors.OnErrorContainer,
+            )
+            FirewallManager.ConnectionStatus.UNMETERED -> StatusPillStyle(
+                txt(R.string.tv_app_conn_block_wifi, "Block Wi-Fi"),
+                TvColors.ErrorContainer,
+                TvColors.OnErrorContainer,
+            )
+        }
     }
 }
 

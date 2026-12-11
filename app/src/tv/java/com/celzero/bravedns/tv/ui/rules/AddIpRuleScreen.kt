@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,10 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import com.celzero.bravedns.R
 import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
@@ -51,6 +56,7 @@ import androidx.compose.material3.Text as M3Text
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun AddIpRuleScreen(navController: NavController, uid: Int = Constants.UID_EVERYBODY) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val fieldFocus = remember { FocusRequester() }
     val universal = uid == Constants.UID_EVERYBODY
@@ -79,23 +85,20 @@ fun AddIpRuleScreen(navController: NavController, uid: Int = Constants.UID_EVERY
             }
 
             if (ip == null || ipString.isEmpty()) {
-                fail("Invalid IP address, subnet or port.")
+                fail(context.getString(R.string.ci_dialog_error_invalid_ip))
                 return@launch
             }
             // reject non-CIDR-able input such as "1.1.1.1-55"; the ip trie
             // only accepts CIDR notation and would reject the rule
             if (!IpRulesManager.isCidrEnforceable(ip)) {
-                fail(
-                    "Not a valid CIDR. IP ranges (e.g. 1.1.1.1-55) and non-aligned wildcards " +
-                        "are not supported. Use CIDR notation like 1.1.1.0/24."
-                )
+                fail(context.getString(R.string.ci_dialog_error_invalid_cidr))
                 return@launch
             }
             // getIpNetPort maps a non-numeric port suffix to 0 (wildcard);
             // reject such input instead of saving an unintended rule
             val portPart = IpRulesManager.splitHostPort(ipString).second
             if (portPart.isNotEmpty() && (portPart.toIntOrNull() ?: 0) !in 1..65535) {
-                fail("Invalid port.")
+                fail(context.getString(R.string.cd_dns_proxy_error_text_3))
                 return@launch
             }
             IpRulesManager.addIpRule(uid, ip, port, status, proxyId = "", proxyCC = "")
@@ -107,25 +110,25 @@ fun AddIpRuleScreen(navController: NavController, uid: Int = Constants.UID_EVERY
     }
 
     TvScreenScaffold(
-        title = "Add IP rule",
-        subtitle = if (universal) {
-            "Block or bypass an IP for the universal scope."
-        } else {
-            "Block or trust an IP for the selected app."
-        },
+        title = stringResource(R.string.ci_dialog_title),
+        subtitle = stringResource(
+            if (universal) R.string.tv_rules_add_ip_subtitle_universal else R.string.tv_rules_add_ip_subtitle_app,
+        ),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
         ) {
             RuleFormField(
-                label = "IP address",
+                label = stringResource(R.string.parse_error_inet_address),
                 value = input,
                 onValueChange = {
                     input = it
                     if (error != null) error = null
                 },
-                hint = "Enter an IP, ex: 1.1.1.1 or 10.0.0.0/8:53",
+                hint = stringResource(R.string.tv_rules_add_ip_hint),
                 focusRequester = fieldFocus,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
@@ -141,12 +144,14 @@ fun AddIpRuleScreen(navController: NavController, uid: Int = Constants.UID_EVERY
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 RulePrimaryButton(
-                    label = if (saving) "Adding…" else "Block",
+                    label = stringResource(if (saving) R.string.tv_rules_add_adding else R.string.block),
                     enabled = !saving && input.isNotBlank(),
                     onClick = { submit(IpRulesManager.IpRuleStatus.BLOCK) },
                 )
                 RulePrimaryButton(
-                    label = if (universal) "Bypass universal" else "Trust",
+                    label = stringResource(
+                        if (universal) R.string.bypass_universal else R.string.ci_trust_rule,
+                    ),
                     enabled = !saving && input.isNotBlank(),
                     onClick = {
                         submit(
@@ -159,7 +164,7 @@ fun AddIpRuleScreen(navController: NavController, uid: Int = Constants.UID_EVERY
                     },
                 )
                 RuleSecondaryButton(
-                    label = "Cancel",
+                    label = stringResource(R.string.lbl_cancel),
                     onClick = { navController.popBackStack() },
                 )
             }

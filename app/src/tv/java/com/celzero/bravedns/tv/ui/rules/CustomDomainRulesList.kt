@@ -30,12 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
+import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.database.CustomDomain
 import com.celzero.bravedns.database.CustomDomainDAO
@@ -88,16 +91,22 @@ internal fun CustomDomainRulesList(
         else rows.filter { it.domain.contains(query.trim(), ignoreCase = true) }
     }
 
-    val scopeLabel = if (uid == Constants.UID_EVERYBODY) "Universal" else (appName ?: "Unknown app")
+    val scopeLabel = if (uid == Constants.UID_EVERYBODY) {
+        stringResource(R.string.firewall_act_universal_tab)
+    } else {
+        appName ?: stringResource(R.string.tv_rules_unknown_app)
+    }
 
     if (filtered.isEmpty()) {
         EmptyRulesState(
             when {
-                rows.isEmpty() ->
-                    if (uid == Constants.UID_EVERYBODY) "No universal custom domain rules yet."
-                    else "No custom domain rules for $scopeLabel yet."
-                else -> "No domain rules match \"$query\"."
-            }
+                rows.isEmpty() -> if (uid == Constants.UID_EVERYBODY) {
+                    stringResource(R.string.cd_no_rules_text)
+                } else {
+                    stringResource(R.string.tv_rules_domain_empty_scope_fmt, scopeLabel)
+                }
+                else -> stringResource(R.string.tv_rules_domain_empty_search_fmt, query)
+            },
         )
         return
     }
@@ -125,18 +134,19 @@ internal fun CustomDomainRulesList(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun DomainRuleCard(
+internal fun DomainRuleCard(
     row: DomainRuleRow,
     next: DomainRulesManager.Status,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Surface(
-        onClick = onSelect,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.rowColors(),
-        scale = TvSurfaceStyles.expressiveScale(),
-        border = TvSurfaceStyles.interactiveBorder(),
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Medium,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -160,13 +170,31 @@ private fun DomainRuleCard(
                 }
             }
             Spacer(Modifier.width(TvSpacing.GroupGap))
-            Text(
-                text = "Next: ${statusLabel(next)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(TvSpacing.GroupGap))
-            DeleteRuleButton(onDelete = onDelete)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    onClick = onSelect,
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                    colors = TvSurfaceStyles.rowColors(
+                        container = TvColors.SurfaceContainerHigh,
+                        content = TvColors.OnSurface,
+                    ),
+                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.tv_rules_set_status_fmt,
+                            stringResource(statusLabelRes(next)),
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+                DeleteRuleButton(onDelete = onDelete)
+            }
         }
     }
 }
@@ -181,7 +209,7 @@ internal fun DeleteRuleButton(onDelete: () -> Unit) {
         border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
     ) {
         Text(
-            text = "Delete",
+            text = stringResource(R.string.lbl_delete),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -209,17 +237,17 @@ internal fun EmptyRulesState(text: String) {
 private fun DomainStatusPill(status: DomainRulesManager.Status) {
     val (label, container, content) = when (status) {
         DomainRulesManager.Status.NONE -> Triple(
-            "None",
+            stringResource(R.string.settings_notification_desc3),
             TvColors.SurfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
         DomainRulesManager.Status.BLOCK -> Triple(
-            "Block",
+            stringResource(R.string.block),
             TvColors.ErrorContainer,
             TvColors.OnErrorContainer,
         )
         DomainRulesManager.Status.TRUST -> Triple(
-            "Trust",
+            stringResource(R.string.ci_trust_rule),
             TvColors.SuccessContainer,
             TvColors.OnSuccessContainer,
         )
@@ -255,7 +283,7 @@ internal fun RuleTag(label: String) {
     }
 }
 
-private fun CustomDomain.toRow() = DomainRuleRow(
+internal fun CustomDomain.toRow() = DomainRuleRow(
     domain = domain,
     uid = uid,
     ips = ips,
@@ -281,7 +309,7 @@ internal fun DomainRuleRow.toEntity(): CustomDomain = CustomDomain(
     version,
 )
 
-private suspend fun applyDomainStatus(row: DomainRuleRow, next: DomainRulesManager.Status) {
+internal suspend fun applyDomainStatus(row: DomainRuleRow, next: DomainRulesManager.Status) {
     val customDomain = row.toEntity()
     when (next) {
         DomainRulesManager.Status.NONE -> DomainRulesManager.noRule(customDomain)
@@ -290,22 +318,30 @@ private suspend fun applyDomainStatus(row: DomainRuleRow, next: DomainRulesManag
     }
 }
 
-private fun nextDomainStatus(status: DomainRulesManager.Status): DomainRulesManager.Status = when (status) {
+internal fun nextDomainStatus(status: DomainRulesManager.Status): DomainRulesManager.Status = when (status) {
     DomainRulesManager.Status.NONE -> DomainRulesManager.Status.BLOCK
     DomainRulesManager.Status.BLOCK -> DomainRulesManager.Status.TRUST
     DomainRulesManager.Status.TRUST -> DomainRulesManager.Status.NONE
 }
 
-private fun statusLabel(status: DomainRulesManager.Status): String = when (status) {
-    DomainRulesManager.Status.NONE -> "None"
-    DomainRulesManager.Status.BLOCK -> "Block"
-    DomainRulesManager.Status.TRUST -> "Trust"
+@androidx.annotation.StringRes
+private fun statusLabelRes(status: DomainRulesManager.Status): Int = when (status) {
+    DomainRulesManager.Status.NONE -> R.string.settings_notification_desc3
+    DomainRulesManager.Status.BLOCK -> R.string.block
+    DomainRulesManager.Status.TRUST -> R.string.ci_trust_rule
 }
 
+@Composable
 private fun domainTypeLabel(row: DomainRuleRow): String = when (row.type) {
-    DomainRulesManager.DomainType.DOMAIN -> "Domain"
+    DomainRulesManager.DomainType.DOMAIN -> stringResource(R.string.lbl_domain)
     DomainRulesManager.DomainType.WILDCARD -> {
         val value = row.domain.removePrefix("*.").removePrefix(".")
-        if (value.isNotBlank() && !value.contains('.')) "TLD" else "Wildcard"
+        stringResource(
+            if (value.isNotBlank() && !value.contains('.')) {
+                R.string.tv_rules_type_tld
+            } else {
+                R.string.lbl_wildcard
+            },
+        )
     }
 }

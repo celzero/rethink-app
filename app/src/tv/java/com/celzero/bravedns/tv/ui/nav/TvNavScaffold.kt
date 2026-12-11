@@ -12,6 +12,7 @@ package com.celzero.bravedns.tv.ui.nav
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,20 +29,34 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -50,6 +65,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.apps.AppDetailScreen
 import com.celzero.bravedns.tv.ui.apps.AppsScreen
@@ -82,10 +98,8 @@ import com.celzero.bravedns.tv.ui.proxy.WgIncludeAppsScreen
 import com.celzero.bravedns.tv.ui.proxy.WgListScreen
 import com.celzero.bravedns.tv.ui.rules.AddDomainRuleScreen
 import com.celzero.bravedns.tv.ui.rules.AddIpRuleScreen
-import com.celzero.bravedns.tv.ui.rules.AppPickerScreen
 import com.celzero.bravedns.tv.ui.rules.RulesScreen
 import com.celzero.bravedns.tv.ui.settings.AntiCensorshipScreen
-import com.celzero.bravedns.tv.ui.settings.BlockFreeDnsScreen
 import com.celzero.bravedns.tv.ui.settings.DnsBypassScreen
 import com.celzero.bravedns.tv.ui.settings.DnsRecordTypesScreen
 import com.celzero.bravedns.tv.ui.settings.PauseVpnScreen
@@ -101,9 +115,193 @@ import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSizes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.tv.ui.theme.rememberReducedMotion
 import com.celzero.bravedns.util.Constants
 import kotlinx.coroutines.delay
+
+internal class TvNavFocusState {
+    var currentEntryId: String? by mutableStateOf(null)
+    var previousEntryId: String? by mutableStateOf(null)
+    var railHasFocus: Boolean by mutableStateOf(false)
+    var contentHasFocus: Boolean by mutableStateOf(false)
+    var focusedRailDest: TvDestination? by mutableStateOf(null)
+    var userInRail: Boolean by mutableStateOf(false)
+    var pendingContentFocusEntryId: String? by mutableStateOf(null)
+
+    fun onRailItemSelected() {
+        userInRail = true
+        pendingContentFocusEntryId = null
+    }
+
+    fun onExternalNavigation() {
+        userInRail = false
+    }
+
+    fun onRailFocusChanged(hasFocus: Boolean) {
+        railHasFocus = hasFocus
+        if (!hasFocus) {
+            focusedRailDest = null
+        } else if (
+            pendingContentFocusEntryId == null &&
+            currentEntryId != null &&
+            currentEntryId == previousEntryId
+        ) {
+            // Focus entered the rail without a concurrent route transition (e.g. D-pad Left).
+            userInRail = true
+        }
+    }
+
+    fun onRailItemFocusChanged(
+        dest: TvDestination,
+        isFocused: Boolean,
+        selectedDestination: TvDestination,
+    ) {
+        if (isFocused) {
+            focusedRailDest = dest
+            if (dest != selectedDestination) {
+                // User actively moved within the rail; cancel any pending content focus handoff.
+                pendingContentFocusEntryId = null
+                userInRail = true
+            }
+        }
+    }
+
+    fun onContentFocusChanged(hasFocus: Boolean) {
+        contentHasFocus = hasFocus
+        if (hasFocus) {
+            userInRail = false
+        }
+    }
+
+    fun clearPendingContentFocus(entryId: String, focusedInContent: Boolean) {
+        if (pendingContentFocusEntryId == entryId) {
+            pendingContentFocusEntryId = null
+            if (focusedInContent) {
+                userInRail = false
+            } else if (railHasFocus) {
+                userInRail = true
+            }
+        }
+    }
+}
+
+private val LocalTvNavFocusState = compositionLocalOf<TvNavFocusState?> { null }
+
+/**
+ * Wraps each [NavHost] destination in a per-entry focus group so content-to-content
+ * navigation (forward, Back, or tab switch) transfers focus into the entering screen
+ * before the exiting screen finishes animating out and drops focus to the rail root.
+ */
+@Composable
+internal fun TvDestinationHost(
+    entry: NavBackStackEntry,
+    content: @Composable () -> Unit,
+) {
+    val focusState = LocalTvNavFocusState.current
+    val focusRequester = remember { FocusRequester() }
+    val isCurrent = focusState?.currentEntryId == entry.id
+    var hasFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isCurrent, focusState?.pendingContentFocusEntryId) {
+        val state = focusState ?: return@LaunchedEffect
+        if (!isCurrent || state.pendingContentFocusEntryId != entry.id) {
+            return@LaunchedEffect
+        }
+        repeat(25) { attempt ->
+            if (hasFocus) {
+                state.clearPendingContentFocus(entry.id, focusedInContent = true)
+                return@LaunchedEffect
+            }
+            if (state.pendingContentFocusEntryId != entry.id) {
+                return@LaunchedEffect
+            }
+            val moved = runCatching { focusRequester.requestFocus() }.getOrDefault(false)
+            if (moved) {
+                state.clearPendingContentFocus(entry.id, focusedInContent = true)
+                return@LaunchedEffect
+            }
+            delay(if (attempt == 0) 16L else 40L)
+        }
+        state.clearPendingContentFocus(entry.id, focusedInContent = hasFocus)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(focusRequester)
+            .focusRestorer()
+            .onFocusChanged { hasFocus = it.hasFocus }
+            .focusGroup(),
+    ) {
+        content()
+    }
+}
+
+/** Registers a destination wrapped in [TvDestinationHost]. */
+internal fun NavGraphBuilder.tvComposable(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    content: @Composable (NavBackStackEntry) -> Unit,
+) {
+    composable(route = route, arguments = arguments) { entry ->
+        TvDestinationHost(entry = entry) {
+            content(entry)
+        }
+    }
+}
+
+internal fun navigateFromRail(
+    navController: NavController,
+    dest: TvDestination,
+    currentRoute: String?,
+) {
+    if (dest == TvDestination.Rpn && currentRoute == TV_RPN_CHECKOUT_PATTERN) {
+        navController.popBackStack(TV_RPN_SERVERS_ROUTE, inclusive = false)
+        return
+    }
+    if (isDestinationRootRoute(dest, currentRoute)) return
+
+    fun popToDestinationRoot(target: TvDestination): Boolean =
+        when (target) {
+            TvDestination.Rpn ->
+                navController.popBackStack(TV_RPN_SERVERS_ROUTE, inclusive = false) ||
+                    navController.popBackStack(TV_RPN_CHECKOUT_PATTERN, inclusive = false) ||
+                    navController.popBackStack(target.route, inclusive = false)
+            TvDestination.Logs ->
+                navController.popBackStack(target.route, inclusive = false) ||
+                    (
+                        parentDestinationForRoute(currentRoute) != TvDestination.Logs &&
+                            navController.popBackStack(TvDestination.Stats.route, inclusive = false)
+                        )
+            else -> navController.popBackStack(target.route, inclusive = false)
+        }
+
+    if (parentDestinationForRoute(currentRoute) == dest) {
+        if (!popToDestinationRoot(dest)) {
+            navController.navigate(dest.route) {
+                popUpTo(TvDestination.Home.route) {
+                    inclusive = false
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+    } else {
+        if (dest != TvDestination.Home && popToDestinationRoot(dest)) {
+            return
+        }
+        navController.navigate(dest.route) {
+            popUpTo(TvDestination.Home.route) {
+                inclusive = false
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+}
 
 /**
  * Root Compose entry-point for the TV launcher.
@@ -114,264 +312,323 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}) {
+    val connectionStatus by rememberAsImmutableState(
+        liveData = VpnController.connectionStatus,
+        initial = null,
+    ) { it }
+    val tunnelOn = remember(connectionStatus) { VpnController.hasTunnel() }
+    val isPaused = remember(connectionStatus) { VpnController.isAppPaused() }
+    val destinations = remember { visibleTvDestinations() }
+    val navController = rememberNavController()
+    val reducedMotion = rememberReducedMotion()
+
+    TvNavShell(
+        navController = navController,
+        destinations = destinations,
+        tunnelOn = tunnelOn,
+        isPaused = isPaused,
+        reducedMotion = reducedMotion,
+        pendingRoute = pendingRoute,
+        onRouteConsumed = onRouteConsumed,
+    ) { hostNav ->
+        tvComposable(TvDestination.Home.route) { HomeScreen(hostNav) }
+        tvComposable(TvDestination.Dns.route) { DnsScreen(hostNav) }
+        tvComposable(
+            route = "dns/odoh/add?id={id}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                },
+            ),
+        ) { entry ->
+            OdohAddScreen(hostNav, endpointId = entry.arguments?.getInt("id") ?: -1)
+        }
+        tvComposable(
+            route = "dns/doh/add?id={id}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                },
+            ),
+        ) { entry ->
+            DohAddScreen(hostNav, endpointId = entry.arguments?.getInt("id") ?: -1)
+        }
+        tvComposable(
+            route = "dns/dot/add?id={id}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                },
+            ),
+        ) { entry ->
+            DotAddScreen(hostNav, endpointId = entry.arguments?.getInt("id") ?: -1)
+        }
+        tvComposable(
+            route = "dns/dnscrypt/add?id={id}&relay={relay}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                },
+                androidx.navigation.navArgument("relay") {
+                    type = androidx.navigation.NavType.BoolType
+                    defaultValue = false
+                },
+            ),
+        ) { entry ->
+            DnscryptAddScreen(
+                navController = hostNav,
+                endpointId = entry.arguments?.getInt("id") ?: -1,
+                initialRelay = entry.arguments?.getBoolean("relay") ?: false,
+            )
+        }
+        tvComposable(
+            route = "dns/proxy/add?id={id}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                },
+            ),
+        ) { entry ->
+            ProxyAddScreen(hostNav, endpointId = entry.arguments?.getInt("id") ?: -1)
+        }
+        tvComposable("dns/dnscrypt/relays") { DnscryptRelaysScreen(hostNav) }
+        tvComposable("dns/rdns-plus") { RdnsPlusBlocklistScreen(hostNav) }
+        tvComposable("dns/rdns-plus/advanced") {
+            RdnsAdvancedBlocklistScreen(hostNav)
+        }
+        tvComposable(TvDestination.Firewall.route) { FirewallScreen(hostNav) }
+        tvComposable(TvDestination.Apps.route) { AppsScreen(hostNav) }
+        tvComposable(TvDestination.Rules.route) { RulesScreen(hostNav) }
+        tvComposable(
+            route = "rules/add/domain?uid={uid}",
+            arguments = listOf(
+                androidx.navigation.navArgument("uid") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = Constants.UID_EVERYBODY
+                },
+            ),
+        ) { backStackEntry ->
+            val uid = backStackEntry.arguments?.getInt("uid")
+                ?: Constants.UID_EVERYBODY
+            AddDomainRuleScreen(navController = hostNav, uid = uid)
+        }
+        tvComposable(
+            route = "rules/add/ip?uid={uid}",
+            arguments = listOf(
+                androidx.navigation.navArgument("uid") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = Constants.UID_EVERYBODY
+                },
+            ),
+        ) { backStackEntry ->
+            val uid = backStackEntry.arguments?.getInt("uid")
+                ?: Constants.UID_EVERYBODY
+            AddIpRuleScreen(navController = hostNav, uid = uid)
+        }
+        tvComposable(
+            route = "apps/{uid}",
+            arguments = listOf(
+                androidx.navigation.navArgument("uid") {
+                    type = androidx.navigation.NavType.IntType
+                },
+            ),
+        ) { backStackEntry ->
+            val uid = backStackEntry.arguments?.getInt("uid") ?: -1
+            AppDetailScreen(uid = uid, navController = hostNav)
+        }
+        tvComposable(TvDestination.Proxy.route) { ProxyScreen(hostNav) }
+        tvComposable(
+            route = "wg/{id}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                },
+            ),
+        ) { backStackEntry ->
+            val id = backStackEntry.arguments?.getInt("id") ?: -1
+            WgDetailScreen(configId = id, navController = hostNav)
+        }
+        tvComposable(
+            route = "wg/{id}/apps",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                },
+            ),
+        ) { backStackEntry ->
+            val id = backStackEntry.arguments?.getInt("id") ?: -1
+            WgIncludeAppsScreen(configId = id, navController = hostNav)
+        }
+        tvComposable("proxy/socks5") { ProxyEditorScreen(kind = ProxyEditorKind.SOCKS5) }
+        tvComposable("proxy/http") { ProxyEditorScreen(kind = ProxyEditorKind.HTTP) }
+        if (TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour()) {
+            tvComposable("proxy/rpn-bypass") { RpnBypassAppsScreen() }
+            tvComposable("proxy/rpn-remote-service") { RpnRemoteServiceScreen(hostNav) }
+            tvComposable("proxy/rpn-remote-service/logs") { RpnRemoteServiceLogsScreen() }
+        }
+        tvComposable(
+            route = "wg/edit?id={id}",
+            arguments = listOf(
+                androidx.navigation.navArgument("id") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                },
+            ),
+        ) { entry ->
+            WgEditorScreen(
+                configId = entry.arguments?.getInt("id") ?: -1,
+                navController = hostNav,
+            )
+        }
+        tvComposable("wg/import") { WgImportScreen(hostNav) }
+        tvComposable("wg/list") { WgListScreen(hostNav) }
+        tvComposable(TvDestination.Logs.route) { LogsScreen(navController = hostNav) }
+        tvComposable(
+            route = "logs?query={query}",
+            arguments = listOf(
+                androidx.navigation.navArgument("query") {
+                    type = androidx.navigation.NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { backStackEntry ->
+            LogsScreen(
+                initialQuery = backStackEntry.arguments?.getString("query").orEmpty(),
+                navController = hostNav,
+            )
+        }
+        tvComposable(TvDestination.Stats.route) { StatsScreen(hostNav) }
+        tvComposable(
+            route = "stats/detail/{kind}/{value}",
+            arguments = listOf(
+                androidx.navigation.navArgument("kind") {
+                    type = androidx.navigation.NavType.StringType
+                },
+                androidx.navigation.navArgument("value") {
+                    type = androidx.navigation.NavType.StringType
+                },
+            ),
+        ) { backStackEntry ->
+            val kindArg = backStackEntry.arguments?.getString("kind") ?: "domain"
+            val value = backStackEntry.arguments?.getString("value").orEmpty()
+            val kind = if (kindArg == "ip") StatsDetailKind.IP else StatsDetailKind.DOMAIN
+            StatsDetailScreen(value = value, kind = kind)
+        }
+        tvComposable(TvDestination.Settings.route) { SettingsScreen(hostNav) }
+        tvComposable("settings/anti-censorship") { AntiCensorshipScreen() }
+        tvComposable("settings/pause") { PauseVpnScreen() }
+        tvComposable("settings/dns-bypass") { DnsBypassScreen() }
+        tvComposable("settings/dns-record-types") { DnsRecordTypesScreen() }
+        tvComposable("settings/console-log") { ConsoleLogScreen() }
+
+        TvPaidRoutes.rpnGraphBuilder?.invoke(this, hostNav)
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+internal fun TvNavShell(
+    navController: NavHostController,
+    destinations: List<TvDestination>,
+    tunnelOn: Boolean,
+    isPaused: Boolean,
+    reducedMotion: Boolean = rememberReducedMotion(),
+    pendingRoute: String? = null,
+    onRouteConsumed: () -> Unit = {},
+    builder: NavGraphBuilder.(NavHostController) -> Unit,
+) {
     RethinkTvTheme {
-        val reducedMotion = rememberReducedMotion()
         Surface(modifier = Modifier.fillMaxSize()) {
-            val navController = rememberNavController()
             val backStackEntry by navController.currentBackStackEntryAsState()
             val currentRoute = backStackEntry?.destination?.route
-
-            LaunchedEffect(pendingRoute) {
-                val route = pendingRoute ?: return@LaunchedEffect
-                runCatching { navController.navigate(route) { launchSingleTop = true } }
-                onRouteConsumed()
-            }
-
-            val destinations = remember { visibleTvDestinations() }
+            val currentEntryId = backStackEntry?.id
+            val selectedDestination = parentDestinationForRoute(currentRoute) ?: TvDestination.Home
 
             val railFocusRequesters = remember {
                 TvDestination.entries.associateWith { FocusRequester() }
             }
-            val topLevelRoutes = remember {
-                TvDestination.entries.mapTo(HashSet()) { it.route }
+            val focusState = remember { TvNavFocusState() }
+            SideEffect {
+                focusState.currentEntryId = currentEntryId
             }
 
-            var previousRoute by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(currentRoute) {
-                val prev = previousRoute
-                previousRoute = currentRoute
-                if (currentRoute == null || prev == null || currentRoute == prev) {
+            LaunchedEffect(pendingRoute) {
+                val route = pendingRoute ?: return@LaunchedEffect
+                focusState.onExternalNavigation()
+                runCatching {
+                    if (route == TvDestination.Home.route) {
+                        navController.navigate(route) {
+                            popUpTo(TvDestination.Home.route) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    } else {
+                        navController.navigate(route) { launchSingleTop = true }
+                    }
+                }
+                if (route != TvDestination.Home.route) {
+                    navController.currentBackStackEntry?.id?.let { entryId ->
+                        focusState.pendingContentFocusEntryId = entryId
+                    }
+                }
+                onRouteConsumed()
+            }
+
+            LaunchedEffect(currentEntryId) {
+                val entryId = currentEntryId
+                val prev = focusState.previousEntryId
+                focusState.previousEntryId = entryId
+                if (entryId == null || prev == null || entryId == prev) {
                     return@LaunchedEffect
                 }
-                if (currentRoute !in topLevelRoutes) {
-                    return@LaunchedEffect
-                }
-                val parent = parentDestinationForRoute(currentRoute)
-                    ?: return@LaunchedEffect
-                if (parent == TvDestination.Home) return@LaunchedEffect
-                if (prev !in topLevelRoutes) {
-                    delay(40)
-                    runCatching { railFocusRequesters[parent]?.requestFocus() }
+                if (focusState.userInRail) {
+                    if (!focusState.railHasFocus || focusState.focusedRailDest != selectedDestination) {
+                        runCatching { railFocusRequesters[selectedDestination]?.requestFocus() }
+                    }
+                } else {
+                    focusState.pendingContentFocusEntryId = entryId
                 }
             }
 
             NavRailContent(
                 destinations = destinations,
-                currentRoute = currentRoute,
+                selectedDestination = selectedDestination,
+                tunnelOn = tunnelOn,
+                isPaused = isPaused,
                 railFocusRequesters = railFocusRequesters,
+                onRailFocusChanged = { has -> focusState.onRailFocusChanged(has) },
+                onRailItemFocusChanged = { dest, focused ->
+                    focusState.onRailItemFocusChanged(dest, focused, selectedDestination)
+                },
                 onSelect = { dest ->
-                    if (currentRoute != dest.route) {
-                        navController.navigate(dest.route) {
-                            popUpTo(TvDestination.Home.route) {
-                                inclusive = false
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
+                    focusState.onRailItemSelected()
+                    runCatching { railFocusRequesters[dest]?.requestFocus() }
+                    navigateFromRail(navController, dest, currentRoute)
                 },
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = TvSpacing.RowGap),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = TvDestination.Home.route,
-                        enterTransition = { TvMotion.navEnter(reducedMotion) },
-                        exitTransition = { TvMotion.navExit(reducedMotion) },
-                        popEnterTransition = { TvMotion.navPopEnter(reducedMotion) },
-                        popExitTransition = { TvMotion.navPopExit(reducedMotion) },
-                        modifier = Modifier.fillMaxSize(),
+                CompositionLocalProvider(LocalTvNavFocusState provides focusState) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { focusState.onContentFocusChanged(it.hasFocus) }
+                            .padding(start = TvSpacing.RowGap),
+                        contentAlignment = Alignment.TopStart,
                     ) {
-                        composable(TvDestination.Home.route) { HomeScreen(navController) }
-                        composable(TvDestination.Dns.route) { DnsScreen(navController) }
-                        composable(
-                            route = "dns/odoh/add?id={id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = -1
-                                },
-                            ),
-                        ) { entry ->
-                            OdohAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
+                        NavHost(
+                            navController = navController,
+                            startDestination = TvDestination.Home.route,
+                            enterTransition = { TvMotion.navEnter(reducedMotion) },
+                            exitTransition = { TvMotion.navExit(reducedMotion) },
+                            popEnterTransition = { TvMotion.navPopEnter(reducedMotion) },
+                            popExitTransition = { TvMotion.navPopExit(reducedMotion) },
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            builder(navController)
                         }
-                        composable(
-                            route = "dns/doh/add?id={id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = -1
-                                },
-                            ),
-                        ) { entry ->
-                            DohAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
-                        }
-                        composable(
-                            route = "dns/dot/add?id={id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = -1
-                                },
-                            ),
-                        ) { entry ->
-                            DotAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
-                        }
-                        composable(
-                            route = "dns/dnscrypt/add?id={id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = -1
-                                },
-                            ),
-                        ) { entry ->
-                            DnscryptAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
-                        }
-                        composable(
-                            route = "dns/proxy/add?id={id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = -1
-                                },
-                            ),
-                        ) { entry ->
-                            ProxyAddScreen(navController, endpointId = entry.arguments?.getInt("id") ?: -1)
-                        }
-                        composable("dns/dnscrypt/relays") { DnscryptRelaysScreen(navController) }
-                        composable("dns/rdns-plus") { RdnsPlusBlocklistScreen(navController) }
-                        composable("dns/rdns-plus/advanced") {
-                            RdnsAdvancedBlocklistScreen(navController)
-                        }
-                        composable(TvDestination.Firewall.route) { FirewallScreen() }
-                        composable(TvDestination.Apps.route) { AppsScreen(navController) }
-                        composable(TvDestination.Rules.route) { RulesScreen(navController) }
-                        composable(
-                            route = "rules/add/domain?uid={uid}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("uid") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = Constants.UID_EVERYBODY
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            val uid = backStackEntry.arguments?.getInt("uid")
-                                ?: Constants.UID_EVERYBODY
-                            AddDomainRuleScreen(navController = navController, uid = uid)
-                        }
-                        composable(
-                            route = "rules/add/ip?uid={uid}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("uid") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = Constants.UID_EVERYBODY
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            val uid = backStackEntry.arguments?.getInt("uid")
-                                ?: Constants.UID_EVERYBODY
-                            AddIpRuleScreen(navController = navController, uid = uid)
-                        }
-                        composable("rules/app-picker") { AppPickerScreen(navController) }
-                        composable(
-                            route = "apps/{uid}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("uid") {
-                                    type = androidx.navigation.NavType.IntType
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            val uid = backStackEntry.arguments?.getInt("uid") ?: -1
-                            AppDetailScreen(uid = uid, navController = navController)
-                        }
-                        composable(TvDestination.Proxy.route) { ProxyScreen(navController) }
-                        composable(
-                            route = "wg/{id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            val id = backStackEntry.arguments?.getInt("id") ?: -1
-                            WgDetailScreen(configId = id, navController = navController)
-                        }
-                        composable(
-                            route = "wg/{id}/apps",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            val id = backStackEntry.arguments?.getInt("id") ?: -1
-                            WgIncludeAppsScreen(configId = id, navController = navController)
-                        }
-                        composable("proxy/socks5") { ProxyEditorScreen(kind = ProxyEditorKind.SOCKS5) }
-                        composable("proxy/http") { ProxyEditorScreen(kind = ProxyEditorKind.HTTP) }
-                        composable("proxy/rpn-bypass") { RpnBypassAppsScreen() }
-                        composable("proxy/rpn-remote-service") { RpnRemoteServiceScreen(navController) }
-                        composable("proxy/rpn-remote-service/logs") { RpnRemoteServiceLogsScreen() }
-                        composable(
-                            route = "wg/edit?id={id}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("id") {
-                                    type = androidx.navigation.NavType.IntType
-                                    defaultValue = -1
-                                },
-                            ),
-                        ) { entry ->
-                            WgEditorScreen(
-                                configId = entry.arguments?.getInt("id") ?: -1,
-                                navController = navController,
-                            )
-                        }
-                        composable("wg/import") { WgImportScreen(navController) }
-                        composable("wg/list") { WgListScreen(navController) }
-                        composable(TvDestination.Logs.route) { LogsScreen() }
-                        composable(
-                            route = "logs?query={query}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("query") {
-                                    type = androidx.navigation.NavType.StringType
-                                    defaultValue = ""
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            LogsScreen(initialQuery = backStackEntry.arguments?.getString("query").orEmpty())
-                        }
-                        composable(TvDestination.Stats.route) { StatsScreen(navController) }
-                        composable(
-                            route = "stats/detail/{kind}/{value}",
-                            arguments = listOf(
-                                androidx.navigation.navArgument("kind") {
-                                    type = androidx.navigation.NavType.StringType
-                                },
-                                androidx.navigation.navArgument("value") {
-                                    type = androidx.navigation.NavType.StringType
-                                },
-                            ),
-                        ) { backStackEntry ->
-                            val kindArg = backStackEntry.arguments?.getString("kind") ?: "domain"
-                            val value = backStackEntry.arguments?.getString("value").orEmpty()
-                            val kind = if (kindArg == "ip") StatsDetailKind.IP else StatsDetailKind.DOMAIN
-                            StatsDetailScreen(value = value, kind = kind)
-                        }
-                        composable(TvDestination.Settings.route) { SettingsScreen(navController) }
-                        composable("settings/anti-censorship") { AntiCensorshipScreen() }
-                        composable("settings/pause") { PauseVpnScreen() }
-                        composable("settings/dns-bypass") { DnsBypassScreen() }
-                        composable("settings/dns-record-types") { DnsRecordTypesScreen() }
-                        composable("settings/block-free-dns") { BlockFreeDnsScreen() }
-                        composable("settings/console-log") { ConsoleLogScreen() }
-
-                        TvPaidRoutes.rpnGraphBuilder?.invoke(this, navController)
                     }
                 }
             }
@@ -384,18 +641,18 @@ fun TvNavScaffold(pendingRoute: String? = null, onRouteConsumed: () -> Unit = {}
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun NavRailContent(
+internal fun NavRailContent(
     destinations: List<TvDestination>,
-    currentRoute: String?,
+    selectedDestination: TvDestination,
+    tunnelOn: Boolean,
+    isPaused: Boolean,
     railFocusRequesters: Map<TvDestination, FocusRequester>,
+    onRailFocusChanged: (Boolean) -> Unit,
+    onRailItemFocusChanged: (TvDestination, Boolean) -> Unit,
     onSelect: (TvDestination) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val connectionStatus by rememberAsImmutableState(
-        liveData = VpnController.connectionStatus,
-        initial = null,
-    ) { it }
-    val tunnelOn = remember(connectionStatus) { VpnController.hasTunnel() }
+    val latestSelected by rememberUpdatedState(selectedDestination)
 
     Row(
         modifier = Modifier
@@ -407,19 +664,30 @@ private fun NavRailContent(
                 .width(TvSizes.RailWidth)
                 .fillMaxHeight()
                 .background(TvColors.Surface)
+                .focusProperties {
+                    onEnter = {
+                        val target = railFocusRequesters[latestSelected]
+                        if (target != null) {
+                            runCatching { target.requestFocus() }
+                        }
+                    }
+                }
+                .onFocusChanged { onRailFocusChanged(it.hasFocus) }
+                .focusGroup()
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 14.dp, horizontal = 10.dp),
+                .padding(start = 24.dp, top = 24.dp, bottom = 24.dp, end = 12.dp),
         ) {
-            NavRailBrandHeader(tunnelOn = tunnelOn)
+            NavRailBrandHeader(tunnelOn = tunnelOn, isPaused = isPaused)
             Spacer(Modifier.height(10.dp))
             destinations.forEach { dest ->
                 val perItemFocus = railFocusRequesters[dest]
-                val itemModifier = when {
-                    perItemFocus != null -> Modifier.focusRequester(perItemFocus)
-                    else -> Modifier
-                }
+                val itemModifier = Modifier
+                    .let { base ->
+                        if (perItemFocus != null) base.focusRequester(perItemFocus) else base
+                    }
+                    .onFocusChanged { onRailItemFocusChanged(dest, it.isFocused) }
                 NavRailItem(
-                    selected = parentDestinationForRoute(currentRoute) == dest,
+                    selected = selectedDestination == dest,
                     iconRes = dest.iconRes,
                     labelRes = dest.labelRes,
                     onClick = { onSelect(dest) },
@@ -446,12 +714,23 @@ private fun NavRailContent(
 
 /** Non-focusable brand and live tunnel-status header at the top of the rail. */
 @Composable
-private fun NavRailBrandHeader(tunnelOn: Boolean) {
+private fun NavRailBrandHeader(tunnelOn: Boolean, isPaused: Boolean = false) {
+    val activeRunning = tunnelOn && !isPaused
+    val pausedActive = tunnelOn && isPaused
     val pillBg by animateColorAsState(
-        targetValue = if (tunnelOn) TvColors.SuccessContainer.copy(alpha = 0.55f) else TvColors.SurfaceContainer,
+        targetValue = when {
+            pausedActive -> TvColors.WarningContainer.copy(alpha = 0.55f)
+            activeRunning -> TvColors.SuccessContainer.copy(alpha = 0.55f)
+            else -> TvColors.SurfaceContainer
+        },
         animationSpec = TvMotion.quick(),
         label = "railBrandBg",
     )
+    val borderColor = when {
+        pausedActive -> TvColors.Warning.copy(alpha = 0.36f)
+        activeRunning -> TvColors.Success.copy(alpha = 0.36f)
+        else -> TvColors.BorderVariant
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -459,7 +738,7 @@ private fun NavRailBrandHeader(tunnelOn: Boolean) {
             .background(pillBg, TvShapes.Large)
             .border(
                 width = 1.dp,
-                color = if (tunnelOn) TvColors.Success.copy(alpha = 0.36f) else TvColors.BorderVariant,
+                color = borderColor,
                 shape = TvShapes.Large,
             )
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -480,20 +759,34 @@ private fun NavRailBrandHeader(tunnelOn: Boolean) {
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Rethink",
+                text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = TvColors.OnSurface,
                 maxLines = 1,
             )
             Text(
-                text = if (tunnelOn) "Active" else "Standby",
+                text = when {
+                    pausedActive -> stringResource(R.string.lbl_paused)
+                    activeRunning -> stringResource(R.string.lbl_active)
+                    else -> stringResource(R.string.tv_state_standby)
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (tunnelOn) TvColors.Success else TvColors.OnSurfaceVariant,
+                color = when {
+                    pausedActive -> TvColors.Warning
+                    activeRunning -> TvColors.Success
+                    else -> TvColors.OnSurfaceVariant
+                },
                 maxLines = 1,
             )
         }
-        TvStatusDot(color = if (tunnelOn) TvColors.Success else TvColors.DisabledContent)
+        TvStatusDot(
+            color = when {
+                pausedActive -> TvColors.Warning
+                activeRunning -> TvColors.Success
+                else -> TvColors.DisabledContent
+            },
+        )
     }
 }
 
@@ -514,7 +807,8 @@ private fun NavRailItem(
         scale = TvSurfaceStyles.expressiveScale(),
         modifier = modifier
             .fillMaxWidth()
-            .height(TvSizes.RailItem),
+            .height(TvSizes.RailItem)
+            .semantics { this.selected = selected },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
