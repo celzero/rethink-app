@@ -137,7 +137,7 @@
                         android:minHeight="16dp"
                         android:paddingStart="4dp"
                         android:paddingEnd="4dp"
-                        android:textColor="@android:color/white"
+                        android:textColor="?attr/colorOnError"
                         android:textSize="9sp"
                         android:textStyle="bold"
                         android:visibility="gone" />

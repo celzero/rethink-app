@@ -26,7 +26,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.paging.PagingDataAdapter
 import androidx.recyclerview.widget.DiffUtil
@@ -144,7 +143,7 @@ class DnsLogAdapter(val context: Context, val loadFavIcon: Boolean, val isRethin
             if (log.isBlocked) {
                 b.dnsStatusIndicator.visibility = View.VISIBLE
                 b.dnsStatusIndicator.setBackgroundColor(
-                    ContextCompat.getColor(context, R.color.colorRed_A400)
+                    fetchColor(context, R.attr.accentBad)
                 )
             } else if (determineMaybeBlocked(log)) {
                 b.dnsStatusIndicator.visibility = View.VISIBLE
@@ -153,7 +152,7 @@ class DnsLogAdapter(val context: Context, val loadFavIcon: Boolean, val isRethin
             } else if ((FirewallRuleset.shouldShowHint(log.blockedReason))) {
                 b.dnsStatusIndicator.visibility = View.VISIBLE
                 b.dnsStatusIndicator.setBackgroundColor(
-                    ContextCompat.getColor(context, R.color.primaryLightColorText)
+                    fetchColor(context, R.attr.primaryLightColorText)
                 )
             } else {
                 b.dnsStatusIndicator.visibility = View.INVISIBLE

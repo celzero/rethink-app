@@ -813,7 +813,6 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
             snack.setAction(getString(R.string.update_complete_action_snack)) {
                 appUpdateManager.completeUpdate()
             }
-            snack.setActionTextColor(ContextCompat.getColor(this, R.color.primaryLightColorText))
             snack.show()
         } catch (e: Exception) {
             Logger.e(LOG_TAG_UI, "err showing update complete snackbar: ${e.message}", e)

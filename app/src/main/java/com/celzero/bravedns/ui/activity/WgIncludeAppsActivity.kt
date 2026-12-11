@@ -26,7 +26,6 @@ import android.view.animation.RotateAnimation
 import android.widget.CompoundButton
 import android.widget.Toast
 import androidx.appcompat.widget.SearchView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.celzero.bravedns.R
@@ -39,6 +38,7 @@ import com.celzero.bravedns.ui.BaseActivity
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import com.celzero.bravedns.util.Themes
+import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
 import com.celzero.bravedns.viewmodel.ProxyAppsMappingViewModel
@@ -206,7 +206,7 @@ class WgIncludeAppsActivity : BaseActivity(R.layout.dialog_wg_apps),
     private fun colorUpChipIcon(chip: Chip) {
         val colorFilter =
             PorterDuffColorFilter(
-                ContextCompat.getColor(this, R.color.primaryText),
+                UIUtils.fetchColor(this, R.attr.primaryTextColor),
                 PorterDuff.Mode.SRC_IN
             )
         chip.checkedIcon?.colorFilter = colorFilter

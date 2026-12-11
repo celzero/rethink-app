@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Standard M3 attributes for legacy support mapping -->
     <attr name="colorOnSurface" format="reference" />
     <attr name="colorOnSurfaceVariant" format="reference" />
     <attr name="colorSurfaceVariant" format="reference" />
@@ -35,6 +34,8 @@
     <attr name="accentBad" format="reference" />
     <attr name="accentWarning" format="reference" />
     <attr name="accentInfo" format="reference" />
+    <attr name="accentUpload" format="reference" />
+    <attr name="accentDownload" format="reference" />
     <attr name="border" format="reference" />
     <attr name="navBarColor" format="reference" />
     <attr name="buttonBackground" format="reference" />
@@ -74,14 +75,11 @@
     <attr name="serverHeaderGradientEnd" format="color|reference" />
     <attr name="heroWatermarkTint" format="color|reference" />
     <attr name="serverHeaderStrokeColor" format="color|reference" />
-    <!-- VPN server list item chips (Apps / Relay / last-routed-app):
-         background + stroke adapt per theme (white/accent in light themes). -->
     <attr name="serverChipBgColor" format="color|reference" />
     <attr name="serverChipStrokeColor" format="color|reference" />
     <attr name="serverChipTextColor" format="color|reference" />
     <attr name="colorGolden" format="reference" />
 
-    <!-- Guided Tour overlay / tooltip theming -->
     <attr name="tourOverlayColor" format="color" />
     <attr name="tourTooltipBackground" format="reference" />
     <attr name="tourStrokeColor" format="color" />
