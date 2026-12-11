@@ -2275,4 +2275,83 @@ class WireguardManagerTest : KoinTest {
 
         assertTrue("Complete comprehensive test coverage achieved successfully", true)
     }
+
+    @Test
+    fun `deletePeer matches persistentKeepalive and leaves peer with different keepalive intact`() =
+        kotlinx.coroutines.test.runTest {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe =
+                unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            fun swapDelegate(fieldName: String, value: Any?): Any? {
+                val field = WireguardManager::class.java.getDeclaredField(fieldName)
+                field.isAccessible = true
+                val offset =
+                    unsafeClass.getMethod("staticFieldOffset", java.lang.reflect.Field::class.java)
+                        .invoke(theUnsafe, field)
+                val base =
+                    unsafeClass.getMethod("staticFieldBase", java.lang.reflect.Field::class.java)
+                        .invoke(theUnsafe, field)
+                val previous = field.get(null)
+                unsafeClass
+                    .getMethod(
+                        "putObject",
+                        Any::class.java,
+                        Long::class.javaPrimitiveType,
+                        Any::class.java
+                    )
+                    .invoke(theUnsafe, base, offset, value)
+                return previous
+            }
+
+            every { mockContext.filesDir } returns java.io.File("/tmp")
+            io.mockk.coEvery { mockDb.isConfigAdded(42) } returns null
+
+            val prevDbDelegate = swapDelegate("db\$delegate", lazyOf(mockDb))
+            val prevCtxDelegate = swapDelegate("applicationContext\$delegate", lazyOf(mockContext))
+            try {
+                val sharedKey = io.mockk.mockk<com.celzero.firestack.backend.WgKey>(relaxed = true)
+                io.mockk.every { sharedKey.base64() } returns "AAAA"
+
+                val peer15 =
+                    com.celzero.bravedns.wireguard.Peer.Builder()
+                        .setPublicKey(sharedKey)
+                        .parseEndpoint("1.2.3.4:51820")
+                        .parseAllowedIPs("0.0.0.0/0")
+                        .setPersistentKeepalive(15)
+                        .build()
+                val peer25 =
+                    com.celzero.bravedns.wireguard.Peer.Builder()
+                        .setPublicKey(sharedKey)
+                        .parseEndpoint("1.2.3.4:51820")
+                        .parseAllowedIPs("0.0.0.0/0")
+                        .setPersistentKeepalive(25)
+                        .build()
+
+                val cfg =
+                    WgConfig.Builder()
+                        .setId(42)
+                        .setName("KeepaliveTest")
+                        .setInterface(mockWgInterface)
+                        .addPeers(listOf(peer15, peer25))
+                        .build()
+                addConfigToManager(
+                    createMockWgConfigFilesImmutable(42, "KeepaliveTest"),
+                    cfg
+                )
+
+                io.mockk.mockkObject(WireguardConfigFileManager)
+                io.mockk.coEvery {
+                    WireguardConfigFileManager.write(any(), any(), any())
+                } returns java.io.File("/tmp/wg42.conf")
+
+                WireguardManager.deletePeer(42, peer25)
+
+                val updatedPeers = WireguardManager.getConfigById(42)?.getPeers()
+                assertEquals(1, updatedPeers?.size)
+                assertEquals(java.util.Optional.of(15), updatedPeers?.first()?.persistentKeepalive)
+            } finally {
+                swapDelegate("db\$delegate", prevDbDelegate)
+                swapDelegate("applicationContext\$delegate", prevCtxDelegate)
+            }
+        }
 }
