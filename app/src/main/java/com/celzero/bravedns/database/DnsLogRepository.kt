@@ -84,4 +84,12 @@ class DnsLogRepository(private val dnsLogDAO: DnsLogDAO) {
     ): List<DomainActivityRow> {
         return dnsLogDAO.getDomainActivityForUid(start, end, uid, limit)
     }
+
+    suspend fun getRecentlyBlockedDnsApps(sinceTime: Long): List<BlockedDnsAppResult> {
+        return dnsLogDAO.getRecentlyBlockedDnsApps(sinceTime)
+    }
+
+    suspend fun getAllRecentlyBlockedDnsApps(sinceTime: Long): List<BlockedDnsAppResult> {
+        return dnsLogDAO.getAllRecentlyBlockedDnsApps(sinceTime)
+    }
 }
