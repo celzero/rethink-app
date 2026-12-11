@@ -88,13 +88,13 @@ fun RpnExcludeCountriesScreen(navController: NavController?) {
     var loadError by remember { mutableStateOf(false) }
     var localItems by remember { mutableStateOf<List<CountryItem>?>(null) }
 
-    val loaded by produceState<List<CountryItem>?>(null, reloadKey) {
-        value = withContext(Dispatchers.IO) {
+    val loadedResult by produceState<Result<List<CountryItem>>?>(null, reloadKey) {
+        val result = withContext(Dispatchers.IO) {
             runCatching {
                 val servers = RpnProxyManager.getWinServers()
                 val excluded = persistentState.rpnAutoExcludedCcs
                     .split(',').filter { it.isNotBlank() }.toSet()
-                val result = servers
+                servers
                     .filter { !it.id.equals(AUTO_SERVER_ID, true) && it.isActive }
                     .distinctBy { it.cc }
                     .sortedBy { it.countryName.lowercase() }
@@ -106,18 +106,21 @@ fun RpnExcludeCountriesScreen(navController: NavController?) {
                             isExcluded = it.cc in excluded,
                         )
                     }
-                listLoaded = true
-                result
-            }.getOrElse {
-                listLoaded = false
-                loadError = true
-                null
             }
         }
+        value = result
     }
-    // Seed the editable mirror when the loader finishes; later edits are local.
-    LaunchedEffect(loaded) {
-        if (loaded != null && localItems == null) localItems = loaded
+    // Seed the editable mirror on Main when the loader finishes; later edits are local.
+    LaunchedEffect(loadedResult) {
+        val res = loadedResult ?: return@LaunchedEffect
+        res.onSuccess { items ->
+            loadError = false
+            listLoaded = true
+            if (localItems == null) localItems = items
+        }.onFailure {
+            loadError = true
+            listLoaded = false
+        }
     }
 
     fun onToggle(item: CountryItem) {
@@ -134,7 +137,7 @@ fun RpnExcludeCountriesScreen(navController: NavController?) {
     }
 
     fun onDone() {
-        if (!listLoaded) return
+        if (!listLoaded || localItems.isNullOrEmpty() || loadError) return
         scope.launch {
             withContext(Dispatchers.IO) {
                 persistentState.rpnAutoExcludedCcs = localItems.orEmpty()
@@ -160,17 +163,46 @@ fun RpnExcludeCountriesScreen(navController: NavController?) {
 
             when {
                 loadError -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.blocklist_update_check_failure))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+                        ) {
+                            Text(stringResource(R.string.blocklist_update_check_failure))
+                            TvButton(
+                                text = stringResource(R.string.retry),
+                                onClick = {
+                                    loadError = false
+                                    listLoaded = false
+                                    localItems = null
+                                    reloadKey++
+                                },
+                            )
+                        }
                     }
                 }
                 localItems == null && !listLoaded -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(stringResource(R.string.auto_exclude_cc_loading))
                     }
                 }
                 localItems?.isEmpty() == true -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(stringResource(R.string.auto_exclude_cc_no_servers))
                     }
                 }
@@ -192,6 +224,7 @@ fun RpnExcludeCountriesScreen(navController: NavController?) {
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
                 TvButton(
                     text = stringResource(R.string.lbl_save),
+                    enabled = listLoaded && !localItems.isNullOrEmpty() && !loadError,
                     onClick = { onDone() },
                 )
                 TvButton(
@@ -235,9 +268,9 @@ private fun CountryRowItem(item: CountryItem, onToggle: () -> Unit) {
             )
             Text(
                 text = if (item.isExcluded) {
-                    stringResource(R.string.rt_filter_parent_selected)
+                    stringResource(R.string.fapps_firewall_filter_excluded)
                 } else {
-                    stringResource(R.string.lbl_inactive)
+                    stringResource(R.string.tv_wg_inc_filter_included)
                 },
                 style = MaterialTheme.typography.labelLarge,
             )

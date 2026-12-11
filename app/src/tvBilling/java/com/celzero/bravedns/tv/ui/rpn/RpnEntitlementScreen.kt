@@ -11,6 +11,9 @@ package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,17 +30,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -45,11 +49,16 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
+import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.util.SnackbarHelper.capitalizeWords
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.celzero.bravedns.viewmodel.EntitlementDetailViewModel
 
 /**
@@ -60,10 +69,11 @@ import com.celzero.bravedns.viewmodel.EntitlementDetailViewModel
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun RpnEntitlementScreen(navController: NavController) {
+fun RpnEntitlementScreen() {
     val context = LocalContext.current
     val vm: EntitlementDetailViewModel = viewModel()
 
+    var confirmReset by remember { mutableStateOf(false) }
     var resetInProgress by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -82,8 +92,10 @@ fun RpnEntitlementScreen(navController: NavController) {
                 vm.onResetConsumed()
                 resetInProgress = false
                 when (val result = st.result) {
-                    is RpnProxyManager.ResetResult.Success ->
+                    is RpnProxyManager.ResetResult.Success -> {
                         tvToast(context, context.getString(R.string.rpn_restore_success))
+                        vm.loadEntitlement()
+                    }
                     is RpnProxyManager.ResetResult.Failure ->
                         tvToast(context, context.getString(R.string.rpn_restore_failure, result.reason))
                 }
@@ -98,8 +110,8 @@ fun RpnEntitlementScreen(navController: NavController) {
     }
 
     TvScreenScaffold(
-        title = "Entitlement details",
-        subtitle = "Compare the entitlement stored on this device with the one the server reports.",
+        title = stringResource(R.string.tv_rpn_dash_entitlement_title),
+        subtitle = stringResource(R.string.tv_rpn_entitlement_subtitle),
     ) {
         when (val st = entitlementState) {
             is EntitlementDetailViewModel.EntitlementState.Loading,
@@ -114,15 +126,42 @@ fun RpnEntitlementScreen(navController: NavController) {
                 val entitlement = st.entitlement
                 if (entitlement == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.blocklist_update_check_failure))
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.blocklist_update_check_failure),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TvButton(
+                                text = stringResource(R.string.retry),
+                                onClick = { vm.loadEntitlement() },
+                            )
+                        }
                     }
-                    LaunchedEffect(Unit) { navController.popBackStack() }
                     return@TvScreenScaffold
                 }
 
-                // Mirror of the phone sheet's displayEntitlement().
-                val rows = buildEntitlementRows(context, entitlement, st.activeEntitlement, st.who)
-                val canRestore = st.activeEntitlement != null && rows.any { it.triggerRestore && !it.same }
+                // Mirror of the phone sheet's displayEntitlement(), built off main thread.
+                val rows by produceState<List<EntitlementRowData>?>(
+                    initialValue = null,
+                    entitlement,
+                    st.activeEntitlement,
+                    st.who,
+                ) {
+                    value = withContext(Dispatchers.IO) {
+                        buildEntitlementRows(context, entitlement, st.activeEntitlement, st.who)
+                    }
+                }
+                val loadedRows = rows
+                if (loadedRows == null) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator()
+                    }
+                    return@TvScreenScaffold
+                }
+                val canRestore = st.activeEntitlement != null && loadedRows.any { it.triggerRestore && !it.same }
 
                 Column(
                     modifier = Modifier
@@ -130,20 +169,46 @@ fun RpnEntitlementScreen(navController: NavController) {
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    rows.forEach { row ->
+                    loadedRows.forEach { row ->
                         EntitlementRow(row)
                     }
                     Spacer(Modifier.height(TvSpacing.SectionGap))
                     if (canRestore) {
-                        com.celzero.bravedns.tv.ui.common.TvButton(
+                        TvButton(
                             text = stringResource(R.string.rpn_restore_confirm_title),
-                            onClick = { vm.reset() },
+                            onClick = { confirmReset = true },
                             enabled = !resetInProgress,
                         )
                     }
                 }
             }
         }
+    }
+
+    if (confirmReset) {
+        TvMessageDialog(
+            title = stringResource(R.string.rpn_restore_confirm_title),
+            message = stringResource(R.string.rpn_restore_confirm_message),
+            onDismiss = { confirmReset = false },
+            confirmLabel = stringResource(R.string.brbs_restore_dialog_positive),
+            onConfirm = {
+                confirmReset = false
+                vm.reset()
+            },
+            dismissLabel = stringResource(R.string.lbl_cancel),
+        )
+    }
+
+    if (resetInProgress) {
+        TvMessageDialog(
+            title = stringResource(R.string.rpn_restore_dialog_title),
+            message = stringResource(R.string.rpn_restore_dialog_hint) + "\n" +
+                stringResource(R.string.rpn_restore_dialog_status_registering),
+            onDismiss = {},
+            confirmLabel = "",
+            onConfirm = null,
+            spinner = true,
+        )
     }
 }
 
@@ -157,10 +222,22 @@ private data class EntitlementRowData(
 
 @Composable
 private fun EntitlementRow(row: EntitlementRowData) {
+    var focused by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .background(
+                if (focused) TvColors.SurfaceFocused else TvColors.SurfaceContainerLow,
+                TvShapes.Small,
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) TvColors.FocusRing else TvColors.BorderVariant.copy(alpha = 0.45f),
+                shape = TvShapes.Small,
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -169,7 +246,10 @@ private fun EntitlementRow(row: EntitlementRowData) {
                 modifier = Modifier.weight(1f),
             )
             if (!row.same) {
-                RpnStatusChip(text = "Differs", kind = RpnStatusKind.BAD)
+                RpnStatusChip(
+                    text = stringResource(R.string.tv_rpn_entitlement_differs),
+                    kind = RpnStatusKind.BAD,
+                )
             }
         }
         Text(
@@ -226,14 +306,14 @@ private fun buildEntitlementRows(
         } else {
             null
         },
-        same = valuesEqual(v1, v2),
+        same = if (activeEntitlement == null) true else valuesEqual(v1, v2),
         triggerRestore = triggerRestore,
     )
 
     val rows = mutableListOf<EntitlementRowData>()
     rows.add(
         EntitlementRowData(
-            label = "RPN Active Status",
+            label = context.getString(R.string.tv_rpn_ent_active_status),
             localValue = safe { RpnProxyManager.isRpnActive().toString() }.capitalizeWords(),
             serverValue = null,
             same = true,
@@ -243,14 +323,18 @@ private fun buildEntitlementRows(
     val status1 = safe { entitlement.status() }
     val status2 = safe { activeEntitlement?.status() ?: "" }
     rows.add(
-        compare("Status", status1?.capitalizeWords(), status2?.capitalizeWords()),
+        compare(
+            context.getString(R.string.lbl_status),
+            status1?.capitalizeWords(),
+            status2?.capitalizeWords(),
+        ),
     )
 
     val cid1 = safe { entitlement.cid() }
     val cid2 = safe { activeEntitlement?.cid() ?: "" }
     rows.add(
         compare(
-            "Client ID",
+            context.getString(R.string.tv_rpn_ent_client_id),
             cid1,
             cid2,
             triggerRestore = true,
@@ -263,7 +347,7 @@ private fun buildEntitlementRows(
     val did2 = safe { activeEntitlement?.did() ?: "" }
     rows.add(
         compare(
-            "Device ID",
+            context.getString(R.string.device_auth_error_device_id_label),
             did1,
             did2,
             triggerRestore = true,
@@ -274,8 +358,8 @@ private fun buildEntitlementRows(
 
     rows.add(
         EntitlementRowData(
-            label = "Identifier",
-            localValue = who?.ifBlank { null } ?: "N/A",
+            label = context.getString(R.string.tv_rpn_ent_identifier),
+            localValue = who?.ifBlank { null } ?: context.getString(R.string.lbl_not_available_short),
             serverValue = null,
             same = true,
         ),
@@ -283,10 +367,10 @@ private fun buildEntitlementRows(
 
     val expiry1 = runCatching { entitlement.expiry() }.getOrNull() ?: 0L
     val expiry2 = runCatching { activeEntitlement?.expiry() }.getOrNull() ?: 0L
-    val expSame = expiry1 == expiry2
+    val expSame = if (activeEntitlement == null) true else expiry1 == expiry2
     rows.add(
         EntitlementRowData(
-            label = "Expiry",
+            label = context.getString(R.string.lbl_expires_on),
             localValue = UIUtils.formatEntitlementExpiry(context, expiry1),
             serverValue = if (activeEntitlement != null && !expSame) {
                 UIUtils.formatEntitlementExpiry(context, expiry2)
@@ -300,12 +384,12 @@ private fun buildEntitlementRows(
 
     val provider1 = runCatching { entitlement.providerID() }.getOrDefault("")
     val provider2 = runCatching { activeEntitlement?.providerID() }.getOrDefault("")
-    rows.add(compare("Provider ID", provider1, provider2))
+    rows.add(compare(context.getString(R.string.tv_rpn_ent_provider_id), provider1, provider2))
 
     val token = runCatching { entitlement.token() }.getOrDefault("")
     rows.add(
         EntitlementRowData(
-            label = "Token",
+            label = context.getString(R.string.tv_rpn_ent_token),
             localValue = if (token.length > 8) token.take(4) + "..." + token.takeLast(4) else token,
             serverValue = null,
             same = true,
@@ -314,11 +398,23 @@ private fun buildEntitlementRows(
 
     val allow1 = safe { entitlement.allowRestore().toString() }
     val allow2 = safe { activeEntitlement?.allowRestore()?.toString() }
-    rows.add(compare("Allow Restore", allow1.capitalizeWords(), allow2.capitalizeWords()))
+    rows.add(
+        compare(
+            context.getString(R.string.tv_rpn_ent_allow_restore),
+            allow1.capitalizeWords(),
+            allow2.capitalizeWords(),
+        ),
+    )
 
     val test1 = safe { entitlement.test().toString() }
     val test2 = safe { activeEntitlement?.test()?.toString() }
-    rows.add(compare("Is Test", test1.capitalizeWords(), test2.capitalizeWords()))
+    rows.add(
+        compare(
+            context.getString(R.string.tv_rpn_ent_is_test),
+            test1.capitalizeWords(),
+            test2.capitalizeWords(),
+        ),
+    )
 
     return rows
 }

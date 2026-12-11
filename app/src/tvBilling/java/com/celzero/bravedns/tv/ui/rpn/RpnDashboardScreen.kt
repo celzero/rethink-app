@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +53,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -75,6 +79,7 @@ import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvCompactShortcutCard
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.rememberTvVpnStarter
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
@@ -91,7 +96,7 @@ import org.koin.compose.koinInject
 private const val RESET_STATUS_POLL_INTERVAL_MS = 1_500L
 
 /** Everything the hero card renders, resolved off the main thread. */
-private data class DashboardUi(
+internal data class DashboardUi(
     val statusText: String,
     val statusKind: RpnStatusKind,
     val planName: String,
@@ -101,6 +106,8 @@ private data class DashboardUi(
     val expiryDateText: String,
     val model: PurchaseUiModel,
     val isActiveEntitlement: Boolean,
+    val hasValidSubscription: Boolean = false,
+    val isOneTime: Boolean = false,
     val resubscribeReady: Boolean = false,
 )
 
@@ -120,6 +127,7 @@ fun RpnDashboardScreen(navController: NavController) {
     val repo = koinInject<SubscriptionStatusRepository>()
     val vm: ServerSelectionViewModel = viewModel()
     val scope = rememberCoroutineScope()
+    val vpnState by VpnController.connectionStatus.observeAsState()
 
     var reloadKey by remember { mutableIntStateOf(0) }
     var toggleInFlight by remember { mutableStateOf(false) }
@@ -129,6 +137,18 @@ fun RpnDashboardScreen(navController: NavController) {
     var serverError by remember { mutableStateOf<ServerErrorUi?>(null) }
     var resubscribePromptShown by rememberSaveable { mutableStateOf(false) }
     var showResubscribe by remember { mutableStateOf(false) }
+    val launchVpnStarter = rememberTvVpnStarter { reloadKey++ }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                reloadKey++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val banner by produceState<DashboardUi?>(initialValue = null, reloadKey) {
         RpnProxyManager.collectSubscriptionState().collect { st ->
@@ -144,29 +164,17 @@ fun RpnDashboardScreen(navController: NavController) {
         val error = serverApiError ?: return@LaunchedEffect
         InAppBillingHandler.serverApiErrorLiveData.value = null
         when (error) {
-            is ServerApiError.Conflict409 -> {
-                PurchaseConflictNotifier.cancel(context)
-                serverError = ServerErrorUi(
-                    title = "Purchase conflict",
-                    message = "The server reported a conflict while ${error.operation.name.lowercase()} " +
-                        "was processed (${error.sku}). Contact support to resolve or refund this purchase.",
-                )
-            }
-            is ServerApiError.Unauthorized401 -> {
-                serverError = ServerErrorUi(
-                    title = "Device authorization failed",
-                    message = "Account ${error.accountId}\nDevice ${error.deviceIdPrefix}…\n" +
-                        "Contact support with these identifiers.",
-                )
-            }
+            is ServerApiError.Conflict409,
+            is ServerApiError.Unauthorized401,
             is ServerApiError.DeviceNotRegistered -> {
-                DeviceNotRegisteredNotifier.cancel(context)
-                serverError = ServerErrorUi(
-                    title = "Device not registered",
-                    message = "This device is not registered under the account that owns the " +
-                        "subscription (account ${error.entitlementCid}, device ${error.deviceIdPrefix}…). " +
-                        "Contact support to re-link your account.",
-                )
+                if (error is ServerApiError.Conflict409) {
+                    PurchaseConflictNotifier.cancel(context)
+                } else if (error is ServerApiError.DeviceNotRegistered) {
+                    DeviceNotRegisteredNotifier.cancel(context)
+                }
+                mapRpnServerApiError(context, error)?.let { errUi ->
+                    serverError = ServerErrorUi(title = errUi.title, message = errUi.message)
+                }
             }
             is ServerApiError.GenericError -> tvToast(context, error.message)
             is ServerApiError.NetworkError -> tvToast(
@@ -211,15 +219,25 @@ fun RpnDashboardScreen(navController: NavController) {
     }
 
     val ui = banner
-    val proxyStopped = !RpnProxyManager.isRpnActive()
+    val proxyStopped by produceState(initialValue = !RpnProxyManager.isRpnActive(), reloadKey, ui, vpnState) {
+        value = withContext(Dispatchers.IO) { !RpnProxyManager.isRpnActive() }
+    }
 
     fun toggleProxy() {
         if (toggleInFlight) return
+        if (proxyStopped && ui?.hasValidSubscription != true) {
+            navController.navigate("rpn/checkout")
+            return
+        }
+        val starting = proxyStopped
         toggleInFlight = true
         scope.launch {
             val ok = withContext(Dispatchers.IO) { toggleRpn() }
             toggleInFlight = false
             if (ok) {
+                if (starting && !VpnController.hasTunnel()) {
+                    launchVpnStarter()
+                }
                 reloadKey++
             } else {
                 tvToast(context, context.getString(R.string.something_went_wrong))
@@ -251,7 +269,7 @@ fun RpnDashboardScreen(navController: NavController) {
         }
     }
     TvScreenScaffold(
-        title = "RPN plan & account",
+        title = stringResource(R.string.tv_rpn_dash_title),
         subtitle = when {
             ui == null -> stringResource(R.string.rpn_status_syncing)
             else -> ui.statusText
@@ -264,8 +282,8 @@ fun RpnDashboardScreen(navController: NavController) {
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
                     .widthIn(max = 940.dp)
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
             ) {
@@ -290,28 +308,28 @@ fun RpnDashboardScreen(navController: NavController) {
                 ) {
                     TvCompactShortcutCard(
                         icon = Icons.Filled.TravelExplore,
-                        title = "Locations",
+                        title = stringResource(R.string.tv_rpn_dash_locations),
                         accent = TvColors.Primary,
                         accentContainer = TvColors.PrimaryContainer,
                         onClick = { navController.navigate(RPN_SERVERS_ROUTE) },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Apps,
-                        title = "Bypass apps",
+                        title = stringResource(R.string.fapps_bypass_block_dialog_title),
                         accent = TvColors.Secondary,
                         accentContainer = TvColors.SecondaryContainer,
                         onClick = { navController.navigate("proxy/rpn-bypass") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Hub,
-                        title = "Remote service",
+                        title = stringResource(R.string.tv_rpn_dash_remote_service),
                         accent = TvColors.Tertiary,
                         accentContainer = TvColors.TertiaryContainer,
                         onClick = { navController.navigate("proxy/rpn-remote-service") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.QueryStats,
-                        title = "Stats",
+                        title = stringResource(R.string.title_statistics),
                         badge = liveCount.takeIf { it.isNotEmpty() && it != "0" },
                         accent = TvColors.Success,
                         accentContainer = TvColors.SuccessContainer,
@@ -319,70 +337,81 @@ fun RpnDashboardScreen(navController: NavController) {
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Speed,
-                        title = "Ping",
+                        title = stringResource(R.string.tv_rpn_dash_ping),
                         accent = TvColors.PrimaryBright,
                         accentContainer = TvColors.PrimaryContainer,
                         onClick = { navController.navigate("rpn/ping") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.SupportAgent,
-                        title = "Support",
+                        title = stringResource(R.string.contact_support_title),
                         accent = TvColors.Secondary,
                         accentContainer = TvColors.SecondaryContainer,
                         onClick = { navController.navigate("rpn/support") },
                     )
                 }
 
-                SettingSectionHeader("Subscription & billing")
+                SettingSectionHeader(stringResource(R.string.tv_rpn_dash_subs_billing))
 
-                if (ui?.model is PurchaseUiModel.NoPurchase) {
-                    RpnActionRow(
-                        label = "Get RPN",
-                        support = "Unlock faster, private proxy servers.",
-                        icon = Icons.Filled.AddCard,
-                        onClick = { navController.navigate("rpn/checkout") },
-                    )
-                } else if (ui?.isActiveEntitlement == true) {
-                    RpnActionRow(
-                        label = "Extend current plan",
-                        support = "Buy additional access time before expiry.",
-                        icon = Icons.Filled.AddCard,
-                        onClick = { navController.navigate("rpn/checkout?extend=true") },
-                    )
-                } else if (ui?.resubscribeReady == true) {
-                    RpnActionRow(
-                        label = "Resubscribe",
-                        support = "Renew your RPN subscription.",
-                        icon = Icons.Filled.AddCard,
-                        onClick = { navController.navigate("rpn/checkout") },
-                    )
+                when {
+                    ui?.model is PurchaseUiModel.Valid && ui.isActiveEntitlement && ui.isOneTime -> {
+                        RpnActionRow(
+                            label = stringResource(R.string.tv_rpn_dash_extend_title),
+                            support = stringResource(R.string.tv_rpn_dash_extend_desc),
+                            icon = Icons.Filled.AddCard,
+                            onClick = { navController.navigate("rpn/checkout?extend=true") },
+                        )
+                    }
+                    ui?.model is PurchaseUiModel.Lapsed || ui?.resubscribeReady == true -> {
+                        RpnActionRow(
+                            label = stringResource(R.string.resubscribe_title),
+                            support = stringResource(R.string.tv_rpn_dash_resubscribe_desc),
+                            icon = Icons.Filled.AddCard,
+                            onClick = {
+                                val target = if (ui?.resubscribeReady == true) {
+                                    "rpn/checkout?extend=false&resubscribe=true"
+                                } else {
+                                    "rpn/checkout"
+                                }
+                                navController.navigate(target)
+                            },
+                        )
+                    }
+                    ui != null && !ui.hasValidSubscription -> {
+                        RpnActionRow(
+                            label = stringResource(R.string.get_rpn),
+                            support = stringResource(R.string.tv_rpn_dash_get_desc),
+                            icon = Icons.Filled.AddCard,
+                            onClick = { navController.navigate("rpn/checkout") },
+                        )
+                    }
                 }
 
                 RpnActionRow(
-                    label = "Manage purchase",
-                    support = "Cancel, refund, order history, manage on Play.",
+                    label = stringResource(R.string.manage_purchase_title),
+                    support = stringResource(R.string.manage_subscription_desc),
                     icon = Icons.Filled.ManageAccounts,
                     onClick = { navController.navigate("rpn/manage") },
                 )
                 RpnActionRow(
-                    label = "Entitlement details",
-                    support = "Compare stored and server entitlement; restore when they differ.",
+                    label = stringResource(R.string.tv_rpn_dash_entitlement_title),
+                    support = stringResource(R.string.tv_rpn_dash_entitlement_desc),
                     icon = Icons.Filled.ManageAccounts,
                     onClick = { navController.navigate("rpn/entitlement") },
                 )
                 RpnActionRow(
-                    label = "Device history",
+                    label = stringResource(R.string.payment_history_title),
                     icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     onClick = { navController.navigate("rpn/history") },
                 )
                 RpnActionRow(
-                    label = "Order history",
+                    label = stringResource(R.string.server_order_title),
                     icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     onClick = { navController.navigate("rpn/orders") },
                 )
                 RpnActionRow(
-                    label = "Restore defaults",
-                    support = "Reset server selection and re-register this device.",
+                    label = stringResource(R.string.rpn_restore_confirm_title),
+                    support = stringResource(R.string.tv_rpn_dash_restore_desc),
                     icon = Icons.Filled.Autorenew,
                     onClick = {
                         if (!VpnController.hasTunnel()) {
@@ -402,10 +431,10 @@ fun RpnDashboardScreen(navController: NavController) {
             title = stringResource(R.string.lbl_cancelled),
             message = stringResource(R.string.rpn_overhauled_cancel_purchase_desc),
             onDismiss = { showResubscribe = false },
-            confirmLabel = "Manage purchase",
+            confirmLabel = stringResource(R.string.resubscribe_title),
             onConfirm = {
                 showResubscribe = false
-                navController.navigate("rpn/manage")
+                navController.navigate("rpn/checkout?extend=false&resubscribe=true")
             },
             dismissLabel = stringResource(R.string.lbl_cancel),
         )
@@ -448,11 +477,12 @@ fun RpnDashboardScreen(navController: NavController) {
             title = err.title,
             message = err.message,
             onDismiss = { serverError = null },
-            confirmLabel = "Contact support",
+            confirmLabel = stringResource(R.string.contact_support_title),
             onConfirm = {
                 serverError = null
                 navController.navigate("rpn/support")
             },
+            dismissLabel = stringResource(R.string.lbl_dismiss),
         )
     }
 }
@@ -479,15 +509,10 @@ private fun HeroCard(
             verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (ui == null) {
-                    RpnStatusChip(
-                        text = "",
-                        kind = RpnStatusKind.DIM,
-                    )
-                } else {
+                if (ui != null) {
                     RpnStatusChip(text = ui.statusText, kind = ui.statusKind)
+                    Spacer(Modifier.width(TvSpacing.CardGap))
                 }
-                Spacer(Modifier.width(TvSpacing.CardGap))
                 if (ui?.who?.isNotEmpty() == true) {
                     Text(
                         text = ui.who,
@@ -496,8 +521,16 @@ private fun HeroCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                val hasValid = ui?.hasValidSubscription == true
+                val ctaLabel = when {
+                    !proxyStopped -> stringResource(R.string.server_settings_stop_proxies)
+                    ui == null -> stringResource(R.string.rpn_status_syncing)
+                    hasValid -> stringResource(R.string.server_settings_start_rpn)
+                    ui.model is PurchaseUiModel.Lapsed -> stringResource(R.string.resubscribe_title)
+                    else -> stringResource(R.string.get_rpn)
+                }
                 TvButton(
-                    text = if (proxyStopped) "Start RPN" else "Stop RPN",
+                    text = ctaLabel,
                     enabled = ui != null && !toggleInFlight,
                     destructive = !proxyStopped,
                     onClick = onToggle,
@@ -514,7 +547,7 @@ private fun HeroCard(
                 )
                 if (ui.expiryDateText.isNotEmpty()) {
                     Text(
-                        text = "Expires ${ui.expiryDateText}",
+                        text = stringResource(R.string.tv_rpn_expires_fmt, ui.expiryDateText),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -531,7 +564,7 @@ private fun HeroCard(
 }
 
 /** Mirrors `RethinkPlusDashboardFragment.loadSubscriptionBanner` + `populateBanner`. */
-private suspend fun buildDashboardUi(
+internal suspend fun buildDashboardUi(
     ctx: Context,
     repo: SubscriptionStatusRepository,
     state: SubscriptionStateMachineV2.SubscriptionState,
@@ -539,7 +572,14 @@ private suspend fun buildDashboardUi(
     return withContext(Dispatchers.IO) {
         val sub = runCatching { repo.getCurrentSubscription() }.getOrNull()
         val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
-        val expiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
+        val tunnelExpiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
+        val expiry = when {
+            tunnelExpiry > 0L -> tunnelExpiry
+            sub?.accountExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.accountExpiry
+            sub?.billingExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.billingExpiry
+            else -> 0L
+        }
+        val expiryHex = expiry.takeIf { it > 0L }?.toString(16).orEmpty()
         val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
 
         val model = SubscriptionUiStateResolver.resolve(state, sub)
@@ -561,7 +601,8 @@ private suspend fun buildDashboardUi(
         }.getOrDefault(false)
         val purchaseDetail = runCatching { RpnProxyManager.getSubscriptionData()?.purchaseDetail }.getOrNull()
         val productId = sub?.productId ?: purchaseDetail?.productId.orEmpty()
-        val isOneTime = productId.contains("onetime", true) || productId.contains("inapp", true)
+        val planId = sub?.planId ?: purchaseDetail?.planId.orEmpty()
+        val isOneTime = isOneTimeProduct(productId, planId)
         val dbToken = sub?.purchaseToken.orEmpty()
         val machineToken = purchaseDetail?.purchaseToken.orEmpty()
         val tokensMatch = dbToken.isNotBlank() &&
@@ -595,7 +636,7 @@ private suspend fun buildDashboardUi(
                     model.sub?.purchaseToken.orEmpty(),
                     model.sub?.accountId.orEmpty(),
                     deviceId,
-                    expiry.toString(16),
+                    expiryHex,
                 )
             }
             is PurchaseUiModel.Valid -> {
@@ -606,7 +647,7 @@ private suspend fun buildDashboardUi(
                     sub?.purchaseToken.orEmpty(),
                     sub?.accountId.orEmpty(),
                     deviceId,
-                    expiry.toString(16),
+                    expiryHex,
                 )
             }
         }
@@ -621,6 +662,8 @@ private suspend fun buildDashboardUi(
             expiryDateText = formatHeroDate(fmt, expiry).orEmpty(),
             model = model,
             isActiveEntitlement = state.isActive && !effectivelyCancelled,
+            hasValidSubscription = state.hasValidSubscription,
+            isOneTime = isOneTime,
             resubscribeReady = resubscribeReady,
         )
     }

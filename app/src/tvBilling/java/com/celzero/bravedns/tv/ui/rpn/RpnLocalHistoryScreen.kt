@@ -11,6 +11,8 @@ package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,16 +32,19 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
@@ -49,18 +54,15 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.navigation.NavController
+import androidx.tv.material3.Text as TvText
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.SubscriptionStateHistory
 import com.celzero.bravedns.database.SubscriptionStateHistoryDao
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
-import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
-import androidx.tv.material3.Text as TvText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -82,14 +84,15 @@ fun RpnLocalHistoryScreen(navController: NavController? = null) {
     val context = LocalContext.current
     val dao = koinInject<SubscriptionStateHistoryDao>()
 
-    val pagingFlow: Flow<androidx.paging.PagingData<SubscriptionStateHistory>> = remember {
+    val scope = rememberCoroutineScope()
+    val cachedFlow = remember(dao, scope) {
         Pager(
             PagingConfig(pageSize = 50, enablePlaceholders = false, initialLoadSize = 100),
         ) {
             dao.observeHistoryPaged()
-        }.flow
+        }.flow.cachedIn(scope)
     }
-    val items = pagingFlow.cachedIn(rememberCoroutineScope()).collectAsLazyPagingItems()
+    val items = cachedFlow.collectAsLazyPagingItems()
 
     val total by produceState(0) {
         value = withContext(Dispatchers.IO) {
@@ -121,7 +124,8 @@ fun RpnLocalHistoryScreen(navController: NavController? = null) {
                         color = MaterialTheme.colorScheme.error,
                     )
                     Text(
-                        text = (refresh.error as? Exception)?.message ?: "Unknown error",
+                        text = (refresh.error as? Exception)?.message
+                            ?: stringResource(R.string.unknown_error),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -191,13 +195,22 @@ private fun HistoryCard(entry: SubscriptionStateHistory) {
         SimpleDateFormat("MMM dd, yyyy  hh:mm a", Locale.getDefault()).format(Date(entry.timestamp))
     }
 
+    var focused by remember { mutableStateOf(false) }
     androidx.tv.material3.Surface(
         shape = TvShapes.Medium,
         colors = androidx.tv.material3.SurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = if (focused) TvColors.SurfaceFocused else MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) TvColors.FocusRing else TvColors.BorderVariant.copy(alpha = 0.45f),
+                shape = TvShapes.Medium,
+            ),
     ) {
         Row(
             modifier = Modifier

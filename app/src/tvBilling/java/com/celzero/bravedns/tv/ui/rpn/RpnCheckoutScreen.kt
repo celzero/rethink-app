@@ -11,13 +11,18 @@ package com.celzero.bravedns.tv.ui.rpn
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.widget.Toast
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,7 +79,9 @@ import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.ProductDetail
 import com.celzero.bravedns.iab.PurchaseConflictNotifier
 import com.celzero.bravedns.iab.ServerApiError
+import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.tv.ui.common.Surface
+import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.theme.TvColors
@@ -87,6 +94,7 @@ import com.celzero.bravedns.util.Logger.LOG_IAB
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.viewmodel.RethinkPlusViewModel
 import com.celzero.bravedns.viewmodel.SubscriptionUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -120,27 +128,70 @@ private sealed class CheckoutDialog {
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
+fun RpnCheckoutScreen(
+    navController: NavController,
+    extendMode: Boolean,
+    resubscribeMode: Boolean = false,
+) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     val vm: RethinkPlusViewModel = viewModel()
 
+    var initialized by rememberSaveable { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<CheckoutDialog?>(null) }
     var session by remember { mutableIntStateOf(0) }
     var purchaseInFlight by remember { mutableStateOf(false) }
 
     val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val allVmProducts by vm.products.collectAsStateWithLifecycle()
     val selectedProduct by vm.selectedProduct.collectAsStateWithLifecycle()
     val productType by vm.selectedProductType.collectAsStateWithLifecycle()
+    val cachedProducts = remember(allVmProducts, productType) {
+        when (productType) {
+            RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION ->
+                allVmProducts.filter { it.productType == BillingClient.ProductType.SUBS }
+            RethinkPlusViewModel.ProductTypeFilter.ONE_TIME ->
+                allVmProducts.filter { it.productType == BillingClient.ProductType.INAPP }
+        }
+    }
 
     val listener = remember {
         TvBillingListener(
             onConnection = { ok, msg -> vm.onBillingConnected(ok, msg) },
             onProducts = { ok, list -> vm.onProductsFetched(ok, list, InAppBillingHandler.lastProductQueryResponseCode) },
+            onPurchaseInProgress = {
+                scope.launch(Dispatchers.Main) {
+                    purchaseInFlight = false
+                    if (dialog is CheckoutDialog.Processing) {
+                        dialog = null
+                    }
+                    vm.resetInFlightPurchase()
+                }
+            },
             onPurchaseRejected = {
-                purchaseInFlight = false
-                dialog = null
+                scope.launch(Dispatchers.Main) {
+                    purchaseInFlight = false
+                    if (dialog !is CheckoutDialog.TransactionError &&
+                        dialog !is CheckoutDialog.ServerError
+                    ) {
+                        dialog = null
+                    }
+                    if (vm.extendMode || vm.resubscribeMode) vm.resetInFlightPurchase()
+                }
+            },
+            onPurchasesResult = { ok ->
+                if (!ok && (vm.extendMode || vm.resubscribeMode)) {
+                    scope.launch(Dispatchers.Main) {
+                        purchaseInFlight = false
+                        if (dialog !is CheckoutDialog.TransactionError &&
+                            dialog !is CheckoutDialog.ServerError
+                        ) {
+                            dialog = null
+                        }
+                        vm.resetInFlightPurchase()
+                    }
+                }
             },
         )
     }
@@ -150,13 +201,24 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
     }
 
     LaunchedEffect(Unit) {
-        vm.extendMode = extendMode
-        vm.initializeBilling()
+        val firstInit = !initialized
+        if (firstInit) {
+            initialized = true
+            vm.extendMode = extendMode
+            vm.resubscribeMode = resubscribeMode
+        }
+        val unresolved = vm.lastUnresolved.value
+        val hasStickyUnresolved = unresolved is SubscriptionUiState.ServerAckPending ||
+            unresolved is SubscriptionUiState.Error ||
+            unresolved is SubscriptionUiState.AcknowledgementFailed ||
+            unresolved is SubscriptionUiState.PendingTimeout
         if (!InAppBillingHandler.isBillingClientSetup()) {
             InAppBillingHandler.initiate(context.applicationContext, listener)
         } else {
             InAppBillingHandler.registerListener(listener)
-            vm.onBillingConnected(true, "already connected")
+            if ((firstInit || uiState is SubscriptionUiState.Loading) && !hasStickyUnresolved) {
+                vm.initializeBilling()
+            }
         }
         activity?.let { runCatching { InAppBillingHandler.enableInAppMessaging(it) } }
     }
@@ -189,29 +251,17 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
         InAppBillingHandler.serverApiErrorLiveData.value = null
         purchaseInFlight = false
         when (error) {
-            is ServerApiError.Conflict409 -> {
-                PurchaseConflictNotifier.cancel(context)
-                dialog = CheckoutDialog.ServerError(
-                    title = "Purchase conflict",
-                    message = "The server reported a conflict while ${error.operation.name.lowercase()} " +
-                        "was processed (${error.sku}). Contact support to resolve or refund this purchase.",
-                )
-            }
-            is ServerApiError.Unauthorized401 -> {
-                dialog = CheckoutDialog.ServerError(
-                    title = "Device authorization failed",
-                    message = "Account ${error.accountId}\nDevice ${error.deviceIdPrefix}…\n" +
-                        "Contact support with these identifiers.",
-                )
-            }
+            is ServerApiError.Conflict409,
+            is ServerApiError.Unauthorized401,
             is ServerApiError.DeviceNotRegistered -> {
-                DeviceNotRegisteredNotifier.cancel(context)
-                dialog = CheckoutDialog.ServerError(
-                    title = "Device not registered",
-                    message = "This device is not registered under the account that owns the " +
-                        "subscription (account ${error.entitlementCid}, device ${error.deviceIdPrefix}…). " +
-                        "Contact support to re-link your account.",
-                )
+                if (error is ServerApiError.Conflict409) {
+                    PurchaseConflictNotifier.cancel(context)
+                } else if (error is ServerApiError.DeviceNotRegistered) {
+                    DeviceNotRegisteredNotifier.cancel(context)
+                }
+                mapRpnServerApiError(context, error)?.let { ui ->
+                    dialog = CheckoutDialog.ServerError(title = ui.title, message = ui.message)
+                }
             }
             is ServerApiError.GenericError -> {
                 dialog = CheckoutDialog.ServerError(
@@ -322,7 +372,7 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
             purchaseInFlight = false
             dialog = null
             tvToast(context, context.getString(R.string.subscription_processing_timeout))
-            vm.initializeBilling()
+            vm.resetInFlightPurchase()
         }
     }
 
@@ -338,6 +388,21 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
         }
     }
 
+    val restoreAction: () -> Unit = {
+        if (!isOnline(context)) {
+            tvToast(context, context.getString(R.string.no_internet_purchase_msg))
+        } else {
+            vm.restorePurchases { found ->
+                tvToast(
+                    context,
+                    context.getString(
+                        if (found) R.string.restore_purchases_success else R.string.restore_purchases_none,
+                    ),
+                )
+            }
+        }
+    }
+
     when (val s = uiState) {
         is SubscriptionUiState.Loading -> CheckoutLoadingContent()
         is SubscriptionUiState.NoInternet -> CheckoutErrorContent(
@@ -347,6 +412,7 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
             retryable = true,
             onRetry = { vm.retry() },
             onSupport = { navController.navigate("rpn/support") },
+            onRestore = if (!extendMode) restoreAction else null,
         )
         is SubscriptionUiState.Error -> {
             val emptyReason = stringResource(R.string.product_fetch_err_empty)
@@ -358,12 +424,16 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
                 onRetry = { vm.retry() },
                 onSupport = { navController.navigate("rpn/support") },
                 hint = if (s.reason == emptyReason) {
-                    "Play returned no plans for this build. Verify this account is a " +
-                        "license tester for the app and that its products are published " +
-                        "for this listing."
+                    stringResource(R.string.tv_rpn_no_plans_available)
                 } else {
                     null
                 },
+                headerContent = if (!extendMode && s.title == "No Products") {
+                    { ProductTypeToggle(selected = productType, onSelect = { vm.selectProductType(it) }) }
+                } else {
+                    null
+                },
+                onRestore = if (!extendMode) restoreAction else null,
             )
         }
         is SubscriptionUiState.AcknowledgementFailed -> {
@@ -379,16 +449,19 @@ fun RpnCheckoutScreen(navController: NavController, extendMode: Boolean) {
                 retryable = s.canRetry,
                 onRetry = { vm.retry() },
                 onSupport = { navController.navigate("rpn/support") },
+                onRestore = if (!extendMode) restoreAction else null,
             )
         }
         else -> CheckoutReadyContent(
             state = s,
+            cachedProducts = cachedProducts,
             selectedProduct = selectedProduct,
             productType = productType,
             extendMode = extendMode,
             purchaseInFlight = purchaseInFlight,
             onToggleType = { vm.selectProductType(it) },
             onSelectProduct = { pid, plid -> vm.selectProduct(pid, plid) },
+            onRestore = if (!extendMode) restoreAction else null,
             onSubscribe = {
                 onSubscribeClicked(
                     context = context,
@@ -426,7 +499,8 @@ private fun onSubscribeClicked(
     val unresolved = vm.lastUnresolved.value
     if (unresolved is SubscriptionUiState.ServerAckPending ||
         unresolved is SubscriptionUiState.Error ||
-        unresolved is SubscriptionUiState.AcknowledgementFailed
+        unresolved is SubscriptionUiState.AcknowledgementFailed ||
+        unresolved is SubscriptionUiState.PendingTimeout
     ) {
         tvToast(context, context.getString(R.string.verifying_with_play_store))
         vm.reverifyAfterFailure()
@@ -441,37 +515,62 @@ private fun onSubscribeClicked(
         tvToast(context, context.getString(R.string.no_internet_purchase_msg))
         return
     }
-    val act = activity ?: return
+    val act = activity ?: run {
+        tvToast(context, context.getString(R.string.something_went_wrong))
+        return
+    }
     markInFlight(true)
     scope.launch {
         val (productId, planId) = selection
+        val currentSubState = InAppBillingHandler.getSubscriptionState()
         when (vm.selectedProductType.value) {
             RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION ->
-                InAppBillingHandler.purchaseSubs(act, productId, planId)
+                InAppBillingHandler.purchaseSubs(
+                    act,
+                    productId,
+                    planId,
+                    forceResubscribe = shouldForceResubscribe(vm.resubscribeMode, currentSubState),
+                )
             RethinkPlusViewModel.ProductTypeFilter.ONE_TIME -> {
-                if (vm.extendMode) vm.markPurchaseFlowActive()
+                val forceOneTime = vm.extendMode ||
+                    shouldForceResubscribe(vm.resubscribeMode, currentSubState)
+                if (forceOneTime) vm.markPurchaseFlowActive()
                 Logger.vv(
                     LOG_IAB,
-                    "$TAG: one-time purchase productId=$productId planId=$planId extend=${vm.extendMode}",
+                    "$TAG: one-time purchase productId=$productId planId=$planId extend=${vm.extendMode} resubscribe=${vm.resubscribeMode}",
                 )
-                InAppBillingHandler.purchaseOneTime(act, productId, planId, forceExtend = vm.extendMode)
+                InAppBillingHandler.purchaseOneTime(act, productId, planId, forceExtend = forceOneTime)
             }
         }
     }
+}
+
+internal fun shouldForceResubscribe(
+    resubscribeMode: Boolean,
+    state: SubscriptionStateMachineV2.SubscriptionState,
+): Boolean = resubscribeMode && !state.canMakePurchase
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /** `BillingListener` forwarding to the shared ViewModel. */
 private class TvBillingListener(
     private val onConnection: (Boolean, String) -> Unit,
     private val onProducts: (Boolean, List<ProductDetail>) -> Unit,
+    private val onPurchaseInProgress: () -> Unit,
     private val onPurchaseRejected: () -> Unit,
+    private val onPurchasesResult: (Boolean) -> Unit,
 ) : BillingListener {
     override fun onConnectionResult(isSuccess: Boolean, message: String) = onConnection(isSuccess, message)
     override fun purchasesResult(isSuccess: Boolean, purchaseDetailList: List<com.celzero.bravedns.iab.PurchaseDetail>) {
-        // handled by the state machine via InAppBillingHandler
+        onPurchasesResult(isSuccess)
     }
     override fun productResult(isSuccess: Boolean, productList: List<ProductDetail>) =
         onProducts(isSuccess, productList)
+    override fun purchaseInProgress() = onPurchaseInProgress()
     override fun purchaseRejected() = onPurchaseRejected()
 }
 
@@ -484,7 +583,7 @@ private fun CheckoutLoadingContent() {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "Loading plans…",
+                    text = stringResource(R.string.tv_rpn_loading_plans),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -492,7 +591,7 @@ private fun CheckoutLoadingContent() {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CheckoutErrorContent(
     title: String,
@@ -502,6 +601,8 @@ private fun CheckoutErrorContent(
     onRetry: () -> Unit,
     onSupport: () -> Unit,
     hint: String? = null,
+    headerContent: (@Composable () -> Unit)? = null,
+    onRestore: (() -> Unit)? = null,
 ) {
     TvTopLevel(title = stringResource(R.string.rpn_title)) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -510,6 +611,7 @@ private fun CheckoutErrorContent(
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
                 modifier = Modifier.widthIn(max = 760.dp),
             ) {
+                headerContent?.invoke()
                 Icon(
                     imageVector = Icons.Filled.CloudOff,
                     contentDescription = null,
@@ -534,20 +636,33 @@ private fun CheckoutErrorContent(
                         modifier = Modifier.padding(horizontal = 32.dp),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     if (retryable) {
-                        RpnActionRow(
-                            label = "Retry",
-                            icon = Icons.Filled.Autorenew,
+                        TvButton(
+                            text = stringResource(R.string.retry),
+                            leadingIcon = Icons.Filled.Autorenew,
                             onClick = onRetry,
-                            modifier = Modifier.width(240.dp),
                         )
                     }
-                    RpnActionRow(
-                        label = "Contact support",
-                        icon = Icons.Filled.SupportAgent,
+                    if (onRestore != null) {
+                        TvButton(
+                            text = stringResource(R.string.restore_purchases),
+                            leadingIcon = Icons.Filled.Restore,
+                            onClick = onRestore,
+                            containerColor = TvColors.SurfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    TvButton(
+                        text = stringResource(R.string.contact_support_title),
+                        leadingIcon = Icons.Filled.SupportAgent,
                         onClick = onSupport,
-                        modifier = Modifier.width(280.dp),
+                        containerColor = TvColors.SurfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -557,23 +672,25 @@ private fun CheckoutErrorContent(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun CheckoutReadyContent(
+internal fun CheckoutReadyContent(
     state: SubscriptionUiState,
+    cachedProducts: List<ProductDetail>,
     selectedProduct: Pair<String, String>?,
     productType: RethinkPlusViewModel.ProductTypeFilter,
     extendMode: Boolean,
     purchaseInFlight: Boolean,
     onToggleType: (RethinkPlusViewModel.ProductTypeFilter) -> Unit,
     onSelectProduct: (String, String) -> Unit,
+    onRestore: (() -> Unit)?,
     onSubscribe: () -> Unit,
 ) {
     val context = LocalContext.current
-    val products = (state as? SubscriptionUiState.Ready)?.products ?: emptyList()
+    val products = (state as? SubscriptionUiState.Ready)?.products ?: cachedProducts
     val availability = (state as? SubscriptionUiState.Ready)?.availabilityData
         ?: (state as? SubscriptionUiState.Available)
 
     TvTopLevel(
-        title = if (extendMode) "Extend your plan" else stringResource(R.string.rpn_title),
+        title = if (extendMode) stringResource(R.string.tv_rpn_extend_title) else stringResource(R.string.rpn_title),
         subtitle = stringResource(R.string.premium_subtitle),
     ) {
         Box(
@@ -582,13 +699,13 @@ private fun CheckoutReadyContent(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
                     .widthIn(max = 760.dp)
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (extendMode) {
-                    InfoBanner(text = "You are buying additional access time on top of your current plan.")
+                    InfoBanner(text = stringResource(R.string.tv_rpn_extend_banner))
                 } else {
                     RpnBenefitsOverviewCard(availability = availability)
                 }
@@ -610,7 +727,7 @@ private fun CheckoutReadyContent(
 
                 if (products.isEmpty()) {
                     Text(
-                        text = "No plans match this filter.",
+                        text = stringResource(R.string.tv_rpn_no_plans_match),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
@@ -619,9 +736,7 @@ private fun CheckoutReadyContent(
                         products.first().planId == InAppBillingHandler.ONE_TIME_PRODUCT_ID
                     ) {
                         InfoBanner(
-                            text = "Only the base one-time plan was returned by the Play Store on " +
-                                "this device. Other plans (e.g. the 5-year option) require a " +
-                                "newer Google Play Store version.",
+                            text = stringResource(R.string.tv_rpn_base_plan_only_hint),
                         )
                     }
                     products.chunked(2).forEach { rowProducts ->
@@ -647,6 +762,7 @@ private fun CheckoutReadyContent(
                     selected = selectedProduct,
                     purchaseInFlight = purchaseInFlight,
                     termsText = stripHtml(context.getString(R.string.rethink_terms)),
+                    onRestore = onRestore,
                     onSubscribe = onSubscribe,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -682,7 +798,7 @@ private fun RpnBenefitsOverviewCard(availability: SubscriptionUiState.Available?
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "What you unlock with RPN",
+                    text = stringResource(R.string.tv_rpn_unlock_heading),
                     style = MaterialTheme.typography.labelLarge,
                     color = TvColors.PrimaryBright,
                     fontWeight = FontWeight.SemiBold,
@@ -703,7 +819,7 @@ private fun RpnBenefitsOverviewCard(availability: SubscriptionUiState.Available?
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         BenefitChecklistLine(text = stringResource(R.string.rpn_desc_four))
-                        BenefitChecklistLine(text = "Per-app exit routing & DNS blocklists")
+                        BenefitChecklistLine(text = stringResource(R.string.tv_rpn_benefit_exit_blocklists))
                     }
                 }
                 if (availability != null && availability.ip.isNotEmpty()) {
@@ -722,9 +838,10 @@ private fun RpnBenefitsOverviewCard(availability: SubscriptionUiState.Available?
                                 .size(8.dp)
                                 .background(TvColors.Error, CircleShape),
                         )
+                        val exposedIpText = stringResource(R.string.tv_rpn_exposed_ip_fmt, availability.ip)
                         Text(
                             text = buildString {
-                                append("Exposed IP: ${availability.ip}")
+                                append(exposedIpText)
                                 if (locationParts.isNotEmpty()) {
                                     append(" · ")
                                     append(locationParts.joinToString(" · "))
@@ -787,14 +904,14 @@ private fun ProductTypeToggle(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvSelectableChip(
-            label = stringResource(R.string.one_time_label),
-            selected = selected == RethinkPlusViewModel.ProductTypeFilter.ONE_TIME,
-            onClick = { onSelect(RethinkPlusViewModel.ProductTypeFilter.ONE_TIME) },
-        )
-        TvSelectableChip(
             label = stringResource(R.string.subscribe_title),
             selected = selected == RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION,
             onClick = { onSelect(RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION) },
+        )
+        TvSelectableChip(
+            label = stringResource(R.string.one_time_label),
+            selected = selected == RethinkPlusViewModel.ProductTypeFilter.ONE_TIME,
+            onClick = { onSelect(RethinkPlusViewModel.ProductTypeFilter.ONE_TIME) },
         )
     }
 }
@@ -830,7 +947,10 @@ private fun PlanCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val pricing = product.pricingDetails.firstOrNull()
+    val originalPhase = product.pricingDetails.firstOrNull {
+        it.recurringMode == InAppBillingHandler.RecurringMode.ORIGINAL
+    } ?: product.pricingDetails.lastOrNull()
+    val pricing = originalPhase ?: product.pricingDetails.firstOrNull()
 
     var currentPrice = ""
     var discountedPrice = ""
@@ -961,6 +1081,7 @@ private fun SubscribeCta(
     selected: Pair<String, String>?,
     purchaseInFlight: Boolean,
     termsText: String,
+    onRestore: (() -> Unit)?,
     onSubscribe: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -972,32 +1093,57 @@ private fun SubscribeCta(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Surface(
-            onClick = onSubscribe,
-            enabled = !purchaseInFlight,
-            shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-            colors = TvSurfaceStyles.primaryButtonColors(),
-            border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
-            modifier = Modifier
-                .width(280.dp)
-                .height(52.dp),
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (purchaseInFlight) {
-                        "Processing…"
-                    } else {
-                        stringResource(R.string.get_rpn)
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+            Surface(
+                onClick = onSubscribe,
+                enabled = !purchaseInFlight,
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                colors = TvSurfaceStyles.primaryButtonColors(),
+                border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
+                modifier = Modifier
+                    .width(280.dp)
+                    .height(52.dp),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (purchaseInFlight) {
+                            stringResource(R.string.sponsor_processing)
+                        } else {
+                            stringResource(R.string.get_rpn)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (onRestore != null) {
+                Surface(
+                    onClick = onRestore,
+                    enabled = !purchaseInFlight,
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                    colors = TvSurfaceStyles.rowColors(),
+                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                    modifier = Modifier
+                        .width(220.dp)
+                        .height(52.dp),
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(R.string.restore_purchases),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
 
         Text(
-            text = "${context.getString(R.string.cancel_refund_policy, days.toString())} · " +
-                "${InAppBillingHandler.MONEYBACK_WINDOW_DAYS}-day money-back guarantee",
+            text = stringResource(R.string.cancel_refund_policy, days.toString()) + " · " +
+                stringResource(R.string.tv_rpn_moneyback_fmt, InAppBillingHandler.MONEYBACK_WINDOW_DAYS),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
             textAlign = TextAlign.Center,
@@ -1025,7 +1171,7 @@ private fun CheckoutDialogHost(
     when (val d = dialog) {
         null -> {}
         is CheckoutDialog.Processing -> TvMessageDialog(
-            title = "Processing purchase",
+            title = stringResource(R.string.processing_purchase),
             message = d.message,
             onDismiss = {},
             confirmLabel = "",
@@ -1033,12 +1179,12 @@ private fun CheckoutDialogHost(
             spinner = true,
         )
         is CheckoutDialog.PendingTimeout -> TvMessageDialog(
-            title = "Still processing",
+            title = stringResource(R.string.tv_rpn_dialog_still_processing_title),
             message = d.message,
             onDismiss = onDismissError,
-            confirmLabel = "Check status",
+            confirmLabel = stringResource(R.string.check_status),
             onConfirm = onCheckStatus,
-            dismissLabel = "Contact support",
+            dismissLabel = stringResource(R.string.contact_support_title),
             onDismissButton = {
                 onDismissError()
                 onSupport()
@@ -1046,10 +1192,10 @@ private fun CheckoutDialogHost(
             icon = Icons.Filled.ErrorOutline,
         )
         is CheckoutDialog.AckPending -> TvMessageDialog(
-            title = "Verifying purchase",
+            title = stringResource(R.string.verifying_purchase),
             message = d.message,
             onDismiss = onDismissError,
-            confirmLabel = "Contact support",
+            confirmLabel = stringResource(R.string.contact_support_title),
             onConfirm = {
                 onDismissError()
                 onSupport()
@@ -1061,7 +1207,7 @@ private fun CheckoutDialogHost(
             title = stringResource(R.string.subscription_action_failed),
             message = d.message,
             onDismiss = onDismissError,
-            confirmLabel = "OK",
+            confirmLabel = stringResource(android.R.string.ok),
             onConfirm = onDismissError,
             icon = Icons.Filled.ErrorOutline,
         )
@@ -1069,7 +1215,11 @@ private fun CheckoutDialogHost(
             title = d.title,
             message = d.message,
             onDismiss = onDismissError,
-            confirmLabel = if (d.showSupport) "Contact support" else "OK",
+            confirmLabel = if (d.showSupport) {
+                stringResource(R.string.contact_support_title)
+            } else {
+                stringResource(android.R.string.ok)
+            },
             onConfirm = {
                 onDismissError()
                 if (d.showSupport) onSupport()

@@ -11,6 +11,7 @@ package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -93,7 +94,6 @@ fun RpnSettingsScreen(navController: NavController) {
     var manual by remember { mutableStateOf(persistentState.rpnConfigHandlingManual) }
     var alwaysChangeIdentity by remember { mutableStateOf(persistentState.rpnAlwaysChangeIdentity) }
     var port by remember { mutableStateOf(persistentState.rpnPort) }
-    var permanentConfig by remember { mutableStateOf(persistentState.rpnUsePermanentConfig) }
     var excludedCount by remember { mutableStateOf(persistentState.rpnAutoExcludedCcs.split(',').count { it.isNotBlank() }) }
     var showPortPicker by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -125,8 +125,17 @@ fun RpnSettingsScreen(navController: NavController) {
                     vm.onResetConsumed()
                     resetInProgress = false
                     when (val result = st.result) {
-                        is RpnProxyManager.ResetResult.Success ->
+                        is RpnProxyManager.ResetResult.Success -> {
                             tvToast(context, context.getString(R.string.rpn_restore_success))
+                            splitDns = persistentState.splitDns
+                            selectedModes = RpnProxyManager.DnsMode.setFromCsv(persistentState.rpnDnsTunTypes)
+                                .filter { it != RpnProxyManager.DnsMode.DEFAULT }.toSet()
+                            manual = persistentState.rpnConfigHandlingManual
+                            alwaysChangeIdentity = persistentState.rpnAlwaysChangeIdentity
+                            port = persistentState.rpnPort
+                            excludedCount = persistentState.rpnAutoExcludedCcs.split(',').count { it.isNotBlank() }
+                            reloadKey++
+                        }
                         is RpnProxyManager.ResetResult.Failure ->
                             tvToast(context, context.getString(R.string.rpn_restore_failure, result.reason))
                     }
@@ -153,7 +162,7 @@ fun RpnSettingsScreen(navController: NavController) {
                 }
                 is ServerSelectionViewModel.RefreshState.NeedsLoading -> {
                     vm.onRefreshConsumed()
-                    tvToast(context, context.getString(R.string.dc_refresh_toast))
+                    tvToast(context, context.getString(R.string.something_went_wrong))
                 }
                 else -> {}
             }
@@ -189,12 +198,12 @@ fun RpnSettingsScreen(navController: NavController) {
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
                     .widthIn(max = 940.dp)
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-            SettingSectionHeader("DNS filters")
+            SettingSectionHeader(stringResource(R.string.server_settings_dns_section))
             if (!splitDns) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -309,30 +318,16 @@ fun RpnSettingsScreen(navController: NavController) {
                 enabled = manual,
                 onClick = { showPortPicker = true },
             )
-            SettingToggleRow(
-                title = stringResource(R.string.server_settings_permanent_config_title),
-                description = stringResource(R.string.server_settings_permanent_config_desc),
-                checked = permanentConfig,
-                enabled = manual,
-                onCheckedChange = { next ->
-                    permanentConfig = next
-                    scope.launch {
-                        withContext(Dispatchers.IO) { persistentState.rpnUsePermanentConfig = next }
-                        applyOpts()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
 
-            SettingSectionHeader("App & service routing")
+            SettingSectionHeader(stringResource(R.string.tv_rpn_settings_routing_section))
             RpnActionRow(
-                label = "Bypass apps",
-                support = "Choose apps that bypass RPN and connect directly.",
+                label = stringResource(R.string.fapps_bypass_block_dialog_title),
+                support = stringResource(R.string.tv_rpn_settings_bypass_desc),
                 onClick = { navController.navigate("proxy/rpn-bypass") },
             )
             RpnActionRow(
-                label = "Remote service",
-                support = "Share Rethink+ over Wi-Fi as a SOCKS5 or HTTP proxy.",
+                label = stringResource(R.string.tv_rpn_dash_remote_service),
+                support = stringResource(R.string.tv_rpn_settings_remote_desc),
                 onClick = { navController.navigate("proxy/rpn-remote-service") },
             )
 
@@ -349,7 +344,7 @@ fun RpnSettingsScreen(navController: NavController) {
 
             SettingSectionHeader(stringResource(R.string.lbl_reset))
             RpnActionRow(
-                label = "Refresh servers",
+                label = stringResource(R.string.server_settings_refresh_servers),
                 icon = Icons.Filled.Autorenew,
                 enabled = !proxyStopped,
                 onClick = {
@@ -383,7 +378,13 @@ fun RpnSettingsScreen(navController: NavController) {
             onDismiss = { showPortPicker = false },
             dismissLabel = stringResource(R.string.lbl_cancel),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(2.dp),
+            ) {
                 PORT_VALUES.forEach { p ->
                     TvSelectableChip(
                         label = portLabel(context, p),

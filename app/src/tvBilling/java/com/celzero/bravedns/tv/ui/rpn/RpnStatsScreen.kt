@@ -9,6 +9,10 @@
  */
 package com.celzero.bravedns.tv.ui.rpn
 
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +22,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvShapes
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -189,11 +196,23 @@ fun RpnStatsScreen(navController: NavController, proxyId: String = Backend.RpnWi
             } else {
                 stats.topApps.forEach { app ->
                     val pkg = stats.packagesByUid[app.uid].orEmpty()
+                    var focused by remember(app.uid) { mutableStateOf(false) }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                            .onFocusChanged { focused = it.isFocused }
+                            .focusable()
+                            .background(
+                                if (focused) TvColors.SurfaceFocused else TvColors.SurfaceContainerLow,
+                                TvShapes.Small,
+                            )
+                            .border(
+                                width = if (focused) 2.dp else 1.dp,
+                                color = if (focused) TvColors.FocusRing else TvColors.BorderVariant.copy(alpha = 0.45f),
+                                shape = TvShapes.Small,
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         com.celzero.bravedns.tv.ui.apps.AppIcon(packageName = pkg, size = 36)
                         Spacer(Modifier.width(14.dp))
@@ -225,7 +244,14 @@ fun RpnStatsScreen(navController: NavController, proxyId: String = Backend.RpnWi
                 label = stringResource(R.string.rpn_stats_view_logs),
                 support = stringResource(R.string.tv_rpn_stats_logs_subtitle),
                 trailing = stringResource(R.string.tv_open_action),
-                onClick = { navController.navigate("logs") },
+                onClick = {
+                    val target = if (proxyId.isNotBlank()) {
+                        "logs?query=" + Uri.encode("RPN:$proxyId")
+                    } else {
+                        "logs"
+                    }
+                    navController.navigate(target)
+                },
             )
 
             Spacer(Modifier.height(TvSpacing.SectionGap))

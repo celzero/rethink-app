@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -85,6 +86,7 @@ import com.celzero.bravedns.RethinkDnsApplication
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.CountryConfig
 import com.celzero.bravedns.database.CountryConfigRepository
+import com.celzero.bravedns.database.SubscriptionStatusRepository
 import com.celzero.bravedns.iab.DeviceNotRegisteredNotifier
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.PurchaseConflictNotifier
@@ -103,6 +105,7 @@ import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.common.TvSheetDialog
 import com.celzero.bravedns.tv.ui.common.TvStatusDot
 import com.celzero.bravedns.tv.ui.common.TvStatusPill
+import com.celzero.bravedns.tv.ui.common.rememberTvVpnStarter
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvShapes
@@ -185,11 +188,11 @@ private sealed interface ServersState {
     data object StoppedEmpty : ServersState
 }
 
-private enum class LoadTier(val label: String, val range: IntRange?) {
-    ANY("Any", null),
-    LOW("40% or less", 1..40),
-    MEDIUM("41 - 80%", 41..80),
-    HIGH("Over 80%", 81..Int.MAX_VALUE),
+private enum class LoadTier(@androidx.annotation.StringRes val labelRes: Int, val range: IntRange?) {
+    ANY(R.string.server_selection_filter_load_any, null),
+    LOW(R.string.tv_rpn_load_low, 1..40),
+    MEDIUM(R.string.tv_rpn_load_medium, 41..80),
+    HIGH(R.string.tv_rpn_load_high, 81..Int.MAX_VALUE),
 }
 
 private data class ServersFilter(
@@ -210,8 +213,8 @@ private sealed interface MeshSlot {
 
 private data class ToolTileSpec(
     val icon: ImageVector,
-    val title: String,
-    val subtitle: String,
+    @androidx.annotation.StringRes val titleRes: Int,
+    @androidx.annotation.StringRes val subtitleRes: Int,
     val badge: String? = null,
     val onClick: () -> Unit,
 )
@@ -238,11 +241,13 @@ fun RpnServersScreen(navController: NavController) {
     val scope = rememberCoroutineScope()
     val vm: ServerSelectionViewModel = viewModel()
     val countryRepo = koinInject<CountryConfigRepository>()
+    val subRepo = koinInject<SubscriptionStatusRepository>()
     val connDao = koinInject<ConnectionTrackerDAO>()
     val listState = rememberLazyListState()
 
     var consoleTab by rememberSaveable { mutableStateOf(RpnConsoleTab.MESH) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var retrying by remember { mutableStateOf(false) }
     var busyKeys by remember { mutableStateOf(setOf<String>()) }
     var toggleInFlight by remember { mutableStateOf(false) }
     var relayInFlight by remember { mutableStateOf(false) }
@@ -256,7 +261,9 @@ fun RpnServersScreen(navController: NavController) {
     var removedNotice by remember { mutableStateOf<List<CountryConfig>?>(null) }
     var serverError by remember { mutableStateOf<ServersApiErrorUi?>(null) }
     var waitingTunnel by remember { mutableStateOf(false) }
+    var timedOutPendingKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val startFocus = remember { FocusRequester() }
+    val launchTunnelConsent = rememberTvVpnStarter { waitingTunnel = true }
 
     BackHandler(enabled = consoleTab != RpnConsoleTab.MESH) {
         consoleTab = RpnConsoleTab.MESH
@@ -285,29 +292,17 @@ fun RpnServersScreen(navController: NavController) {
         val error = serverApiError ?: return@LaunchedEffect
         InAppBillingHandler.serverApiErrorLiveData.value = null
         when (error) {
-            is ServerApiError.Conflict409 -> {
-                PurchaseConflictNotifier.cancel(context)
-                serverError = ServersApiErrorUi(
-                    title = "Purchase conflict",
-                    message = "The server reported a conflict while ${error.operation.name.lowercase()} " +
-                        "was processed (${error.sku}). Contact support to resolve or refund this purchase.",
-                )
-            }
-            is ServerApiError.Unauthorized401 -> {
-                serverError = ServersApiErrorUi(
-                    title = "Device authorization failed",
-                    message = "Account ${error.accountId}\nDevice ${error.deviceIdPrefix}…\n" +
-                        "Contact support with these identifiers.",
-                )
-            }
+            is ServerApiError.Conflict409,
+            is ServerApiError.Unauthorized401,
             is ServerApiError.DeviceNotRegistered -> {
-                DeviceNotRegisteredNotifier.cancel(context)
-                serverError = ServersApiErrorUi(
-                    title = "Device not registered",
-                    message = "This device is not registered under the account that owns the " +
-                        "subscription (account ${error.entitlementCid}, device ${error.deviceIdPrefix}…). " +
-                        "Contact support to re-link your account.",
-                )
+                if (error is ServerApiError.Conflict409) {
+                    PurchaseConflictNotifier.cancel(context)
+                } else if (error is ServerApiError.DeviceNotRegistered) {
+                    DeviceNotRegisteredNotifier.cancel(context)
+                }
+                mapRpnServerApiError(context, error)?.let { errUi ->
+                    serverError = ServersApiErrorUi(title = errUi.title, message = errUi.message)
+                }
             }
             is ServerApiError.GenericError -> tvToast(context, error.message)
             is ServerApiError.NetworkError -> tvToast(
@@ -319,8 +314,11 @@ fun RpnServersScreen(navController: NavController) {
     }
 
     val state by produceState<ServersState>(ServersState.Loading, reloadKey, vpnState) {
-        value = ServersState.Loading
-        value = loadServersUi(retryFetch = false, countryRepo) { value = it }
+        timedOutPendingKeys = emptySet()
+        if (value !is ServersState.Ready) {
+            value = ServersState.Loading
+        }
+        value = loadServersUi(retryFetch = false, countryRepo, subRepo) { value = it }
     }
 
     val liveCount by produceState("", reloadKey) {
@@ -334,8 +332,6 @@ fun RpnServersScreen(navController: NavController) {
             }.getOrDefault("")
         }
     }
-
-    LaunchedEffect(Unit) { reloadKey++ }
 
     LaunchedEffect(Unit) {
         RpnProxyManager.serverRemovedEvent.collect { removed ->
@@ -365,6 +361,7 @@ fun RpnServersScreen(navController: NavController) {
                 is ServerSelectionViewModel.RefreshState.Done -> {
                     vm.onRefreshConsumed()
                     reloadKey++
+                    tvToast(context, context.getString(R.string.dc_refresh_toast))
                 }
                 is ServerSelectionViewModel.RefreshState.NeedsLoading -> {
                     vm.onRefreshConsumed()
@@ -407,7 +404,9 @@ fun RpnServersScreen(navController: NavController) {
     val resetAvailable by produceState(false, state) {
         value = if (state is ServersState.FetchError) {
             withContext(Dispatchers.IO) {
-                runCatching { VpnController.testRpnProxy() }.getOrDefault(false)
+                runCatching {
+                    VpnController.hasTunnel() && RpnProxyManager.hasValidSubscription()
+                }.getOrDefault(false)
             }
         } else {
             false
@@ -429,7 +428,7 @@ fun RpnServersScreen(navController: NavController) {
     }
 
     val pendingKeys = (state as? ServersState.Ready)?.ui?.selected
-        ?.filter { it.isPendingTunnel }?.map { it.key }.orEmpty()
+        ?.filter { it.isPendingTunnel && it.key !in timedOutPendingKeys }?.map { it.key }.orEmpty()
     LaunchedEffect(pendingKeys) {
         if (pendingKeys.isEmpty()) return@LaunchedEffect
         val deadline = System.currentTimeMillis() + PENDING_TUNNEL_TIMEOUT_MS
@@ -437,7 +436,7 @@ fun RpnServersScreen(navController: NavController) {
             delay(PENDING_TUNNEL_POLL_MS)
             val stillPending = withContext(Dispatchers.IO) {
                 pendingKeys.filter {
-                    runCatching { VpnController.getWinByKey(Backend.RpnWin + it) }.getOrNull() == null
+                    runCatching { VpnController.getWinByKey(it) }.getOrNull() == null
                 }
             }
             if (stillPending.isEmpty()) {
@@ -445,9 +444,20 @@ fun RpnServersScreen(navController: NavController) {
                 return@LaunchedEffect
             }
         }
+        timedOutPendingKeys = timedOutPendingKeys + pendingKeys
     }
 
-    val ui = (state as? ServersState.Ready)?.ui
+    val rawUi = (state as? ServersState.Ready)?.ui
+    val ui = remember(rawUi, timedOutPendingKeys) {
+        rawUi?.let { current ->
+            if (timedOutPendingKeys.isEmpty()) current
+            else current.copy(
+                selected = current.selected.map { row ->
+                    if (row.key in timedOutPendingKeys) row.copy(isPendingTunnel = false) else row
+                },
+            )
+        }
+    }
     val speedOptions = remember(ui) {
         ui?.countries?.flatMap { c -> c.cities.map { it.link } }?.filter { it > 0 }?.distinct()?.sorted()
             .orEmpty()
@@ -469,17 +479,22 @@ fun RpnServersScreen(navController: NavController) {
 
     fun startRethinkTunnel() {
         if (!waitingTunnel) {
-            waitingTunnel = true
-            VpnController.start(context)
+            launchTunnelConsent()
         }
     }
 
     fun retryLoading() {
+        if (retrying) return
+        retrying = true
         scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { RpnProxyManager.updateWinProxy() }
+            try {
+                withContext(Dispatchers.IO) {
+                    runCatching { RpnProxyManager.updateWinProxy() }
+                }
+                reloadKey++
+            } finally {
+                retrying = false
             }
-            reloadKey++
         }
     }
 
@@ -668,7 +683,7 @@ fun RpnServersScreen(navController: NavController) {
         is ServersState.Ready -> {
             val u = s.ui
             val statusText = when {
-                !u.hasTunnel -> "Tunnel off"
+                !u.hasTunnel -> stringResource(R.string.tv_rpn_tunnel_off)
                 u.proxyStopped -> stringResource(R.string.server_settings_proxy_stopped)
                 vpnState == BraveVPNService.State.NEW -> stringResource(R.string.lbl_connecting)
                 else -> stringResource(R.string.lbl_active)
@@ -703,24 +718,24 @@ fun RpnServersScreen(navController: NavController) {
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.Apps,
-                            title = "Bypass apps",
-                            subtitle = "Exclude apps from RPN",
+                            titleRes = R.string.fapps_bypass_block_dialog_title,
+                            subtitleRes = R.string.tv_rpn_tool_bypass_desc,
                             onClick = { navController.navigate("proxy/rpn-bypass") },
                         ),
                     )
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.Tune,
-                            title = "RPN settings",
-                            subtitle = "DNS filters, port & excluded countries",
+                            titleRes = R.string.tv_rpn_tool_settings_title,
+                            subtitleRes = R.string.tv_rpn_tool_settings_desc,
                             onClick = { navController.navigate("rpn/settings") },
                         ),
                     )
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.QueryStats,
-                            title = "Traffic stats",
-                            subtitle = "Throughput & 24h activity",
+                            titleRes = R.string.tv_rpn_tool_stats_title,
+                            subtitleRes = R.string.tv_rpn_tool_stats_desc,
                             badge = liveCount.takeIf { it.isNotEmpty() },
                             onClick = { navController.navigate("rpn/stats") },
                         ),
@@ -728,32 +743,35 @@ fun RpnServersScreen(navController: NavController) {
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.Speed,
-                            title = "Connection test",
-                            subtitle = "Probe RPN reachability",
+                            titleRes = R.string.connection_check_title,
+                            subtitleRes = R.string.tv_rpn_tool_ping_desc,
                             onClick = { navController.navigate("rpn/ping") },
                         ),
                     )
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.ManageAccounts,
-                            title = "Plan & billing",
-                            subtitle = "Subscription, orders & support",
+                            titleRes = R.string.tv_rpn_tool_plan_title,
+                            subtitleRes = R.string.tv_rpn_tool_plan_desc,
                             onClick = { navController.navigate(RPN_DASHBOARD_ROUTE) },
                         ),
                     )
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.Autorenew,
-                            title = "Refresh catalog",
-                            subtitle = "Sync latest exit servers",
-                            onClick = { vm.refresh() },
+                            titleRes = R.string.server_settings_refresh_servers,
+                            subtitleRes = R.string.tv_rpn_tool_refresh_desc,
+                            onClick = {
+                                tvToast(context, context.getString(R.string.rpn_restore_dialog_status_refreshing))
+                                vm.refresh()
+                            },
                         ),
                     )
                     add(
                         ToolTileSpec(
                             icon = Icons.Filled.Hub,
-                            title = "Remote service",
-                            subtitle = "SOCKS5 / HTTP listener",
+                            titleRes = R.string.tv_rpn_dash_remote_service,
+                            subtitleRes = R.string.tv_rpn_tool_remote_desc,
                             onClick = { navController.navigate("proxy/rpn-remote-service") },
                         ),
                     )
@@ -771,7 +789,7 @@ fun RpnServersScreen(navController: NavController) {
                     ) {
                         RpnToolPill(
                             icon = Icons.Filled.ManageAccounts,
-                            label = "Plan",
+                            label = stringResource(R.string.lbl_plan),
                             onClick = { navController.navigate(RPN_DASHBOARD_ROUTE) },
                         )
                         if (!u.hasTunnel) {
@@ -891,7 +909,11 @@ fun RpnServersScreen(navController: NavController) {
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
                                             Text(
-                                                text = "Active exit slots (${u.selectedCount}/$MAX_SELECTIONS)",
+                                                text = stringResource(
+                                                    R.string.tv_rpn_active_slots_fmt,
+                                                    u.selectedCount,
+                                                    MAX_SELECTIONS,
+                                                ),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -902,8 +924,9 @@ fun RpnServersScreen(navController: NavController) {
                                                 enabled = u.relayTotal > 0 && !u.proxyStopped && u.hasTunnel && !relayInFlight,
                                                 onClick = {
                                                     val next = !u.relayAll
-                                                    pendingRelayTarget = next
-                                                    if (!next || !u.autoAutomation) {
+                                                    if (next && u.autoAutomation) {
+                                                        pendingRelayTarget = true
+                                                    } else {
                                                         runBulkRelay(next)
                                                     }
                                                 },
@@ -967,7 +990,7 @@ fun RpnServersScreen(navController: NavController) {
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             TvSelectableChip(
-                                                label = "★ Favourites",
+                                                label = stringResource(R.string.tv_rpn_favourites_chip),
                                                 selected = filter.favouritesOnly,
                                                 onClick = {
                                                     filter = filter.copy(favouritesOnly = !filter.favouritesOnly)
@@ -980,7 +1003,10 @@ fun RpnServersScreen(navController: NavController) {
                                             )
                                             if (!filter.isEmpty()) {
                                                 TvSelectableChip(
-                                                    label = "Clear: ${describeFilter(filter)}",
+                                                    label = stringResource(
+                                                        R.string.tv_rpn_clear_filter_fmt,
+                                                        describeFilter(context, filter),
+                                                    ),
                                                     selected = true,
                                                     onClick = { filter = ServersFilter() },
                                                 )
@@ -992,7 +1018,7 @@ fun RpnServersScreen(navController: NavController) {
                                                         label = "${cr.flagEmoji} ${cr.countryName}",
                                                         selected = false,
                                                         onClick = {
-                                                            cr.cities.minByOrNull { it.load }?.let { selectCity(it) }
+                                                            cr.cities.minByOrNull { effectiveLoad(it.load) }?.let { selectCity(it) }
                                                         },
                                                     )
                                                 }
@@ -1006,7 +1032,7 @@ fun RpnServersScreen(navController: NavController) {
                                                 modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
                                             ) {
                                                 Text(
-                                                    text = "No countries match the current filter.",
+                                                    text = stringResource(R.string.tv_rpn_no_countries_match),
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                 )
@@ -1102,7 +1128,8 @@ fun RpnServersScreen(navController: NavController) {
                                 RpnConsoleTab.TOOLS -> {
                                     Column(
                                         modifier = Modifier
-                                            .fillMaxWidth()
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
                                             .padding(horizontal = 22.dp, vertical = 16.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
@@ -1151,14 +1178,17 @@ fun RpnServersScreen(navController: NavController) {
     // region dialogs
 
     if (showFilter) {
+        var draft by remember(showFilter) { mutableStateOf(filter) }
         TvSheetDialog(
             title = stringResource(R.string.server_selection_filter_locations),
             onDismiss = { showFilter = false },
             confirmLabel = stringResource(R.string.lbl_apply),
-            onConfirm = { showFilter = false },
+            onConfirm = {
+                filter = draft
+                showFilter = false
+            },
             dismissLabel = stringResource(R.string.lbl_cancel),
         ) {
-            var draft by remember { mutableStateOf(filter) }
             androidx.compose.material3.OutlinedTextField(
                 value = draft.query,
                 onValueChange = { draft = draft.copy(query = it) },
@@ -1178,7 +1208,7 @@ fun RpnServersScreen(navController: NavController) {
             ) {
                 LoadTier.entries.forEach { tier ->
                     TvSelectableChip(
-                        label = tier.label,
+                        label = stringResource(tier.labelRes),
                         selected = draft.tier == tier,
                         onClick = { draft = draft.copy(tier = tier) },
                     )
@@ -1219,7 +1249,6 @@ fun RpnServersScreen(navController: NavController) {
                     onClick = { draft = ServersFilter() },
                 )
             }
-            LaunchedEffect(draft) { filter = draft }
         }
     }
 
@@ -1268,12 +1297,12 @@ fun RpnServersScreen(navController: NavController) {
         val title = if (removed.size == 1) {
             stringResource(R.string.server_removal_title)
         } else {
-            stringResource(R.string.server_removal_title).replace("Location", "Locations")
+            stringResource(R.string.tv_rpn_removed_locations_title_fmt, removed.size)
         }
         val message = if (removed.size == 1) {
             stringResource(R.string.server_removal_subtitle)
         } else {
-            "${removed.size} locations are no longer available"
+            stringResource(R.string.tv_rpn_removed_locations_msg_fmt, removed.size)
         } + "\n" + removed.joinToString("\n") {
             "${it.flagEmoji} ${it.countryName} · ${it.serverLocation}"
         }
@@ -1297,11 +1326,12 @@ fun RpnServersScreen(navController: NavController) {
             title = err.title,
             message = err.message,
             onDismiss = { serverError = null },
-            confirmLabel = "Contact support",
+            confirmLabel = stringResource(R.string.contact_support_title),
             onConfirm = {
                 serverError = null
                 navController.navigate("rpn/support")
             },
+            dismissLabel = stringResource(R.string.lbl_dismiss),
         )
     }
 
@@ -1351,7 +1381,7 @@ private fun RpnPodHeaderRow(
 
         Text(
             text = if (selected.isEmpty()) {
-                "Automatic routing"
+                stringResource(R.string.tv_rpn_automatic_routing)
             } else {
                 selected.joinToString(" · ") { it.city.ifBlank { it.countryName } }
             },
@@ -1369,7 +1399,7 @@ private fun RpnPodHeaderRow(
                     .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
                 Text(
-                    text = "$liveCount conns",
+                    text = stringResource(R.string.rpn_stats_conn_count, liveCount),
                     style = MaterialTheme.typography.labelSmall,
                     color = TvColors.PrimaryBright,
                     maxLines = 1,
@@ -1380,7 +1410,7 @@ private fun RpnPodHeaderRow(
 
         if (expiryText.isNotEmpty()) {
             Text(
-                text = "Until $expiryText",
+                text = stringResource(R.string.server_order_expires_fmt, expiryText),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1407,19 +1437,19 @@ private fun RpnPodTabStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PodSegmentButton(
-            label = "Active mesh ($selectedCount/$MAX_SELECTIONS)",
+            label = stringResource(R.string.tv_rpn_tab_active_mesh_fmt, selectedCount, MAX_SELECTIONS),
             selected = activeTab == RpnConsoleTab.MESH,
             onClick = { onSelectTab(RpnConsoleTab.MESH) },
             modifier = Modifier.weight(1f),
         )
         PodSegmentButton(
-            label = "Browse ($countriesCount)",
+            label = stringResource(R.string.tv_rpn_tab_browse_fmt, countriesCount),
             selected = activeTab == RpnConsoleTab.LOCATIONS,
             onClick = { onSelectTab(RpnConsoleTab.LOCATIONS) },
             modifier = Modifier.weight(1f),
         )
         PodSegmentButton(
-            label = "Tools",
+            label = stringResource(R.string.tv_rpn_tab_tools),
             selected = activeTab == RpnConsoleTab.TOOLS,
             onClick = { onSelectTab(RpnConsoleTab.TOOLS) },
             modifier = Modifier.weight(1f),
@@ -1494,14 +1524,14 @@ private fun PodToolTile(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = spec.title,
+                    text = stringResource(spec.titleRes),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = spec.subtitle,
+                    text = stringResource(spec.subtitleRes),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1567,16 +1597,17 @@ private fun MeshAutoTile(
                 ) {
                     TvStatusDot(color = if (active) TvColors.PrimaryBright else TvColors.DisabledContent)
                     Text(
-                        text = "🌐 Automatic",
+                        text = stringResource(R.string.tv_rpn_automatic_with_globe),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
                 }
             }
+            val alwaysFallbackLabel = stringResource(R.string.tv_rpn_always_fallback)
             Text(
                 text = buildString {
-                    append("Always-on fallback")
+                    append(alwaysFallbackLabel)
                     if (speed.isNotEmpty()) append(" · $speed")
                 },
                 style = MaterialTheme.typography.labelSmall,
@@ -1664,7 +1695,7 @@ private fun MeshActiveExitTile(
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
-                                    text = "Hop",
+                                    text = stringResource(R.string.cd_dns_crypt_relay_heading),
                                     color = TvColors.Success,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
@@ -1752,14 +1783,14 @@ private fun MeshGhostSlotTile(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "Slot #$slotNumber",
+                    text = stringResource(R.string.tv_rpn_slot_fmt, slotNumber),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
             Text(
-                text = "Add location",
+                text = stringResource(R.string.server_selection_add_tile),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 maxLines = 1,
@@ -1825,9 +1856,10 @@ private fun CompactCountryCard(
     val isMultiCity = country.cities.size > 1
     val peakSpeed = formatRpnLinkSpeed(country.cities.maxOfOrNull { it.link } ?: 0)
     val loadPct = bestLoad(country)
+    val citiesCountText = if (isMultiCity) stringResource(R.string.tv_rpn_cities_count_fmt, country.cities.size) else null
     val subtitle = buildString {
-        if (isMultiCity) {
-            append("${country.cities.size} cities")
+        if (citiesCountText != null) {
+            append(citiesCountText)
         } else {
             append(country.cities.first().city)
         }
@@ -1971,12 +2003,17 @@ private fun InlineCityShelf(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "${country.flagEmoji} ${country.countryName} · Select city (${country.cities.size})",
+                    text = stringResource(
+                        R.string.tv_rpn_select_city_fmt,
+                        country.flagEmoji,
+                        country.countryName,
+                        country.cities.size,
+                    ),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 TvSelectableChip(
-                    label = "Close",
+                    label = stringResource(R.string.close),
                     selected = false,
                     onClick = onClose,
                 )
@@ -2052,17 +2089,22 @@ private fun CompactCityShelfCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val cityLoadText = if (city.load > 0) {
+                        stringResource(R.string.tv_rpn_city_load_fmt, city.load)
+                    } else {
+                        null
+                    }
                     Text(
                         text = buildString {
                             if (speed.isNotEmpty()) append(speed)
-                            if (city.load > 0) {
+                            if (cityLoadText != null) {
                                 if (isNotEmpty()) append(" · ")
-                                append("${city.load}% load")
+                                append(cityLoadText)
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (city.isEnabled) {
-                            TvColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                            androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.8f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -2109,7 +2151,7 @@ private fun CompactCityShelfCard(
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                     Icon(
                         imageVector = Icons.Filled.Tune,
-                        contentDescription = "Configure",
+                        contentDescription = stringResource(R.string.lbl_configure),
                         modifier = Modifier.size(15.dp),
                     )
                 }
@@ -2163,7 +2205,7 @@ private fun RecoveryCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap)) {
             TvButton(
-                text = "Plan & Account",
+                text = stringResource(R.string.tv_rpn_plan_and_account),
                 onClick = onPlan,
                 containerColor = TvColors.SurfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2221,8 +2263,10 @@ private fun EmptyListBody(onOpenFilter: () -> Unit, onRefresh: () -> Unit) {
     }
 }
 
+private fun effectiveLoad(load: Int): Int = if (load > 0) load else Int.MAX_VALUE
+
 private fun bestLoad(country: CountryRow): Int =
-    country.cities.minOfOrNull { it.load } ?: 0
+    country.cities.minByOrNull { effectiveLoad(it.load) }?.load ?: 0
 
 private fun CityRow.matches(f: ServersFilter): Boolean {
     val q = f.query.trim().lowercase()
@@ -2240,14 +2284,14 @@ private fun filterCountries(countries: List<CountryRow>, f: ServersFilter): List
         .map { c -> c.copy(cities = c.cities.filter { it.matches(f) }) }
         .filter { it.cities.isNotEmpty() }
 
-private fun describeFilter(f: ServersFilter): String {
+private fun describeFilter(context: Context, f: ServersFilter): String {
     val parts = buildList {
         if (f.query.isNotBlank()) add("\"${f.query.trim()}\"")
-        if (f.tier != LoadTier.ANY) add(f.tier.label)
+        if (f.tier != LoadTier.ANY) add(context.getString(f.tier.labelRes))
         if (f.minSpeed > 0) add("${formatRpnLinkSpeed(f.minSpeed)}+")
-        if (f.favouritesOnly) add("favourites")
+        if (f.favouritesOnly) add(context.getString(R.string.server_selection_filter_favourites).lowercase())
     }
-    return parts.joinToString(", ").ifEmpty { "none" }
+    return parts.joinToString(", ").ifEmpty { context.getString(R.string.settings_notification_desc3).lowercase() }
 }
 
 private fun formatCompactRpnCount(count: Int): String = when {
@@ -2265,6 +2309,7 @@ private fun formatCompactRpnCount(count: Int): String = when {
 private suspend fun loadServersUi(
     retryFetch: Boolean,
     countryRepo: CountryConfigRepository,
+    subRepo: SubscriptionStatusRepository,
     onPhase: (ServersState) -> Unit,
 ): ServersState = withContext(Dispatchers.IO) {
     if (!RpnProxyManager.hasValidSubscription()) {
@@ -2287,15 +2332,15 @@ private suspend fun loadServersUi(
     var realServers = servers.filter { !it.id.equals(AUTO_SERVER_ID, true) }
 
     if (realServers.isNotEmpty()) {
-        return@withContext ServersState.Ready(buildReady(servers, registered, countryRepo))
-    }
-
-    if (!rpnActive) {
-        return@withContext ServersState.StoppedEmpty
+        return@withContext ServersState.Ready(buildReady(servers, registered, countryRepo, subRepo))
     }
 
     if (!hasTunnel) {
         return@withContext ServersState.NoTunnel
+    }
+
+    if (!rpnActive) {
+        return@withContext ServersState.StoppedEmpty
     }
 
     if (!registered) {
@@ -2318,7 +2363,7 @@ private suspend fun loadServersUi(
     }
     if (!registered || realServers.isEmpty()) return@withContext ServersState.FetchError
 
-    ServersState.Ready(buildReady(servers, registered, countryRepo))
+    ServersState.Ready(buildReady(servers, registered, countryRepo, subRepo))
 }
 
 /** Shared tail of the model build once the catalog is known to be usable. */
@@ -2326,6 +2371,7 @@ private suspend fun buildReady(
     servers: List<CountryConfig>,
     registered: Boolean,
     countryRepo: CountryConfigRepository,
+    subRepo: SubscriptionStatusRepository,
 ): ServersUi {
     if (registered) {
         var autoCfg = runCatching { RpnProxyManager.getAutoServer() }.getOrNull()
@@ -2347,9 +2393,9 @@ private suspend fun buildReady(
         val configs = servers.filter { it.key == key }.ifEmpty {
             enabledNonAuto.filter { it.key == key }
         }
-        val best = configs.minByOrNull { it.load } ?: configs.first()
+        val best = configs.minByOrNull { effectiveLoad(it.load) } ?: configs.first()
         val pending = VpnController.hasTunnel() &&
-            runCatching { VpnController.getWinByKey(Backend.RpnWin + key) }.getOrNull() == null
+            runCatching { VpnController.getWinByKey(key) }.getOrNull() == null
         CityRow(
             cc = best.cc,
             countryName = best.countryName.ifBlank { best.cc },
@@ -2387,7 +2433,8 @@ private suspend fun buildReady(
             val cities = group
                 .groupBy { it.key }
                 .map { (_, cityGroup) ->
-                    val rep = cityGroup.firstOrNull { it.isEnabled } ?: cityGroup.minByOrNull { it.load }
+                    val rep = cityGroup.firstOrNull { it.isEnabled }
+                        ?: cityGroup.minByOrNull { effectiveLoad(it.load) }
                         ?: cityGroup.first()
                     CityRow(
                         cc = cc,
@@ -2395,7 +2442,7 @@ private suspend fun buildReady(
                         flagEmoji = rep.flagEmoji,
                         key = rep.key,
                         city = rep.serverLocation,
-                        load = cityGroup.minOfOrNull { it.load } ?: 0,
+                        load = cityGroup.minByOrNull { effectiveLoad(it.load) }?.load ?: 0,
                         link = cityGroup.maxOfOrNull { it.link } ?: 0,
                         isEnabled = cityGroup.any { it.isEnabled },
                         isPendingTunnel = false,
@@ -2419,6 +2466,15 @@ private suspend fun buildReady(
         countryRepo.getTopFrequentCcs(RpnProxyManager.MAX_WIN_SERVERS)
     }.getOrDefault(emptyList())
 
+    val tunnelExpiry = runCatching { VpnController.getWinExpiryTs() ?: 0L }.getOrDefault(0L)
+    val sub = if (tunnelExpiry > 0L) null else runCatching { subRepo.getCurrentSubscription() }.getOrNull()
+    val expiryMs = when {
+        tunnelExpiry > 0L -> tunnelExpiry
+        sub?.accountExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.accountExpiry
+        sub?.billingExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.billingExpiry
+        else -> 0L
+    }
+
     return ServersUi(
         proxyStopped = !RpnProxyManager.isRpnActive(),
         hasTunnel = VpnController.hasTunnel(),
@@ -2429,7 +2485,7 @@ private suspend fun buildReady(
         relayOn = enabledNonAuto.count { it.hopEnabled },
         relayTotal = enabledNonAuto.size,
         autoAutomation = runCatching { RpnProxyManager.isAutoAutomationEnabled() }.getOrDefault(false),
-        expiryMs = runCatching { VpnController.getWinExpiryTs() ?: 0L }.getOrDefault(0L),
+        expiryMs = expiryMs,
     )
 }
 

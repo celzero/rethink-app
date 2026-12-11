@@ -50,7 +50,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.celzero.bravedns.R
-import com.celzero.bravedns.data.SsidItem
 import com.celzero.bravedns.database.CountryConfig
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
@@ -62,11 +61,9 @@ import com.celzero.bravedns.tv.ui.common.SettingToggleRow
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
-import com.celzero.bravedns.tv.ui.common.TvSheetDialog
 import com.celzero.bravedns.tv.ui.common.TvStatusPill
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
-import com.celzero.bravedns.util.SsidPermissionManager
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import com.celzero.firestack.backend.Backend
@@ -85,7 +82,7 @@ import java.util.Locale
 private const val STATS_POLL_MS = 2_000L
 
 /** Live location snapshot refreshed by the poll and after every toggle. */
-private data class DetailUi(
+internal data class DetailUi(
     val config: CountryConfig?,
     val proxyPresent: Boolean,
     val endpoint: String,
@@ -100,6 +97,7 @@ private data class DetailUi(
     val rx: Long,
     val tx: Long,
     val appsCount: Int,
+    val tunnelActive: Boolean,
 )
 
 /**
@@ -123,11 +121,10 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
     val lookupKey = if (isAuto) "" else configKey
 
     var reloadKey by remember { mutableIntStateOf(0) }
-    var showSsidEditor by remember { mutableStateOf(false) }
-    var ssidInput by remember { mutableStateOf("") }
     var showAutomationConfirm by remember { mutableStateOf<(() -> Unit)?>(null) }
     var refreshInFlight by remember { mutableStateOf(false) }
     var selectionInFlight by remember { mutableStateOf(false) }
+    var toggleInFlight by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
     val primaryFocus = remember { FocusRequester() }
     var didRequestInitialFocus by rememberSaveable { mutableStateOf(false) }
@@ -143,9 +140,10 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
             }.getOrNull()
             if ((config == null) && !isAuto) return@withContext null
 
+            val tunnelRunning = VpnController.hasTunnel() && RpnProxyManager.isRpnActive()
             val proxyPresent = runCatching { VpnController.getWinByKey(lookupKey) }.getOrNull() != null
             var present = proxyPresent
-            if (!present) {
+            if (!present && tunnelRunning) {
                 present = when {
                     isAuto -> runCatching { RpnProxyManager.startProxy() }.isSuccess
                     config?.isEnabled == true ->
@@ -156,7 +154,7 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                     present = runCatching { VpnController.getWinByKey(lookupKey) }.getOrNull() != null
                 }
             }
-            if (!present && (isAuto || config?.isEnabled == true)) return@withContext null
+            if (tunnelRunning && !present && (isAuto || config?.isEnabled == true)) return@withContext null
             buildDetailUi(effectiveConfigKey, isAuto, present)
         }
         if (ui == null) {
@@ -172,11 +170,14 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
         if (detail == null || showRecovery) return@LaunchedEffect
         while (isActive) {
             delay(STATS_POLL_MS)
-            withContext(Dispatchers.IO) {
+            val next = withContext(Dispatchers.IO) {
                 runCatching {
                     val proxyPresent = runCatching { VpnController.getWinByKey(lookupKey) }.getOrNull() != null
-                    detail = buildDetailUi(effectiveConfigKey, isAuto, proxyPresent)
-                }
+                    buildDetailUi(effectiveConfigKey, isAuto, proxyPresent)
+                }.getOrNull()
+            }
+            if (next != null) {
+                detail = next
             }
         }
     }
@@ -201,7 +202,7 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Pair(false, e.message ?: "Unknown error")
+                    Pair(false, e.message ?: context.getString(R.string.something_went_wrong))
                 }
                 showSelectionToast(context, config.countryName, ok, reason)
                 if (ok) reloadKey++
@@ -212,12 +213,18 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
     }
 
     fun applyToggle(message: String, call: suspend () -> Unit) {
+        if (toggleInFlight) return
+        toggleInFlight = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { call() } }
-            val err = result.exceptionOrNull()
-            if (err is CancellationException) throw err
-            showToggleToast(context, result.isSuccess, message)
-            reloadKey++
+            try {
+                val result = withContext(Dispatchers.IO) { runCatching { call() } }
+                val err = result.exceptionOrNull()
+                if (err is CancellationException) throw err
+                showToggleToast(context, result.isSuccess, message)
+                reloadKey++
+            } finally {
+                toggleInFlight = false
+            }
         }
     }
 
@@ -265,12 +272,16 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
             return@LaunchedEffect
         }
         currentEntry?.savedStateHandle?.set(RPN_APPS_MODIFIED_KEY, false)
-        val catchAll = withContext(Dispatchers.IO) {
-            runCatching { RpnProxyManager.getCountryConfigByKey(effectiveConfigKey)?.catchAll == true }
+        val (appsCount, catchAll) = withContext(Dispatchers.IO) {
+            val mappingId = Backend.RpnWin + effectiveConfigKey
+            runCatching { ProxyManager.ensureLoaded() }
+            val count = runCatching { ProxyManager.getAppCountForProxy(mappingId) }.getOrDefault(0)
+            val all = runCatching { RpnProxyManager.getCountryConfigByKey(effectiveConfigKey)?.catchAll == true }
                 .getOrDefault(false)
+            count to all
         }
-        if (catchAll) {
-            applyToggle("App routing updated") {
+        if (appsCount > 0 && catchAll) {
+            applyToggle(context.getString(R.string.tv_rpn_detail_app_routing_updated)) {
                 RpnProxyManager.setCatchAllForWinServer(effectiveConfigKey, false)
             }
         }
@@ -279,10 +290,10 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
     val ui = detail
     val headerTitle = when {
         ui == null -> stringResource(R.string.lbl_server_config)
-        isAuto -> "🌐 ${heroCity(ui, isAuto = true)}"
-        else -> "${ui.config?.flagEmoji.orEmpty()} ${heroCity(ui, isAuto = false)}".trim()
+        isAuto -> "🌐 ${heroCity(context, ui, isAuto = true)}"
+        else -> "${ui.config?.flagEmoji.orEmpty()} ${heroCity(context, ui, isAuto = false)}".trim()
     }
-    val headerSubtitle = ui?.let { buildSubtitleLine(it, isAuto) }
+    val headerSubtitle = ui?.let { buildSubtitleLine(context, it, isAuto) }
 
     TvScreenScaffold(
         title = headerTitle,
@@ -290,9 +301,11 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
         compactHeader = true,
         headerTrailing = if (ui != null && !showRecovery) {
             {
-                val statusText = ui.statusRes?.let {
-                    stringResource(it).replaceFirstChar(Char::titlecase)
-                } ?: stringResource(R.string.status_waiting)
+                val statusText = when {
+                    ui.statusRes != null -> stringResource(ui.statusRes).replaceFirstChar(Char::titlecase)
+                    !ui.tunnelActive -> stringResource(R.string.lbl_inactive)
+                    else -> stringResource(R.string.status_waiting)
+                }
                 val (statusActive, severity) = resolveStatusPillStyle(ui.statusCode)
                 TvStatusPill(
                     text = statusText,
@@ -323,14 +336,6 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                 val catchAllOn = ui.config?.catchAll ?: true
                 val hopOn = ui.config?.hopEnabled == true
                 val lockdownOn = ui.config?.lockdown ?: true
-                val mobileOnlyOn = ui.config?.mobileOnly == true
-                val ssidOn = ui.config?.ssidBased == true
-                val ssidSupported = remember(context) {
-                    SsidPermissionManager.isDeviceSupported(context)
-                }
-                val ssidSummary = remember(ui.config?.ssids) {
-                    formatSsidSummary(ui.config?.ssids.orEmpty())
-                }
 
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -338,8 +343,8 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
                             .widthIn(max = 760.dp)
+                            .fillMaxSize()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -353,7 +358,11 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TvSelectableChip(
-                                label = if (refreshInFlight) "Reconnecting…" else "Reconnect",
+                                label = if (refreshInFlight) {
+                                    stringResource(R.string.tv_rpn_detail_reconnecting)
+                                } else {
+                                    stringResource(R.string.tv_rpn_detail_reconnect)
+                                },
                                 selected = false,
                                 enabled = !refreshInFlight && ui.proxyPresent,
                                 onClick = ::reconnectLocation,
@@ -372,7 +381,7 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                             )
                             if (ui.pubIp.isNotBlank()) {
                                 TvSelectableChip(
-                                    label = "Copy key",
+                                    label = stringResource(R.string.tv_wg_editor_copy_pubkey),
                                     selected = false,
                                     onClick = {
                                         val copied = UIUtils.clipboardCopy(context, ui.pubIp, "pubPub")
@@ -389,169 +398,60 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
                             MinimalLinkRow(
                                 title = stringResource(R.string.server_selection_add_tile),
                                 description = stringResource(R.string.server_selection_max_info),
-                                trailing = "Add",
+                                trailing = stringResource(R.string.lbl_add),
                                 enabled = !selectionInFlight,
                                 onClick = ::addLocation,
                             )
                         }
 
-                        // Primary Option #1: Apps
-                        MinimalLinkRow(
-                            title = stringResource(R.string.apps_info_title),
-                            description = when {
-                                catchAllOn -> "All apps are routed through this location."
-                                ui.appsCount > 0 -> "${ui.appsCount} app(s) routed through this location."
-                                else -> "No apps selected — choose apps to route here."
-                            },
-                            trailing = if (catchAllOn) "All apps" else "${ui.appsCount} selected",
-                            onClick = {
+                        RpnServerDetailOptionsList(
+                            isAuto = isAuto,
+                            appsCount = ui.appsCount,
+                            catchAllOn = catchAllOn,
+                            hopOn = hopOn,
+                            lockdownOn = lockdownOn,
+                            primaryFocus = primaryFocus,
+                            onAppsClick = {
                                 navController.navigate(
                                     "rpn/server/" + Uri.encode(effectiveConfigKey) + "/apps",
                                 )
                             },
-                            modifier = Modifier.focusRequester(primaryFocus),
-                        )
-
-                        SettingToggleRow(
-                            title = stringResource(R.string.catch_all_wg_dialog_title),
-                            description = "Route all traffic through this location.",
-                            checked = catchAllOn,
-                            onCheckedChange = { next ->
-                                applyToggle("Always-on updated") {
+                            onToggleCatchAll = { next ->
+                                applyToggle(context.getString(R.string.tv_rpn_detail_always_updated)) {
                                     RpnProxyManager.setCatchAllForWinServer(effectiveConfigKey, next)
                                 }
                             },
-                        )
-
-                        if (!isAuto) {
-                            SettingToggleRow(
-                                title = stringResource(R.string.cd_dns_crypt_relay_heading),
-                                description = "Route through Automatic before exiting here.",
-                                checked = hopOn,
-                                onCheckedChange = { next ->
-                                    if (!next) {
-                                        applyToggle("Hop mode disabled") {
-                                            RpnProxyManager.setHopForWinServer(effectiveConfigKey, false)
+                            onToggleHop = { next ->
+                                if (!next) {
+                                    applyToggle(context.getString(R.string.tv_rpn_detail_hop_disabled)) {
+                                        RpnProxyManager.setHopForWinServer(effectiveConfigKey, false)
+                                    }
+                                } else {
+                                    scope.launch {
+                                        val automation = withContext(Dispatchers.IO) {
+                                            runCatching { RpnProxyManager.isAutoAutomationEnabled() }
+                                                .getOrDefault(false)
                                         }
-                                    } else {
-                                        scope.launch {
-                                            val automation = withContext(Dispatchers.IO) {
-                                                runCatching { RpnProxyManager.isAutoAutomationEnabled() }
-                                                    .getOrDefault(false)
-                                            }
-                                            if (automation) {
-                                                showAutomationConfirm = {
-                                                    applyToggle("Hop mode enabled") {
-                                                        RpnProxyManager.setHopForWinServer(effectiveConfigKey, true)
-                                                    }
-                                                }
-                                            } else {
-                                                applyToggle("Hop mode enabled") {
+                                        if (automation) {
+                                            showAutomationConfirm = {
+                                                applyToggle(context.getString(R.string.tv_rpn_detail_hop_enabled)) {
                                                     RpnProxyManager.setHopForWinServer(effectiveConfigKey, true)
                                                 }
                                             }
+                                        } else {
+                                            applyToggle(context.getString(R.string.tv_rpn_detail_hop_enabled)) {
+                                                RpnProxyManager.setHopForWinServer(effectiveConfigKey, true)
+                                            }
                                         }
                                     }
-                                },
-                            )
-                        }
-
-                        SettingToggleRow(
-                            title = stringResource(R.string.firewall_rule_global_lockdown),
-                            description = "Block traffic when this location is unreachable.",
-                            checked = lockdownOn,
-                            onCheckedChange = { next ->
-                                applyToggle("Lockdown updated") {
+                                }
+                            },
+                            onToggleLockdown = { next ->
+                                applyToggle(context.getString(R.string.tv_rpn_detail_lockdown_updated)) {
                                     RpnProxyManager.setLockdownForWinServer(effectiveConfigKey, next)
                                 }
                             },
                         )
-
-                        SettingSectionHeader("Conditions")
-
-                        val mobileTitle = stringResource(R.string.wg_setting_use_on_mobile) + " " +
-                            stringResource(R.string.lbl_experimental)
-                        SettingToggleRow(
-                            title = mobileTitle,
-                            description = "Use this location only while on mobile data.",
-                            checked = mobileOnlyOn,
-                            onCheckedChange = { next ->
-                                if (!next || !isAuto) {
-                                    applyToggle(if (next) "Mobile only enabled" else "Mobile only disabled") {
-                                        RpnProxyManager.setMobileOnlyForWinServer(effectiveConfigKey, next)
-                                    }
-                                } else {
-                                    scope.launch {
-                                        val relayOn = withContext(Dispatchers.IO) {
-                                            runCatching { RpnProxyManager.isRelayEnabledForAnyLocation() }
-                                                .getOrDefault(false)
-                                        }
-                                        if (relayOn) {
-                                            showAutomationConfirm = {
-                                                applyToggle("Mobile only enabled") {
-                                                    RpnProxyManager.setMobileOnlyForWinServer(effectiveConfigKey, true)
-                                                }
-                                            }
-                                        } else {
-                                            applyToggle("Mobile only enabled") {
-                                                RpnProxyManager.setMobileOnlyForWinServer(effectiveConfigKey, true)
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        )
-
-                        if (ssidSupported) {
-                            SettingToggleRow(
-                                title = stringResource(R.string.wg_setting_ssid_title),
-                                description = if (ssidOn) {
-                                    "Active on: $ssidSummary"
-                                } else {
-                                    "Use this location only on matching Wi-Fi networks."
-                                },
-                                checked = ssidOn,
-                                onCheckedChange = { next ->
-                                    if (!next || !isAuto) {
-                                        applyToggle(if (next) "Wi-Fi only enabled" else "Wi-Fi only disabled") {
-                                            RpnProxyManager.updateSsidBased(effectiveConfigKey, next)
-                                        }
-                                    } else {
-                                        scope.launch {
-                                            val relayOn = withContext(Dispatchers.IO) {
-                                                runCatching { RpnProxyManager.isRelayEnabledForAnyLocation() }
-                                                    .getOrDefault(false)
-                                            }
-                                            if (relayOn) {
-                                                showAutomationConfirm = {
-                                                    applyToggle("Wi-Fi only enabled") {
-                                                        RpnProxyManager.updateSsidBased(effectiveConfigKey, true)
-                                                    }
-                                                }
-                                            } else {
-                                                applyToggle("Wi-Fi only enabled") {
-                                                    RpnProxyManager.updateSsidBased(effectiveConfigKey, true)
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                            )
-                            if (ssidOn) {
-                                Row(
-                                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                                ) {
-                                    TvSelectableChip(
-                                        label = "Edit Wi-Fi SSIDs",
-                                        selected = false,
-                                        onClick = {
-                                            ssidInput = ui.config.ssids
-                                            showSsidEditor = true
-                                        },
-                                    )
-                                }
-                            }
-                        }
 
                         Spacer(Modifier.height(TvSpacing.SectionGap))
                     }
@@ -573,35 +473,63 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
             dismissLabel = stringResource(R.string.lbl_cancel),
         )
     }
+}
 
-    if (showSsidEditor) {
-        TvSheetDialog(
-            title = stringResource(R.string.wg_setting_ssid_title),
-            onDismiss = { showSsidEditor = false },
-            confirmLabel = stringResource(R.string.lbl_save),
-            onConfirm = {
-                showSsidEditor = false
-                applyToggle("SSID settings saved") {
-                    RpnProxyManager.updateSsids(effectiveConfigKey, ssidInput)
-                }
-            },
-            dismissLabel = stringResource(R.string.lbl_cancel),
-        ) {
-            androidx.compose.material3.OutlinedTextField(
-                value = ssidInput,
-                onValueChange = { ssidInput = it },
-                label = { Text("SSIDs (JSON list, e.g. [\"home\",\"office\"])") },
-                singleLine = false,
-                colors = TvSurfaceStyles.outlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
+@Composable
+internal fun RpnServerDetailOptionsList(
+    isAuto: Boolean,
+    appsCount: Int,
+    catchAllOn: Boolean,
+    hopOn: Boolean,
+    lockdownOn: Boolean,
+    onAppsClick: () -> Unit,
+    onToggleCatchAll: (Boolean) -> Unit,
+    onToggleHop: (Boolean) -> Unit,
+    onToggleLockdown: (Boolean) -> Unit,
+    primaryFocus: FocusRequester = remember { FocusRequester() },
+) {
+    // Primary Option #1: Apps
+    MinimalLinkRow(
+        title = stringResource(R.string.apps_info_title),
+        description = when {
+            catchAllOn -> stringResource(R.string.tv_rpn_detail_apps_all_routed)
+            appsCount > 0 -> stringResource(
+                R.string.tv_rpn_detail_apps_count_routed,
+                appsCount,
             )
-            Text(
-                text = "Stored in the same format as the phone's SSID editor.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+            else -> stringResource(R.string.tv_rpn_detail_apps_none)
+        },
+        trailing = if (catchAllOn) {
+            stringResource(R.string.lbl_all_apps)
+        } else {
+            stringResource(R.string.tv_rpn_detail_selected_fmt, appsCount)
+        },
+        onClick = onAppsClick,
+        modifier = Modifier.focusRequester(primaryFocus),
+    )
+
+    SettingToggleRow(
+        title = stringResource(R.string.catch_all_wg_dialog_title),
+        description = stringResource(R.string.tv_rpn_detail_always_desc),
+        checked = catchAllOn,
+        onCheckedChange = onToggleCatchAll,
+    )
+
+    if (!isAuto) {
+        SettingToggleRow(
+            title = stringResource(R.string.cd_dns_crypt_relay_heading),
+            description = stringResource(R.string.tv_rpn_detail_hop_desc),
+            checked = hopOn,
+            onCheckedChange = onToggleHop,
+        )
     }
+
+    SettingToggleRow(
+        title = stringResource(R.string.firewall_rule_global_lockdown),
+        description = stringResource(R.string.tv_rpn_detail_lockdown_desc),
+        checked = lockdownOn,
+        onCheckedChange = onToggleLockdown,
+    )
 }
 
 /**
@@ -662,16 +590,16 @@ private fun MinimalLinkRow(
     }
 }
 
-private fun buildSubtitleLine(ui: DetailUi, isAuto: Boolean): String? {
+private fun buildSubtitleLine(context: Context, ui: DetailUi, isAuto: Boolean): String? {
     val parts = buildList {
         if (isAuto) {
-            add("Automatic exit")
+            add(context.getString(R.string.tv_rpn_detail_automatic_exit))
         } else {
             ui.config?.countryName?.takeIf { it.isNotBlank() }?.let(::add)
         }
 
         if (ui.config?.hopEnabled == true && ui.exitIp.isNotBlank()) {
-            val entry = ui.entryCity.ifBlank { "Auto" }
+            val entry = ui.entryCity.ifBlank { context.getString(R.string.settings_ip_text_ipv46) }
             add("$entry → ${ui.exitIp}")
         } else if (ui.exitIp.isNotBlank()) {
             add(ui.exitIp)
@@ -699,26 +627,17 @@ private fun resolveStatusPillStyle(statusCode: Int?): Pair<Boolean, PillSeverity
         else -> false to PillSeverity.NEUTRAL
     }
 
-private fun heroCity(ui: DetailUi, isAuto: Boolean): String {
+private fun heroCity(context: Context, ui: DetailUi, isAuto: Boolean): String {
     if (isAuto) {
         val city = ui.autoCity.ifBlank { ui.config?.city.orEmpty() }.trim()
         return if (city.isNotEmpty()) {
             city.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
         } else {
-            "Automatic"
+            context.getString(R.string.bfdm_option_auto_label)
         }
     }
     val cfg = ui.config ?: return ""
     return cfg.city.ifBlank { cfg.serverLocation }.ifBlank { cfg.countryName }
-}
-
-private fun formatSsidSummary(rawSsids: String): String {
-    val items = runCatching { SsidItem.parseStorageList(rawSsids) }.getOrDefault(emptyList())
-    return if (items.isEmpty()) {
-        "All Wi-Fi networks"
-    } else {
-        items.joinToString(", ") { it.name }
-    }
 }
 
 /** One poll pass: config, stats, status, client IP, endpoint metadata, apps count. */
@@ -753,6 +672,7 @@ private suspend fun buildDetailUi(
     }
 
     val mappingId = Backend.RpnWin + effectiveConfigKey
+    runCatching { ProxyManager.ensureLoaded() }
     val appsCount = runCatching { ProxyManager.getAppCountForProxy(mappingId) }.getOrDefault(0)
 
     return DetailUi(
@@ -770,6 +690,7 @@ private suspend fun buildDetailUi(
         rx = stats?.rx ?: 0L,
         tx = stats?.tx ?: 0L,
         appsCount = appsCount,
+        tunnelActive = VpnController.hasTunnel() && RpnProxyManager.isRpnActive(),
     )
 }
 

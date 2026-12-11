@@ -44,6 +44,7 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.iab.AckFailureInfo
 import com.celzero.bravedns.iab.InAppBillingHandler
+import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
@@ -71,10 +72,13 @@ internal suspend fun toggleRpn(): Boolean {
     return try {
         if (RpnProxyManager.isRpnActive()) {
             RpnProxyManager.stopProxy()
-        } else {
+            true
+        } else if (RpnProxyManager.getSubscriptionState().hasValidSubscription) {
             RpnProxyManager.startProxy()
+            true
+        } else {
+            false
         }
-        true
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -558,4 +562,38 @@ internal fun formatHeroDate(fmt: SimpleDateFormat, epochMs: Long): String? =
  */
 internal fun formatRpnLinkSpeed(linkMbps: Int): String =
     com.celzero.bravedns.tv.ui.common.formatLinkSpeedMbps(linkMbps)
+
+internal data class RpnServerErrorDialogUi(val title: String, val message: String)
+
+internal fun mapRpnServerApiError(context: Context, error: ServerApiError): RpnServerErrorDialogUi? =
+    when (error) {
+        is ServerApiError.Conflict409 -> RpnServerErrorDialogUi(
+            title = context.getString(R.string.conflict_title_cancel),
+            message = context.getString(
+                R.string.tv_rpn_err_conflict_msg,
+                error.operation.name.lowercase(),
+                error.sku,
+            ),
+        )
+        is ServerApiError.Unauthorized401 -> RpnServerErrorDialogUi(
+            title = context.getString(R.string.device_auth_error_title),
+            message = context.getString(
+                R.string.tv_rpn_err_auth_msg,
+                error.accountId,
+                error.deviceIdPrefix,
+            ),
+        )
+        is ServerApiError.DeviceNotRegistered -> RpnServerErrorDialogUi(
+            title = context.getString(R.string.device_not_registered_title),
+            message = context.getString(
+                R.string.tv_rpn_err_not_reg_msg,
+                error.entitlementCid,
+                error.deviceIdPrefix,
+            ),
+        )
+        is ServerApiError.GenericError,
+        is ServerApiError.NetworkError,
+        is ServerApiError.None,
+        -> null
+    }
 
