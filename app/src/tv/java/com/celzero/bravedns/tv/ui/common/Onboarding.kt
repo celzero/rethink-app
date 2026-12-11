@@ -36,13 +36,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
@@ -124,20 +127,18 @@ fun WelcomeBanner(state: OnboardingState) {
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Welcome to Rethink TV",
+                        text = stringResource(R.string.tv_onboarding_welcome),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Spacer(Modifier.height(TvSpacing.HeaderGap / 2))
                     Text(
-                        text = "Start protection from the toggle below, then explore DNS, " +
-                            "Firewall, Apps, and Proxy from the left rail. Logs and Stats " +
-                            "populate once traffic flows through the tunnel.",
+                        text = stringResource(R.string.tv_onboarding_body),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
+                        color = LocalContentColor.current.copy(alpha = 0.88f),
                     )
                 }
                 Spacer(Modifier.padding(start = TvSpacing.IconTextGap))
-                TvButton(text = "Got it", onClick = state.markSeen)
+                TvButton(text = stringResource(R.string.tour_btn_finish), onClick = state.markSeen)
             }
         }
     }

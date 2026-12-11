@@ -60,7 +60,7 @@ fun TvScreenScaffold(
     headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val verticalPadding = if (compactHeader) TvSpacing.CardGap else TvSpacing.ScreenVertical
+    val verticalPadding = TvSpacing.ScreenVertical
     val bodyGap = if (compactHeader) TvSpacing.CardGap else TvSpacing.SectionGap
     Column(
         modifier = Modifier
@@ -115,29 +115,5 @@ fun TvScreenScaffold(
         ) {
             content()
         }
-    }
-}
-
-/**
- * Phase A placeholder shown by destinations whose feature-parity
- * Composables haven't been implemented yet. Surfaces a clear
- * "coming soon" rather than an empty pane so it's obvious from CI
- * screenshots which destinations are still stubs.
- *
- * Removed once all destinations have a real screen (Phase J).
- */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun PlaceholderScreen(destinationName: String) {
-    TvScreenScaffold(
-        title = destinationName,
-        subtitle = "Coming soon — this destination is under construction.",
-    ) {
-        Text(
-            text = "The $destinationName surface is being built. " +
-                "Other tabs are usable; use the left rail to navigate.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyLarge,
-        )
     }
 }

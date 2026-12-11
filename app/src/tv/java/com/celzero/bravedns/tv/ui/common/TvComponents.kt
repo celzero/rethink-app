@@ -23,14 +23,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -48,13 +51,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -64,24 +65,29 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvElevation
 import com.celzero.bravedns.tv.ui.theme.TvGradients
@@ -141,32 +147,31 @@ fun TvButton(
         TvColors.PrimaryFocusRing
     }
 
-    val latestOnClick by rememberUpdatedState(onClick)
     val glowColor = if (destructive) TvColors.Error.copy(alpha = 0.34f) else TvColors.FocusGlowScrim
     val focusGlow = remember(glowColor) {
         Glow(elevationColor = glowColor, elevation = TvElevation.FocusGlow)
     }
 
-    Button(
+    Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = ButtonDefaults.shape(
+        shape = ClickableSurfaceDefaults.shape(
             shape = TvShapes.Medium,
             focusedShape = TvShapes.MediumFocused,
             pressedShape = TvShapes.MediumPressed,
             disabledShape = TvShapes.Medium,
         ),
-        scale = ButtonDefaults.scale(
+        scale = ClickableSurfaceDefaults.scale(
             scale = TvSizes.FocusScaleDown,
             focusedScale = TvSizes.FocusScaleUp,
             pressedScale = TvSizes.PressedScale,
         ),
-        glow = ButtonDefaults.glow(
+        glow = ClickableSurfaceDefaults.glow(
             glow = Glow.None,
             focusedGlow = focusGlow,
             pressedGlow = focusGlow,
         ),
-        border = ButtonDefaults.border(
+        border = ClickableSurfaceDefaults.border(
             border = if (isCustomNeutralSurface) {
                 Border(BorderStroke(1.dp, TvColors.BorderVariant), shape = TvShapes.Medium)
             } else {
@@ -182,7 +187,7 @@ fun TvButton(
             ),
         ),
         colors = if (destructive) {
-            ButtonDefaults.colors(
+            ClickableSurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 focusedContainerColor = MaterialTheme.colorScheme.error,
@@ -193,7 +198,7 @@ fun TvButton(
                 disabledContentColor = TvColors.DisabledContent,
             )
         } else {
-            ButtonDefaults.colors(
+            ClickableSurfaceDefaults.colors(
                 containerColor = containerColor ?: MaterialTheme.colorScheme.primary,
                 contentColor = contentColor ?: MaterialTheme.colorScheme.onPrimary,
                 focusedContainerColor = resolvedFocusContainer,
@@ -204,23 +209,32 @@ fun TvButton(
                 disabledContentColor = TvColors.DisabledContent,
             )
         },
-        contentPadding = contentPadding,
-        modifier = modifier
-            .focusProperties { canFocus = enabled }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(onTap = { latestOnClick() })
-            },
+        modifier = modifier.semantics { role = Role.Button },
     ) {
-        if (leadingIcon != null) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                modifier = Modifier.size(TvSizes.LeadingIcon - 4.dp),
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .defaultMinSize(minWidth = 58.dp, minHeight = 40.dp)
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(TvSizes.LeadingIcon - 4.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                text = text,
+                style = textStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(10.dp))
         }
-        Text(text, style = textStyle)
     }
 }
 
@@ -240,7 +254,10 @@ fun TvSelectableChip(
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.labelLarge,
     enabled: Boolean = true,
+    statusDotColor: Color? = null,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -254,6 +271,7 @@ fun TvSelectableChip(
             )
         },
         border = TvSurfaceStyles.railItemBorder(selected = selected),
+        interactionSource = interactionSource,
         modifier = modifier,
     ) {
         Row(
@@ -285,6 +303,17 @@ fun TvSelectableChip(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (statusDotColor != null) {
+                Spacer(Modifier.width(7.dp))
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(
+                            color = if (focused && selected) TvColors.OnPrimary else statusDotColor,
+                            shape = CircleShape,
+                        ),
+                )
+            }
         }
     }
 }
@@ -303,10 +332,11 @@ fun <T> TvChipRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     selectedFocusRequester: FocusRequester? = null,
+    fillMaxWidth: Boolean = true,
 ) {
     Row(
         modifier = modifier
-            .fillMaxWidth()
+            .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 2.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
@@ -545,6 +575,7 @@ fun <T> TvTabRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     selectedFocusRequester: FocusRequester? = null,
+    fillMaxWidth: Boolean = true,
 ) {
     TvChipRow(
         options = tabs,
@@ -553,6 +584,7 @@ fun <T> TvTabRow(
         onSelect = onSelect,
         modifier = modifier,
         selectedFocusRequester = selectedFocusRequester,
+        fillMaxWidth = fillMaxWidth,
     )
 }
 
@@ -655,7 +687,6 @@ fun TvStatusModule(
  * Material You quick-action card for the Home shortcut row, with animated
  * trailing chevron nudge on D-pad focus.
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvQuickActionCard(
     icon: ImageVector,
@@ -666,12 +697,72 @@ fun TvQuickActionCard(
     accentContainer: Color = TvColors.SurfaceContainerHighest,
     enabled: Boolean = true,
 ) {
+    TvQuickActionCardBody(
+        title = title,
+        accent = accent,
+        onClick = onClick,
+        modifier = modifier,
+        accentContainer = accentContainer,
+        enabled = enabled,
+    ) { tint ->
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/**
+ * Painter-backed overload of [TvQuickActionCard] so Home shortcuts can share the
+ * exact vector drawables used by the left navigation rail.
+ */
+@Composable
+fun TvQuickActionCard(
+    icon: Painter,
+    title: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentContainer: Color = TvColors.SurfaceContainerHighest,
+    enabled: Boolean = true,
+) {
+    TvQuickActionCardBody(
+        title = title,
+        accent = accent,
+        onClick = onClick,
+        modifier = modifier,
+        accentContainer = accentContainer,
+        enabled = enabled,
+    ) { tint ->
+        Icon(
+            painter = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvQuickActionCardBody(
+    title: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentContainer: Color = TvColors.SurfaceContainerHighest,
+    enabled: Boolean = true,
+    iconContent: @Composable (tint: Color) -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     val chevronOffset by animateDpAsState(
         targetValue = if (focused) 3.dp else 0.dp,
         animationSpec = TvMotion.expressive(),
         label = "quickActionChevron",
     )
+    val iconTint = if (enabled) accent else TvColors.DisabledContent
 
     Surface(
         onClick = onClick,
@@ -699,12 +790,7 @@ fun TvQuickActionCard(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (enabled) accent else TvColors.DisabledContent,
-                    modifier = Modifier.size(22.dp),
-                )
+                iconContent(iconTint)
             }
             Spacer(Modifier.width(TvSpacing.CardGap))
             Text(
@@ -952,14 +1038,13 @@ fun TvActivityWave(
     val allowedColor = TvColors.Success
     val blockedColor = TvColors.Warning
     val guideColor = TvColors.BorderVariant.copy(alpha = 0.6f)
+    val waveCd = stringResource(R.string.tv_home_wave_cd_fmt, summary.first, summary.second)
 
     Spacer(
         modifier = modifier
             .height(TvSizes.ActivityWaveCompositionHeight)
             .clearAndSetSemantics {
-                contentDescription =
-                    "Network activity: ${summary.first} allowed, " +
-                        "${summary.second} blocked in the selected window"
+                contentDescription = waveCd
             }
             .drawWithCache {
                 val w = size.width
@@ -1087,9 +1172,9 @@ fun TvWaveLegend(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap + 4.dp),
         modifier = modifier,
     ) {
-        TvWaveLegendItem(label = "Network", color = TvColors.Primary)
-        TvWaveLegendItem(label = "Allowed", color = TvColors.Success)
-        TvWaveLegendItem(label = "Blocked", color = TvColors.Warning)
+        TvWaveLegendItem(label = stringResource(R.string.lbl_network), color = TvColors.Primary)
+        TvWaveLegendItem(label = stringResource(R.string.lbl_allowed), color = TvColors.Success)
+        TvWaveLegendItem(label = stringResource(R.string.lbl_blocked), color = TvColors.Warning)
     }
 }
 

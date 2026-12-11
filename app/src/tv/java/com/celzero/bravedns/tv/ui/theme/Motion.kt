@@ -175,7 +175,7 @@ object TvSizes {
     val PressedScale = 0.982f
 
     // Repeated component dimensions.
-    val RailWidth = 236.dp
+    val RailWidth = 252.dp
     val RailItem = 52.dp
     val RailIcon = 24.dp
     val ToggleTile = 44.dp
