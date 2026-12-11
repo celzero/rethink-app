@@ -47,9 +47,10 @@ import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.database.SmartDnsEndpoint
 import com.celzero.bravedns.database.SmartDnsEndpointRepository
 import com.celzero.bravedns.service.EventLogger
-import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.TcpProxyHelper
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet
 import com.celzero.bravedns.util.Constants
@@ -82,8 +83,8 @@ internal constructor(
 ) {
     private val braveModeObserver: MutableLiveData<Int> = MutableLiveData()
     private var pcapFilePath: String = ""
-    private var customSocks5Endpoint: ProxyEndpoint? = null
-    private var customHttpEndpoint: ProxyEndpoint? = null
+    @Volatile private var customSocks5Endpoint: ProxyEndpoint? = null
+    @Volatile private var customHttpEndpoint: ProxyEndpoint? = null
     private var orbotEndpoint: ProxyEndpoint? = null
 
     companion object {
@@ -605,10 +606,11 @@ internal constructor(
 
     private fun postConnectedDnsName(name: String, url: String = "") {
         connectedDns.postValue(name)
-        if (url.isEmpty()) {
-            persistentState.connectedDnsName = name
-        } else {
-            persistentState.connectedDnsName = "$name,$url"
+        val nextValue = if (url.isEmpty()) name else "$name,$url"
+        val unchanged = persistentState.connectedDnsName == nextValue
+        persistentState.connectedDnsName = nextValue
+        if (unchanged) {
+            VpnController.notifyDnsConfigChanged()
         }
     }
 
@@ -898,6 +900,10 @@ internal constructor(
         return getDnsType() == DnsType.RETHINK_REMOTE
     }
 
+    suspend fun isRethinkDnsPlusConnected(): Boolean {
+        return isRethinkDnsConnected() && getRethinkPlusEndpoint()?.isActive == true
+    }
+
     suspend fun enableSystemDns() {
         if (getDnsType() != DnsType.SYSTEM_DNS) {
             removeConnectionStatus()
@@ -1174,10 +1180,12 @@ internal constructor(
                 if (type.isSocks5Enabled()) {
                     persistentState.customSocks5AllApps = true
                     persistentState.customSocks5Enabled = true
+                    persistentState.customProxyAllAppsMigrated = false
                 }
                 if (type.isProxyTypeHasHttp()) {
                     persistentState.customHttpAllApps = true
                     persistentState.customHttpEnabled = true
+                    persistentState.customProxyAllAppsMigrated = false
                 }
                 persistentState.proxyProvider = ProxyProvider.NONE.name
                 persistentState.proxyType = ProxyType.NONE.name
@@ -1200,6 +1208,7 @@ internal constructor(
         if (WireguardManager.isAnyWgActive() && !persistentState.wireguardEnabled) {
             persistentState.wireguardEnabled = true
         }
+        migrateCustomProxyAllAppsIfNeeded()
         persistentState.multiProxyMigrated = true
         persistentState.updateProxyStatus()
     }
@@ -1391,26 +1400,247 @@ internal constructor(
         return proxyEndpointRepository.getConnectedHttpProxy()
     }
 
+    fun getCustomSocks5EndpointsLiveData(): LiveData<List<ProxyEndpoint>> {
+        return proxyEndpointRepository.getEndpointsByModeLiveData(ProxyManager.ProxyMode.SOCKS5.value)
+    }
+
+    fun getCustomHttpEndpointsLiveData(): LiveData<List<ProxyEndpoint>> {
+        return proxyEndpointRepository.getEndpointsByModeLiveData(ProxyManager.ProxyMode.HTTP.value)
+    }
+
+    suspend fun getCustomProxyEndpoints(mode: Int): List<ProxyEndpoint> {
+        return proxyEndpointRepository.getEndpointsByMode(mode)
+    }
+
+    suspend fun getProxyEndpointById(id: Int): ProxyEndpoint? {
+        return proxyEndpointRepository.getById(id)
+    }
+
+    private fun parseAllAppsProfileIds(raw: String): Set<String> {
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun isAllAppsForProxyProfile(proxyId: String): Boolean {
+        if (proxyId.isBlank()) return false
+        return proxyId in parseAllAppsProfileIds(persistentState.customProxyAllAppsIds)
+    }
+
+    suspend fun migrateCustomProxyAllAppsIfNeeded() {
+        if (persistentState.customProxyAllAppsMigrated) return
+        val ids = parseAllAppsProfileIds(persistentState.customProxyAllAppsIds).toMutableSet()
+        if (persistentState.customSocks5AllApps) {
+            runCatching { getSocks5ProxyDetails()?.id }
+                .getOrNull()
+                ?.takeIf { it > 0 }
+                ?.let { ids.add(ProxyManager.s5ProxyId(it)) }
+        }
+        if (persistentState.customHttpAllApps) {
+            runCatching { getHttpProxyDetails()?.id }
+                .getOrNull()
+                ?.takeIf { it > 0 }
+                ?.let { ids.add(ProxyManager.httpProxyId(it)) }
+        }
+        persistentState.customProxyAllAppsIds = ids.joinToString(",")
+        persistentState.customProxyAllAppsMigrated = true
+    }
+
+    suspend fun setAllAppsForProxyProfile(mode: Int, endpointId: Int, allApps: Boolean) {
+        migrateCustomProxyAllAppsIfNeeded()
+        if (endpointId <= 0) return
+        val profilePid = ProxyManager.customProxyId(mode, endpointId)
+        val ids = parseAllAppsProfileIds(persistentState.customProxyAllAppsIds).toMutableSet()
+        if (allApps) ids.add(profilePid) else ids.remove(profilePid)
+        persistentState.customProxyAllAppsIds = ids.joinToString(",")
+
+        val isHttp = mode == ProxyManager.ProxyMode.HTTP.value
+        val activeId = if (isHttp) getHttpProxyDetails()?.id else getSocks5ProxyDetails()?.id
+        if (activeId == endpointId) {
+            if (isHttp) {
+                persistentState.customHttpAllApps = allApps
+            } else {
+                persistentState.customSocks5AllApps = allApps
+            }
+        }
+    }
+
+    suspend fun saveCustomProxyEndpoint(
+        proxyEndpoint: ProxyEndpoint,
+        activate: Boolean = false
+    ): ProxyEndpoint {
+        val isHttp = proxyEndpoint.proxyMode == ProxyManager.ProxyMode.HTTP.value
+        val prevActive = if (isHttp) getHttpProxyDetails() else getSocks5ProxyDetails()
+        val prevFwdr = prevActive?.proxyAppName.orEmpty()
+        val isEnabledForMode = if (isHttp) isCustomHttpProxyEnabled() else isCustomSocks5Enabled()
+
+        if (proxyEndpoint.id == 0 && !activate) {
+            proxyEndpoint.isSelected = false
+        }
+
+        val saved =
+            if (proxyEndpoint.id == 0) {
+                val newId = proxyEndpointRepository.insertAndReturnId(proxyEndpoint).toInt()
+                proxyEndpointRepository.getById(newId)
+                    ?: ProxyEndpoint(
+                        newId,
+                        proxyEndpoint.proxyName,
+                        proxyEndpoint.proxyMode,
+                        proxyEndpoint.proxyType,
+                        proxyEndpoint.proxyAppName,
+                        proxyEndpoint.proxyIP,
+                        proxyEndpoint.proxyPort,
+                        proxyEndpoint.userName,
+                        proxyEndpoint.password,
+                        proxyEndpoint.isSelected,
+                        proxyEndpoint.isCustom,
+                        proxyEndpoint.isUDP,
+                        proxyEndpoint.modifiedDataTime,
+                        proxyEndpoint.latency
+                    )
+            } else {
+                proxyEndpointRepository.update(proxyEndpoint)
+                proxyEndpointRepository.getById(proxyEndpoint.id) ?: proxyEndpoint
+            }
+
+        if (activate) {
+            return activateCustomProxyEndpoint(saved)
+        }
+
+        val isUpdatingActive =
+            isEnabledForMode && (saved.isSelected || prevActive?.id == saved.id)
+        if (isUpdatingActive) {
+            if (isHttp) {
+                customHttpEndpoint = saved
+            } else {
+                customSocks5Endpoint = saved
+            }
+            notifyCustomProxyUpdated(isHttp, prevFwdr != saved.proxyAppName.orEmpty())
+        } else {
+            if (isHttp && customHttpEndpoint?.id == saved.id) {
+                customHttpEndpoint = saved
+            } else if (!isHttp && customSocks5Endpoint?.id == saved.id) {
+                customSocks5Endpoint = saved
+            }
+        }
+        return saved
+    }
+
+    suspend fun activateCustomProxyEndpoint(endpoint: ProxyEndpoint): ProxyEndpoint {
+        migrateCustomProxyAllAppsIfNeeded()
+        val isHttp = endpoint.proxyMode == ProxyManager.ProxyMode.HTTP.value
+        val prevActive = if (isHttp) getHttpProxyDetails() else getSocks5ProxyDetails()
+        val prevFwdr = prevActive?.proxyAppName.orEmpty()
+        val wasEnabled = if (isHttp) isCustomHttpProxyEnabled() else isCustomSocks5Enabled()
+
+        val ensured =
+            if (endpoint.id == 0) {
+                val newId = proxyEndpointRepository.insertAndReturnId(endpoint).toInt()
+                proxyEndpointRepository.getById(newId)
+                    ?: ProxyEndpoint(
+                        newId,
+                        endpoint.proxyName,
+                        endpoint.proxyMode,
+                        endpoint.proxyType,
+                        endpoint.proxyAppName,
+                        endpoint.proxyIP,
+                        endpoint.proxyPort,
+                        endpoint.userName,
+                        endpoint.password,
+                        isSelected = true,
+                        endpoint.isCustom,
+                        endpoint.isUDP,
+                        endpoint.modifiedDataTime,
+                        endpoint.latency
+                    )
+            } else {
+                endpoint
+            }
+
+        proxyEndpointRepository.selectEndpoint(ensured.id, ensured.proxyMode)
+        val active =
+            (proxyEndpointRepository.getById(ensured.id) ?: ensured).also {
+                it.isSelected = true
+            }
+
+        val profilePid = ProxyManager.customProxyId(active.proxyMode, active.id)
+        val profileAllApps = isAllAppsForProxyProfile(profilePid)
+        if (isHttp) {
+            customHttpEndpoint = active
+            persistentState.customHttpAllApps = profileAllApps
+        } else {
+            customSocks5Endpoint = active
+            persistentState.customSocks5AllApps = profileAllApps
+        }
+
+        if (!wasEnabled) {
+            addProxy(
+                if (isHttp) ProxyType.HTTP else ProxyType.SOCKS5,
+                ProxyProvider.CUSTOM
+            )
+        } else {
+            notifyCustomProxyUpdated(isHttp, prevFwdr != active.proxyAppName.orEmpty())
+        }
+        return active
+    }
+
+    suspend fun deactivateCustomProxy(mode: Int) {
+        val isHttp = mode == ProxyManager.ProxyMode.HTTP.value
+        proxyEndpointRepository.clearSelectionForMode(mode)
+        if (isHttp) {
+            customHttpEndpoint = null
+            removeProxy(ProxyType.HTTP, ProxyProvider.CUSTOM)
+        } else {
+            customSocks5Endpoint = null
+            removeProxy(ProxyType.SOCKS5, ProxyProvider.CUSTOM)
+        }
+    }
+
+    suspend fun deleteCustomProxyEndpoint(endpoint: ProxyEndpoint) {
+        val isHttp = endpoint.proxyMode == ProxyManager.ProxyMode.HTTP.value
+        val isEnabledForMode = if (isHttp) isCustomHttpProxyEnabled() else isCustomSocks5Enabled()
+        val activeId = (if (isHttp) getHttpProxyDetails() else getSocks5ProxyDetails())?.id
+        if (isEnabledForMode && (endpoint.isSelected || activeId == endpoint.id)) {
+            deactivateCustomProxy(endpoint.proxyMode)
+        }
+        if (endpoint.id > 0) {
+            proxyEndpointRepository.deleteById(endpoint.id)
+            val profilePid = ProxyManager.customProxyId(endpoint.proxyMode, endpoint.id)
+            ProxyManager.removeProxyId(profilePid)
+            val ids = parseAllAppsProfileIds(persistentState.customProxyAllAppsIds).toMutableSet()
+            if (ids.remove(profilePid)) {
+                persistentState.customProxyAllAppsIds = ids.joinToString(",")
+            }
+        }
+        if (isHttp) {
+            if (customHttpEndpoint?.id == endpoint.id) customHttpEndpoint = null
+        } else {
+            if (customSocks5Endpoint?.id == endpoint.id) customSocks5Endpoint = null
+        }
+    }
+
+    private suspend fun notifyCustomProxyUpdated(isHttp: Boolean, forwarderChanged: Boolean) {
+        if (isHttp) {
+            if (forwarderChanged) {
+                VpnController.onCustomHttpForwarderChanged()
+            } else {
+                VpnController.readdHttpProxy()
+            }
+        } else {
+            if (forwarderChanged) {
+                VpnController.onCustomSocks5ForwarderChanged()
+            } else {
+                VpnController.readdSocks5Proxy()
+            }
+        }
+    }
+
     // saves the endpoint and turns custom socks5 on
     suspend fun updateCustomSocks5Proxy(proxyEndpoint: ProxyEndpoint) {
-        val wasEnabled = isCustomSocks5Enabled()
-        saveCustomSocks5Endpoint(proxyEndpoint)
-        if (!wasEnabled) addProxy(ProxyType.SOCKS5, ProxyProvider.CUSTOM)
+        saveCustomProxyEndpoint(proxyEndpoint, activate = true)
     }
 
     // saves the endpoint without changing the on/off state; a running socks5 picks it up now
     suspend fun saveCustomSocks5Endpoint(proxyEndpoint: ProxyEndpoint) {
-        val prevFwdr = getSocks5ProxyDetails()?.proxyAppName.orEmpty()
-        proxyEndpointRepository.update(proxyEndpoint)
-        customSocks5Endpoint = proxyEndpoint
-        if (!isCustomSocks5Enabled()) return
-
-        // the flag does not change, so the pref listener won't fire; re-add directly
-        if (prevFwdr != proxyEndpoint.proxyAppName.orEmpty()) {
-            VpnController.onCustomSocks5ForwarderChanged()
-        } else {
-            VpnController.readdSocks5Proxy()
-        }
+        saveCustomProxyEndpoint(proxyEndpoint, activate = false)
     }
 
     suspend fun updateOrbotProxy(proxyEndpoint: ProxyEndpoint) {
@@ -1420,29 +1650,12 @@ internal constructor(
 
     // saves the endpoint and turns custom http on
     suspend fun updateCustomHttpProxy(proxyEndpoint: ProxyEndpoint) {
-        val wasEnabled = isCustomHttpProxyEnabled()
-        saveCustomHttpEndpoint(proxyEndpoint)
-        if (!wasEnabled) addProxy(ProxyType.HTTP, ProxyProvider.CUSTOM)
+        saveCustomProxyEndpoint(proxyEndpoint, activate = true)
     }
 
     // saves the endpoint without changing the on/off state; a running http proxy picks it up now
     suspend fun saveCustomHttpEndpoint(proxyEndpoint: ProxyEndpoint) {
-        val prevFwdr = getHttpProxyDetails()?.proxyAppName.orEmpty()
-        if (proxyEndpoint.id == 0) {
-            proxyEndpointRepository.insert(proxyEndpoint)
-            customHttpEndpoint = proxyEndpointRepository.getHttpProxyDetails() ?: proxyEndpoint
-        } else {
-            proxyEndpointRepository.update(proxyEndpoint)
-            customHttpEndpoint = proxyEndpoint
-        }
-        if (!isCustomHttpProxyEnabled()) return
-
-        // the flag does not change, so the pref listener won't fire; re-add directly
-        if (prevFwdr != proxyEndpoint.proxyAppName.orEmpty()) {
-            VpnController.onCustomHttpForwarderChanged()
-        } else {
-            VpnController.readdHttpProxy()
-        }
+        saveCustomProxyEndpoint(proxyEndpoint, activate = false)
     }
 
     suspend fun updateOrbotHttpProxy(proxyEndpoint: ProxyEndpoint) {

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
+import androidx.paging.cachedIn
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
@@ -117,7 +118,7 @@ fun RpnRemoteServiceLogsScreen() {
     val activeCount by repository.activeCount().collectAsImmutableState(0)
     val totalCount by repository.logsCount().collectAsImmutableState(0L)
 
-    val pager = remember(filter, query) {
+    val pagedFlow = remember(filter, query, scope) {
         Pager(
             config = PagingConfig(
                 pageSize = LIVEDATA_PAGE_SIZE,
@@ -129,9 +130,9 @@ fun RpnRemoteServiceLogsScreen() {
                 onlyActive = filter.onlyActive,
                 servicePattern = filter.servicePattern,
             )
-        }
+        }.flow.cachedIn(scope)
     }
-    val items: LazyPagingItems<RemoteServiceLog> = pager.flow.collectAsLazyPagingItems()
+    val items: LazyPagingItems<RemoteServiceLog> = pagedFlow.collectAsLazyPagingItems()
     val overlayVisible = selectedLog != null || showClearConfirm
 
     TvScreenScaffold(
@@ -516,12 +517,12 @@ private fun RpnRemoteServiceLogsScreenPreview() {
     )
     RethinkTvTheme {
         TvScreenScaffold(
-            title = "Remote service logs",
-            subtitle = "Inspect remote device connections",
+            title = stringResource(R.string.rpn_remote_service_logs_screen_title),
+            subtitle = stringResource(R.string.rpn_remote_service_logs_subtitle),
             compactHeader = true,
             headerTrailing = {
                 TvStatusPill(
-                    text = "1 connected",
+                    text = stringResource(R.string.rpn_remote_service_logs_active_badge, 1),
                     active = true,
                     severity = PillSeverity.SUCCESS,
                 )

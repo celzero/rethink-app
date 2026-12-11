@@ -829,6 +829,8 @@ object RpnProxyManager : KoinComponent {
         persistentState.rpnConfigHandlingManual = false
         persistentState.rpnAlwaysChangeIdentity = false
         persistentState.rpnPort = 0
+        persistentState.clearNonAutoRemoteServicePorts()
+        VpnController.stopAllRemoteServices()
         Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: persistent-state config restored to defaults")
 
         val (servers, _) = fetchAndConstructWinLocations()
@@ -2612,6 +2614,8 @@ object RpnProxyManager : KoinComponent {
                     Logger.i(LOG_TAG_PROXY, "$TAG; updateWinProxy: re-added server key=${config.key}")
                 } else {
                     Logger.w(LOG_TAG_PROXY, "$TAG; updateWinProxy: failed to re-add server key=${config.key}: ${result.second}")
+                    VpnController.stopRemoteServicesForServer(config.key)
+                    persistentState.removeRemoteServicePorts(config.key)
                     // Mark as disabled in cache + DB so the UI reflects the real state
                     winCacheMutex.withLock {
                         winServersCache.firstOrNull { it.key == config.key }?.isEnabled = false
@@ -2643,6 +2647,10 @@ object RpnProxyManager : KoinComponent {
             }
 
             if (removedConfigs.isNotEmpty()) {
+                removedConfigs.forEach { removed ->
+                    VpnController.stopRemoteServicesForServer(removed.key)
+                    persistentState.removeRemoteServicePorts(removed.key)
+                }
                 Logger.w(LOG_TAG_PROXY, "$TAG; updateWinProxy: emitting removal event for ${removedConfigs.size} server(s)")
                 // Emit on the shared-flow so any active ServerSelectionFragment shows the sheet
                 _serverRemovedEvent.tryEmit(removedConfigs)
@@ -3352,6 +3360,7 @@ object RpnProxyManager : KoinComponent {
             }
                 try {
                     countryConfigRepo.update(config)
+                    persistentState.removeRemoteServicePorts(key)
                     Logger.i(LOG_TAG_PROXY, "$TAG; disableWinServer: disabled rpn: $key")
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_PROXY, "$TAG; disableWinServer: failed to update DB for $key: ${e.message}", e)

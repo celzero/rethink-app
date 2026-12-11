@@ -15,6 +15,9 @@
  */
 package com.celzero.bravedns.net.go
 
+import com.celzero.firestack.backend.Backend
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import inet.ipaddr.IPAddress
 import inet.ipaddr.IPAddressString
 import java.net.URI
@@ -33,8 +36,32 @@ sealed interface RemoteServiceStartResult {
 
     data object NoWifi : RemoteServiceStartResult
 
+    data object ServerUnavailable : RemoteServiceStartResult
+
     data object Failed : RemoteServiceStartResult
 }
+
+data class RemoteServicePortPair(
+    val socks5Port: Int = RemoteServiceConfig.AUTO_PORT,
+    val httpPort: Int = RemoteServiceConfig.AUTO_PORT
+) {
+    val isAllAuto: Boolean
+        get() = socks5Port == RemoteServiceConfig.AUTO_PORT &&
+            httpPort == RemoteServiceConfig.AUTO_PORT
+
+    fun portFor(type: GoVpnAdapter.RemoteServiceType): Int {
+        return when (type) {
+            GoVpnAdapter.RemoteServiceType.SOCKS5 -> socks5Port
+            GoVpnAdapter.RemoteServiceType.HTTP -> httpPort
+        }
+    }
+}
+
+data class RemoteServicePortConflict(
+    val serverKey: String,
+    val type: GoVpnAdapter.RemoteServiceType,
+    val port: Int
+)
 
 data class RemoteServiceConfig(
     val port: Int = AUTO_PORT,
@@ -78,11 +105,131 @@ data class RemoteServiceConfig(
         // apps cannot bind privileged ports
         const val MIN_PORT = 1024
         const val MAX_PORT = 65535
+        const val AUTO_KEY = "AUTO"
 
+        private const val JSON_KEY_SOCKS5 = "socks5"
+        private const val JSON_KEY_HTTP = "http"
         private const val LOOPBACK_IPV4 = "127.0.0.1"
+
+        fun normalizeServerKey(serverKey: String?): String {
+            val trimmed = serverKey?.trim().orEmpty()
+            return if (
+                trimmed.isEmpty() ||
+                trimmed.equals(AUTO_KEY, ignoreCase = true) ||
+                trimmed == Backend.RpnWin
+            ) {
+                AUTO_KEY
+            } else {
+                trimmed
+            }
+        }
+
+        fun isAutoServerKey(serverKey: String?): Boolean = normalizeServerKey(serverKey) == AUTO_KEY
 
         fun hasPortConflict(firstPort: Int, secondPort: Int): Boolean =
             firstPort != AUTO_PORT && firstPort == secondPort
+
+        /**
+         * Returns the first conflict if fixed non-zero [port] for `(targetServerKey, targetType)`
+         * matches another configured server/protocol entry or an active running listener.
+         */
+        fun findPortConflict(
+            targetServerKey: String,
+            targetType: GoVpnAdapter.RemoteServiceType,
+            port: Int,
+            configuredPorts: Map<String, RemoteServicePortPair>,
+            runningPorts: Map<GoVpnAdapter.RemoteServiceKey, Int> = emptyMap()
+        ): RemoteServicePortConflict? {
+            if (port == AUTO_PORT) return null
+            val normalizedTarget = normalizeServerKey(targetServerKey)
+
+            for ((rawKey, pair) in configuredPorts) {
+                val normalizedKey = normalizeServerKey(rawKey)
+                for (type in GoVpnAdapter.RemoteServiceType.entries) {
+                    if (normalizedKey == normalizedTarget && type == targetType) continue
+                    if (pair.portFor(type) == port) {
+                        return RemoteServicePortConflict(normalizedKey, type, port)
+                    }
+                }
+            }
+
+            for ((activeKey, activePort) in runningPorts) {
+                val normalizedKey = normalizeServerKey(activeKey.serverKey)
+                if (normalizedKey == normalizedTarget && activeKey.type == targetType) continue
+                if (activePort == port) {
+                    return RemoteServicePortConflict(normalizedKey, activeKey.type, port)
+                }
+            }
+            return null
+        }
+
+        fun parseServerPortsJson(json: String?): Map<String, RemoteServicePortPair> {
+            val raw = json?.trim().orEmpty()
+            if (raw.isEmpty()) return emptyMap()
+            return try {
+                val root = JsonParser.parseString(raw)
+                if (!root.isJsonObject) return emptyMap()
+                val obj = root.asJsonObject
+                val parsed = linkedMapOf<String, RemoteServicePortPair>()
+                for ((rawKey, elem) in obj.entrySet()) {
+                    val key = normalizeServerKey(rawKey)
+                    if (key == AUTO_KEY || !elem.isJsonObject) continue
+                    val entryObj = elem.asJsonObject
+                    val s5 = parseStoredPort(entryObj, JSON_KEY_SOCKS5)
+                    val http = parseStoredPort(entryObj, JSON_KEY_HTTP)
+                    val pair = RemoteServicePortPair(s5, http)
+                    if (!pair.isAllAuto) {
+                        parsed[key] = pair
+                    }
+                }
+                parsed
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
+        fun encodeServerPortsJson(ports: Map<String, RemoteServicePortPair>): String {
+            val root = JsonObject()
+            for ((rawKey, pair) in ports) {
+                val key = normalizeServerKey(rawKey)
+                if (key == AUTO_KEY) continue
+                val s5 = sanitizePort(pair.socks5Port)
+                val http = sanitizePort(pair.httpPort)
+                if (s5 == AUTO_PORT && http == AUTO_PORT) continue
+                val entryObj = JsonObject()
+                entryObj.addProperty(JSON_KEY_SOCKS5, s5)
+                entryObj.addProperty(JSON_KEY_HTTP, http)
+                root.add(key, entryObj)
+            }
+            return if (root.size() == 0) "" else root.toString()
+        }
+
+        fun configuredPort(
+            serverKey: String?,
+            type: GoVpnAdapter.RemoteServiceType,
+            autoSocks5Port: Int,
+            autoHttpPort: Int,
+            serverPortsJson: String?
+        ): Int {
+            val norm = normalizeServerKey(serverKey)
+            if (norm == AUTO_KEY) {
+                return when (type) {
+                    GoVpnAdapter.RemoteServiceType.SOCKS5 -> autoSocks5Port
+                    GoVpnAdapter.RemoteServiceType.HTTP -> autoHttpPort
+                }
+            }
+            return parseServerPortsJson(serverPortsJson)[norm]?.portFor(type) ?: AUTO_PORT
+        }
+
+        private fun parseStoredPort(obj: JsonObject, field: String): Int {
+            val prop = obj.get(field) ?: return AUTO_PORT
+            if (!prop.isJsonPrimitive) return AUTO_PORT
+            val port = runCatching { prop.asInt }.getOrNull() ?: return AUTO_PORT
+            return sanitizePort(port)
+        }
+
+        private fun sanitizePort(port: Int): Int =
+            if (port in MIN_PORT..MAX_PORT) port else AUTO_PORT
 
         // blank means auto; anything else must be a bindable port
         fun parsePort(text: String): Int? {
@@ -110,6 +257,16 @@ data class RemoteServiceConfig(
             val ip = parseLiteralIp(rawHost) ?: return ""
             return if (isLocalBindIp(ip)) port.toString() else ""
         }
+
+        fun isLoopbackIp(ip: String?): Boolean {
+            val trimmed = ip?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            if (trimmed.equals("localhost", ignoreCase = true)) return true
+            val parsed = parseLiteralIp(trimmed) ?: return trimmed.startsWith("127.") || trimmed == "::1"
+            return parsed.toInetAddress().isLoopbackAddress
+        }
+
+        fun hasRealWifiIp(ip: String?): Boolean = !ip.isNullOrBlank() && !isLoopbackIp(ip)
 
         /**
          * Builds the user-facing `scheme://host:port` URL for a running listener.

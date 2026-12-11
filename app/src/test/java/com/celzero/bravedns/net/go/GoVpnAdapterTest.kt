@@ -12,6 +12,8 @@ package com.celzero.bravedns.net.go
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.DoHEndpoint
+import com.celzero.bravedns.database.DoTEndpoint
 import com.celzero.bravedns.RethinkDnsApplication
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
@@ -70,6 +72,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -171,6 +174,10 @@ class GoVpnAdapterTest : KoinTest {
             isAccessible = true
             set(adapter, tunnel)
         }
+        GoVpnAdapter::class.java.getDeclaredField("trackedRemoteServiceKeys").apply {
+            isAccessible = true
+            set(adapter, ConcurrentHashMap.newKeySet<GoVpnAdapter.RemoteServiceKey>())
+        }
 
         return adapter
     }
@@ -260,7 +267,6 @@ class GoVpnAdapterTest : KoinTest {
             job.cancelAndJoin()
             assertTrue(job.isCancelled)
             verify(exactly = 1) { server.stop() }
-            verify { services.bridge(Backend.SVCSOCKS5, "") }
             verify { services.removeServer(Backend.SVCSOCKS5) }
             assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
         } finally {
@@ -308,11 +314,13 @@ class GoVpnAdapterTest : KoinTest {
             verify(exactly = 1) { server.start() }
 
             adapter.closeTun()
+            verify(exactly = 1) { services.removeAll() }
             verify(exactly = 1) { tunnel.disconnect() }
 
             advanceUntilIdle()
             assertNull(starting.await())
-            verify(exactly = 0) { services.removeServer(any()) }
+            verify { server.stop() }
+            verify { services.removeServer(Backend.SVCSOCKS5) }
             assertNull(adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.SOCKS5))
             assertNull(adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5))
         } finally {
@@ -452,26 +460,21 @@ class GoVpnAdapterTest : KoinTest {
     }
 
     @Test
-    fun `legacy socks5 start falls back to stop then start when initial status is running`() = runTest {
+    fun `socks5 start failure does not call stop then start and removes server`() = runTest {
         val oldDebug = RethinkDnsApplication.DEBUG
         RethinkDnsApplication.DEBUG = true
         try {
-            val (adapter, _, server) = listenerAdapter()
-            var startCalls = 0
-            every { server.start() } answers {
-                startCalls++
-                if (startCalls == 1) throw IllegalStateException("svc: service is running")
-            }
+            val (adapter, services, server) = listenerAdapter()
+            every { server.start() } throws IllegalStateException("svc: service is running")
 
             val starting = async {
                 adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
             }
             advanceUntilIdle()
-            val info = starting.await()
-            assertNotNull(info)
-            assertEquals("1080", info?.port)
+            assertNull(starting.await())
+            verify(exactly = 1) { server.start() }
             verify(exactly = 1) { server.stop() }
-            verify(exactly = 2) { server.start() }
+            verify(exactly = 1) { services.removeServer(Backend.SVCSOCKS5) }
         } finally {
             RethinkDnsApplication.DEBUG = oldDebug
         }
@@ -602,6 +605,204 @@ class GoVpnAdapterTest : KoinTest {
             verify { services.bridge(Backend.SVCHTTP, "win-new") }
             verify(exactly = 0) { services.refreshServers() }
         }
+
+    @Test
+    fun `multi-server remote services use per-server ids bridge child proxies and rebridge on fork`() =
+        runTest {
+            val tunnel = mockk<Tunnel>(relaxed = true)
+            val (adapter, services, _) = listenerAdapter(tunnel)
+            val win = tunnel.proxies.rpn().win()
+            val usProxy = mockk<Proxy>(relaxed = true)
+            val deProxy = mockk<Proxy>(relaxed = true)
+            val usReforkedProxy = mockk<Proxy>(relaxed = true)
+            every { usProxy.id() } returns "wgyrpnus-nyc"
+            every { deProxy.id() } returns "wgyrpnde-fra"
+            every { usReforkedProxy.id() } returns "wgyrpnus-nyc-v2"
+            every { win.get("us-nyc") } returns usProxy
+            every { win.get("de-fra") } returns deProxy
+            every { win.has("us-nyc") } returns false
+            every { win.fork("us-nyc") } answers {
+                every { win.get("us-nyc") } returns usReforkedProxy
+                usReforkedProxy
+            }
+
+            every { persistentState.remoteSvcServerPortsJson } returns
+                """{"us-nyc":{"socks5":1081,"http":0},"de-fra":{"socks5":0,"http":8082}}"""
+
+            val usSocks = async {
+                adapter.startRemoteService(
+                    GoVpnAdapter.RemoteServiceType.SOCKS5,
+                    RemoteServiceConfig(port = 1081),
+                    serverKey = "us-nyc"
+                )
+            }
+            val deHttp = async {
+                adapter.startRemoteService(
+                    GoVpnAdapter.RemoteServiceType.HTTP,
+                    RemoteServiceConfig(port = 8082),
+                    serverKey = "de-fra"
+                )
+            }
+            advanceUntilIdle()
+
+            val usInfo = usSocks.await()
+            val deInfo = deHttp.await()
+            assertNotNull(usInfo)
+            assertNotNull(deInfo)
+            assertEquals("svcsocks5:us-nyc", usInfo?.id)
+            assertEquals("us-nyc", usInfo?.serverKey)
+            assertEquals("1081", usInfo?.port)
+            assertEquals("svchttp:de-fra", deInfo?.id)
+            assertEquals("de-fra", deInfo?.serverKey)
+            assertEquals("8082", deInfo?.port)
+
+            verify { services.bridge("svcsocks5:us-nyc", "wgyrpnus-nyc") }
+            verify { services.bridge("svchttp:de-fra", "wgyrpnde-fra") }
+
+            // Re-adding/forking child server re-bridges its active listener without refreshServers
+            val addRes = adapter.addNewWinServer("us-nyc")
+            assertTrue(addRes.first)
+            verify { services.bridge("svcsocks5:us-nyc", "wgyrpnus-nyc-v2") }
+            verify(exactly = 0) { services.refreshServers() }
+
+            // Stopping one child server leaves the other running
+            adapter.stopRemoteServicesForServer("us-nyc")
+            assertNull(adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.SOCKS5, "us-nyc"))
+            assertNotNull(adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.HTTP, "de-fra"))
+
+            adapter.stopAllRemoteServices()
+            assertNull(adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.HTTP, "de-fra"))
+            assertTrue(adapter.trackedRemoteServiceKeys().isEmpty())
+        }
+
+    @Test
+    fun `stopRemoteServicesForServer matches tracked child keys case-insensitively`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val (adapter, services, _) = listenerAdapter(tunnel)
+        val win = tunnel.proxies.rpn().win()
+        val usProxy = mockk<Proxy>(relaxed = true)
+        every { usProxy.id() } returns "wgyrpnus-nyc"
+        every { win.get("us-nyc") } returns usProxy
+        every { persistentState.remoteSvcServerPortsJson } returns """{"us-nyc":{"socks5":1081,"http":0}}"""
+
+        val started = async {
+            adapter.startRemoteService(
+                GoVpnAdapter.RemoteServiceType.SOCKS5,
+                RemoteServiceConfig(port = 1081),
+                serverKey = "us-nyc"
+            )
+        }
+        advanceUntilIdle()
+        assertNotNull(started.await())
+
+        adapter.stopRemoteServicesForServer("US-NYC")
+        verify { services.removeServer("svcsocks5:us-nyc") }
+        assertNull(adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.SOCKS5, "us-nyc"))
+        assertTrue(adapter.trackedRemoteServiceKeys().isEmpty())
+    }
+
+    @Test
+    fun `unregisterWin stopRpnProxy and closeTun invoke removeAll and clear tracked keys`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val (adapter, services, _) = listenerAdapter(tunnel)
+        every { persistentState.remoteSvcSocks5Port } returns 1080
+
+        val s1 = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+        }
+        advanceUntilIdle()
+        assertNotNull(s1.await())
+        assertTrue(adapter.trackedRemoteServiceKeys().isNotEmpty())
+
+        adapter.unregisterWin()
+        verify(exactly = 1) { services.removeAll() }
+        assertTrue(adapter.trackedRemoteServiceKeys().isEmpty())
+
+        val s2 = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+        }
+        advanceUntilIdle()
+        assertNotNull(s2.await())
+
+        adapter.stopRpnProxy()
+        verify(exactly = 2) { services.removeAll() }
+        assertTrue(adapter.trackedRemoteServiceKeys().isEmpty())
+
+        val s3 = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+        }
+        advanceUntilIdle()
+        assertNotNull(s3.await())
+
+        adapter.closeTun()
+        verify(exactly = 3) { services.removeAll() }
+        verify(exactly = 1) { tunnel.disconnect() }
+        assertTrue(adapter.trackedRemoteServiceKeys().isEmpty())
+    }
+
+    @Test
+    fun `startRemoteService rebridges existing running server and discards if rebridge fails`() =
+        runTest {
+            val tunnel = mockk<Tunnel>(relaxed = true)
+            val (adapter, services, server) = listenerAdapter(tunnel)
+            val win = tunnel.proxies.rpn().win()
+            every { persistentState.remoteSvcSocks5Port } returns 1080
+
+            val first = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+            }
+            advanceUntilIdle()
+            assertNotNull(first.await())
+
+            every { win.id() } returns "win-updated"
+            val second = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+            }
+            advanceUntilIdle()
+            assertNotNull(second.await())
+            verify(exactly = 1) { services.bridge(Backend.SVCSOCKS5, "win-updated") }
+            verify(exactly = 1) { services.addServer(Backend.SVCSOCKS5, Backend.SVCSOCKS5, any()) }
+
+            every { win.id() } returns null
+            val failed = async {
+                adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+            }
+            advanceUntilIdle()
+            assertNull(failed.await())
+            verify(atLeast = 1) { server.stop() }
+            verify(atLeast = 1) { services.removeServer(Backend.SVCSOCKS5) }
+            assertNull(adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.SOCKS5))
+        }
+
+    @Test
+    fun `rebridgeActiveRemoteService discards listener when bridge fails`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val (adapter, services, server) = listenerAdapter(tunnel)
+        every { persistentState.remoteSvcSocks5Port } returns 1080
+
+        val started = async {
+            adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, RemoteServiceConfig(port = 1080))
+        }
+        advanceUntilIdle()
+        assertNotNull(started.await())
+
+        val rpn = tunnel.proxies.rpn()
+        val win = mockk<com.celzero.firestack.backend.RpnProxy>(relaxed = true)
+        every { win.id() } returns "win-broken"
+        every { rpn.win() } returns win
+        every { services.bridge(Backend.SVCSOCKS5, "win-broken") } throws IllegalStateException("bridge failed")
+
+        val rebridgeMethod = GoVpnAdapter::class.java.getDeclaredMethod(
+            "rebridgeActiveRemoteService",
+            com.celzero.firestack.backend.Rpn::class.java
+        )
+        rebridgeMethod.isAccessible = true
+        rebridgeMethod.invoke(adapter, rpn)
+
+        verify { services.removeServer(Backend.SVCSOCKS5) }
+        verify { server.stop() }
+        assertTrue(adapter.trackedRemoteServiceKeys().isEmpty())
+    }
 
     private fun constructSocks5ViaReflection(target: Any): String {
         val m = target::class.java.declaredMethods.first { it.name == "constructSocks5ProxyUrl" }
@@ -972,6 +1173,118 @@ class GoVpnAdapterTest : KoinTest {
         adapter.proxyReaches()
 
         assertTrue(true)
+    }
+
+    @Test
+    fun `resolveDohUrlAndIps prefers trimmed dohIp over catalog lookup`() {
+        val adapter = newAdapter(mockk(relaxed = true))
+        val doh = DoHEndpoint(
+            id = 1,
+            dohName = "Custom",
+            dohURL = "https://dns.google/dns-query",
+            dohIp = " 1.2.3.4 , , 5.6.7.8 ",
+            dohExplanation = null,
+            isSelected = true,
+            isCustom = true,
+            isSecure = true,
+            modifiedDataTime = 0L,
+            latency = 0,
+        )
+
+        val (url, ips) = adapter.resolveDohUrlAndIps(doh)
+
+        assertEquals("https://dns.google/dns-query", url)
+        assertEquals("1.2.3.4,5.6.7.8", ips)
+    }
+
+    @Test
+    fun `resolveDohUrlAndIps falls back when dohIp blank and downgrades uppercase https when insecure`() {
+        val adapter = newAdapter(mockk(relaxed = true))
+        val doh = DoHEndpoint(
+            id = 2,
+            dohName = "Downgraded",
+            dohURL = "HTTPS://dns.google/dns-query",
+            dohIp = "   ",
+            dohExplanation = null,
+            isSelected = true,
+            isCustom = true,
+            isSecure = false,
+            modifiedDataTime = 0L,
+            latency = 0,
+        )
+
+        val (url, ips) = adapter.resolveDohUrlAndIps(doh)
+
+        assertEquals("http://dns.google/dns-query", url)
+        assertEquals(GoVpnAdapter.getIpString(context, "HTTPS://dns.google/dns-query"), ips)
+    }
+
+    @Test
+    fun `resolveDotUrlAndIps normalizes uppercase tls scheme brackets ipv6 and respects isSecure`() {
+        val adapter = newAdapter(mockk(relaxed = true))
+        val bareIpv6Secure = DoTEndpoint(
+            id = 1,
+            name = "CF v6",
+            url = "TLS://2606:4700:4700::1111",
+            desc = null,
+            isSelected = true,
+            isCustom = true,
+            isSecure = true,
+            modifiedDataTime = 0L,
+            latency = 0,
+        )
+        val insecure = DoTEndpoint(
+            id = 2,
+            name = "Insecure",
+            url = "tls://dns.quad9.net",
+            desc = null,
+            isSelected = true,
+            isCustom = true,
+            isSecure = false,
+            modifiedDataTime = 0L,
+            latency = 0,
+        )
+
+        val (secureUrl, _) = adapter.resolveDotUrlAndIps(bareIpv6Secure)
+        val (insecureUrl, _) = adapter.resolveDotUrlAndIps(insecure)
+
+        assertEquals("tls://[2606:4700:4700::1111]", secureUrl)
+        assertEquals("dns.quad9.net", insecureUrl)
+    }
+
+    @Test
+    fun `resolveDohUrlAndIps trims dohIp list and preserves ipv6 brackets without double wrapping dot`() {
+        val adapter = newAdapter(mockk(relaxed = true))
+        val dohV6 = DoHEndpoint(
+            id = 3,
+            dohName = "CF v6",
+            dohURL = "https://cloudflare-dns.com/dns-query",
+            dohIp = " 2606:4700:4700::1111 , 2606:4700:4700::1001 ",
+            dohExplanation = null,
+            isSelected = true,
+            isCustom = true,
+            isSecure = true,
+            modifiedDataTime = 0L,
+            latency = 0,
+        )
+        val dotBracketedWithPort = DoTEndpoint(
+            id = 3,
+            name = "CF v6 Port",
+            url = "TLS://[2606:4700:4700::1111]:853",
+            desc = null,
+            isSelected = true,
+            isCustom = true,
+            isSecure = true,
+            modifiedDataTime = 0L,
+            latency = 0,
+        )
+
+        val (dohUrl, dohIps) = adapter.resolveDohUrlAndIps(dohV6)
+        val (dotUrl, _) = adapter.resolveDotUrlAndIps(dotBracketedWithPort)
+
+        assertEquals("https://cloudflare-dns.com/dns-query", dohUrl)
+        assertEquals("2606:4700:4700::1111,2606:4700:4700::1001", dohIps)
+        assertEquals("tls://[2606:4700:4700::1111]:853", dotUrl)
     }
 
     @Test

@@ -41,9 +41,9 @@ import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.MiscSettingsActivity.BioMetricType
 import com.celzero.bravedns.ui.activity.PauseActivity
+import com.celzero.bravedns.ui.activity.RpnRemoteServiceActivity
 import com.celzero.bravedns.ui.activity.WgMainActivity
 import com.celzero.bravedns.ui.fragment.RethinkPlusDashboardFragment
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_IAB_CONFLICT_NAME
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_IAB_CONFLICT_VALUE
@@ -128,13 +128,27 @@ class NotificationHandlerActivity: BaseActivity() {
     // firewall activity from notification action. Need to handle the pause state for those cases
     @Suppress("DEPRECATION")
     private fun handleNotificationIntent(intent: Intent) {
-        // app not started launch home screen
-        if (!VpnController.isOn()) {
+        if (isAppLocked()) {
             trampoline(TrampolineType.NONE, intent)
             return
         }
 
-        if (isAppLocked()) {
+        // Billing/registration errors and remote service alerts should still route when VPN is off.
+        val vpnOptionalType =
+            when {
+                isPurchaseConflictIntent(intent) -> TrampolineType.PURCHASE_CONFLICT
+                isDeviceNotRegisteredIntent(intent) -> TrampolineType.RPN_DEVICE_NOT_REGISTERED
+                isDeviceAuthErrorIntent(intent) -> TrampolineType.DEVICE_AUTH_ERROR
+                isRemoteServiceIntent(intent) -> TrampolineType.REMOTE_SERVICE
+                else -> null
+            }
+        if (vpnOptionalType != null) {
+            trampoline(vpnOptionalType, intent)
+            return
+        }
+
+        // app not started launch home screen
+        if (!VpnController.isOn()) {
             trampoline(TrampolineType.NONE, intent)
             return
         }
@@ -151,14 +165,6 @@ class NotificationHandlerActivity: BaseActivity() {
                 TrampolineType.NEW_APP_INSTALL_DIALOG
             } else if (isWireGuardIntent(intent)) {
                 TrampolineType.WIREGUARD_ACTIVITY
-            } else if (isPurchaseConflictIntent(intent)) {
-                TrampolineType.PURCHASE_CONFLICT
-            } else if (isDeviceNotRegisteredIntent(intent)) {
-                TrampolineType.RPN_DEVICE_NOT_REGISTERED
-            } else if (isDeviceAuthErrorIntent(intent)) {
-                TrampolineType.DEVICE_AUTH_ERROR
-            } else if (isRemoteServiceIntent(intent)) {
-                TrampolineType.REMOTE_SERVICE
             } else {
                 TrampolineType.NONE
             }
@@ -312,12 +318,7 @@ class NotificationHandlerActivity: BaseActivity() {
                 launchTvHomeAndFinish(TV_REMOTE_SERVICE_ROUTE)
                 return
             }
-            val intent =
-                FragmentHostActivity.createIntent(
-                    context = this,
-                    fragmentClass = ServerSelectionFragment::class.java,
-                    args = Bundle()
-                )
+            val intent = Intent(this, RpnRemoteServiceActivity::class.java)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             startActivity(intent)
             finish()
@@ -395,6 +396,10 @@ class NotificationHandlerActivity: BaseActivity() {
     }
 
     private fun handleAccessibilitySettings() {
+        if (Utilities.isTvFlavour()) {
+            launchTvHomeAndFinish(TV_HOME_ROUTE)
+            return
+        }
         val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.lbl_action_required)
         builder.setMessage(R.string.alert_firewall_accessibility_regrant_explanation)

@@ -225,7 +225,7 @@ object VpnController : KoinComponent {
     }
 
     fun getPauseCountDownObserver(): MutableLiveData<Long>? {
-        return rvpn?.getPauseCountDownObserver()
+        return rvpn?.getPauseCountDownObserver() ?: PauseTimer.getPauseCountDownObserver()
     }
 
     fun increasePauseDuration(durationMs: Long) {
@@ -250,25 +250,43 @@ object VpnController : KoinComponent {
 
     suspend fun startRemoteService(
         type: GoVpnAdapter.RemoteServiceType,
-        config: RemoteServiceConfig
+        config: RemoteServiceConfig,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
     ): RemoteServiceStartResult {
-        return rvpn?.startRemoteService(type, config) ?: RemoteServiceStartResult.NoTunnel
+        return rvpn?.startRemoteService(type, config, serverKey) ?: RemoteServiceStartResult.NoTunnel
     }
 
-    suspend fun stopRemoteService(type: GoVpnAdapter.RemoteServiceType) {
-        rvpn?.stopRemoteService(type)
+    suspend fun stopRemoteService(
+        type: GoVpnAdapter.RemoteServiceType,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ) {
+        rvpn?.stopRemoteService(type, serverKey)
+    }
+
+    suspend fun stopRemoteServicesForServer(serverKey: String) {
+        rvpn?.stopRemoteServicesForServer(serverKey)
     }
 
     suspend fun stopAllRemoteServices() {
         rvpn?.stopAllRemoteServices()
     }
 
-    suspend fun remoteServiceStatus(type: GoVpnAdapter.RemoteServiceType): Int? {
-        return rvpn?.remoteServiceStatus(type)
+    suspend fun remoteServiceStatus(
+        type: GoVpnAdapter.RemoteServiceType,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ): Int? {
+        return rvpn?.remoteServiceStatus(type, serverKey)
     }
 
-    fun remoteServiceInfo(type: GoVpnAdapter.RemoteServiceType): GoVpnAdapter.RemoteServiceInfo? {
-        return rvpn?.remoteServiceInfo(type)
+    fun remoteServiceInfo(
+        type: GoVpnAdapter.RemoteServiceType,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ): GoVpnAdapter.RemoteServiceInfo? {
+        return rvpn?.remoteServiceInfo(type, serverKey)
+    }
+
+    suspend fun getActiveRemoteServices(): Map<GoVpnAdapter.RemoteServiceKey, Pair<Int, GoVpnAdapter.RemoteServiceInfo>> {
+        return rvpn?.getActiveRemoteServices() ?: emptyMap()
     }
 
     suspend fun getProxyStats(id: String): RouterStats? {
@@ -474,6 +492,10 @@ object VpnController : KoinComponent {
 
     suspend fun registerAndFetchWinConfig(entitlementBytes: ByteArray?, stateBytes: ByteArray?, deviceId: String): ByteArray? {
         return rvpn?.registerAndFetchWinIfNeeded(entitlementBytes, stateBytes, deviceId)
+    }
+
+    fun notifyDnsConfigChanged() {
+        rvpn?.refreshDnsOnConfigUpdate()
     }
 
     suspend fun updateWin(): WinUpdateResult {

@@ -21,7 +21,9 @@ import androidx.lifecycle.MutableLiveData
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.DnsCryptRelayEndpoint
+import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServicePortPair
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.ui.activity.AntiCensorshipActivity
 import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet
@@ -119,6 +121,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val REMOTE_SVC_HTTP_PORT = "remote_svc_http_port"
         const val REMOTE_SVC_HTTP_USER = "remote_svc_http_user"
         const val REMOTE_SVC_HTTP_PASSWORD = "remote_svc_http_password"
+        const val REMOTE_SVC_SERVER_PORTS = "remote_svc_server_ports"
 
         // -1 = no override; other values = ProtoTranslationMode.id override
         const val ADV_SETTINGS_FORCE_PT_MODE_ID = "adv_setting_force_pt_mode_id"
@@ -233,6 +236,111 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var remoteSvcHttpPort by intPref(REMOTE_SVC_HTTP_PORT).withDefault<Int>(RemoteServiceConfig.AUTO_PORT)
     var remoteSvcHttpUser by stringPref(REMOTE_SVC_HTTP_USER).withDefault<String>("")
     var remoteSvcHttpPassword by stringPref(REMOTE_SVC_HTTP_PASSWORD).withDefault<String>("")
+    var remoteSvcServerPortsJson by stringPref(REMOTE_SVC_SERVER_PORTS).withDefault<String>("")
+
+    fun getRemoteServiceGlobalUser(): String {
+        if (remoteSvcSocks5User.isNotBlank() && remoteSvcSocks5Password.isNotBlank()) {
+            return remoteSvcSocks5User.trim()
+        }
+        if (remoteSvcHttpUser.isNotBlank() && remoteSvcHttpPassword.isNotBlank()) {
+            return remoteSvcHttpUser.trim()
+        }
+        return ""
+    }
+
+    fun getRemoteServiceGlobalPassword(): String {
+        if (remoteSvcSocks5User.isNotBlank() && remoteSvcSocks5Password.isNotBlank()) {
+            return remoteSvcSocks5Password
+        }
+        if (remoteSvcHttpUser.isNotBlank() && remoteSvcHttpPassword.isNotBlank()) {
+            return remoteSvcHttpPassword
+        }
+        return ""
+    }
+
+    fun hasRemoteServiceGlobalAuth(): Boolean {
+        return getRemoteServiceGlobalUser().isNotBlank() &&
+            getRemoteServiceGlobalPassword().isNotBlank()
+    }
+
+    fun setRemoteServiceGlobalAuth(user: String, password: String) {
+        val trimmedUser = user.trim()
+        val effectiveUser = if (trimmedUser.isNotEmpty() && password.isNotBlank()) trimmedUser else ""
+        val effectivePass = if (effectiveUser.isNotEmpty()) password else ""
+        remoteSvcSocks5User = effectiveUser
+        remoteSvcSocks5Password = effectivePass
+        remoteSvcHttpUser = effectiveUser
+        remoteSvcHttpPassword = effectivePass
+    }
+
+    fun getRemoteServicePort(
+        serverKey: String,
+        type: GoVpnAdapter.RemoteServiceType
+    ): Int {
+        return RemoteServiceConfig.configuredPort(
+            serverKey = serverKey,
+            type = type,
+            autoSocks5Port = remoteSvcSocks5Port,
+            autoHttpPort = remoteSvcHttpPort,
+            serverPortsJson = remoteSvcServerPortsJson
+        )
+    }
+
+    fun getAllRemoteServicePorts(): Map<String, RemoteServicePortPair> {
+        val map = linkedMapOf<String, RemoteServicePortPair>()
+        map[RemoteServiceConfig.AUTO_KEY] = RemoteServicePortPair(
+            socks5Port = remoteSvcSocks5Port,
+            httpPort = remoteSvcHttpPort
+        )
+        map.putAll(RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson))
+        return map
+    }
+
+    fun setRemoteServicePorts(
+        serverKey: String,
+        socks5Port: Int,
+        httpPort: Int
+    ) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == RemoteServiceConfig.AUTO_KEY) {
+            remoteSvcSocks5Port = socks5Port
+            remoteSvcHttpPort = httpPort
+            return
+        }
+        val map = RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson).toMutableMap()
+        val pair = RemoteServicePortPair(socks5Port = socks5Port, httpPort = httpPort)
+        if (pair.isAllAuto) {
+            map.remove(norm)
+        } else {
+            map[norm] = pair
+        }
+        remoteSvcServerPortsJson = RemoteServiceConfig.encodeServerPortsJson(map)
+    }
+
+    fun removeRemoteServicePorts(serverKey: String) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == RemoteServiceConfig.AUTO_KEY) return
+        val map = RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson).toMutableMap()
+        if (map.remove(norm) != null) {
+            remoteSvcServerPortsJson = RemoteServiceConfig.encodeServerPortsJson(map)
+        }
+    }
+
+    fun clearNonAutoRemoteServicePorts() {
+        remoteSvcServerPortsJson = ""
+    }
+
+    fun buildRemoteServiceConfig(
+        serverKey: String,
+        type: GoVpnAdapter.RemoteServiceType
+    ): RemoteServiceConfig? {
+        val config = RemoteServiceConfig(
+            port = getRemoteServicePort(serverKey, type),
+            userName = getRemoteServiceGlobalUser(),
+            password = getRemoteServiceGlobalPassword()
+        )
+        return if (config.isValid) config else null
+    }
 
     // whether the apps can bypass the tunnel on-demand
     // default: true for play store flavor
@@ -293,6 +401,12 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // when true, custom http routes all apps alongside any other active proxies
     var customHttpAllApps by booleanPref("proxy_custom_http_all_apps").withDefault<Boolean>(false)
+
+    // comma-separated per-profile custom proxy IDs (e.g. "S51,HTTP2") with route-all-apps enabled
+    var customProxyAllAppsIds by stringPref("proxy_custom_all_apps_ids").withDefault<String>("")
+
+    // set once legacy per-protocol all-apps flags have been migrated into customProxyAllAppsIds
+    var customProxyAllAppsMigrated by booleanPref("proxy_custom_all_apps_migrated").withDefault<Boolean>(false)
 
     // orbot is tracked apart from proxyProvider/proxyType so it can run alongside all other proxies
     var orbotEnabled by booleanPref(ORBOT_ENABLED).withDefault<Boolean>(false)

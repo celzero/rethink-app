@@ -40,6 +40,8 @@ import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.CountryConfig
 import com.celzero.bravedns.database.DnsCryptRelayEndpoint
+import com.celzero.bravedns.database.DoHEndpoint
+import com.celzero.bravedns.database.DoTEndpoint
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.ProxyEndpoint
@@ -118,6 +120,7 @@ import org.koin.core.component.inject
 import java.io.File
 import java.net.URI
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -134,6 +137,8 @@ class GoVpnAdapter : KoinComponent {
     private var tunnel: Tunnel
     private var context: Context
     private var externalScope: CoroutineScope
+    private val trackedRemoteServiceKeys: MutableSet<RemoteServiceKey> =
+        ConcurrentHashMap.newKeySet()
 
     constructor(
         context: Context,
@@ -177,7 +182,7 @@ class GoVpnAdapter : KoinComponent {
         // addDefaultTransport(appConfig.getDefaultDns())
         // TODO: ideally the values required for transport, alg and rdns should be set in the
         // opts itself.
-        setRDNS()
+        setRDNS(fromInit = true)
         setPlusStrategy()
         addTransport()
         setWireguardTunnelModeIfNeeded()
@@ -380,6 +385,40 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
+    internal fun resolveDohUrlAndIps(doh: DoHEndpoint): Pair<String, String> {
+        val customIps = doh.dohIp
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.joinToString(",")
+            .orEmpty()
+        val ips = customIps.ifEmpty { getIpString(context, doh.dohURL) }
+        val url = if (!doh.isSecure) {
+            Logger.d(LOG_TAG_VPN, "$TAG changing url from https to http for ${doh.dohURL}")
+            doh.dohURL.replaceFirst(Regex("^https://", RegexOption.IGNORE_CASE), "http://")
+        } else {
+            doh.dohURL
+        }
+        return url to ips
+    }
+
+    internal fun resolveDotUrlAndIps(dot: DoTEndpoint): Pair<String, String> {
+        val stripped = dot.url.trim().replaceFirst(Regex("^tls://", RegexOption.IGNORE_CASE), "")
+        val ips = getIpString(context, stripped)
+        val bracketed = if (!stripped.startsWith("[") && stripped.count { it == ':' } >= 2) {
+            "[$stripped]"
+        } else {
+            stripped
+        }
+        val url = if (dot.isSecure) {
+            Logger.d(LOG_TAG_VPN, "$TAG adding tls to url for $stripped")
+            "tls://$bracketed"
+        } else {
+            stripped
+        }
+        return url to ips
+    }
+
     private suspend fun addDohTransport(id: String) {
         Logger.v(LOG_TAG_VPN, "$TAG addDohTransport")
         var url: String? = null
@@ -390,13 +429,8 @@ class GoVpnAdapter : KoinComponent {
                 fallbackToRethinkDefault()
                 return
             }
-            url = doh.dohURL
-            val ips: String = getIpString(context, url)
-            // change the url from https to http if the isSecure is false
-            if (!doh.isSecure) {
-                Logger.d(LOG_TAG_VPN, "$TAG changing url from https to http for $url")
-                url = url.replace("https", "http")
-            }
+            val (resolvedUrl, ips) = resolveDohUrlAndIps(doh)
+            url = resolvedUrl
             // add replaces the existing transport with the same id if successful
             // so no need to remove the transport before adding
             Intra.addDoHTransport(tunnel, id, url, ips)
@@ -430,14 +464,8 @@ class GoVpnAdapter : KoinComponent {
                 fallbackToRethinkDefault()
                 return
             }
-            url = dot.url
-            // if tls is present, remove it and pass it to getIpString
-            val ips: String = getIpString(context, url.replace("tls://", ""))
-            if (dot.isSecure && !url.startsWith("tls")) {
-                Logger.d(LOG_TAG_VPN, "$TAG adding tls to url for $url")
-                // add tls to the url if isSecure is true and the url does not start with tls
-                url = "tls://$url"
-            }
+            val (resolvedUrl, ips) = resolveDotUrlAndIps(dot)
+            url = resolvedUrl
             // add replaces the existing transport with the same id if successful
             // so no need to remove the transport before adding
             Intra.addDoTTransport(tunnel, id, url, ips)
@@ -756,9 +784,9 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    suspend fun setRDNS() {
+    suspend fun setRDNS(fromInit: Boolean = false) {
         // always set the remote blocklist
-        setRDNSRemote()
+        setRDNSRemote(fromInit = fromInit)
 
         // Set brave dns to tunnel - Local/Remote
         Logger.d(LOG_TAG_VPN, "$TAG set brave dns to tunnel (local/remote)")
@@ -775,7 +803,7 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    private suspend fun setRDNSRemote() {
+    private suspend fun setRDNSRemote(fromInit: Boolean = false) {
         Logger.d(LOG_TAG_VPN, "$TAG init remote rdns mode")
         try {
             val remoteDir =
@@ -789,6 +817,7 @@ class GoVpnAdapter : KoinComponent {
             if (remoteFile?.exists() == true) {
                 getResolver()?.setRdnsRemote(remoteFile.absolutePath)
                 Logger.i(LOG_TAG_VPN, "$TAG remote-rdns enabled")
+                flushPendingRemoteBlocklistIfNeeded(allowAddTransport = !fromInit)
                 logEvent(
                     Severity.LOW,
                     "set remote rdns",
@@ -810,6 +839,39 @@ class GoVpnAdapter : KoinComponent {
                 "error enabling remote rdns, reason: ${ex.message}"
             )
         }
+    }
+
+    private suspend fun flushPendingRemoteBlocklistIfNeeded(allowAddTransport: Boolean) {
+        if (!persistentState.rdnsPlusApplyPending) return
+        val rdns = getRDNS(RethinkBlocklistManager.RethinkBlocklistType.REMOTE) ?: return
+        val endpoint = appConfig.getRethinkPlusEndpoint() ?: return
+        val tags = RethinkBlocklistManager.getSelectedFileTagsRemote().toSet()
+        val stamp = if (tags.isEmpty()) {
+            ""
+        } else {
+            try {
+                rdns.flagsToStamp(tags.joinToString(","), Backend.EB32)
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "$TAG err encoding pending rdns stamp: ${e.message}")
+                return
+            }
+        }
+        val baseUrl = if (endpoint.url.contains(Constants.MAX_ENDPOINT)) {
+            Constants.RETHINK_BASE_URL_MAX
+        } else {
+            Constants.RETHINK_BASE_URL_SKY
+        }
+        val count = if (stamp.isEmpty()) 0 else tags.size
+        appConfig.updateRethinkEndpoint(Constants.RETHINK_DNS_PLUS, baseUrl + stamp, count)
+        persistentState.rdnsPlusApplyPending = false
+        if (appConfig.isRethinkDnsPlusConnected()) {
+            persistentState.setRemoteBlocklistCount(count)
+            appConfig.enableRethinkDnsPlus()
+            if (allowAddTransport) {
+                addTransport()
+            }
+        }
+        Logger.i(LOG_TAG_VPN, "$TAG flushed pending remote blocklist selection: count=$count")
     }
 
     private suspend fun setDnscryptRelaysIfAny() {
@@ -2083,6 +2145,12 @@ class GoVpnAdapter : KoinComponent {
     }
 
     suspend fun closeTun() {
+        trackedRemoteServiceKeys.clear()
+        try {
+            tunnel.services?.removeAll()
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_VPN, "$TAG err stopping remote services on closeTun: ${e.message}")
+        }
         try {
             if (tunnel.isConnected) {
                 // this is not the only place where tunnel is disconnected
@@ -3256,11 +3324,17 @@ class GoVpnAdapter : KoinComponent {
 
         return try {
             // if id is empty or AUTO, resolve to the current win proxy id from the tunnel
-            val iid = if (id.isEmpty() || id.equals(AUTO_SERVER_ID, true)) tunnel.proxies.rpn().win().id() else id
+            val isAuto = id.isEmpty() || id.equals(AUTO_SERVER_ID, true)
+            val iid = if (isAuto) tunnel.proxies.rpn().win().id() else id
             Logger.vv(LOG_TAG_PROXY, "initiating reconnect for id: $iid")
             val p = tunnel.proxies.rpn().win().fork(iid)
             // track the re-add so that the global proxy handler keeps monitoring it
             GlobalProxyHandler.track(if (iid.startsWith(Backend.RpnWin)) iid else Backend.RpnWin + iid)
+            if (isAuto) {
+                rebridgeActiveRemoteService(tunnel.proxies.rpn())
+            } else {
+                rebridgeRemoteServicesForServer(id)
+            }
             Logger.i(LOG_TAG_PROXY, "$TAG reconnected rpn proxy: $iid")
             logEvent(Severity.LOW, "reconnect rpn proxy", "reconnected rpn proxy: $iid")
             true
@@ -3350,18 +3424,55 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
+    data class RemoteServiceKey(
+        val serverKey: String,
+        val type: RemoteServiceType
+    ) {
+        companion object {
+            fun of(serverKey: String, type: RemoteServiceType): RemoteServiceKey =
+                RemoteServiceKey(RemoteServiceConfig.normalizeServerKey(serverKey), type)
+        }
+    }
+
     data class RemoteServiceInfo(
         val type: RemoteServiceType,
         val id: String,
         val addr: String,
-        val port: String
+        val port: String,
+        val serverKey: String = AUTO_SERVER_ID
     )
 
-    private fun serverId(type: RemoteServiceType): String = type.label
+    private fun serverId(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
+    ): String {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        return if (norm == AUTO_SERVER_ID) {
+            type.label
+        } else {
+            "${type.label}:$norm"
+        }
+    }
+
+    private suspend fun resolveRemoteServiceProxyId(serverKey: String): String? {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == AUTO_SERVER_ID) {
+            return tunnel.proxies.rpn().win()?.id()
+        }
+        val direct = getWinByKey(norm)?.id()
+        if (!direct.isNullOrEmpty()) return direct
+        if (norm.startsWith(Backend.RpnWin)) return null
+        return getWinByKey(Backend.RpnWin + norm)?.id()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun trackedRemoteServiceKeys(): Set<RemoteServiceKey> {
+        return trackedRemoteServiceKeys.toSet()
+    }
 
     suspend fun startRemoteService(
         type: RemoteServiceType,
-        config: RemoteServiceConfig
+        config: RemoteServiceConfig,
+        serverKey: String = AUTO_SERVER_ID
     ): RemoteServiceInfo? {
         if (!tunnel.isConnected) {
             Logger.e(LOG_TAG_VPN, "$TAG no tunnel, skip start remote service")
@@ -3372,19 +3483,44 @@ class GoVpnAdapter : KoinComponent {
             return null
         }
 
-        val targetSid = serverId(type)
-        val existing = getRemoteServer(type)
+        val key = RemoteServiceKey.of(serverKey, type)
+        val targetSid = serverId(type, key.serverKey)
+        val existing = getRemoteServer(type, key.serverKey)
         if (existing != null) {
+            val existingSid = existing.id().orEmpty().ifEmpty { targetSid }
             if (!isRemoteServiceStopped(statusOf(existing))) {
-                val existingInfo = serviceInfo(type, existing, config.port)
-                if (existingInfo.port.isNotEmpty()) {
-                    Logger.i(LOG_TAG_VPN, "$TAG remote service(${type.name}) already running, skip start")
+                val existingInfo = serviceInfo(type, existing, config.port, key.serverKey)
+                val existingWin = resolveRemoteServiceProxyId(key.serverKey)
+                if (existingWin.isNullOrEmpty()) {
+                    Logger.e(
+                        LOG_TAG_VPN,
+                        "$TAG no win(rpn) id for running remote service(${key.serverKey}/${type.name}), discarding"
+                    )
+                    discardRemoteService(tunnel.services, existing, existingSid)
+                    trackedRemoteServiceKeys.remove(key)
+                    return null
+                }
+                val rebridged = try {
+                    tunnel.services?.bridge(existingSid, existingWin)
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w(
+                        LOG_TAG_VPN,
+                        "$TAG err re-bridging existing remote service($existingSid) to $existingWin: ${e.message}"
+                    )
+                    false
+                }
+                if (rebridged && existingInfo.port.isNotEmpty()) {
+                    trackedRemoteServiceKeys.add(key)
+                    Logger.i(LOG_TAG_VPN, "$TAG remote service(${key.serverKey}/${type.name}) already running, skip start")
                     return existingInfo
                 }
             }
-            // discard a dead listener for this type before starting over
-            val existingSid = existing.id().orEmpty().ifEmpty { targetSid }
+            // discard a dead or unbridgeable listener for this server/type before starting over
             discardRemoteService(tunnel.services, existing, existingSid)
+            trackedRemoteServiceKeys.remove(key)
         }
 
         var server: Server? = null
@@ -3393,10 +3529,10 @@ class GoVpnAdapter : KoinComponent {
         var addAttempted = false
         var started = false
         return try {
-            // bridge requires the rpn win id; the service is useless without it
-            val win = tunnel.proxies.rpn().win()?.id()
+            // bridge requires the target rpn win proxy id; the service is useless without it
+            val win = resolveRemoteServiceProxyId(key.serverKey)
             if (win.isNullOrEmpty()) {
-                Logger.e(LOG_TAG_VPN, "$TAG no win(rpn) id, skip start remote service")
+                Logger.e(LOG_TAG_VPN, "$TAG no win(rpn) id for ${key.serverKey}, skip start remote service")
                 return null
             }
             // empty host lets go bind all interfaces; port 0 picks a free port
@@ -3422,70 +3558,124 @@ class GoVpnAdapter : KoinComponent {
                 return null
             }
             if (!tunnel.isConnected) return null
-            val info = serviceInfo(type, server, config.port)
+            val info = serviceInfo(type, server, config.port, key.serverKey)
             if (info.port.isEmpty()) {
                 Logger.e(
                     LOG_TAG_VPN,
-                    "$TAG remote service(${type.name}) started(svc) without valid local port (addr=${info.addr})"
+                    "$TAG remote service(${key.serverKey}/${type.name}) started(svc) without valid local port (addr=${info.addr})"
                 )
                 logEvent(
                     Severity.HIGH,
                     "remote service start error",
-                    "remote service(${type.name}) did not report a valid local port"
+                    "remote service(${key.serverKey}/${type.name}) did not report a valid local port"
                 )
                 return null
             }
+            trackedRemoteServiceKeys.add(key)
             Logger.i(
                 LOG_TAG_VPN,
-                "$TAG remote service(${type.name}) started(svc): $sid, addr: ${info.addr}, port: ${info.port}, win: $win"
+                "$TAG remote service(${key.serverKey}/${type.name}) started(svc): $sid, addr: ${info.addr}, port: ${info.port}, win: $win"
             )
             started = true
             info
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.e(LOG_TAG_VPN, "$TAG err start remote service(svc)(${type.name}): ${e.message}", e)
+            Logger.e(LOG_TAG_VPN, "$TAG err start remote service(svc)(${key.serverKey}/${type.name}): ${e.message}", e)
             logEvent(
                 Severity.HIGH,
                 "remote service start error",
-                "error starting remote service(${type.name}), reason: ${e.message}"
+                "error starting remote service(${key.serverKey}/${type.name}), reason: ${e.message}"
             )
             null
         } finally {
-            if (!started && addAttempted && tunnel.isConnected) {
-                val ownedServer = server ?: try {
-                    services?.getServer(targetSid)
-                } catch (e: Exception) {
-                    Logger.w(LOG_TAG_VPN, "$TAG could not recover remote service(${type.name})(svc): ${e.message}")
-                    null
-                }
-                if (ownedServer != null) {
+            if (!started) {
+                trackedRemoteServiceKeys.remove(key)
+                if (server != null) {
                     val cleanupSid = sid.ifEmpty {
-                        runCatching { ownedServer.id().orEmpty() }.getOrDefault("")
+                        runCatching { server.id().orEmpty() }.getOrDefault("")
                     }.ifEmpty { targetSid }
-                    discardRemoteService(services, ownedServer, cleanupSid)
+                    discardRemoteService(services, server, cleanupSid)
+                } else if (addAttempted && tunnel.isConnected) {
+                    val ownedServer = try {
+                        services?.getServer(targetSid)
+                    } catch (e: Exception) {
+                        Logger.w(LOG_TAG_VPN, "$TAG could not recover remote service(${key.serverKey}/${type.name})(svc): ${e.message}")
+                        null
+                    }
+                    if (ownedServer != null) {
+                        val cleanupSid = sid.ifEmpty {
+                            runCatching { ownedServer.id().orEmpty() }.getOrDefault("")
+                        }.ifEmpty { targetSid }
+                        discardRemoteService(services, ownedServer, cleanupSid)
+                    }
                 }
             }
         }
     }
 
-    suspend fun stopRemoteService(type: RemoteServiceType) {
-        val server = getRemoteServer(type) ?: return
-        try {
-            val sid = server.id().orEmpty().ifEmpty { serverId(type) }
-            discardRemoteService(tunnel.services, server, sid)
-            Logger.i(LOG_TAG_VPN, "$TAG remote service(${type.name}) stopped(svc): $sid")
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_VPN, "$TAG err stop remote service(${type.name})(svc): ${e.message}", e)
+    suspend fun stopRemoteService(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
+    ) {
+        val key = RemoteServiceKey.of(serverKey, type)
+        val keysToStop = linkedSetOf(key.serverKey)
+        trackedRemoteServiceKeys
+            .filter { it.type == type && it.serverKey.equals(key.serverKey, ignoreCase = true) }
+            .forEach {
+                keysToStop.add(it.serverKey)
+                trackedRemoteServiceKeys.remove(it)
+            }
+        for (srvKey in keysToStop) {
+            val targetSid = serverId(type, srvKey)
+            val server = getRemoteServer(type, srvKey)
+            if (server == null) {
+                try {
+                    tunnel.services?.removeServer(targetSid)
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_VPN, "$TAG err remove absent remote service($targetSid): ${e.message}")
+                }
+                continue
+            }
+            try {
+                val sid = server.id().orEmpty().ifEmpty { targetSid }
+                discardRemoteService(tunnel.services, server, sid)
+                Logger.i(LOG_TAG_VPN, "$TAG remote service($srvKey/${type.name}) stopped(svc): $sid")
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_VPN, "$TAG err stop remote service($srvKey/${type.name})(svc): ${e.message}", e)
+            }
+        }
+    }
+
+    suspend fun stopRemoteServicesForServer(serverKey: String) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        val keysToStop = linkedSetOf(norm)
+        trackedRemoteServiceKeys
+            .filter { it.serverKey.equals(norm, ignoreCase = true) }
+            .forEach { keysToStop.add(it.serverKey) }
+        for (srvKey in keysToStop) {
+            for (type in RemoteServiceType.entries) {
+                stopRemoteService(type, srvKey)
+            }
         }
     }
 
     suspend fun stopAllRemoteServices() {
-        if (!tunnel.isConnected) return
+        val keys = trackedRemoteServiceKeys.toMutableSet()
+        RemoteServiceType.entries.forEach { keys.add(RemoteServiceKey.of(AUTO_SERVER_ID, it)) }
+        trackedRemoteServiceKeys.clear()
+        if (!tunnel.isConnected) {
+            try {
+                tunnel.services?.removeAll()
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "$TAG err removeAll remote services when disconnected: ${e.message}")
+            }
+            return
+        }
         try {
-            for (type in RemoteServiceType.entries) {
-                val server = getRemoteServer(type) ?: continue
-                val sid = server.id().orEmpty().ifEmpty { serverId(type) }
+            for (key in keys) {
+                val server = getRemoteServer(key.type, key.serverKey) ?: continue
+                val sid = server.id().orEmpty().ifEmpty { serverId(key.type, key.serverKey) }
                 discardRemoteService(tunnel.services, server, sid)
             }
             tunnel.services?.removeAll()
@@ -3502,47 +3692,128 @@ class GoVpnAdapter : KoinComponent {
             Logger.w(LOG_TAG_VPN, "$TAG err getting win id for re-bridge: ${e.message}")
             null
         }
-        if (winId.isNullOrEmpty()) return
+        if (winId.isNullOrEmpty()) {
+            for (type in RemoteServiceType.entries) {
+                val key = RemoteServiceKey.of(AUTO_SERVER_ID, type)
+                trackedRemoteServiceKeys.remove(key)
+                val server = getRemoteServer(type, AUTO_SERVER_ID) ?: continue
+                val sid = server.id().orEmpty().ifEmpty { serverId(type, AUTO_SERVER_ID) }
+                discardRemoteService(tunnel.services, server, sid)
+            }
+            return
+        }
         for (type in RemoteServiceType.entries) {
-            val server = getRemoteServer(type) ?: continue
-            if (isRemoteServiceStopped(statusOf(server))) continue
-            val sid = server.id().orEmpty().ifEmpty { serverId(type) }
+            val key = RemoteServiceKey.of(AUTO_SERVER_ID, type)
+            val server = getRemoteServer(type, AUTO_SERVER_ID) ?: continue
+            val sid = server.id().orEmpty().ifEmpty { serverId(type, AUTO_SERVER_ID) }
+            if (isRemoteServiceStopped(statusOf(server))) {
+                trackedRemoteServiceKeys.remove(key)
+                discardRemoteService(tunnel.services, server, sid)
+                continue
+            }
             try {
                 tunnel.services?.bridge(sid, winId)
                 Logger.i(LOG_TAG_VPN, "$TAG re-bridged remote service($sid) to win: $winId")
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "$TAG err re-bridging remote service($sid): ${e.message}")
+                trackedRemoteServiceKeys.remove(key)
+                discardRemoteService(tunnel.services, server, sid)
             }
         }
     }
 
-    suspend fun remoteServiceStatus(type: RemoteServiceType): Int? {
-        val server = getRemoteServer(type) ?: return null
+    private suspend fun rebridgeRemoteServicesForServer(serverKey: String) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == AUTO_SERVER_ID) return
+        val activeForServer = trackedRemoteServiceKeys.filter {
+            it.serverKey.equals(norm, ignoreCase = true)
+        }
+        if (activeForServer.isEmpty()) return
+        val pid = resolveRemoteServiceProxyId(norm)
+        if (pid.isNullOrEmpty()) {
+            for (key in activeForServer) {
+                trackedRemoteServiceKeys.remove(key)
+                val server = getRemoteServer(key.type, key.serverKey) ?: continue
+                val sid = server.id().orEmpty().ifEmpty { serverId(key.type, key.serverKey) }
+                discardRemoteService(tunnel.services, server, sid)
+            }
+            return
+        }
+        for (key in activeForServer) {
+            val server = getRemoteServer(key.type, key.serverKey) ?: continue
+            val sid = server.id().orEmpty().ifEmpty { serverId(key.type, key.serverKey) }
+            if (isRemoteServiceStopped(statusOf(server))) {
+                trackedRemoteServiceKeys.remove(key)
+                discardRemoteService(tunnel.services, server, sid)
+                continue
+            }
+            try {
+                tunnel.services?.bridge(sid, pid)
+                Logger.i(LOG_TAG_VPN, "$TAG re-bridged remote service($sid) to child win: $pid")
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "$TAG err re-bridging remote service($sid): ${e.message}")
+                trackedRemoteServiceKeys.remove(key)
+                discardRemoteService(tunnel.services, server, sid)
+            }
+        }
+    }
+
+    private suspend fun rebridgeRemoteServicesForProxy(pid: String) {
+        if (!tunnel.isConnected) return
+        if (!pid.startsWith(Backend.RpnWin, ignoreCase = true)) return
+        val suffix = pid.substring(Backend.RpnWin.length)
+        val winId = getWinProxyId()
+        if (suffix.isEmpty() || suffix == "**" || suffix == "??" || pid == winId) {
+            val rpn = try {
+                tunnel.proxies.rpn()
+            } catch (_: Exception) {
+                null
+            }
+            if (rpn != null) {
+                rebridgeActiveRemoteService(rpn)
+            }
+        } else {
+            rebridgeRemoteServicesForServer(suffix)
+        }
+    }
+
+    suspend fun remoteServiceStatus(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
+    ): Int? {
+        val server = getRemoteServer(type, serverKey) ?: return null
         return try {
             server.status()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err get remote service(${type.name}) status: ${e.message}")
+            Logger.w(LOG_TAG_VPN, "$TAG err get remote service($serverKey/${type.name}) status: ${e.message}")
             null
         }
     }
 
-    fun remoteServiceInfo(type: RemoteServiceType): RemoteServiceInfo? {
-        val server = getRemoteServer(type) ?: return null
+    fun remoteServiceInfo(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
+    ): RemoteServiceInfo? {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        val server = getRemoteServer(type, norm) ?: return null
         return try {
-            val info = serviceInfo(type, server, configuredPort(type))
+            val info = serviceInfo(type, server, configuredPort(type, norm), norm)
             if (info.id.isEmpty() || info.port.isEmpty()) null else info
         } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err get remote service(${type.name}) info: ${e.message}")
+            Logger.w(LOG_TAG_VPN, "$TAG err get remote service($norm/${type.name}) info: ${e.message}")
             null
         }
     }
 
-    private fun getRemoteServer(type: RemoteServiceType): Server? {
+    private fun getRemoteServer(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
+    ): Server? {
         if (!tunnel.isConnected) return null
         return try {
-            val server = tunnel.services?.getServer(serverId(type)) ?: return null
+            val server = tunnel.services?.getServer(serverId(type, serverKey)) ?: return null
             if (!type.matches(server.type())) {
                 return null
             }
@@ -3550,19 +3821,24 @@ class GoVpnAdapter : KoinComponent {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err get remote service(${type.name}): ${e.message}")
+            Logger.w(LOG_TAG_VPN, "$TAG err get remote service($serverKey/${type.name}): ${e.message}")
             null
         }
     }
 
-    private fun configuredPort(type: RemoteServiceType): Int {
-        return when (type) {
-            RemoteServiceType.SOCKS5 -> persistentState.remoteSvcSocks5Port
-            RemoteServiceType.HTTP -> persistentState.remoteSvcHttpPort
-        }
+    private fun configuredPort(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
+    ): Int {
+        return RemoteServiceConfig.configuredPort(
+            serverKey = serverKey,
+            type = type,
+            autoSocks5Port = persistentState.remoteSvcSocks5Port,
+            autoHttpPort = persistentState.remoteSvcHttpPort,
+            serverPortsJson = persistentState.remoteSvcServerPortsJson
+        )
     }
 
-    // Start directly; fall back to Stop-then-Start only if legacy SOCKS5 reports already-running on init.
     private suspend fun listen(
         server: Server,
         type: RemoteServiceType,
@@ -3573,35 +3849,13 @@ class GoVpnAdapter : KoinComponent {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val needsStopFirst =
-                type == RemoteServiceType.SOCKS5 &&
-                    e.message?.contains("service is running", ignoreCase = true) == true
-            if (needsStopFirst) {
-                try {
-                    server.stop()
-                    server.start()
-                } catch (retryEx: Exception) {
-                    Logger.e(
-                        LOG_TAG_VPN,
-                        "$TAG err start remote service(${type.name}) listener: ${retryEx.message}",
-                        retryEx
-                    )
-                    logEvent(
-                        Severity.HIGH,
-                        "remote service start error",
-                        "error starting remote service(${type.name}) listener, reason: ${retryEx.message}"
-                    )
-                    return false
-                }
-            } else {
-                Logger.e(LOG_TAG_VPN, "$TAG err start remote service(${type.name}) listener: ${e.message}", e)
-                logEvent(
-                    Severity.HIGH,
-                    "remote service start error",
-                    "error starting remote service(${type.name}) listener, reason: ${e.message}"
-                )
-                return false
-            }
+            Logger.e(LOG_TAG_VPN, "$TAG err start remote service(${type.name}) listener: ${e.message}", e)
+            logEvent(
+                Severity.HIGH,
+                "remote service start error",
+                "error starting remote service(${type.name}) listener, reason: ${e.message}"
+            )
+            return false
         }
         repeat(LISTEN_CHECK_ATTEMPTS) {
             delay(LISTEN_CHECK_INTERVAL_MS.milliseconds)
@@ -3631,27 +3885,21 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    // unbridging a dead listener throws, so the removal is attempted regardless
-    private fun discardRemoteService(services: Services?, server: Server, sid: String) {
-        try {
-            server.stop()
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err stop discarded remote service($sid): ${e.message}")
-        }
+    private fun discardRemoteService(services: Services?, server: Server?, sid: String) {
         if (sid.isEmpty()) {
             Logger.w(LOG_TAG_VPN, "$TAG cannot remove remote service without an id")
-            return
+        } else {
+            try {
+                val removed = services?.removeServer(sid) == true
+                if (!removed) Logger.w(LOG_TAG_VPN, "$TAG could not remove remote service($sid)")
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "$TAG err discard remote service($sid): ${e.message}")
+            }
         }
         try {
-            services?.bridge(sid, "")
+            server?.stop()
         } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err unbridge remote service($sid): ${e.message}")
-        }
-        try {
-            val removed = services?.removeServer(sid) == true
-            if (!removed) Logger.w(LOG_TAG_VPN, "$TAG could not remove remote service($sid)")
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err discard remote service($sid): ${e.message}")
+            Logger.w(LOG_TAG_VPN, "$TAG err stop discarded remote service($sid): ${e.message}")
         }
     }
 
@@ -3659,7 +3907,8 @@ class GoVpnAdapter : KoinComponent {
     private fun serviceInfo(
         type: RemoteServiceType,
         server: Server,
-        configuredPort: Int
+        configuredPort: Int,
+        serverKey: String = AUTO_SERVER_ID
     ): RemoteServiceInfo {
         val sid = server.id().orEmpty()
         val addr = server.localAddr.orEmpty().ifEmpty { server.addr.orEmpty() }
@@ -3668,7 +3917,13 @@ class GoVpnAdapter : KoinComponent {
         } else {
             RemoteServiceConfig.extractLocalBoundPort(addr)
         }
-        return RemoteServiceInfo(type, sid, addr, port)
+        return RemoteServiceInfo(
+            type = type,
+            id = sid,
+            addr = addr,
+            port = port,
+            serverKey = RemoteServiceConfig.normalizeServerKey(serverKey)
+        )
     }
 
     suspend fun getWinByKey(key: String): Proxy? {
@@ -3802,6 +4057,7 @@ class GoVpnAdapter : KoinComponent {
     }
 
     suspend fun stopRpnProxy(): Boolean {
+        stopAllRemoteServices()
         if (!tunnel.isConnected) {
             Logger.i(LOG_TAG_PROXY, "$TAG no tunnel, skip stop win(rpn) proxy")
             return false
@@ -3839,6 +4095,7 @@ class GoVpnAdapter : KoinComponent {
 
             val alreadyAdded = win.has(key)
             if (alreadyAdded) {
+                rebridgeRemoteServicesForServer(key)
                 Logger.i(LOG_TAG_PROXY, "$TAG already added win(rpn) server: $key")
                 return Pair(true, "Already added server: $key")
             }
@@ -3855,6 +4112,7 @@ class GoVpnAdapter : KoinComponent {
             // track the add so that the global proxy handler can re-add if it goes missing
             GlobalProxyHandler.track(if (key.startsWith(Backend.RpnWin)) key else Backend.RpnWin + key)
             val res = win.fork(key)
+            rebridgeRemoteServicesForServer(key)
             logEvent(Severity.MEDIUM, "add new win(rpn) server", "Added new server: $key, id? ${res.id()}")
             return Pair(true, "Added new server: $key")
         } catch (e: Exception) {
@@ -3867,6 +4125,7 @@ class GoVpnAdapter : KoinComponent {
     suspend fun handleOnRpnAddedOrUpdated(id: String) {
         addRpnDns(id)
         handleRpnHop(id)
+        rebridgeRemoteServicesForProxy(id)
     }
 
     suspend fun handleOnProxyRemoved(id: String): Boolean {
@@ -3936,6 +4195,9 @@ class GoVpnAdapter : KoinComponent {
             Logger.w(LOG_TAG_PROXY, "$TAG auto server cannot be removed, skipping")
             return Pair(false, "Auto server cannot be removed")
         }
+        if (!RemoteServiceConfig.isAutoServerKey(key)) {
+            stopRemoteServicesForServer(key)
+        }
         return try {
             val win = tunnel.proxies.rpn().win()
             val res = win.purge(key)
@@ -3952,6 +4214,7 @@ class GoVpnAdapter : KoinComponent {
     }
 
     suspend fun unregisterWin(): Boolean {
+        stopAllRemoteServices()
         if (!tunnel.isConnected) {
             Logger.i(LOG_TAG_PROXY, "$TAG no tunnel, skip unregister win(rpn)")
             return false
@@ -4221,19 +4484,13 @@ class GoVpnAdapter : KoinComponent {
             }
             io {
                 try {
-                    var url = doh.dohURL
                     // default transport-id(Plus), append index & individual id with this
                     val id = Backend.Plus + DOH_INDEX + doh.id
 
-                    val ips: String = getIpString(context, url)
+                    var (url, ips) = resolveDohUrlAndIps(doh)
                     if (ips.isEmpty()) {
                         Logger.i(LOG_TAG_VPN, "$TAG smart-dns; ips empty for $url, skip adding to plus doh")
                         return@io
-                    }
-                    // change the url from https to http if the isSecure is false
-                    if (!doh.isSecure) {
-                        Logger.d(LOG_TAG_VPN, "$TAG smart-dns; changing url from https to http for $url")
-                        url = url.replace("https", "http")
                     }
                     url = if (canReplaceHostWithIp) replaceHostWithIp(url, ips) else url
                     // add replaces the existing transport with the same id if successful
@@ -4260,17 +4517,11 @@ class GoVpnAdapter : KoinComponent {
                 try {
                     // default transport-id(Plus), append index & individual id with this
                     val id = Backend.Plus + DOT_INDEX + dot.id
-                    url = dot.url
-                    // if tls is present, remove it and pass it to getIpString
-                    val ips: String = getIpString(context, url.replace("tls://", ""))
+                    val (resolvedUrl, ips) = resolveDotUrlAndIps(dot)
+                    url = resolvedUrl
                     if (ips.isEmpty()) {
                         Logger.i(LOG_TAG_VPN, "$TAG smart-dns; ips empty for $url, skip adding")
                         return@io
-                    }
-                    if (dot.isSecure && !url.startsWith("tls")) {
-                        Logger.d(LOG_TAG_VPN, "$TAG smart-dns; adding tls to url for $url")
-                        // add tls to the url if isSecure is true and the url does not start with tls
-                        url = "tls://$url"
                     }
                     // add replaces the existing transport with the same id if successful
                     // so no need to remove the transport before adding

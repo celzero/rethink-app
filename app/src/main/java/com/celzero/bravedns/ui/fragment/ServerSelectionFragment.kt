@@ -50,7 +50,6 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.SearchView
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -80,10 +79,10 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.RpnBypassAppsActivity
+import com.celzero.bravedns.ui.activity.RpnRemoteServiceActivity
 import com.celzero.bravedns.ui.adapter.CountryServerAdapter
 import com.celzero.bravedns.ui.adapter.VpnServerAdapter
 import com.celzero.bravedns.ui.bottomsheet.RpnLogActivityIntervalBottomSheet
-import com.celzero.bravedns.ui.bottomsheet.RpnRemoteServiceBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.RpnStatsBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerRemovalNotificationBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerSettingsBottomSheet
@@ -1348,8 +1347,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
             ConnectionUiState.CONNECTING -> {
                 b.tvConnectionStatus.text = getString(R.string.lbl_connecting)
-                b.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
-                b.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                val warningColor = resolveAttrColor(R.attr.accentWarning)
+                b.tvConnectionStatus.setTextColor(warningColor)
+                b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
                 stopStatusBlink()
                 // Pulse animation to indicate in-progress state
                 b.statusIndicator.animate().scaleX(1.2f).scaleY(1.2f).setDuration(600).withEndAction {
@@ -1360,8 +1360,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
             ConnectionUiState.REGISTERING -> {
                 b.tvConnectionStatus.text = getString(R.string.rpn_restore_dialog_status_registering)
-                b.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
-                b.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                val warningColor = resolveAttrColor(R.attr.accentWarning)
+                b.tvConnectionStatus.setTextColor(warningColor)
+                b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
                 b.tvActiveDuration.alpha = 1f
                 startStatusBlink()
             }
@@ -1868,32 +1869,31 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
 
     private fun setupRemoteServiceTile() {
         b.qsRemoteServiceTile.isVisible = true
-        b.qsRemoteServiceTile.setOnClickListener { showRemoteServiceSheet() }
+        b.qsRemoteServiceTile.setOnClickListener { openRemoteServiceScreen() }
         revealRemoteServiceTile()
         refreshRemoteServiceTileState()
-        parentFragmentManager.setFragmentResultListener(
-            RpnRemoteServiceBottomSheet.RESULT_KEY,
-            viewLifecycleOwner
-        ) { _, _ -> refreshRemoteServiceTileState() }
     }
 
     private fun refreshRemoteServiceTileState() {
         io {
-            val statuses = GoVpnAdapter.RemoteServiceType.entries.map { type ->
-                try {
-                    VpnController.remoteServiceStatus(type)
-                } catch (e: Exception) {
-                    Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
-                    null
-                }
+            val activeCount = try {
+                VpnController.getActiveRemoteServices().size
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
+                0
             }
-            val anyRunning = statuses.any {
-                it != null && !GoVpnAdapter.isRemoteServiceStopped(it)
-            }
+            val anyRunning = activeCount > 0
             uiCtx {
                 if (!isAdded) return@uiCtx
-                b.qsRemoteServiceState.text =
-                    if (anyRunning) getString(R.string.lbl_on) else getString(R.string.lbl_off)
+                b.qsRemoteServiceState.text = when {
+                    activeCount > 1 -> getString(
+                        R.string.two_argument_parenthesis,
+                        getString(R.string.lbl_on),
+                        activeCount.toString()
+                    )
+                    anyRunning -> getString(R.string.lbl_on)
+                    else -> getString(R.string.lbl_off)
+                }
                 val color = resolveAttrColor(
                     if (anyRunning) R.attr.chipTextPositive else R.attr.primaryLightColorText
                 )
@@ -1912,10 +1912,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
     }
 
-    private fun showRemoteServiceSheet() {
-        if (!isAdded || isStateSaved) return
-        if (parentFragmentManager.findFragmentByTag(RpnRemoteServiceBottomSheet.TAG) != null) return
-        RpnRemoteServiceBottomSheet.newInstance().show(parentFragmentManager, RpnRemoteServiceBottomSheet.TAG)
+    private fun openRemoteServiceScreen() {
+        if (!isAdded) return
+        startActivity(Intent(requireContext(), RpnRemoteServiceActivity::class.java))
     }
 
     private fun setupStatsChip() {
@@ -2430,12 +2429,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
 
         b.tvConnectionStatus.text = getString(R.string.server_settings_proxy_stopped)
-        b.tvConnectionStatus.setTextColor(
-            ContextCompat.getColor(requireContext(), R.color.colorAmber_900)
-        )
+        val warningColor = resolveAttrColor(R.attr.accentWarning)
+        b.tvConnectionStatus.setTextColor(warningColor)
         stopStatusBlink()
-        b.statusIndicator.backgroundTintList =
-            ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+        b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
 
         // Hero summary: stopped state, no avatars, no duration.
         b.tvActiveDuration.text = ""

@@ -20,23 +20,27 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
 import com.celzero.bravedns.R
 import com.celzero.bravedns.databinding.BottomsheetRpnRemoteServiceSettingsBinding
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServicePortPair
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Themes
 import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
 /**
- * Optional listener settings (port / sign-in) for the remote service.
- * Edits are drafts until Save; dismissing discards them. The result is
- * broadcast on [RESULT_KEY] so the caller can re-render its summary.
+ * Per-server SOCKS5/HTTP port settings for the remote service.
+ * Authentication is shared globally via [RpnRemoteServiceAuthBottomSheet].
+ * Edits are drafts until Save; dismissing discards them.
  */
 class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
 
@@ -46,50 +50,50 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
 
     private val persistentState by inject<PersistentState>()
 
-    /** Raw field state; parsed and validated only on Save. */
-    private class Draft(
-        var portText: String = "",
-        var userName: String = "",
-        var password: String = "",
-        var authRequired: Boolean = false
-    )
-
-    private val drafts =
+    private val portDrafts =
         linkedMapOf(
-            GoVpnAdapter.RemoteServiceType.SOCKS5 to Draft(),
-            GoVpnAdapter.RemoteServiceType.HTTP to Draft()
+            GoVpnAdapter.RemoteServiceType.SOCKS5 to "",
+            GoVpnAdapter.RemoteServiceType.HTTP to ""
         )
 
+    private var serverKey: String = RemoteServiceConfig.AUTO_KEY
+    private var serverTitle: String = ""
     private var selected: GoVpnAdapter.RemoteServiceType = GoVpnAdapter.RemoteServiceType.SOCKS5
 
     private var suppressChipCallback = false
-    private var suppressSwitchCallback = false
-
-    private enum class Field {
-        PORT,
-        USER,
-        PASSWORD
-    }
+    private var isSaving = false
 
     companion object {
         const val TAG = "RpnRemoteSvcSetBtmSheet"
-
         const val RESULT_KEY = "rpn_remote_service_settings"
+        const val RESULT_SERVER_KEY = "result_server_key"
 
+        private const val ARG_SERVER_KEY = "server_key"
+        private const val ARG_SERVER_TITLE = "server_title"
         private const val ARG_TYPE = "type"
+        private const val STATE_SERVER_KEY = "state_server_key"
+        private const val STATE_SERVER_TITLE = "state_server_title"
         private const val STATE_TYPE = "state_type"
-        private const val STATE_DRAFT = "state_draft_"
+        private const val STATE_PORT_PREFIX = "state_port_"
 
-        fun newInstance(type: GoVpnAdapter.RemoteServiceType): RpnRemoteServiceSettingsBottomSheet {
+        fun newInstance(
+            serverKey: String = RemoteServiceConfig.AUTO_KEY,
+            serverTitle: String = "",
+            type: GoVpnAdapter.RemoteServiceType = GoVpnAdapter.RemoteServiceType.SOCKS5
+        ): RpnRemoteServiceSettingsBottomSheet {
             return RpnRemoteServiceSettingsBottomSheet().apply {
-                arguments = Bundle().apply { putString(ARG_TYPE, type.name) }
+                arguments = Bundle().apply {
+                    putString(ARG_SERVER_KEY, RemoteServiceConfig.normalizeServerKey(serverKey))
+                    putString(ARG_SERVER_TITLE, serverTitle)
+                    putString(ARG_TYPE, type.name)
+                }
             }
         }
     }
 
     private fun isDarkThemeOn(): Boolean =
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                Configuration.UI_MODE_NIGHT_YES
+            Configuration.UI_MODE_NIGHT_YES
 
     override fun getTheme(): Int =
         Themes.getBottomSheetCurrentTheme(isDarkThemeOn(), persistentState.theme)
@@ -117,30 +121,49 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
             BottomSheetBehavior.from(sheet).state = BottomSheetBehavior.STATE_EXPANDED
         }
 
-        // Drafts, not the view hierarchy, own state for both proxy types.
         b.rmtssPort.isSaveEnabled = false
-        b.rmtssUser.isSaveEnabled = false
-        b.rmtssPassword.isSaveEnabled = false
-        b.rmtssAuthSwitch.isSaveEnabled = false
         b.rmtssChips.isSaveEnabled = false
         b.rmtssChipSocks5.isSaveEnabled = false
         b.rmtssChipHttp.isSaveEnabled = false
 
         if (savedInstanceState != null) {
+            serverKey = RemoteServiceConfig.normalizeServerKey(savedInstanceState.getString(STATE_SERVER_KEY))
+            serverTitle = savedInstanceState.getString(STATE_SERVER_TITLE).orEmpty()
             selected = typeOf(savedInstanceState.getString(STATE_TYPE))
-            drafts.forEach { (type, draft) ->
-                draft.portText = savedInstanceState.getString(STATE_DRAFT + type.name + "_port").orEmpty()
-                draft.userName = savedInstanceState.getString(STATE_DRAFT + type.name + "_user").orEmpty()
-                draft.password = savedInstanceState.getString(STATE_DRAFT + type.name + "_pass").orEmpty()
-                draft.authRequired = savedInstanceState.getBoolean(
-                    STATE_DRAFT + type.name + "_auth",
-                    draft.userName.isNotEmpty() || draft.password.isNotEmpty()
-                )
+            GoVpnAdapter.RemoteServiceType.entries.forEach { type ->
+                portDrafts[type] = savedInstanceState.getString(STATE_PORT_PREFIX + type.name).orEmpty()
             }
         } else {
+            serverKey = RemoteServiceConfig.normalizeServerKey(arguments?.getString(ARG_SERVER_KEY))
+            serverTitle = arguments?.getString(ARG_SERVER_TITLE).orEmpty()
             selected = typeOf(arguments?.getString(ARG_TYPE))
-            drafts[GoVpnAdapter.RemoteServiceType.SOCKS5] = draftFromPrefs(GoVpnAdapter.RemoteServiceType.SOCKS5)
-            drafts[GoVpnAdapter.RemoteServiceType.HTTP] = draftFromPrefs(GoVpnAdapter.RemoteServiceType.HTTP)
+            GoVpnAdapter.RemoteServiceType.entries.forEach { type ->
+                val port = persistentState.getRemoteServicePort(serverKey, type)
+                portDrafts[type] = portText(port)
+            }
+        }
+
+        val resolvedTitle = serverTitle.ifBlank {
+            if (RemoteServiceConfig.isAutoServerKey(serverKey)) {
+                getString(R.string.server_settings_config_mode_auto)
+            } else {
+                serverKey
+            }
+        }
+        b.rmtssTitle.text = getString(
+            R.string.two_argument_dot,
+            resolvedTitle,
+            getString(R.string.lbl_listen_port)
+        )
+        val globalUser = persistentState.getRemoteServiceGlobalUser()
+        b.rmtssAuthNote.text = if (globalUser.isNotBlank() && persistentState.hasRemoteServiceGlobalAuth()) {
+            getString(
+                R.string.two_argument_dot,
+                getString(R.string.dc_global_heading),
+                getString(R.string.socks5_auth_user, globalUser)
+            )
+        } else {
+            getString(R.string.socks5_auth_none)
         }
 
         wireListeners()
@@ -150,12 +173,11 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(STATE_SERVER_KEY, serverKey)
+        outState.putString(STATE_SERVER_TITLE, serverTitle)
         outState.putString(STATE_TYPE, selected.name)
-        drafts.forEach { (type, draft) ->
-            outState.putString(STATE_DRAFT + type.name + "_port", draft.portText)
-            outState.putString(STATE_DRAFT + type.name + "_user", draft.userName)
-            outState.putString(STATE_DRAFT + type.name + "_pass", draft.password)
-            outState.putBoolean(STATE_DRAFT + type.name + "_auth", draft.authRequired)
+        portDrafts.forEach { (type, value) ->
+            outState.putString(STATE_PORT_PREFIX + type.name, value)
         }
     }
 
@@ -169,25 +191,8 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
             ?: GoVpnAdapter.RemoteServiceType.SOCKS5
     }
 
-    private fun draftFromPrefs(type: GoVpnAdapter.RemoteServiceType): Draft {
-        val isSocks5 = type == GoVpnAdapter.RemoteServiceType.SOCKS5
-        val port = if (isSocks5) persistentState.remoteSvcSocks5Port else persistentState.remoteSvcHttpPort
-        val user = if (isSocks5) persistentState.remoteSvcSocks5User else persistentState.remoteSvcHttpUser
-        val pass = if (isSocks5) persistentState.remoteSvcSocks5Password else persistentState.remoteSvcHttpPassword
-        return Draft(portText(port), user, pass, user.isNotEmpty() || pass.isNotEmpty())
-    }
-
-    private fun portText(port: Int): String {
-        return if (port == RemoteServiceConfig.AUTO_PORT) "" else port.toString()
-    }
-
-    private fun otherOf(type: GoVpnAdapter.RemoteServiceType): GoVpnAdapter.RemoteServiceType {
-        return if (type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-            GoVpnAdapter.RemoteServiceType.HTTP
-        } else {
-            GoVpnAdapter.RemoteServiceType.SOCKS5
-        }
-    }
+    private fun portText(port: Int): String =
+        if (port == RemoteServiceConfig.AUTO_PORT) "" else port.toString()
 
     private fun wireListeners() {
         b.rmtssChips.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -200,40 +205,21 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
             }
             onChipClicked(type)
         }
-        b.rmtssAuthRow.setOnClickListener { b.rmtssAuthSwitch.performClick() }
-        b.rmtssAuthSwitch.setOnCheckedChangeListener { _, checked ->
-            if (suppressSwitchCallback) return@setOnCheckedChangeListener
-            drafts.getValue(selected).authRequired = checked
-            b.rmtssUserLayout.isVisible = checked
-            b.rmtssPasswordLayout.isVisible = checked
-            if (!checked) {
-                // a half-set pair is rejected on save, so clearing both keeps the draft valid
-                drafts.getValue(selected).userName = ""
-                drafts.getValue(selected).password = ""
-                b.rmtssUser.setText("")
-                b.rmtssPassword.setText("")
-            }
-        }
         b.rmtssPort.doAfterTextChanged {
-            drafts.getValue(selected).portText = it?.toString().orEmpty()
+            portDrafts[selected] = it?.toString().orEmpty()
             b.rmtssPortLayout.error = null
         }
-        b.rmtssUser.doAfterTextChanged {
-            drafts.getValue(selected).userName = it?.toString().orEmpty()
-            b.rmtssUserLayout.error = null
+        b.rmtssReset.setOnClickListener {
+            portDrafts[selected] = ""
+            b.rmtssPortLayout.error = null
+            fillForm()
         }
-        b.rmtssPassword.doAfterTextChanged {
-            drafts.getValue(selected).password = it?.toString().orEmpty()
-            b.rmtssPasswordLayout.error = null
-        }
-        b.rmtssReset.setOnClickListener { resetShown() }
         b.rmtssSave.setOnClickListener { onSave() }
     }
 
     private fun onChipClicked(type: GoVpnAdapter.RemoteServiceType) {
         if (type == selected) return
-        // leaving a type with invalid input loses the invalid text, so block until fixed
-        if (!validateType(selected)) {
+        if (validatePortSyntax(selected) == null) {
             syncChips()
             return
         }
@@ -244,112 +230,143 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
         if (type == selected) return
         selected = type
         syncChips()
-        clearErrors()
+        b.rmtssPortLayout.error = null
         fillForm()
     }
 
     private fun syncChips() {
         suppressChipCallback = true
-        val target =
-            if (selected == GoVpnAdapter.RemoteServiceType.SOCKS5) b.rmtssChipSocks5 else b.rmtssChipHttp
+        val target = if (selected == GoVpnAdapter.RemoteServiceType.SOCKS5) {
+            b.rmtssChipSocks5
+        } else {
+            b.rmtssChipHttp
+        }
         target.isChecked = true
         suppressChipCallback = false
     }
 
     private fun fillForm() {
-        val draft = drafts.getValue(selected)
-        suppressSwitchCallback = true
-        b.rmtssPort.setText(draft.portText)
-        b.rmtssUser.setText(draft.userName)
-        b.rmtssPassword.setText(draft.password)
-        b.rmtssAuthSwitch.isChecked = draft.authRequired
-        b.rmtssUserLayout.isVisible = draft.authRequired
-        b.rmtssPasswordLayout.isVisible = draft.authRequired
-        suppressSwitchCallback = false
-    }
-
-    private fun resetShown() {
-        drafts[selected] = Draft()
-        clearErrors()
-        fillForm()
+        b.rmtssPort.setText(portDrafts.getValue(selected))
     }
 
     private fun onSave() {
-        if (!validateType(selected)) return
-        if (!validateType(otherOf(selected))) return
-        val socksPort = RemoteServiceConfig.parsePort(
-            drafts.getValue(GoVpnAdapter.RemoteServiceType.SOCKS5).portText.trim()
-        ) ?: RemoteServiceConfig.AUTO_PORT
-        val httpPort = RemoteServiceConfig.parsePort(
-            drafts.getValue(GoVpnAdapter.RemoteServiceType.HTTP).portText.trim()
-        ) ?: RemoteServiceConfig.AUTO_PORT
+        if (isSaving) return
+        val activeType = selected
+        val otherType = if (activeType == GoVpnAdapter.RemoteServiceType.SOCKS5) {
+            GoVpnAdapter.RemoteServiceType.HTTP
+        } else {
+            GoVpnAdapter.RemoteServiceType.SOCKS5
+        }
+        val activePort = validatePortSyntax(activeType) ?: return
+        val otherPort = validatePortSyntax(otherType) ?: return
+
+        val socksPort = if (activeType == GoVpnAdapter.RemoteServiceType.SOCKS5) activePort else otherPort
+        val httpPort = if (activeType == GoVpnAdapter.RemoteServiceType.HTTP) activePort else otherPort
+
         if (RemoteServiceConfig.hasPortConflict(socksPort, httpPort)) {
-            fail(selected, R.string.rpn_remote_service_error_same_port, Field.PORT)
+            fail(activeType, getString(R.string.rpn_remote_service_error_same_port))
             return
         }
-        drafts.forEach { (type, draft) ->
-            val port = RemoteServiceConfig.parsePort(draft.portText.trim()) ?: RemoteServiceConfig.AUTO_PORT
-            val user = draft.userName.trim()
-            if (type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-                persistentState.remoteSvcSocks5Port = port
-                persistentState.remoteSvcSocks5User = user
-                persistentState.remoteSvcSocks5Password = draft.password
-            } else {
-                persistentState.remoteSvcHttpPort = port
-                persistentState.remoteSvcHttpUser = user
-                persistentState.remoteSvcHttpPassword = draft.password
+
+        isSaving = true
+        b.rmtssSave.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            val conflictInfo = withContext(Dispatchers.IO) {
+                val enabledKeys = RpnProxyManager.getEnabledConfigs()
+                    .map { RemoteServiceConfig.normalizeServerKey(it.key) }
+                    .toSet()
+                val activeServerKeys = enabledKeys + RemoteServiceConfig.AUTO_KEY + serverKey
+
+                val configured = persistentState.getAllRemoteServicePorts()
+                    .filterKeys { it in activeServerKeys }
+                    .toMutableMap()
+                configured[serverKey] = RemoteServicePortPair(socks5Port = socksPort, httpPort = httpPort)
+
+                val runningPorts = linkedMapOf<GoVpnAdapter.RemoteServiceKey, Int>()
+                VpnController.getActiveRemoteServices().forEach { (key, pair) ->
+                    val bound = pair.second.port.toIntOrNull()
+                    if (bound != null && bound in RemoteServiceConfig.MIN_PORT..RemoteServiceConfig.MAX_PORT) {
+                        runningPorts[key] = bound
+                    }
+                }
+
+                for (checkType in listOf(activeType, otherType)) {
+                    val candidatePort = if (checkType == GoVpnAdapter.RemoteServiceType.SOCKS5) {
+                        socksPort
+                    } else {
+                        httpPort
+                    }
+                    val conflict = RemoteServiceConfig.findPortConflict(
+                        targetServerKey = serverKey,
+                        targetType = checkType,
+                        port = candidatePort,
+                        configuredPorts = configured,
+                        runningPorts = runningPorts
+                    )
+                    if (conflict != null) {
+                        val conflictName = if (RemoteServiceConfig.isAutoServerKey(conflict.serverKey)) {
+                            getString(R.string.server_settings_config_mode_auto)
+                        } else {
+                            RpnProxyManager.getCountryConfigByKey(conflict.serverKey)
+                                ?.countryName
+                                ?.ifBlank { conflict.serverKey }
+                                ?: conflict.serverKey
+                        }
+                        return@withContext Triple(checkType, conflict, conflictName)
+                    }
+                }
+                null
             }
+
+            if (!isAdded) return@launch
+            isSaving = false
+            b.rmtssSave.isEnabled = true
+
+            if (conflictInfo != null) {
+                val (conflictTab, conflict, conflictName) = conflictInfo
+                val typeLabel = getString(
+                    if (conflict.type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
+                        R.string.lbl_socks5
+                    } else {
+                        R.string.lbl_http
+                    }
+                )
+                val msg = getString(
+                    R.string.two_argument_colon,
+                    getString(R.string.settings_http_proxy_error_text2),
+                    getString(R.string.two_argument_parenthesis, conflictName, typeLabel)
+                )
+                fail(conflictTab, msg)
+                return@launch
+            }
+
+            persistentState.setRemoteServicePorts(serverKey, socksPort, httpPort)
+            parentFragmentManager.setFragmentResult(
+                RESULT_KEY,
+                Bundle().apply { putString(RESULT_SERVER_KEY, serverKey) }
+            )
+            dismiss()
         }
-        parentFragmentManager.setFragmentResult(RESULT_KEY, Bundle())
-        dismiss()
     }
 
-    private fun validateType(type: GoVpnAdapter.RemoteServiceType): Boolean {
-        val draft = drafts.getValue(type)
-        val portText = draft.portText.trim()
+    private fun validatePortSyntax(type: GoVpnAdapter.RemoteServiceType): Int? {
+        val portText = portDrafts.getValue(type).trim()
         val port = RemoteServiceConfig.parsePort(portText)
         if (port == null) {
-            // a number outside the bindable range reads differently from gibberish
-            val error = if (portText.toIntOrNull() == null) {
+            val errorRes = if (portText.toIntOrNull() == null) {
                 R.string.settings_http_proxy_error_text2
             } else {
                 R.string.settings_http_proxy_error_text1
             }
-            return fail(type, error, Field.PORT)
+            fail(type, getString(errorRes))
+            return null
         }
-        val config = RemoteServiceConfig(
-            port = port,
-            userName = draft.userName.trim(),
-            password = draft.password
-        )
-        if (!config.isAuthValid(draft.authRequired)) {
-            // highlight the missing half of the pair
-            val missing = if (config.userName.isBlank()) Field.USER else Field.PASSWORD
-            return fail(type, R.string.rpn_remote_service_error_credentials, missing)
-        }
-        return true
+        return port
     }
 
-    private fun fail(type: GoVpnAdapter.RemoteServiceType, errorRes: Int, field: Field): Boolean {
+    private fun fail(type: GoVpnAdapter.RemoteServiceType, message: String) {
         if (type != selected) switchTo(type)
-        val layout: TextInputLayout = when (field) {
-            Field.PORT -> b.rmtssPortLayout
-            Field.USER -> b.rmtssUserLayout
-            Field.PASSWORD -> b.rmtssPasswordLayout
-        }
-        val input: EditText = when (field) {
-            Field.PORT -> b.rmtssPort
-            Field.USER -> b.rmtssUser
-            Field.PASSWORD -> b.rmtssPassword
-        }
-        layout.error = getString(errorRes)
-        input.requestFocus()
-        return false
-    }
-
-    private fun clearErrors() {
-        b.rmtssPortLayout.error = null
-        b.rmtssUserLayout.error = null
-        b.rmtssPasswordLayout.error = null
+        b.rmtssPortLayout.error = message
+        b.rmtssPort.requestFocus()
     }
 }

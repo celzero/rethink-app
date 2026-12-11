@@ -192,4 +192,154 @@ class RemoteServiceConfigTest {
         assertFalse(RemoteServiceConfig.hasPortConflict(1080, 8080))
         assertTrue(RemoteServiceConfig.hasPortConflict(1080, 1080))
     }
+
+    @Test
+    fun normalizeServerKeyMapsAutoAliasesAndPreservesChildKeys() {
+        assertEquals(RemoteServiceConfig.AUTO_KEY, RemoteServiceConfig.normalizeServerKey(null))
+        assertEquals(RemoteServiceConfig.AUTO_KEY, RemoteServiceConfig.normalizeServerKey(""))
+        assertEquals(RemoteServiceConfig.AUTO_KEY, RemoteServiceConfig.normalizeServerKey("   "))
+        assertEquals(RemoteServiceConfig.AUTO_KEY, RemoteServiceConfig.normalizeServerKey("auto"))
+        assertEquals(RemoteServiceConfig.AUTO_KEY, RemoteServiceConfig.normalizeServerKey("AUTO"))
+        assertEquals(RemoteServiceConfig.AUTO_KEY, RemoteServiceConfig.normalizeServerKey("wgyrpn"))
+        assertTrue(RemoteServiceConfig.isAutoServerKey("auto"))
+
+        assertEquals("us-nyc-01", RemoteServiceConfig.normalizeServerKey(" us-nyc-01 "))
+        assertFalse(RemoteServiceConfig.isAutoServerKey("us-nyc-01"))
+    }
+
+    @Test
+    fun serverPortsJsonRoundTripsValidNonAutoPortsAndIgnoresMalformedInput() {
+        val original = linkedMapOf(
+            "AUTO" to RemoteServicePortPair(1080, 8080),
+            "us-nyc" to RemoteServicePortPair(1081, 8081),
+            "de-fra" to RemoteServicePortPair(0, 8082),
+            "jp-tyo" to RemoteServicePortPair(0, 0),
+            "bad-port" to RemoteServicePortPair(80, 70000)
+        )
+        val json = RemoteServiceConfig.encodeServerPortsJson(original)
+        val decoded = RemoteServiceConfig.parseServerPortsJson(json)
+
+        assertFalse(decoded.containsKey("AUTO"))
+        assertFalse(decoded.containsKey("jp-tyo"))
+        assertFalse(decoded.containsKey("bad-port"))
+        assertEquals(RemoteServicePortPair(1081, 8081), decoded["us-nyc"])
+        assertEquals(RemoteServicePortPair(0, 8082), decoded["de-fra"])
+
+        assertTrue(RemoteServiceConfig.parseServerPortsJson("").isEmpty())
+        assertTrue(RemoteServiceConfig.parseServerPortsJson("{not-json").isEmpty())
+        assertEquals(
+            8082,
+            RemoteServiceConfig.configuredPort(
+                serverKey = "de-fra",
+                type = GoVpnAdapter.RemoteServiceType.HTTP,
+                autoSocks5Port = 1080,
+                autoHttpPort = 8080,
+                serverPortsJson = json
+            )
+        )
+        assertEquals(
+            1080,
+            RemoteServiceConfig.configuredPort(
+                serverKey = "AUTO",
+                type = GoVpnAdapter.RemoteServiceType.SOCKS5,
+                autoSocks5Port = 1080,
+                autoHttpPort = 8080,
+                serverPortsJson = json
+            )
+        )
+    }
+
+    @Test
+    fun findPortConflictDetectsConfiguredAndRunningCrossServerCollisions() {
+        val configured = mapOf(
+            RemoteServiceConfig.AUTO_KEY to RemoteServicePortPair(1080, 8080),
+            "us-nyc" to RemoteServicePortPair(1081, 0),
+            "de-fra" to RemoteServicePortPair(0, 8082)
+        )
+        val running = mapOf(
+            GoVpnAdapter.RemoteServiceKey.of("jp-tyo", GoVpnAdapter.RemoteServiceType.SOCKS5) to 46100
+        )
+
+        // Auto port never conflicts
+        assertNull(
+            RemoteServiceConfig.findPortConflict(
+                "nl-ams",
+                GoVpnAdapter.RemoteServiceType.SOCKS5,
+                RemoteServiceConfig.AUTO_PORT,
+                configured,
+                running
+            )
+        )
+
+        // Same server and same type does not conflict with itself
+        assertNull(
+            RemoteServiceConfig.findPortConflict(
+                "us-nyc",
+                GoVpnAdapter.RemoteServiceType.SOCKS5,
+                1081,
+                configured,
+                running
+            )
+        )
+
+        // Collides with another stopped/configured server
+        val otherConfigured = RemoteServiceConfig.findPortConflict(
+            "nl-ams",
+            GoVpnAdapter.RemoteServiceType.HTTP,
+            1081,
+            configured,
+            running
+        )
+        assertEquals(
+            RemoteServicePortConflict("us-nyc", GoVpnAdapter.RemoteServiceType.SOCKS5, 1081),
+            otherConfigured
+        )
+
+        // Collides with AUTO configured port
+        val autoConfigured = RemoteServiceConfig.findPortConflict(
+            "nl-ams",
+            GoVpnAdapter.RemoteServiceType.SOCKS5,
+            8080,
+            configured,
+            running
+        )
+        assertEquals(
+            RemoteServicePortConflict(RemoteServiceConfig.AUTO_KEY, GoVpnAdapter.RemoteServiceType.HTTP, 8080),
+            autoConfigured
+        )
+
+        // Collides with an active ephemeral running port on another server
+        val runningCollision = RemoteServiceConfig.findPortConflict(
+            "nl-ams",
+            GoVpnAdapter.RemoteServiceType.SOCKS5,
+            46100,
+            configured,
+            running
+        )
+        assertEquals(
+            RemoteServicePortConflict("jp-tyo", GoVpnAdapter.RemoteServiceType.SOCKS5, 46100),
+            runningCollision
+        )
+    }
+
+    @Test
+    fun loopbackDetectionExcludesLoopbackFromRealWifiIp() {
+        assertFalse(RemoteServiceConfig.isLoopbackIp(null))
+        assertFalse(RemoteServiceConfig.isLoopbackIp(""))
+        assertFalse(RemoteServiceConfig.isLoopbackIp("   "))
+        assertTrue(RemoteServiceConfig.isLoopbackIp("127.0.0.1"))
+        assertTrue(RemoteServiceConfig.isLoopbackIp(" 127.0.1.1 "))
+        assertTrue(RemoteServiceConfig.isLoopbackIp("::1"))
+        assertTrue(RemoteServiceConfig.isLoopbackIp("[::1]"))
+        assertTrue(RemoteServiceConfig.isLoopbackIp("localhost"))
+        assertFalse(RemoteServiceConfig.isLoopbackIp("192.168.1.23"))
+        assertFalse(RemoteServiceConfig.isLoopbackIp("fd00::1"))
+
+        assertFalse(RemoteServiceConfig.hasRealWifiIp(null))
+        assertFalse(RemoteServiceConfig.hasRealWifiIp(""))
+        assertFalse(RemoteServiceConfig.hasRealWifiIp("127.0.0.1"))
+        assertFalse(RemoteServiceConfig.hasRealWifiIp("::1"))
+        assertTrue(RemoteServiceConfig.hasRealWifiIp("192.168.1.23"))
+        assertTrue(RemoteServiceConfig.hasRealWifiIp("fd00::1"))
+    }
 }
