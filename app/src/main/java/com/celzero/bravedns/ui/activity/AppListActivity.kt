@@ -31,7 +31,6 @@ import android.widget.CompoundButton
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.SearchView
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.MutableLiveData
@@ -49,6 +48,7 @@ import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.databinding.ActivityAppListBinding
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.ui.BaseActivity
 import com.celzero.bravedns.ui.bottomsheet.FirewallAppFilterBottomSheet
 import com.celzero.bravedns.util.InstalledAppsPermission
@@ -673,7 +673,7 @@ class AppListActivity :
     private fun colorUpChipIcon(chip: Chip) {
         val colorFilter =
             PorterDuffColorFilter(
-                ContextCompat.getColor(this, R.color.primaryText), PorterDuff.Mode.SRC_IN)
+                UIUtils.fetchColor(this, R.attr.primaryTextColor), PorterDuff.Mode.SRC_IN)
         chip.checkedIcon?.colorFilter = colorFilter
         chip.chipIcon?.colorFilter = colorFilter
     }
@@ -901,6 +901,16 @@ class AppListActivity :
         }
 
         b.ffaAppList.adapter = recyclerAdapter
+        if (!ProxyManager.isLoaded()) {
+            io {
+                ProxyManager.ensureLoaded()
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        recyclerAdapter.notifyDataSetChanged()
+                    }
+                }
+            }
+        }
         setQueryFilter()
     }
 

@@ -1178,6 +1178,8 @@ object TunFlowManager : KoinComponent {
 
         val s5Fwdr = s5Endpoint?.proxyAppName
         val httpFwdr = httpEndpoint?.proxyAppName
+        val activeS5Pid = s5Endpoint?.id?.takeIf { it > 0 }?.let { ProxyManager.s5ProxyId(it) }
+        val activeHttpPid = httpEndpoint?.id?.takeIf { it > 0 }?.let { ProxyManager.httpProxyId(it) }
         val dnsProxyFwdr =
             if (dnsProxyActive) appConfig.getSelectedDnsProxyDetails()?.proxyAppName else null
 
@@ -1253,7 +1255,7 @@ object TunFlowManager : KoinComponent {
         val tier1Ids = buildList {
             addAll(appRpnIds)
             addAll(appWgIds)
-            if (s5Enabled && !isS5Forwarder && ProxyManager.ID_S5_BASE in appMappedPids) {
+            if (s5Enabled && !isS5Forwarder && ((activeS5Pid != null && activeS5Pid in appMappedPids) || ProxyManager.ID_S5_BASE in appMappedPids)) {
                 add(ProxyManager.ID_S5_BASE)
             }
             if (orbotEnabled && !isOrbotForwarder && ProxyManager.ID_ORBOT_BASE in appMappedPids) {
@@ -1262,7 +1264,7 @@ object TunFlowManager : KoinComponent {
                     add(ProxyManager.ID_ORBOT_HTTP)
                 }
             }
-            if (httpEnabled && !isHttpForwarder && ProxyManager.ID_HTTP_BASE in appMappedPids) {
+            if (httpEnabled && !isHttpForwarder && ((activeHttpPid != null && activeHttpPid in appMappedPids) || ProxyManager.ID_HTTP_BASE in appMappedPids)) {
                 add(ProxyManager.ID_HTTP_BASE)
             }
         }.distinct()

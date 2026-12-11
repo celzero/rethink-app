@@ -1401,6 +1401,35 @@ class ProxyManagerTest : KoinTest {
         assertEquals(rpnServerKey, captured[1].proxyName)
     }
 
+    @Test
+    fun `per-profile SOCKS5 and HTTP proxy IDs isolate app routing and resolve display names`() = runBlocking {
+        val s5Profile1 = ProxyManager.s5ProxyId(1)
+        val s5Profile2 = ProxyManager.s5ProxyId(2)
+        val httpProfile5 = ProxyManager.httpProxyId(5)
+
+        assertTrue(ProxyManager.isS5ProxyId(s5Profile1))
+        assertTrue(ProxyManager.isS5ProxyId(ProxyManager.ID_S5_BASE))
+        assertFalse(ProxyManager.isS5ProxyId(httpProfile5))
+        assertTrue(ProxyManager.isHttpProxyId(httpProfile5))
+        assertTrue(ProxyManager.isHttpProxyId(ProxyManager.ID_HTTP_BASE))
+        assertFalse(ProxyManager.isHttpProxyId(s5Profile1))
+
+        loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, s5Profile1, "Home SOCKS"))
+        assertTrue(ProxyManager.addProxyToApp(uid2, pkg2, httpProfile5, "Work HTTP"))
+
+        assertTrue(ProxyManager.isAppRoutedViaSocks5Profile(uid1, 1))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5Profile(uid1, 2))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5Profile(uid2, 1))
+
+        assertTrue(ProxyManager.isAppRoutedViaHttpProfile(uid2, 5))
+        assertFalse(ProxyManager.isAppRoutedViaHttpProfile(uid1, 5))
+
+        assertEquals("SOCKS5 (Home SOCKS)", ProxyManager.proxyDisplayName(s5Profile1))
+        assertEquals("HTTP (Work HTTP)", ProxyManager.proxyDisplayName(httpProfile5))
+        assertEquals("SOCKS5", ProxyManager.proxyDisplayName(s5Profile2))
+    }
+
     // --- helper -------------------------------------------------------------------------
 
     /** True if the in-memory pamSet contains the given (uid, packageName, proxyId) tuple. */

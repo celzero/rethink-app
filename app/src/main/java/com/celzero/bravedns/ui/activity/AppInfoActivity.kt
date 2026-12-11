@@ -421,6 +421,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
 
     private fun displayProxyStatus() {
         io {
+            ProxyManager.ensureLoaded()
             val proxy = ProxyManager.getProxyIdForApp(uid)
             val proxyNames = fetchProxyNames(proxy)
             uiCtx {

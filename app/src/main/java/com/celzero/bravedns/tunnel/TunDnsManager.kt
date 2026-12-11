@@ -557,18 +557,24 @@ object TunDnsManager: KoinComponent {
     private suspend fun isAppRoutedByLocalProxy(uid: Int): Boolean {
         val pkgName = FirewallManager.getAppInfoByUid(uid)?.packageName.orEmpty()
         val appMappedPids = ProxyManager.getProxyIdsForApp(uid)
-        val s5Fwdr = if (appConfig.isCustomSocks5Enabled()) appConfig.getSocks5ProxyDetails()?.proxyAppName else null
-        val httpFwdr = if (appConfig.isCustomHttpProxyEnabled()) appConfig.getHttpProxyDetails()?.proxyAppName else null
+        val s5Ep = if (appConfig.isCustomSocks5Enabled()) appConfig.getSocks5ProxyDetails() else null
+        val httpEp = if (appConfig.isCustomHttpProxyEnabled()) appConfig.getHttpProxyDetails() else null
+        val s5Fwdr = s5Ep?.proxyAppName
+        val httpFwdr = httpEp?.proxyAppName
+        val activeS5Pid = s5Ep?.id?.takeIf { it > 0 }?.let { ProxyManager.s5ProxyId(it) }
+        val activeHttpPid = httpEp?.id?.takeIf { it > 0 }?.let { ProxyManager.httpProxyId(it) }
         val viaS5 =
             appConfig.isCustomSocks5Enabled() &&
                 (pkgName.isEmpty() || s5Fwdr != pkgName) &&
-                (ProxyManager.isAppRoutedViaSocks5(uid) ||
+                ((activeS5Pid != null && activeS5Pid in appMappedPids) ||
+                    ProxyManager.isAppRoutedViaSocks5(uid) ||
                     ProxyManager.ID_S5_BASE in appMappedPids ||
                     appConfig.isCustomSocks5AllApps())
         val viaHttp =
             appConfig.isCustomHttpProxyEnabled() &&
                 (pkgName.isEmpty() || httpFwdr != pkgName) &&
-                (ProxyManager.isAppRoutedViaHttp(uid) ||
+                ((activeHttpPid != null && activeHttpPid in appMappedPids) ||
+                    ProxyManager.isAppRoutedViaHttp(uid) ||
                     ProxyManager.ID_HTTP_BASE in appMappedPids ||
                     appConfig.isCustomHttpAllApps())
         val viaOrbot =
@@ -739,8 +745,12 @@ object TunDnsManager: KoinComponent {
         val httpEnabled = appConfig.isCustomHttpProxyEnabled()
         val orbotEnabled = appConfig.isOrbotProxyEnabled()
 
-        val s5Fwdr = if (s5Enabled) appConfig.getSocks5ProxyDetails()?.proxyAppName else null
-        val httpFwdr = if (httpEnabled) appConfig.getHttpProxyDetails()?.proxyAppName else null
+        val s5Ep = if (s5Enabled) appConfig.getSocks5ProxyDetails() else null
+        val httpEp = if (httpEnabled) appConfig.getHttpProxyDetails() else null
+        val s5Fwdr = s5Ep?.proxyAppName
+        val httpFwdr = httpEp?.proxyAppName
+        val activeS5Pid = s5Ep?.id?.takeIf { it > 0 }?.let { ProxyManager.s5ProxyId(it) }
+        val activeHttpPid = httpEp?.id?.takeIf { it > 0 }?.let { ProxyManager.httpProxyId(it) }
 
         // custom socks5/http/orbot route the apps mapped to them (or all apps when all-apps
         // toggle is on). the forwarder app is never routed into its own proxy, even when
@@ -795,7 +805,7 @@ object TunDnsManager: KoinComponent {
         val tier1Ids = buildList {
             addAll(appRpnIds)
             addAll(appWgIds)
-            if (s5Enabled && !isS5Forwarder && ProxyManager.ID_S5_BASE in appMappedPids) {
+            if (s5Enabled && !isS5Forwarder && ((activeS5Pid != null && activeS5Pid in appMappedPids) || ProxyManager.ID_S5_BASE in appMappedPids)) {
                 add(ProxyManager.ID_S5_BASE)
             }
             if (orbotEnabled && !isOrbotForwarder && ProxyManager.ID_ORBOT_BASE in appMappedPids) {
@@ -804,7 +814,7 @@ object TunDnsManager: KoinComponent {
                     add(ProxyManager.ID_ORBOT_HTTP)
                 }
             }
-            if (httpEnabled && !isHttpForwarder && ProxyManager.ID_HTTP_BASE in appMappedPids) {
+            if (httpEnabled && !isHttpForwarder && ((activeHttpPid != null && activeHttpPid in appMappedPids) || ProxyManager.ID_HTTP_BASE in appMappedPids)) {
                 add(ProxyManager.ID_HTTP_BASE)
             }
         }.distinct()

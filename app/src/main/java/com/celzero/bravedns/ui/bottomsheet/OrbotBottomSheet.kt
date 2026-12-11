@@ -320,6 +320,7 @@ class OrbotBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private suspend fun isAnyAppSelected(): Boolean {
+        ProxyManager.ensureLoaded()
         return ProxyManager.isAnyAppSelected(ProxyManager.ID_ORBOT_BASE)
     }
 
