@@ -21,14 +21,19 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.celzero.bravedns.adapter.RethinkEndpointAdapter
+import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.databinding.BottomSheetRethinkListBinding
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.ui.activity.ConfigureRethinkBasicActivity
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.viewmodel.RethinkEndpointViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -80,6 +85,14 @@ class RethinkListBottomSheet : BaseBottomSheetDialogFragment() {
         b.bsrRethinkListRecycler.layoutManager = layoutManager
 
         recyclerAdapter = RethinkEndpointAdapter(requireContext(), get())
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val globalEndpoints = get<AppConfig>().getGlobalRethinkEndpoints()
+            withContext(Dispatchers.Main) {
+                if (isAdded && _binding != null) {
+                    recyclerAdapter?.setGlobalEndpoints(globalEndpoints)
+                }
+            }
+        }
         viewModel.setFilter(filter)
         viewModel.rethinkEndpointList.observe(viewLifecycleOwner) {
             recyclerAdapter?.submitData(viewLifecycleOwner.lifecycle, it)

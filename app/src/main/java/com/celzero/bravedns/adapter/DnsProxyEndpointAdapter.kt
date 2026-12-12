@@ -115,6 +115,9 @@ class DnsProxyEndpointAdapter(
 
         private fun displayDetails(endpoint: DnsProxyEndpoint) {
             b.dnsProxyListUrlName.text = endpoint.proxyName
+            b.dnsProxyListIdText.text =
+                context.getString(R.string.single_argument_parenthesis, endpoint.id.toString())
+            b.dnsProxyListIdText.visibility = View.VISIBLE
             b.root.contentDescription =
                 context.getString(
                     if (endpoint.isSelected) R.string.dns_list_item_selected_cd
@@ -197,6 +200,7 @@ class DnsProxyEndpointAdapter(
                 val app = FirewallManager.getAppInfoByPackage(endpoint.getPackageName())?.appName
                 uiCtx {
                     showDetailsDialog(
+                        endpoint.id,
                         endpoint.proxyName,
                         endpoint.proxyIP,
                         endpoint.proxyPort.toString(),
@@ -207,17 +211,17 @@ class DnsProxyEndpointAdapter(
         }
     }
 
-    private fun showDetailsDialog(title: String, ip: String?, port: String, app: String?) {
+    private fun showDetailsDialog(id: Int, title: String, ip: String?, port: String, app: String?) {
         val builder = MaterialAlertDialogBuilder(context)
         builder.setTitle(title)
 
-        if (!app.isNullOrEmpty()) {
-            builder.setMessage(context.getString(R.string.dns_proxy_dialog_message, app, ip, port))
+        val base = if (!app.isNullOrEmpty()) {
+            context.getString(R.string.dns_proxy_dialog_message, app, ip, port)
         } else {
-            builder.setMessage(
-                context.getString(R.string.dns_proxy_dialog_message_no_app, ip, port)
-            )
+            context.getString(R.string.dns_proxy_dialog_message_no_app, ip, port)
         }
+        val automationInfo = context.getString(R.string.dns_automation_endpoint_info, "dnsproxy", id)
+        builder.setMessage("$base\n\n$automationInfo")
         builder.setCancelable(true)
         builder.setPositiveButton(context.getString(R.string.dns_info_positive)) {
             dialogInterface,

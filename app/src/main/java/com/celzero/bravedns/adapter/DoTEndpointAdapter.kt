@@ -189,6 +189,9 @@ class DoTEndpointAdapter(private val context: Context, private val appConfig: Ap
                         context.getString(R.string.lbl_insecure)
                     )
             }
+            b.endpointIdText.text =
+                context.getString(R.string.single_argument_parenthesis, endpoint.id.toString())
+            b.endpointIdText.visibility = View.VISIBLE
             b.root.contentDescription =
                 context.getString(
                     if (endpoint.isSelected) R.string.dns_list_item_selected_cd
@@ -253,13 +256,19 @@ class DoTEndpointAdapter(private val context: Context, private val appConfig: Ap
 
         private fun showExplanationOnImageClick(endpoint: DoTEndpoint) {
             if (endpoint.isDeletable()) showDeleteDialog(endpoint.id)
-            else showDoTMetadataDialog(endpoint.name, endpoint.url, endpoint.desc)
+            else showDoTMetadataDialog(endpoint.id, endpoint.name, endpoint.url, endpoint.desc)
         }
 
-        private fun showDoTMetadataDialog(title: String, url: String, message: String?) {
+        private fun showDoTMetadataDialog(id: Int, title: String, url: String, message: String?) {
             val builder = MaterialAlertDialogBuilder(context, R.style.App_Dialog_NoDim)
             builder.setTitle(title)
-            builder.setMessage(url + "\n\n" + getDnsDesc(message))
+            val msg = buildString {
+                append(url)
+                val desc = getDnsDesc(message)
+                if (desc.isNotEmpty()) append("\n\n").append(desc)
+                append("\n\n").append(context.getString(R.string.dns_automation_endpoint_info, "dot", id))
+            }
+            builder.setMessage(msg)
             builder.setCancelable(true)
             builder.setPositiveButton(context.getString(R.string.dns_info_positive)) {
                 dialogInterface,

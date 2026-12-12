@@ -118,6 +118,7 @@ class DnsCryptRelayEndpointAdapter(
 
         private fun displayDetails(endpoint: DnsCryptRelayEndpoint) {
             b.dnsCryptEndpointListUrlName.text = endpoint.dnsCryptRelayName
+            b.dnsCryptEndpointListIdText.visibility = View.GONE
             b.root.contentDescription =
                 context.getString(
                     if (endpoint.isSelected) R.string.dns_list_item_selected_cd
