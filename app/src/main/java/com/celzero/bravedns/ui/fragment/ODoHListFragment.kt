@@ -33,6 +33,7 @@ import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ODoHEndpoint
 import com.celzero.bravedns.databinding.DialogSetCustomOdohBinding
 import com.celzero.bravedns.databinding.FragmentOdohListBinding
+import com.celzero.bravedns.util.ODoHUrlValidator
 import com.celzero.bravedns.util.RecyclerViewSpacingDecoration
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.viewmodel.ODoHEndpointViewModel
@@ -187,7 +188,10 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
             val name = customName.text.toString()
 
             // Validate the resolver and any provided proxy.
-            if (checkUrl(resolver) && (proxy.isEmpty() || checkHttpsUrl(proxy))) {
+            if (
+                checkUrl(resolver) &&
+                    (proxy.isEmpty() || ODoHUrlValidator.isValidHttpsProxyUrl(proxy))
+            ) {
                 insert(name, proxy, resolver)
                 dialog.dismiss()
             } else {
@@ -221,15 +225,6 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
             "https://${trimmedUrl.substring(schemeSeparator + 3)}"
         } else {
             trimmedUrl
-        }
-    }
-
-    private fun checkHttpsUrl(url: String): Boolean {
-        return try {
-            val parsed = URL(url)
-            parsed.protocol == "https" && parsed.host.isNotEmpty()
-        } catch (e: MalformedURLException) {
-            false
         }
     }
 
