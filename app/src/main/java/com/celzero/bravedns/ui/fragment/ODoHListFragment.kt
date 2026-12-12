@@ -208,7 +208,11 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
         if (trimmedUrl.isEmpty()) return ""
 
         val schemeSeparator = trimmedUrl.indexOf("://")
-        if (schemeSeparator < 0) return "https://$trimmedUrl"
+        val hasLeadingScheme =
+            schemeSeparator > 0 &&
+                trimmedUrl.substring(0, schemeSeparator)
+                    .matches(Regex("[A-Za-z][A-Za-z0-9+.-]*"))
+        if (!hasLeadingScheme) return "https://$trimmedUrl"
 
         val scheme = trimmedUrl.substring(0, schemeSeparator)
         return if (scheme.equals("http", ignoreCase = true) ||
