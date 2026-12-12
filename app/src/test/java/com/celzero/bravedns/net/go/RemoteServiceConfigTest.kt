@@ -342,4 +342,23 @@ class RemoteServiceConfigTest {
         assertTrue(RemoteServiceConfig.hasRealWifiIp("192.168.1.23"))
         assertTrue(RemoteServiceConfig.hasRealWifiIp("fd00::1"))
     }
+
+    @Test
+    fun urlBindsSpecificIpv4AndIpv6Hosts() {
+        val noAuthSocks = RemoteServiceConfig(port = 1080)
+        assertEquals("socks5://:1080", noAuthSocks.url("socks5"))
+        assertEquals("socks5://:1080", noAuthSocks.url("socks5", "   "))
+        assertEquals("socks5://192.168.1.23:1080", noAuthSocks.url("socks5", "192.168.1.23"))
+        assertEquals("socks5://[fd00::1]:1080", noAuthSocks.url("socks5", "fd00::1"))
+        assertEquals("socks5://[fd00::1]:1080", noAuthSocks.url("socks5", "[fd00::1]"))
+
+        val noAuthHttp = RemoteServiceConfig(port = 8080)
+        assertEquals("http://[fe80::1]:8080", noAuthHttp.url("http", "fe80::1%wlan0"))
+        assertEquals("http://[fe80::1]:8080", noAuthHttp.url("http", "[fe80::1%eth0]"))
+
+        val authSocks = RemoteServiceConfig(port = 1080, userName = "user name", password = "p@ss:1")
+        val authIpv6Url = authSocks.url("socks5", "fe80::2%wlan0")
+        assertTrue(authIpv6Url.endsWith("@[fe80::2]:1080"))
+        assertEquals(listOf("user name", "p@ss:1"), decodedUserInfo(authIpv6Url))
+    }
 }

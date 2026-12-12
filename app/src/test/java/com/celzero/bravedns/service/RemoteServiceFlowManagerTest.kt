@@ -269,4 +269,80 @@ class RemoteServiceFlowManagerTest {
         assertEquals(Backend.SVCHTTP, RemoteServiceFlowManager.resolveServiceType("svchttp2"))
         assertEquals("custom-svc", RemoteServiceFlowManager.resolveServiceType("custom-svc"))
     }
+
+    @Test
+    fun `isAllowedLanPeer accepts RFC1918, ULA, link-local, loopback and IPv4-mapped LAN while rejecting non-LAN`() {
+        // Allowed peers
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("127.0.0.1"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("::1"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("[::1]"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("10.0.0.42"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("172.16.0.1"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("172.31.255.254"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("192.168.1.55"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("169.254.10.20"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("fe80::1%wlan0"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("[fe80::1234%eth0]"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("fd00::1"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("fc00::abcd"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("::ffff:192.168.1.10"))
+
+        // Rejected peers
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer(""))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("   "))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("not-an-ip"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("0.0.0.0"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("8.8.8.8"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("172.15.255.255"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("172.32.0.1"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("100.64.0.1"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("2606:4700:4700::1111"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("::ffff:8.8.8.8"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("::"))
+        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("192.168.1.0/24"))
+    }
+
+    @Test
+    fun `handleSvcRoute blocks public IPv4, public IPv6 and empty peer and records blocked log`() = runBlocking {
+        logsEnabled = true
+        val blockedPublicV4 = RemoteServiceFlowManager.handleSvcRoute(
+            sid = "svcsocks51",
+            pid = "win",
+            cid = "cid-pub-v4",
+            network = "tcp",
+            sipport = "8.8.8.8:51234",
+            dipport = "example.com:443",
+        )
+        assertTrue(blockedPublicV4.block)
+        assertEquals("cid-pub-v4", blockedPublicV4.cid)
+
+        val blockedPublicV6 = RemoteServiceFlowManager.handleSvcRoute(
+            sid = "svchttp1",
+            pid = "win",
+            cid = "cid-pub-v6",
+            network = "tcp6",
+            sipport = "[2001:db8::1]:51234",
+            dipport = "example.com:443",
+        )
+        assertTrue(blockedPublicV6.block)
+        assertEquals("cid-pub-v6", blockedPublicV6.cid)
+
+        val blockedEmpty = RemoteServiceFlowManager.handleSvcRoute(
+            sid = "svcsocks51",
+            pid = "win",
+            cid = "cid-empty",
+            network = "tcp",
+            sipport = "",
+            dipport = "example.com:443",
+        )
+        assertTrue(blockedEmpty.block)
+
+        RemoteServiceFlowManager.awaitIdleForTest()
+
+        val row = repository.getByConnId("cid-pub-v4")
+        assertNotNull(row)
+        assertTrue(row!!.isBlocked)
+        assertTrue(row.isCompleted)
+        assertEquals("non-LAN peer blocked", row.message)
+    }
 }

@@ -26,6 +26,7 @@ import com.celzero.bravedns.util.Protocol
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.ServerSummary
 import com.celzero.firestack.backend.Tab
+import inet.ipaddr.IPAddressString
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -69,6 +70,92 @@ object RemoteServiceFlowManager : KoinComponent {
         }
     }
 
+    internal fun isAllowedLanPeer(clientIp: String): Boolean {
+        val cleaned = clientIp.trim().removeSurrounding("[", "]").substringBefore('%').trim()
+        if (cleaned.isEmpty()) return false
+        val parsed = runCatching { IPAddressString(cleaned).address }.getOrNull() ?: return false
+        if (parsed.isMultiple || parsed.networkPrefixLength != null) return false
+
+        val rawBytes = parsed.bytes ?: return false
+        val bytes = if (
+            rawBytes.size == 16 &&
+            (0 until 10).all { rawBytes[it] == 0.toByte() } &&
+            rawBytes[10] == 0xff.toByte() &&
+            rawBytes[11] == 0xff.toByte()
+        ) {
+            rawBytes.copyOfRange(12, 16)
+        } else {
+            rawBytes
+        }
+
+        return when (bytes.size) {
+            4 -> {
+                val b0 = bytes[0].toInt() and 0xFF
+                val b1 = bytes[1].toInt() and 0xFF
+                b0 == 127 || // 127.0.0.0/8 loopback
+                    b0 == 10 || // 10.0.0.0/8 RFC1918
+                    (b0 == 172 && b1 in 16..31) || // 172.16.0.0/12 RFC1918
+                    (b0 == 192 && b1 == 168) || // 192.168.0.0/16 RFC1918
+                    (b0 == 169 && b1 == 254) // 169.254.0.0/16 link-local
+            }
+            16 -> {
+                val b0 = bytes[0].toInt() and 0xFF
+                val b1 = bytes[1].toInt() and 0xFF
+                val isLoopback = (0 until 15).all { bytes[it] == 0.toByte() } && b0 == 0 &&
+                    (bytes[15].toInt() and 0xFF) == 1
+                val isUla = (b0 and 0xFE) == 0xFC // fc00::/7
+                val isLinkLocal = b0 == 0xFE && (b1 and 0xC0) == 0x80 // fe80::/10
+                isLoopback || isUla || isLinkLocal
+            }
+            else -> false
+        }
+    }
+
+    private fun recordSvcRouteLog(
+        connId: String,
+        sid: String,
+        serviceType: String,
+        pid: String,
+        network: String,
+        protocol: Int,
+        clientIp: String,
+        clientPort: Int,
+        targetHost: String,
+        targetPort: Int,
+        isBlocked: Boolean,
+        message: String,
+        isCompleted: Boolean,
+    ) {
+        if (!isLoggingEnabled()) return
+        val entry = RemoteServiceLog(
+            connId = connId,
+            serviceId = sid,
+            serviceType = serviceType,
+            proxyId = pid,
+            network = network.lowercase(Locale.ROOT),
+            protocol = protocol,
+            clientIp = clientIp,
+            clientPort = clientPort,
+            targetHost = targetHost,
+            targetPort = targetPort,
+            isBlocked = isBlocked,
+            timeStamp = System.currentTimeMillis(),
+            downloadBytes = 0L,
+            uploadBytes = 0L,
+            durationMs = 0L,
+            message = message,
+            isCompleted = isCompleted,
+        )
+        logScope.launch(CoroutineName("svcRouteInsert")) {
+            val repo = koinGetOrNull<RemoteServiceLogRepository>() ?: return@launch
+            try {
+                repo.insert(entry)
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_VPN, "$TAG err persisting svcRoute(cid=$connId): ${e.message}", e)
+            }
+        }
+    }
+
     fun handleSvcRoute(
         sid: String,
         pid: String,
@@ -83,6 +170,32 @@ object RemoteServiceFlowManager : KoinComponent {
         val protocol = parseNetworkProtocol(network)
         val serviceType = resolveServiceType(sid)
 
+        if (!isAllowedLanPeer(clientIp)) {
+            Logger.w(
+                LOG_TAG_VPN,
+                "$TAG svcRoute blocked non-LAN peer: cid=$connId, sid=$sid, sip=$sipport, dip=$dipport"
+            )
+            recordSvcRouteLog(
+                connId = connId,
+                sid = sid,
+                serviceType = serviceType,
+                pid = pid,
+                network = network,
+                protocol = protocol,
+                clientIp = clientIp,
+                clientPort = clientPort,
+                targetHost = targetHost,
+                targetPort = targetPort,
+                isBlocked = true,
+                message = "non-LAN peer blocked",
+                isCompleted = true,
+            )
+            return Tab().apply {
+                this.cid = connId
+                this.block = true
+            }
+        }
+
         if (DEBUG) {
             Logger.d(
                 LOG_TAG_VPN,
@@ -90,35 +203,21 @@ object RemoteServiceFlowManager : KoinComponent {
             )
         }
 
-        if (isLoggingEnabled()) {
-            val entry = RemoteServiceLog(
-                connId = connId,
-                serviceId = sid,
-                serviceType = serviceType,
-                proxyId = pid,
-                network = network.lowercase(Locale.ROOT),
-                protocol = protocol,
-                clientIp = clientIp,
-                clientPort = clientPort,
-                targetHost = targetHost,
-                targetPort = targetPort,
-                isBlocked = false,
-                timeStamp = System.currentTimeMillis(),
-                downloadBytes = 0L,
-                uploadBytes = 0L,
-                durationMs = 0L,
-                message = "",
-                isCompleted = false,
-            )
-            logScope.launch(CoroutineName("svcRouteInsert")) {
-                val repo = koinGetOrNull<RemoteServiceLogRepository>() ?: return@launch
-                try {
-                    repo.insert(entry)
-                } catch (e: Exception) {
-                    Logger.e(LOG_TAG_VPN, "$TAG err persisting svcRoute(cid=$connId): ${e.message}", e)
-                }
-            }
-        }
+        recordSvcRouteLog(
+            connId = connId,
+            sid = sid,
+            serviceType = serviceType,
+            pid = pid,
+            network = network,
+            protocol = protocol,
+            clientIp = clientIp,
+            clientPort = clientPort,
+            targetHost = targetHost,
+            targetPort = targetPort,
+            isBlocked = false,
+            message = "",
+            isCompleted = false,
+        )
 
         return Tab().apply {
             this.cid = connId

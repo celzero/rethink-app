@@ -82,8 +82,8 @@ data class RemoteServiceConfig(
     val isValid: Boolean
         get() = (port == AUTO_PORT || port in MIN_PORT..MAX_PORT) && isAuthComplete
 
-    // scheme://[user:pass@]:port, with the user-info encoded for go's url parser
-    fun url(scheme: String): String {
+    // scheme://[user:pass@][host]:port, with user-info encoded for go's url parser
+    fun url(scheme: String, bindHost: String = ""): String {
         return try {
             val url = StringBuilder(scheme).append("://")
             if (hasAuth) {
@@ -92,10 +92,25 @@ data class RemoteServiceConfig(
                     .append(encodeUserInfo(password))
                     .append('@')
             }
+            val formattedHost = formatBindHostForUrl(bindHost)
+            if (formattedHost.isNotEmpty()) {
+                url.append(formattedHost)
+            }
             url.append(':').append(port)
             URI.create(url.toString()).toASCIIString()
         } catch (e: Exception) {
             ""
+        }
+    }
+
+    private fun formatBindHostForUrl(bindHost: String): String {
+        val unbracketed = bindHost.trim().removeSurrounding("[", "]")
+        val withoutZone = unbracketed.substringBefore('%').trim()
+        if (withoutZone.isEmpty()) return ""
+        return if (withoutZone.contains(':')) {
+            "[$withoutZone]"
+        } else {
+            withoutZone
         }
     }
 
