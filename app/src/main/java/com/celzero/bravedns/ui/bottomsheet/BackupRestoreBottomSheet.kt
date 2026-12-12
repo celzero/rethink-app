@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.ui.bottomsheet
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import android.app.Activity
@@ -58,12 +59,16 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.getBackupExportDir
 import com.celzero.bravedns.backup.BackupHelper.Companion.getBackupFileNameFromUri
 import com.celzero.bravedns.backup.BackupHelper.Companion.getFileNameFromPath
 import com.celzero.bravedns.backup.RestoreAgent
-import com.celzero.bravedns.databinding.ActivityBackupRestoreBinding
+import com.celzero.bravedns.ui.compose.networksheets.BackupRestoreSheetState
+import com.celzero.bravedns.ui.compose.networksheets.BackupRestoreSheetContent
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.celzero.bravedns.ui.compose.RethinkTheme
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.delay
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.celzero.bravedns.ui.compose.wireguard.WgAlertDialogBuilder
 import org.koin.android.ext.android.inject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -76,7 +81,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
-    private var _binding: ActivityBackupRestoreBinding? = null
+    private var _binding: BackupRestoreSheetState? = null
 
     private val b
         get() = checkNotNull(_binding)
@@ -99,8 +104,21 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        _binding = ActivityBackupRestoreBinding.inflate(inflater, container, false)
-        return b.root
+        _binding = BackupRestoreSheetState(inflater.context)
+        return ComposeView(inflater.context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { RethinkTheme { BackupRestoreSheetContent(b) } }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        _binding?.saveText(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onViewStateRestored(savedInstanceState: Bundle?) {
+        super.onViewStateRestored(savedInstanceState)
+        b.restoreText(savedInstanceState)
     }
 
     override fun onDestroyView() {
@@ -577,7 +595,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun showBackupFailureDialog() {
-        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.brbs_backup_dialog_failure_title)
         builder.setMessage(R.string.brbs_backup_dialog_failure_message)
         builder.setPositiveButton(getString(R.string.brbs_backup_dialog_failure_positive)) { _, _
@@ -626,7 +644,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun showRestoreFailureDialog() {
-        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.brbs_restore_dialog_failure_title)
         builder.setMessage(R.string.brbs_restore_dialog_failure_message)
         builder.setPositiveButton(getString(R.string.brbs_restore_dialog_failure_positive)) { _, _
@@ -643,7 +661,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun showRestoreDialog() {
-        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.brbs_restore_dialog_title)
         builder.setMessage(R.string.brbs_restore_dialog_message)
         builder.setPositiveButton(getString(R.string.brbs_restore_dialog_positive)) { _, _ ->
@@ -659,7 +677,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun showBackupDialog() {
-        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.brbs_backup_dialog_title)
         builder.setMessage(R.string.brbs_backup_dialog_message)
         builder.setPositiveButton(getString(R.string.brbs_backup_dialog_positive)) { _, _ ->
