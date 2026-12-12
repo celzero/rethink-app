@@ -28,6 +28,7 @@ enum class EventSource {
     SERVICE,   // Background services
     WORKER,    // Background workers
     MANAGER,    // Manager classes (FirewallManager, DomainRulesManager, etc.)
-    PROXY
+    PROXY,
+    AUTOMATION // External automation apps (Tasker, MacroDroid, Termux, etc.)
 }
 

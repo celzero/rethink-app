@@ -105,7 +105,7 @@ class EventsViewModel(private val eventDao: EventDao) : ViewModel() {
     fun setFilter(query: String, sources: Set<EventSource>, severity: Severity?) {
         filteredSources.value = sources
         filteredSeverity.value = severity
-        filteredQuery.value = "%$query%"
+        filteredQuery.value = query.trim()
     }
 
     fun setFilterType(type: TopLevelFilter) {
