@@ -70,7 +70,7 @@ import com.celzero.bravedns.database.RethinkLogDao
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusDao
 import com.celzero.bravedns.databinding.FragmentServerSelectionBinding
-import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.MAX_WIN_SERVERS
@@ -412,10 +412,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         setupRpnHeatmapClicks()
         setupSwipeToRefresh()
         loadRpnHeatmap()
-        // Center the QS pill row once its real (measured) width is known.
-        b.quickSettingsPills.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            alignQuickSettingsPills()
-        }
 
         // Show the correct FAB immediately (no animation on first load).
         if (isProxyStopped) {
@@ -1870,45 +1866,50 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     private fun setupRemoteServiceTile() {
         b.qsRemoteServiceTile.isVisible = true
         b.qsRemoteServiceTile.setOnClickListener { openRemoteServiceScreen() }
-        revealRemoteServiceTile()
         refreshRemoteServiceTileState()
     }
 
     private fun refreshRemoteServiceTileState() {
         io {
-            val activeCount = try {
-                VpnController.getActiveRemoteServices().size
+            val activeServerCount = try {
+                VpnController.getActiveRemoteServices().keys
+                    .map { RemoteServiceConfig.normalizeServerKey(it.serverKey) }
+                    .distinct()
+                    .size
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
                 0
             }
-            val anyRunning = activeCount > 0
+            val anyRunning = activeServerCount > 0
             uiCtx {
                 if (!isAdded) return@uiCtx
                 b.qsRemoteServiceState.text = when {
-                    activeCount > 1 -> getString(
+                    activeServerCount > 1 -> getString(
                         R.string.two_argument_parenthesis,
                         getString(R.string.lbl_on),
-                        activeCount.toString()
+                        activeServerCount.toString()
                     )
                     anyRunning -> getString(R.string.lbl_on)
                     else -> getString(R.string.lbl_off)
                 }
-                val color = resolveAttrColor(
-                    if (anyRunning) R.attr.chipTextPositive else R.attr.primaryLightColorText
+                b.qsRemoteServiceTile.setBackgroundResource(
+                    if (anyRunning) R.drawable.bg_qs_dock_tile_active else R.drawable.bg_qs_dock_tile
                 )
-                b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(color)
-                b.qsRemoteServiceIcon.alpha = if (anyRunning) 1f else 0.5f
-                b.qsRemoteServiceLabel.setTextColor(color)
-                b.qsRemoteServiceState.setTextColor(color)
+                if (anyRunning) {
+                    val onColor = resolveAttrColor(R.attr.chipTextPositive)
+                    b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(onColor)
+                    b.qsRemoteServiceIcon.alpha = 1f
+                    b.qsRemoteServiceLabel.setTextColor(onColor)
+                    b.qsRemoteServiceState.setTextColor(onColor)
+                } else {
+                    val offColor = resolveAttrColor(R.attr.primaryLightColorText)
+                    val valueColor = resolveAttrColor(R.attr.primaryTextColor)
+                    b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(offColor)
+                    b.qsRemoteServiceIcon.alpha = 0.75f
+                    b.qsRemoteServiceLabel.setTextColor(offColor)
+                    b.qsRemoteServiceState.setTextColor(valueColor)
+                }
             }
-        }
-    }
-
-    private fun revealRemoteServiceTile() {
-        b.quickSettingsRow.post {
-            val overflow = b.quickSettingsPills.measuredWidth - b.quickSettingsRow.width
-            if (overflow > 0) b.quickSettingsRow.smoothScrollTo(overflow, 0)
         }
     }
 
@@ -1928,22 +1929,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (parentFragmentManager.findFragmentByTag(RpnStatsBottomSheet.TAG) != null) return
         RpnStatsBottomSheet.newInstance(PULSE_STATS_WINDOW_MS)
             .show(parentFragmentManager, RpnStatsBottomSheet.TAG)
-    }
-
-    /**
-     * Center the pills when they fit; start-align when they overflow so the
-     * scroll view can still reach the first pill.
-     */
-    private fun alignQuickSettingsPills() {
-        val row = b.quickSettingsRow
-        val pills = b.quickSettingsPills
-        val lp = pills.layoutParams as? FrameLayout.LayoutParams ?: return
-        val fits = pills.measuredWidth in 1..row.width
-        val gravity = if (fits) Gravity.CENTER_HORIZONTAL else Gravity.START
-        if (lp.gravity != gravity) {
-            lp.gravity = gravity
-            pills.layoutParams = lp
-        }
     }
 
     /** Compact RPN connection count for the Stats chip (e.g. "812", "2.4K"). */
@@ -2055,6 +2040,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
         lastRelayCaption = caption
         val allOn = totalCount > 0 && relayOnCount == totalCount
+        b.qsRelayTile.setBackgroundResource(
+            if (allOn) R.drawable.bg_qs_dock_tile_active else R.drawable.bg_qs_dock_tile
+        )
         if (allOn) {
             val onColor = resolveAttrColor(R.attr.chipTextPositive)
             b.qsRelayIcon.imageTintList = ColorStateList.valueOf(onColor)
@@ -2064,11 +2052,12 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             b.qsRelayState.setTextColor(onColor)
         } else {
             val offColor = resolveAttrColor(R.attr.primaryLightColorText)
+            val valueColor = resolveAttrColor(R.attr.primaryTextColor)
             b.qsRelayIcon.imageTintList = ColorStateList.valueOf(offColor)
             // match the resting alpha of the other quick-setting tile icons
-            b.qsRelayIcon.alpha = 0.5f
+            b.qsRelayIcon.alpha = 0.75f
             b.qsRelayLabel.setTextColor(offColor)
-            b.qsRelayState.setTextColor(offColor)
+            b.qsRelayState.setTextColor(valueColor)
         }
     }
 
@@ -2209,7 +2198,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         val alpha = if (enabled) 1f else 0.5f
         b.quickSettingsRow.alpha = alpha
-        listOf(b.qsRelayTile, b.qsBypassAppsTile).forEach { tile ->
+        listOf(b.qsRelayTile, b.qsBypassAppsTile, b.qsRemoteServiceTile).forEach { tile ->
             tile.isEnabled = enabled
         }
     }

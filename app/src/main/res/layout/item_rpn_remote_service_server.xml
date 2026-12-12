@@ -14,7 +14,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:paddingStart="10dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -22,208 +25,175 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <FrameLayout
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:background="@drawable/bg_tonal_tile">
-
-                <androidx.appcompat.widget.AppCompatTextView
-                    android:id="@+id/rmt_srv_flag"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:importantForAccessibility="no"
-                    android:textSize="20sp"
-                    tools:text="🇺🇸" />
-
-            </FrameLayout>
-
             <LinearLayout
+                android:id="@+id/rmt_srv_header"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="56dp"
+                android:orientation="horizontal"
+                android:paddingStart="4dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="6dp">
+
+                <FrameLayout
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:background="@drawable/bg_tonal_tile">
+
+                    <androidx.appcompat.widget.AppCompatTextView
+                        android:id="@+id/rmt_srv_flag"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textSize="20sp"
+                        tools:text="🇺🇸" />
+
+                </FrameLayout>
 
                 <LinearLayout
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginStart="12dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <androidx.constraintlayout.widget.ConstraintLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/rmt_srv_title"
+                            style="@style/RethinkPlus.RowTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textSize="15sp"
+                            app:layout_constrainedWidth="true"
+                            app:layout_constraintBottom_toBottomOf="parent"
+                            app:layout_constraintEnd_toStartOf="@id/rmt_srv_relay_badge"
+                            app:layout_constraintHorizontal_bias="0"
+                            app:layout_constraintHorizontal_chainStyle="packed"
+                            app:layout_constraintStart_toStartOf="parent"
+                            app:layout_constraintTop_toTopOf="parent"
+                            tools:text="United States" />
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/rmt_srv_relay_badge"
+                            style="@style/RethinkPlus.StatusChipText"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_tonal_surface"
+                            android:paddingStart="8dp"
+                            android:paddingTop="2dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="2dp"
+                            android:text="@string/cd_dns_crypt_relay_heading"
+                            android:textColor="?attr/accentInfo"
+                            android:visibility="gone"
+                            app:layout_constraintBottom_toBottomOf="parent"
+                            app:layout_constraintEnd_toEndOf="parent"
+                            app:layout_constraintStart_toEndOf="@id/rmt_srv_title"
+                            app:layout_constraintTop_toTopOf="parent"
+                            tools:visibility="visible" />
+
+                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <View
+                            android:id="@+id/rmt_srv_status_dot"
+                            android:layout_width="8dp"
+                            android:layout_height="8dp"
+                            android:background="@drawable/dot_yellow"
+                            android:importantForAccessibility="no" />
+
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/rmt_srv_subtitle"
+                            style="@style/RethinkPlus.RowSubtitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_marginTop="0dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:textSize="12sp"
+                            tools:text="New York · Listening" />
+
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/rmt_srv_title"
-                        style="@style/RethinkPlus.RowTitle"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/rmt_srv_custom_ports"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:ellipsize="end"
+                        android:fontFamily="monospace"
                         android:maxLines="1"
-                        android:textSize="15sp"
-                        tools:text="United States" />
-
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/rmt_srv_relay_badge"
-                        style="@style/RethinkPlus.StatusChipText"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/bg_plus_status_chip"
-                        android:paddingStart="8dp"
-                        android:paddingTop="2dp"
-                        android:paddingEnd="8dp"
-                        android:paddingBottom="2dp"
-                        android:text="@string/cd_dns_crypt_relay_heading"
-                        android:textColor="?attr/accentInfo"
+                        android:textColor="?attr/accentGood"
+                        android:textSize="11.5sp"
                         android:visibility="gone"
+                        tools:text="SOCKS5 :1080 · HTTP :8080"
                         tools:visibility="visible" />
 
                 </LinearLayout>
 
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <com.google.android.material.checkbox.MaterialCheckBox
+                    android:id="@+id/rmt_srv_check"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <View
-                        android:id="@+id/rmt_srv_status_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/dot_yellow"
-                        android:importantForAccessibility="no" />
-
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/rmt_srv_subtitle"
-                        style="@style/RethinkPlus.RowSubtitle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:layout_marginTop="0dp"
-                        android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="2"
-                        android:textSize="12sp"
-                        tools:text="New York · Listening" />
-
-                </LinearLayout>
+                    android:layout_marginEnd="2dp"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:importantForAccessibility="no"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp" />
 
             </LinearLayout>
 
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/rmt_srv_switch"
-                style="@style/CustomWidget.Material3.CompoundButton.MaterialSwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="48dp"
-                android:minHeight="48dp" />
-
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/rmt_srv_mode_chips"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                app:chipSpacingHorizontal="6dp"
-                app:selectionRequired="true"
-                app:singleSelection="true">
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/rmt_srv_chip_socks5"
-                    style="@style/ThinnerChip.Large"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:checked="true"
-                    android:minHeight="40dp"
-                    android:text="@string/lbl_socks5"
-                    android:textColor="@color/chip_toggle_text"
-                    app:checkedIconVisible="false"
-                    app:chipBackgroundColor="?attr/homeScreenBtnBackground"
-                    app:chipStrokeColor="@color/chip_toggle_stroke"
-                    app:chipStrokeWidth="1dp" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/rmt_srv_chip_http"
-                    style="@style/ThinnerChip.Large"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:minHeight="40dp"
-                    android:text="@string/lbl_http"
-                    android:textColor="@color/chip_toggle_text"
-                    app:checkedIconVisible="false"
-                    app:chipBackgroundColor="?attr/homeScreenBtnBackground"
-                    app:chipStrokeColor="@color/chip_toggle_stroke"
-                    app:chipStrokeWidth="1dp" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/rmt_srv_chip_both"
-                    style="@style/ThinnerChip.Large"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checkable="true"
-                    android:minHeight="40dp"
-                    android:text="@string/rpn_remote_service_mode_both"
-                    android:textColor="@color/chip_toggle_text"
-                    app:checkedIconVisible="false"
-                    app:chipBackgroundColor="?attr/homeScreenBtnBackground"
-                    app:chipStrokeColor="@color/chip_toggle_stroke"
-                    app:chipStrokeWidth="1dp" />
-
-            </com.google.android.material.chip.ChipGroup>
-
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/rmt_srv_ports_btn"
-                style="@style/Widget.Material3.Button.OutlinedButton.Icon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:insetTop="4dp"
-                android:insetBottom="4dp"
-                android:minHeight="48dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="14dp"
-                android:text="@string/settings_socks5_dialog_hint_port"
-                android:textAllCaps="false"
-                android:textColor="?attr/primaryTextColor"
-                android:textSize="12sp"
-                app:cornerRadius="20dp"
+                style="@style/Widget.Material3.Button.IconButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/rpn_remote_service_custom_ports_action"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
                 app:icon="@drawable/ic_settings"
-                app:iconPadding="6dp"
-                app:iconSize="16dp"
-                app:iconTint="?attr/primaryLightColorText"
-                app:strokeColor="?attr/border"
-                app:strokeWidth="1dp" />
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="19dp"
+                app:iconTint="?attr/primaryLightColorText" />
 
         </LinearLayout>
-
-        <androidx.appcompat.widget.AppCompatTextView
-            android:id="@+id/rmt_srv_ports_summary"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="?attr/primaryLightColorText"
-            android:textSize="12sp"
-            tools:text="SOCKS5 port: Auto" />
 
         <LinearLayout
             android:id="@+id/rmt_srv_endpoints_box"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="4dp"
             android:background="@drawable/bg_tonal_surface"
             android:orientation="vertical"
-            android:padding="12dp"
+            android:padding="10dp"
             android:visibility="gone"
             tools:visibility="visible">
 
@@ -231,7 +201,14 @@
                 android:id="@+id/rmt_srv_ep_socks5"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
                 android:orientation="vertical"
+                android:paddingStart="4dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="0dp"
+                android:paddingBottom="4dp"
                 android:visibility="gone"
                 tools:visibility="visible">
 
@@ -239,12 +216,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
+                    android:minHeight="48dp"
                     android:orientation="horizontal">
 
                     <androidx.appcompat.widget.AppCompatTextView
                         style="@style/RethinkPlus.SectionLabel"
-                        android:layout_width="56dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:minWidth="68dp"
+                        android:paddingEnd="8dp"
                         android:text="@string/lbl_socks5"
                         android:textColor="?attr/accentGood"
                         android:textSize="11sp" />
@@ -311,8 +292,15 @@
                 android:id="@+id/rmt_srv_ep_http"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
                 android:orientation="vertical"
+                android:paddingStart="4dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="0dp"
+                android:paddingBottom="4dp"
                 android:visibility="gone"
                 tools:visibility="visible">
 
@@ -320,12 +308,16 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
+                    android:minHeight="48dp"
                     android:orientation="horizontal">
 
                     <androidx.appcompat.widget.AppCompatTextView
                         style="@style/RethinkPlus.SectionLabel"
-                        android:layout_width="56dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:minWidth="68dp"
+                        android:paddingEnd="8dp"
                         android:text="@string/lbl_http"
                         android:textColor="?attr/accentGood"
                         android:textSize="11sp" />

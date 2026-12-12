@@ -20,6 +20,8 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import com.celzero.bravedns.R
@@ -87,6 +89,20 @@ class RpnRemoteServiceAuthBottomSheet : BaseBottomSheetDialogFragment() {
             ) ?: return@setOnShowListener
             BottomSheetBehavior.from(sheet).state = BottomSheetBehavior.STATE_EXPANDED
         }
+
+        val baseBottomPadding = view.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(
+                v.paddingLeft,
+                v.paddingTop,
+                v.paddingRight,
+                baseBottomPadding + maxOf(bars.bottom, ime.bottom)
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(view)
 
         b.rmtsaAuthSwitch.isSaveEnabled = false
         b.rmtsaUser.isSaveEnabled = false

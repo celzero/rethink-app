@@ -27,7 +27,7 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="20dp"
-        android:paddingTop="16dp"
+        android:paddingTop="24dp"
         android:paddingEnd="20dp"
         android:paddingBottom="12dp"
         app:layout_constraintTop_toTopOf="parent">
@@ -63,7 +63,7 @@
                 android:textColor="?attr/primaryTextColor"
                 android:textSize="20sp"
                 android:textStyle="bold"
-                tools:text="Auto ports" />
+                tools:text="Auto · Listen port" />
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/rmtss_subtitle"
@@ -86,120 +86,91 @@
         app:layout_constrainedHeight="true"
         app:layout_constraintBottom_toTopOf="@id/rmtss_footer"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHeight_max="360dp"
+        app:layout_constraintHeight_max="440dp"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/rmtss_header">
 
-        <LinearLayout
+        <com.google.android.material.card.MaterialCardView
+            style="@style/RethinkPlus.ContentCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_marginStart="16dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="16dp">
 
-            <androidx.appcompat.widget.AppCompatTextView
-                style="@style/RethinkPlus.SectionLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
-                android:layout_marginBottom="8dp"
-                android:text="@string/rpn_remote_service_section_proxy_type" />
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/rmtss_chips"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:layout_marginEnd="16dp"
-                app:chipSpacingHorizontal="6dp"
-                app:selectionRequired="true"
-                app:singleLine="true"
-                app:singleSelection="true">
+                android:orientation="vertical"
+                android:padding="18dp">
 
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/rmtss_chip_socks5"
-                    style="@style/ThinnerChip.Large"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="3dp"
-                    android:checkable="true"
-                    android:checked="true"
-                    android:text="@string/lbl_socks5"
-                    android:textColor="@color/chip_toggle_text"
-                    app:checkedIconVisible="false"
-                    app:chipBackgroundColor="?attr/homeScreenBtnBackground"
-                    app:chipStrokeColor="@color/chip_toggle_stroke"
-                    app:chipStrokeWidth="1dp" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/rmtss_chip_http"
-                    style="@style/ThinnerChip.Large"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_margin="3dp"
-                    android:checkable="true"
-                    android:text="@string/lbl_http"
-                    android:textColor="@color/chip_toggle_text"
-                    app:checkedIconVisible="false"
-                    app:chipBackgroundColor="?attr/homeScreenBtnBackground"
-                    app:chipStrokeColor="@color/chip_toggle_stroke"
-                    app:chipStrokeWidth="1dp" />
-
-            </com.google.android.material.chip.ChipGroup>
-
-            <com.google.android.material.card.MaterialCardView
-                style="@style/RethinkPlus.ContentCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:layout_marginTop="12dp"
-                android:layout_marginEnd="16dp">
-
-                <LinearLayout
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/rmtss_socks5_port_layout"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="18dp">
+                    android:hint="@string/rpn_remote_service_ports_socks5_hint"
+                    app:boxCornerRadiusBottomEnd="12dp"
+                    app:boxCornerRadiusBottomStart="12dp"
+                    app:boxCornerRadiusTopEnd="12dp"
+                    app:boxCornerRadiusTopStart="12dp"
+                    app:boxStrokeWidth="1dp"
+                    app:helperText="@string/rpn_remote_service_ports_auto_helper"
+                    app:hintAnimationEnabled="true"
+                    app:hintTextColor="?attr/accentGood">
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/rmtss_port_layout"
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/rmtss_socks5_port"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:hint="@string/settings_socks5_dialog_hint_port"
-                        app:boxCornerRadiusBottomEnd="12dp"
-                        app:boxCornerRadiusBottomStart="12dp"
-                        app:boxCornerRadiusTopEnd="12dp"
-                        app:boxCornerRadiusTopStart="12dp"
-                        app:boxStrokeWidth="1dp"
-                        app:helperText="@string/lbl_auto"
-                        app:hintAnimationEnabled="true"
-                        app:hintTextColor="?attr/accentGood">
+                        android:imeOptions="actionNext"
+                        android:importantForAutofill="no"
+                        android:inputType="number"
+                        android:maxLines="1"
+                        android:textSize="15sp" />
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/rmtss_port"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:imeOptions="actionDone"
-                            android:importantForAutofill="no"
-                            android:inputType="number"
-                            android:maxLines="1"
-                            android:textSize="15sp" />
+                </com.google.android.material.textfield.TextInputLayout>
 
-                    </com.google.android.material.textfield.TextInputLayout>
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/rmtss_http_port_layout"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:hint="@string/rpn_remote_service_ports_http_hint"
+                    app:boxCornerRadiusBottomEnd="12dp"
+                    app:boxCornerRadiusBottomStart="12dp"
+                    app:boxCornerRadiusTopEnd="12dp"
+                    app:boxCornerRadiusTopStart="12dp"
+                    app:boxStrokeWidth="1dp"
+                    app:helperText="@string/rpn_remote_service_ports_auto_helper"
+                    app:hintAnimationEnabled="true"
+                    app:hintTextColor="?attr/accentGood">
 
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/rmtss_auth_note"
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/rmtss_http_port"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:textColor="?attr/primaryLightColorText"
-                        android:textSize="12sp"
-                        tools:text="No global sign-in configured" />
+                        android:imeOptions="actionDone"
+                        android:importantForAutofill="no"
+                        android:inputType="number"
+                        android:maxLines="1"
+                        android:textSize="15sp" />
 
-                </LinearLayout>
+                </com.google.android.material.textfield.TextInputLayout>
 
-            </com.google.android.material.card.MaterialCardView>
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/rmtss_auth_note"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="12sp"
+                    tools:text="No authentication" />
 
-        </LinearLayout>
+            </LinearLayout>
+
+        </com.google.android.material.card.MaterialCardView>
 
     </androidx.core.widget.NestedScrollView>
 
@@ -218,9 +189,10 @@
             android:id="@+id/rmtss_reset"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_marginEnd="12dp"
             android:minWidth="100dp"
+            android:minHeight="48dp"
             android:text="@string/lbl_reset"
             android:textColor="?attr/accentGood"
             android:textSize="14sp"
@@ -229,8 +201,9 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/rmtss_save"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:minWidth="100dp"
+            android:minHeight="48dp"
             android:text="@string/lbl_save"
             android:textColor="?attr/colorOnPrimary"
             android:textSize="14sp"

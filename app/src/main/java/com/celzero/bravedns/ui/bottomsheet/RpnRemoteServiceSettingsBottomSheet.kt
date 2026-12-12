@@ -20,6 +20,8 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.celzero.bravedns.R
@@ -38,7 +40,7 @@ import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
 /**
- * Per-server SOCKS5/HTTP port settings for the remote service.
+ * Per-server SOCKS5 and HTTP port settings for the remote service.
  * Authentication is shared globally via [RpnRemoteServiceAuthBottomSheet].
  * Edits are drafts until Save; dismissing discards them.
  */
@@ -50,17 +52,11 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
 
     private val persistentState by inject<PersistentState>()
 
-    private val portDrafts =
-        linkedMapOf(
-            GoVpnAdapter.RemoteServiceType.SOCKS5 to "",
-            GoVpnAdapter.RemoteServiceType.HTTP to ""
-        )
-
     private var serverKey: String = RemoteServiceConfig.AUTO_KEY
     private var serverTitle: String = ""
-    private var selected: GoVpnAdapter.RemoteServiceType = GoVpnAdapter.RemoteServiceType.SOCKS5
-
-    private var suppressChipCallback = false
+    private var socks5PortDraft: String = ""
+    private var httpPortDraft: String = ""
+    private var suppressTextCallbacks = false
     private var isSaving = false
 
     companion object {
@@ -70,22 +66,19 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
 
         private const val ARG_SERVER_KEY = "server_key"
         private const val ARG_SERVER_TITLE = "server_title"
-        private const val ARG_TYPE = "type"
         private const val STATE_SERVER_KEY = "state_server_key"
         private const val STATE_SERVER_TITLE = "state_server_title"
-        private const val STATE_TYPE = "state_type"
-        private const val STATE_PORT_PREFIX = "state_port_"
+        private const val STATE_SOCKS5_PORT = "state_socks5_port"
+        private const val STATE_HTTP_PORT = "state_http_port"
 
         fun newInstance(
             serverKey: String = RemoteServiceConfig.AUTO_KEY,
-            serverTitle: String = "",
-            type: GoVpnAdapter.RemoteServiceType = GoVpnAdapter.RemoteServiceType.SOCKS5
+            serverTitle: String = ""
         ): RpnRemoteServiceSettingsBottomSheet {
             return RpnRemoteServiceSettingsBottomSheet().apply {
                 arguments = Bundle().apply {
                     putString(ARG_SERVER_KEY, RemoteServiceConfig.normalizeServerKey(serverKey))
                     putString(ARG_SERVER_TITLE, serverTitle)
-                    putString(ARG_TYPE, type.name)
                 }
             }
         }
@@ -121,26 +114,37 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
             BottomSheetBehavior.from(sheet).state = BottomSheetBehavior.STATE_EXPANDED
         }
 
-        b.rmtssPort.isSaveEnabled = false
-        b.rmtssChips.isSaveEnabled = false
-        b.rmtssChipSocks5.isSaveEnabled = false
-        b.rmtssChipHttp.isSaveEnabled = false
+        val baseBottomPadding = view.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(
+                v.paddingLeft,
+                v.paddingTop,
+                v.paddingRight,
+                baseBottomPadding + maxOf(bars.bottom, ime.bottom)
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(view)
+
+        b.rmtssSocks5Port.isSaveEnabled = false
+        b.rmtssHttpPort.isSaveEnabled = false
 
         if (savedInstanceState != null) {
             serverKey = RemoteServiceConfig.normalizeServerKey(savedInstanceState.getString(STATE_SERVER_KEY))
             serverTitle = savedInstanceState.getString(STATE_SERVER_TITLE).orEmpty()
-            selected = typeOf(savedInstanceState.getString(STATE_TYPE))
-            GoVpnAdapter.RemoteServiceType.entries.forEach { type ->
-                portDrafts[type] = savedInstanceState.getString(STATE_PORT_PREFIX + type.name).orEmpty()
-            }
+            socks5PortDraft = savedInstanceState.getString(STATE_SOCKS5_PORT).orEmpty()
+            httpPortDraft = savedInstanceState.getString(STATE_HTTP_PORT).orEmpty()
         } else {
             serverKey = RemoteServiceConfig.normalizeServerKey(arguments?.getString(ARG_SERVER_KEY))
             serverTitle = arguments?.getString(ARG_SERVER_TITLE).orEmpty()
-            selected = typeOf(arguments?.getString(ARG_TYPE))
-            GoVpnAdapter.RemoteServiceType.entries.forEach { type ->
-                val port = persistentState.getRemoteServicePort(serverKey, type)
-                portDrafts[type] = portText(port)
-            }
+            socks5PortDraft = portText(
+                persistentState.getRemoteServicePort(serverKey, GoVpnAdapter.RemoteServiceType.SOCKS5)
+            )
+            httpPortDraft = portText(
+                persistentState.getRemoteServicePort(serverKey, GoVpnAdapter.RemoteServiceType.HTTP)
+            )
         }
 
         val resolvedTitle = serverTitle.ifBlank {
@@ -167,7 +171,6 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
         }
 
         wireListeners()
-        syncChips()
         fillForm()
     }
 
@@ -175,10 +178,8 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_SERVER_KEY, serverKey)
         outState.putString(STATE_SERVER_TITLE, serverTitle)
-        outState.putString(STATE_TYPE, selected.name)
-        portDrafts.forEach { (type, value) ->
-            outState.putString(STATE_PORT_PREFIX + type.name, value)
-        }
+        outState.putString(STATE_SOCKS5_PORT, socks5PortDraft)
+        outState.putString(STATE_HTTP_PORT, httpPortDraft)
     }
 
     override fun onDestroyView() {
@@ -186,91 +187,55 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
         super.onDestroyView()
     }
 
-    private fun typeOf(name: String?): GoVpnAdapter.RemoteServiceType {
-        return GoVpnAdapter.RemoteServiceType.entries.firstOrNull { it.name == name }
-            ?: GoVpnAdapter.RemoteServiceType.SOCKS5
-    }
-
     private fun portText(port: Int): String =
         if (port == RemoteServiceConfig.AUTO_PORT) "" else port.toString()
 
     private fun wireListeners() {
-        b.rmtssChips.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (suppressChipCallback) return@setOnCheckedStateChangeListener
-            val checked = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            val type = if (checked == R.id.rmtss_chip_http) {
-                GoVpnAdapter.RemoteServiceType.HTTP
-            } else {
-                GoVpnAdapter.RemoteServiceType.SOCKS5
-            }
-            onChipClicked(type)
+        b.rmtssSocks5Port.doAfterTextChanged {
+            if (suppressTextCallbacks) return@doAfterTextChanged
+            socks5PortDraft = it?.toString().orEmpty()
+            b.rmtssSocks5PortLayout.error = null
         }
-        b.rmtssPort.doAfterTextChanged {
-            portDrafts[selected] = it?.toString().orEmpty()
-            b.rmtssPortLayout.error = null
+        b.rmtssHttpPort.doAfterTextChanged {
+            if (suppressTextCallbacks) return@doAfterTextChanged
+            httpPortDraft = it?.toString().orEmpty()
+            b.rmtssHttpPortLayout.error = null
         }
         b.rmtssReset.setOnClickListener {
-            portDrafts[selected] = ""
-            b.rmtssPortLayout.error = null
+            socks5PortDraft = ""
+            httpPortDraft = ""
+            clearErrors()
             fillForm()
         }
         b.rmtssSave.setOnClickListener { onSave() }
     }
 
-    private fun onChipClicked(type: GoVpnAdapter.RemoteServiceType) {
-        if (type == selected) return
-        if (validatePortSyntax(selected) == null) {
-            syncChips()
-            return
-        }
-        switchTo(type)
-    }
-
-    private fun switchTo(type: GoVpnAdapter.RemoteServiceType) {
-        if (type == selected) return
-        selected = type
-        syncChips()
-        b.rmtssPortLayout.error = null
-        fillForm()
-    }
-
-    private fun syncChips() {
-        suppressChipCallback = true
-        val target = if (selected == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-            b.rmtssChipSocks5
-        } else {
-            b.rmtssChipHttp
-        }
-        target.isChecked = true
-        suppressChipCallback = false
-    }
-
     private fun fillForm() {
-        b.rmtssPort.setText(portDrafts.getValue(selected))
+        suppressTextCallbacks = true
+        b.rmtssSocks5Port.setText(socks5PortDraft)
+        b.rmtssHttpPort.setText(httpPortDraft)
+        suppressTextCallbacks = false
+    }
+
+    private fun clearErrors() {
+        b.rmtssSocks5PortLayout.error = null
+        b.rmtssHttpPortLayout.error = null
     }
 
     private fun onSave() {
         if (isSaving) return
-        val activeType = selected
-        val otherType = if (activeType == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-            GoVpnAdapter.RemoteServiceType.HTTP
-        } else {
-            GoVpnAdapter.RemoteServiceType.SOCKS5
-        }
-        val activePort = validatePortSyntax(activeType) ?: return
-        val otherPort = validatePortSyntax(otherType) ?: return
-
-        val socksPort = if (activeType == GoVpnAdapter.RemoteServiceType.SOCKS5) activePort else otherPort
-        val httpPort = if (activeType == GoVpnAdapter.RemoteServiceType.HTTP) activePort else otherPort
+        val socksPort = validatePortSyntax(GoVpnAdapter.RemoteServiceType.SOCKS5, socks5PortDraft) ?: return
+        val httpPort = validatePortSyntax(GoVpnAdapter.RemoteServiceType.HTTP, httpPortDraft) ?: return
 
         if (RemoteServiceConfig.hasPortConflict(socksPort, httpPort)) {
-            fail(activeType, getString(R.string.rpn_remote_service_error_same_port))
+            fail(GoVpnAdapter.RemoteServiceType.HTTP, getString(R.string.rpn_remote_service_error_same_port))
             return
         }
 
         isSaving = true
         b.rmtssSave.isEnabled = false
         viewLifecycleOwner.lifecycleScope.launch {
+            val autoLabel = getString(R.string.server_settings_config_mode_auto)
             val conflictInfo = withContext(Dispatchers.IO) {
                 val enabledKeys = RpnProxyManager.getEnabledConfigs()
                     .map { RemoteServiceConfig.normalizeServerKey(it.key) }
@@ -290,12 +255,11 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                     }
                 }
 
-                for (checkType in listOf(activeType, otherType)) {
-                    val candidatePort = if (checkType == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-                        socksPort
-                    } else {
-                        httpPort
-                    }
+                val candidates = listOf(
+                    GoVpnAdapter.RemoteServiceType.SOCKS5 to socksPort,
+                    GoVpnAdapter.RemoteServiceType.HTTP to httpPort
+                )
+                for ((checkType, candidatePort) in candidates) {
                     val conflict = RemoteServiceConfig.findPortConflict(
                         targetServerKey = serverKey,
                         targetType = checkType,
@@ -305,7 +269,7 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                     )
                     if (conflict != null) {
                         val conflictName = if (RemoteServiceConfig.isAutoServerKey(conflict.serverKey)) {
-                            getString(R.string.server_settings_config_mode_auto)
+                            autoLabel
                         } else {
                             RpnProxyManager.getCountryConfigByKey(conflict.serverKey)
                                 ?.countryName
@@ -318,12 +282,12 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                 null
             }
 
-            if (!isAdded) return@launch
+            if (!isAdded || _binding == null) return@launch
             isSaving = false
             b.rmtssSave.isEnabled = true
 
             if (conflictInfo != null) {
-                val (conflictTab, conflict, conflictName) = conflictInfo
+                val (conflictField, conflict, conflictName) = conflictInfo
                 val typeLabel = getString(
                     if (conflict.type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
                         R.string.lbl_socks5
@@ -336,7 +300,7 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                     getString(R.string.settings_http_proxy_error_text2),
                     getString(R.string.two_argument_parenthesis, conflictName, typeLabel)
                 )
-                fail(conflictTab, msg)
+                fail(conflictField, msg)
                 return@launch
             }
 
@@ -349,8 +313,8 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
         }
     }
 
-    private fun validatePortSyntax(type: GoVpnAdapter.RemoteServiceType): Int? {
-        val portText = portDrafts.getValue(type).trim()
+    private fun validatePortSyntax(type: GoVpnAdapter.RemoteServiceType, raw: String): Int? {
+        val portText = raw.trim()
         val port = RemoteServiceConfig.parsePort(portText)
         if (port == null) {
             val errorRes = if (portText.toIntOrNull() == null) {
@@ -365,8 +329,15 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun fail(type: GoVpnAdapter.RemoteServiceType, message: String) {
-        if (type != selected) switchTo(type)
-        b.rmtssPortLayout.error = message
-        b.rmtssPort.requestFocus()
+        when (type) {
+            GoVpnAdapter.RemoteServiceType.SOCKS5 -> {
+                b.rmtssSocks5PortLayout.error = message
+                b.rmtssSocks5Port.requestFocus()
+            }
+            GoVpnAdapter.RemoteServiceType.HTTP -> {
+                b.rmtssHttpPortLayout.error = message
+                b.rmtssHttpPort.requestFocus()
+            }
+        }
     }
 }
