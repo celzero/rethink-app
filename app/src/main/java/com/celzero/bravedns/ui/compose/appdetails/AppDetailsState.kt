@@ -8,6 +8,7 @@ class AppDetailListState { var adapter by mutableStateOf<AppConnectionsPresenter
 class AppDetailsState {
     var mode by mutableStateOf(StatsViewMode.LIST)
     var onMode: (StatsViewMode) -> Unit = {}
+    val insightColors = mutableStateMapOf<AppInsightsSection, List<Int>>()
     val insightsSnapshots = mutableStateMapOf<AppInsightsSection, List<AppConnection>>()
     val aadActiveConnsChip = WgControlState()
     val aadActiveConnsRl = WgControlState()

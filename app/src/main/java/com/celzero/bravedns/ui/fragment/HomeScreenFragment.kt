@@ -145,6 +145,7 @@ import java.util.Locale
 import java.util.Locale.getDefault
 import java.util.concurrent.TimeUnit
 import kotlin.math.log10
+import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
 
 class HomeScreenFragment : Fragment() {
@@ -317,8 +318,6 @@ class HomeScreenFragment : Fragment() {
         private const val HEATMAP_GRID_ROWS = 6
         private const val HEATMAP_GRID_HEIGHT_DP = 60
 
-        private const val HEATMAP_CELL_OVAL_RATIO = 2f
-
         // fraction of the max cell size per intensity level
         private val HEATMAP_CELL_SIZE_FRACTION = floatArrayOf(0.30f, 0.78f, 0.78f, 1f, 1f)
 
@@ -482,7 +481,7 @@ class HomeScreenFragment : Fragment() {
             Logger.v(LOG_TAG_UI, "$TAG: click event on bottom sheet icon")
             b.homeFragmentBottomSheetIcon.isEnabled = false
             openBottomSheet()
-            delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), lifecycleScope) {
+            delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), viewLifecycleOwner.lifecycleScope) {
                 b.homeFragmentBottomSheetIcon.isEnabled = true
             }
             logEvent(
@@ -505,7 +504,7 @@ class HomeScreenFragment : Fragment() {
         b.fhsDnsOnOffBtn.setOnClickListener {
             Logger.v(LOG_TAG_UI, "$TAG: click event on main button")
             handleMainScreenBtnClickEvent()
-            delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), lifecycleScope) {
+            delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), viewLifecycleOwner.lifecycleScope) {
                 if (isAdded) {
                     b.homeFragmentBottomSheetIcon.isEnabled = true
                 }
@@ -555,7 +554,9 @@ class HomeScreenFragment : Fragment() {
             when {
                 isRpnOwned && appConfig.isWireGuardEnabled() -> startActivity(ScreenType.PROXY)
                 isRpnOwned -> openRpnServerSelection()
-                appConfig.isWireGuardEnabled() -> startActivity(ScreenType.PROXY_WIREGUARD)
+                // with socks5 also on, land on the combined screen that shows both
+                appConfig.isWireGuardEnabled() && !appConfig.isCustomSocks5Enabled() ->
+                    startActivity(ScreenType.PROXY_WIREGUARD)
                 else -> startActivity(ScreenType.PROXY)
             }
             logEvent(
@@ -1049,11 +1050,14 @@ class HomeScreenFragment : Fragment() {
         // get proxy type from app config
         val proxyType = AppConfig.ProxyType.of(appConfig.getProxyType())
 
-        if (proxyType.isProxyTypeWireguard() || RpnProxyManager.isRpnActive()) {
+        // custom socks5 can run alongside wireguard / rpn, so it is counted with them
+        val isSocks5 = appConfig.isCustomSocks5Enabled()
+        if (proxyType.isProxyTypeWireguard() || RpnProxyManager.isRpnActive() || isSocks5) {
             withContext(Dispatchers.IO) {
                 if (view == null || !isAdded) return@withContext
 
-                val proxies = WireguardManager.getActiveConfigs()
+                val proxies =
+                    if (proxyType.isProxyTypeWireguard()) WireguardManager.getActiveConfigs() else emptyList()
                 val rpnProxies = if (RpnProxyManager.isRpnActive()) RpnProxyManager.getEnabledConfigs() else emptyList()
                 var active = 0
                 var failing = 0
@@ -1062,7 +1066,7 @@ class HomeScreenFragment : Fragment() {
                 Logger.v(LOG_TAG_UI, "$TAG active proxies; wg: ${proxies.size}, rpn: ${rpnProxies.size}")
 
                 // If no proxies are configured but WireGuard/rpn is enabled, show appropriate message
-                if (proxies.isEmpty() && rpnProxies.isEmpty()) {
+                if (proxies.isEmpty() && rpnProxies.isEmpty() && !isSocks5) {
                     // counts are pending, but the RPN stopped flag is
                     // independent of them
                     val stoppedCount =
@@ -1093,8 +1097,21 @@ class HomeScreenFragment : Fragment() {
                     idle = triple.third
                     Logger.v(LOG_TAG_UI, "$TAG rpn proxy status: act: $active, fail: $failing, idle: $idle")
                 }
+                if (isSocks5) {
+                    val triple = getProxyStatus(ProxyManager.ID_S5_BASE, now, active, failing, idle)
+                    active = triple.first
+                    failing = triple.second
+                    idle = triple.third
+                    Logger.v(LOG_TAG_UI, "$TAG socks5 proxy status: act: $active, fail: $failing, idle: $idle")
+                }
 
                 val isBoth = proxies.isNotEmpty() && rpnProxies.isNotEmpty()
+                // headline lists every kind of proxy that is on, e.g. "WireGuard / SOCKS5"
+                val headlines = buildList {
+                    if (rpnProxies.isNotEmpty()) add(getString(R.string.rpn_title))
+                    if (proxies.isNotEmpty()) add(getString(R.string.lbl_wireguard))
+                    if (isSocks5) add(getString(R.string.lbl_socks5))
+                }
 
                 val isRpnStopped = RpnProxyManager.hasValidSubscription() && !RpnProxyManager.isRpnActive()
                 val rpnStoppedCount = if (isRpnStopped) RpnProxyManager.getEnabledConfigs().size else 0
@@ -1119,7 +1136,12 @@ class HomeScreenFragment : Fragment() {
                         Logger.w(LOG_TAG_UI, "$TAG proxy status empty but proxies exist, health row shows no state")
                     }
 
-                    if (isBoth) {
+                    if (isSocks5 && headlines.size > 1) {
+                        b.fhsCardOtherProxyCount.isSelected = true
+                        b.fhsCardOtherProxyCount.setTextAnimated(headlines.joinToString(" / "))
+                    } else if (isSocks5) {
+                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.lbl_socks5))
+                    } else if (isBoth) {
                         b.fhsCardOtherProxyCount.isSelected = true
                         b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.two_argument, getString(R.string.rpn_title), getString(R.string.lbl_wireguard)))
                     } else if (rpnProxies.isNotEmpty()) {
@@ -1193,7 +1215,9 @@ class HomeScreenFragment : Fragment() {
         var idle = i
         Logger.vv(LOG_TAG_UI, "$TAG init stats check for $proxyId")
 
-        val isRpn = proxyId.startsWith(Backend.RpnWin)
+        // socks5 has neither a per-proxy dns nor a wireguard handshake, so it is judged by
+        // its status the same way rpn is
+        val isRpn = proxyId.startsWith(Backend.RpnWin) || proxyId == ProxyManager.ID_S5_BASE
 
         val stats = VpnController.getProxyStats(proxyId)
         val statusPair = VpnController.getProxyStatusById(proxyId)
@@ -1303,11 +1327,9 @@ class HomeScreenFragment : Fragment() {
         logsPage.fhsCardBlockedLogsCount.visibility = View.GONE
         logsPage.fhsCardBlockedLogsLabel.visibility = View.GONE
         logsPage.fhsCardLogsDuration.visibility = View.GONE
-        // heatmap (grid + its hour axis and legend) carries no data when
-        // logging is off
+        // heatmap (grid + its hour axis) carries no data when logging is off
         logsPage.fhsLogsHourAxis.visibility = View.GONE
         logsPage.fhsLogsGrid.visibility = View.GONE
-        logsPage.fhsLogsLegend.visibility = View.GONE
         // allowed/blocked chips only make sense on an active card; when the
         // logging preference is off they give way to an inline enable chip
         logsPage.fhsLogsToggleGroup.visibility = View.GONE
@@ -1559,7 +1581,6 @@ class HomeScreenFragment : Fragment() {
         topAppsPage.root.setOnClickListener { openNetworkLogs() }
 
         topAppsPage.fhsTopAppsHistogram.setLightTheme(isLightTheme())
-        applyTopAppsLegendColors()
         topAppsPage.fhsTopAppsHistogram.onEntrySelected = { entry ->
             showTopAppsEntry(entry)
         }
@@ -1694,7 +1715,6 @@ class HomeScreenFragment : Fragment() {
                 topAppsHeaderRevertJob?.cancel()
                 topAppsHeaderRevertJob = null
                 topAppsPage.fhsTopAppsHistogram.submit(entries, blocked)
-                applyTopAppsLegendColors()
                 topAppsPage.fhsTopAppsEmpty.isVisible = entries.isEmpty()
                 topAppsPage.fhsTopAppsHistogram.isVisible = entries.isNotEmpty()
                 renderTopAppsHeader(null)
@@ -1775,7 +1795,7 @@ class HomeScreenFragment : Fragment() {
      * wall's header: two value-over-label stacks (Wi-Fi, Mobile data) in
      * allowed mode, a single total stack in blocked mode. With no selection
      * the values are the window totals; a tapped slot temporarily swaps in
-     * that app's values and names it in the window caption below.
+     * that app's values and names it in the window caption.
      */
     private fun renderTopAppsHeader(entry: AppHistogramView.Entry?) {
         if (view == null || !isAdded) return
@@ -1826,7 +1846,7 @@ class HomeScreenFragment : Fragment() {
         if (entry == null) return
 
         topAppsHeaderRevertJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(TOP_APPS_HEADER_REVERT_MS)
+            kotlinx.coroutines.delay(TOP_APPS_HEADER_REVERT_MS.milliseconds)
             if (isAdded && view != null) renderTopAppsHeader(null)
         }
     }
@@ -1846,20 +1866,6 @@ class HomeScreenFragment : Fragment() {
             if (unit == "GB" || unit == "TB") String.format(Locale.ROOT, "%.1f", v)
             else String.format(Locale.ROOT, "%.0f", v)
         return getString(R.string.two_argument_no_space, text, unit)
-    }
-
-    /**
-     * Tints the Wi-Fi / mobile-data legend glyphs with the exact segment
-     * colors the histogram draws, so the color key always matches the bars.
-     */
-    private fun applyTopAppsLegendColors() {
-        if (view == null || !isAdded) return
-
-        val histogram = topAppsPage.fhsTopAppsHistogram
-        topAppsPage.fhsTopAppsSwatchWifi.imageTintList =
-            ColorStateList.valueOf(histogram.unmeteredColor())
-        topAppsPage.fhsTopAppsSwatchMobile.imageTintList =
-            ColorStateList.valueOf(histogram.meteredColor())
     }
 
     /**
@@ -1975,8 +1981,9 @@ class HomeScreenFragment : Fragment() {
             } else {
                 lastGridTouchX
             }
+        // same pitch the grid uses to size cells: grid width per hour column
         val col =
-            ((x / grid.width) * LogActivityAggregator.HOURS_IN_WINDOW).toInt()
+            (x / (grid.width / LogActivityAggregator.HOURS_IN_WINDOW.toFloat())).toInt()
                 .coerceIn(0, LogActivityAggregator.HOURS_IN_WINDOW - 1)
         val row =
             ((lastGridTouchY / grid.height) * LogActivityAggregator.BUCKETS_PER_HOUR).toInt()
@@ -2230,7 +2237,6 @@ class HomeScreenFragment : Fragment() {
         logsPage.fhsCardLogsDuration.visibility = View.VISIBLE
         logsPage.fhsLogsGrid.visibility = View.VISIBLE
         logsPage.fhsLogsHourAxis.visibility = View.VISIBLE
-        logsPage.fhsLogsLegend.visibility = View.VISIBLE
         logsPage.fhsLogsToggleGroup.visibility = View.VISIBLE
         // expand the pager back; the transition grows the card smoothly so
         animateLogsCardTransition(animateTransition)
@@ -2467,7 +2473,7 @@ class HomeScreenFragment : Fragment() {
 
     private fun handleMainScreenBtnClickEvent() {
         b.fhsDnsOnOffBtn.isEnabled = false
-        delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), lifecycleScope) {
+        delay(TimeUnit.MILLISECONDS.toMillis(UI_DELAY_MS), viewLifecycleOwner.lifecycleScope) {
             if (isAdded) {
                 b.fhsDnsOnOffBtn.isEnabled = true
             }
@@ -3354,11 +3360,15 @@ class HomeScreenFragment : Fragment() {
             } else if (appConfig.isOrbotProxyEnabled()) {
                 statusId = R.string.status_protected_with_tor
             } else if (
-                (appConfig.isCustomSocks5Enabled() && appConfig.isCustomHttpProxyEnabled()) &&
+                appConfig.isCustomSocks5Enabled() &&
+                (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled()) &&
                 isPrivateDnsActive(requireContext())
-            ) { // SOCKS5 + Http + PrivateDns
+            ) { // SOCKS5 + (Http or WireGuard) + PrivateDns
                 statusId = R.string.status_protected_with_proxy_private_dns
-            } else if (appConfig.isCustomSocks5Enabled() && appConfig.isCustomHttpProxyEnabled()) {
+            } else if (
+                appConfig.isCustomSocks5Enabled() &&
+                (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled())
+            ) {
                 statusId = R.string.status_protected_with_proxy
             } else if (appConfig.isCustomSocks5Enabled() && isPrivateDnsActive(requireContext())) {
                 statusId = R.string.status_protected_with_socks5_private_dns

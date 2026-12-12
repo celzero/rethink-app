@@ -17,8 +17,6 @@ package com.celzero.bravedns.ui.fragment
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -45,7 +43,6 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.ContextCompat.getSystemService
 import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -102,6 +99,7 @@ import com.celzero.bravedns.util.Utilities.isPlayStoreFlavour
 import com.celzero.bravedns.util.Utilities.isWebsiteDegoogledFlavour
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.disableFrostTemporarily
+import com.celzero.bravedns.util.notifySafely
 import com.celzero.bravedns.util.restoreFrost
 import com.celzero.firestack.intra.Intra
 import kotlinx.coroutines.CoroutineDispatcher
@@ -294,10 +292,8 @@ class AboutFragment : Fragment(), KoinComponent {
         b.tokenSingleTap = singleTap@{
             val text = persistentState.firebaseUserToken
             val ctx = context ?: return@singleTap
-            val clipboard = getSystemService(ctx, ClipboardManager::class.java)
-            val clip = ClipData.newPlainText("token", text)
-            clipboard?.setPrimaryClip(clip)
-            Toast.makeText(ctx, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            val copied = copyToClipboard("token", text)
+            Toast.makeText(ctx, if (copied) R.string.copied_clipboard else R.string.copy_failed_toast, Toast.LENGTH_SHORT).show()
         }
         b.tokenDoubleTap = doubleTap@{
             if (isFdroidFlavour()) return@doubleTap
@@ -850,7 +846,7 @@ class AboutFragment : Fragment(), KoinComponent {
                 as android.app.NotificationManager
 
         if (!isAtleastO()) {
-            manager.notify("MEM_PROFILE", 210, builder.build())
+            manager.notifySafely("MEM_PROFILE", 210, builder.build())
             return
         }
 
@@ -862,7 +858,7 @@ class AboutFragment : Fragment(), KoinComponent {
             description = "Memory profiling results"
         }
         manager.createNotificationChannel(channel)
-        manager.notify("MEM_PROFILE", 210, builder.build())
+        manager.notifySafely("MEM_PROFILE", 210, builder.build())
     }
 
     private fun formatFileSize(bytes: Long): String {
@@ -923,8 +919,12 @@ class AboutFragment : Fragment(), KoinComponent {
             .setContent { DiagnosticTabsContent(tabs) }
             .setPositiveButton(R.string.fapps_info_dialog_positive_btn) { d, _ -> d.dismiss() }
             .setNegativeButton(R.string.dns_info_neutral) { _, _ ->
-                copyToClipboard("stack_trace", clipText)
-                showToastUiCentered(ctx, getString(R.string.copied_clipboard), Toast.LENGTH_SHORT)
+                val copied = copyToClipboard("stack_trace", clipText)
+                showToastUiCentered(
+                    ctx,
+                    getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast),
+                    Toast.LENGTH_SHORT
+                )
             }
             .setNeutralButton("Refresh") { d, _ ->
                 d.dismiss()
@@ -1008,10 +1008,10 @@ class AboutFragment : Fragment(), KoinComponent {
                         .setPositiveButton(R.string.fapps_info_dialog_positive_btn) { d, _ -> d.dismiss() }
                         .setNeutralButton(R.string.dns_info_neutral) { _, _ ->
                             val textToCopy = selection.textToCopy()
-                            copyToClipboard("stats_dump", textToCopy)
+                            val copied = copyToClipboard("stats_dump", textToCopy)
                             showToastUiCentered(
                                 ctx,
-                                getString(R.string.copied_clipboard),
+                                getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast),
                                 Toast.LENGTH_SHORT
                             )
                         }.create()
@@ -1158,8 +1158,12 @@ class AboutFragment : Fragment(), KoinComponent {
             .setContent { DiagnosticTabsContent(tabs) }
             .setPositiveButton(R.string.fapps_info_dialog_positive_btn) { d, _ -> d.dismiss() }
             .setNegativeButton(R.string.dns_info_neutral) { _, _ ->
-                copyToClipboard("proc_analysis", clipText)
-                showToastUiCentered(ctx, getString(R.string.copied_clipboard), Toast.LENGTH_SHORT)
+                val copied = copyToClipboard("proc_analysis", clipText)
+                showToastUiCentered(
+                    ctx,
+                    getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast),
+                    Toast.LENGTH_SHORT
+                )
             }
             .setNeutralButton("Refresh") { d, _ ->
                 d.dismiss()
@@ -1169,11 +1173,8 @@ class AboutFragment : Fragment(), KoinComponent {
             .show()
     }
 
-    private fun copyToClipboard(label: String, text: String): ClipboardManager? {
-        val cb = getSystemService(requireContext(), ClipboardManager::class.java)
-        cb?.setPrimaryClip(ClipData.newPlainText(label, text))
-        return cb
-    }
+    private fun copyToClipboard(label: String, text: String): Boolean =
+        UIUtils.clipboardCopy(requireContext(), text, label)
 
     private fun openDatabaseDumpDialog() {
         io {
@@ -1218,10 +1219,10 @@ class AboutFragment : Fragment(), KoinComponent {
                     .setContent { DatabaseDumpContent(tables, tv, onTableSelected) }
                     .setPositiveButton(R.string.fapps_info_dialog_positive_btn) { d, _ -> d.dismiss() }
                     .setNeutralButton(R.string.dns_info_neutral) { _, _ ->
-                        copyToClipboard("db_dump", tv.text.toString())
+                        val copied = copyToClipboard("db_dump", tv.text.toString())
                         showToastUiCentered(
                             ctx,
-                            getString(R.string.copied_clipboard),
+                            getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast),
                             Toast.LENGTH_SHORT
                         )
                     }.create()

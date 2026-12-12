@@ -32,7 +32,7 @@ class ProxySettingsState(context: Context) {
     val settingsActivityWireguardContainer = WgControlState(context, checkable = false) .apply { visibility = View.VISIBLE }
     val settingsActivityWireguardIcon = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_wireguard_icon }
     val node21 = WgControlState(context, checkable = false)
-    val node22 = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.setup_wireguard) }
+    val settingsActivityWireguardHeading = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.setup_wireguard) }
     val settingsActivityWireguardDesc = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.wireguard_description) }
     val settingsActivityWireguardImg = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_right_arrow_white }
     val orbotTitle = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.orbot); textColor = UIUtils.fetchColor(context, androidx.appcompat.R.attr.colorPrimary) }
@@ -50,10 +50,9 @@ class ProxySettingsState(context: Context) {
     val settingsActivitySocks5Rl = WgControlState(context, checkable = false)
     val settingsActivitySocks5Icon = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_socks5 }
     val node39 = WgControlState(context, checkable = false)
-    val node40 = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_socks5_heading) }
+    val settingsActivitySocks5Heading = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_socks5_heading) }
     val settingsActivitySocks5Desc = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_socks5_desc) }
-    val settingsActivitySocks5Switch = WgControlState(context, checkable = true) .apply { switchThemeOverlay = R.style.CustomCompoundButtonSwitch }
-    val settingsActivitySocks5Progress = WgControlState(context, checkable = false)
+    val settingsActivitySocks5Img = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_right_arrow_white }
     val settingsActivityHttpProxyContainer = WgControlState(context, checkable = false) .apply { visibility = View.VISIBLE }
     val settingsActivityHttpIcon = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_http }
     val node46 = WgControlState(context, checkable = false)
@@ -96,7 +95,7 @@ class ProxySettingsState(context: Context) {
                     NetworkNode(NetworkKind.ROW, control = settingsActivityWireguardContainer, key = "network.settings_activity_wireguard_container", padding = NetworkInsets(0f, 15f, 0f, 15f), children = listOf(
                         NetworkNode(NetworkKind.ICON, control = settingsActivityWireguardIcon, key = "network.settings_activity_wireguard_icon", margin = NetworkInsets(5f, 5f, 5f, 5f), padding = NetworkInsets(10f, 10f, 10f, 10f)),
                         NetworkNode(NetworkKind.COLUMN, control = node21, flexible = true, children = listOf(
-                            NetworkNode(NetworkKind.TEXT, control = node22, appearance = androidx.appcompat.R.style.TextAppearance_AppCompat_Subhead, textSizeRes = R.dimen.large_font_text_view),
+                            NetworkNode(NetworkKind.TEXT, control = settingsActivityWireguardHeading, appearance = androidx.appcompat.R.style.TextAppearance_AppCompat_Subhead, textSizeRes = R.dimen.large_font_text_view),
                             NetworkNode(NetworkKind.TEXT, control = settingsActivityWireguardDesc, key = "network.settings_activity_wireguard_desc", textSizeRes = R.dimen.default_font_text_view, padding = NetworkInsets(0f, 5f, 0f, 5f))
                         )),
                         NetworkNode(NetworkKind.ICON, control = settingsActivityWireguardImg, key = "network.settings_activity_wireguard_img", margin = NetworkInsets(0f, 0f, 10f, 0f), padding = NetworkInsets(10f, 10f, 10f, 10f), trailing = true)
@@ -122,10 +121,10 @@ class ProxySettingsState(context: Context) {
                     NetworkNode(NetworkKind.ROW, control = settingsActivitySocks5Rl, key = "network.settings_activity_socks5_rl", padding = NetworkInsets(0f, 15f, 0f, 15f), children = listOf(
                         NetworkNode(NetworkKind.ICON, control = settingsActivitySocks5Icon, key = "network.settings_activity_socks5_icon", margin = NetworkInsets(5f, 5f, 5f, 5f), padding = NetworkInsets(10f, 10f, 10f, 10f)),
                         NetworkNode(NetworkKind.COLUMN, control = node39, flexible = true, children = listOf(
-                            NetworkNode(NetworkKind.TEXT, control = node40, appearance = androidx.appcompat.R.style.TextAppearance_AppCompat_Subhead, textSizeRes = R.dimen.large_font_text_view),
+                            NetworkNode(NetworkKind.TEXT, control = settingsActivitySocks5Heading, appearance = androidx.appcompat.R.style.TextAppearance_AppCompat_Subhead, textSizeRes = R.dimen.large_font_text_view),
                             NetworkNode(NetworkKind.TEXT, control = settingsActivitySocks5Desc, key = "network.settings_activity_socks5_desc", textSizeRes = R.dimen.default_font_text_view, padding = NetworkInsets(0f, 5f, 0f, 0f))
                         )),
-                        NetworkNode(NetworkKind.OVERLAY, children = listOf(NetworkNode(NetworkKind.SWITCH, control = settingsActivitySocks5Switch, key = "network.settings_activity_socks5_switch", padding = NetworkInsets(10f, 10f, 10f, 10f), trailing = true), NetworkNode(NetworkKind.PROGRESS, control = settingsActivitySocks5Progress, key = "network.settings_activity_socks5_progress", margin = NetworkInsets(8f, 0f, 8f, 0f), padding = NetworkInsets(10f, 10f, 10f, 10f), width = 48f, height = 48f, trailing = true)))
+                        NetworkNode(NetworkKind.ICON, control = settingsActivitySocks5Img, key = "network.settings_activity_socks5_img", margin = NetworkInsets(0f, 0f, 10f, 0f), padding = NetworkInsets(10f, 10f, 10f, 10f), trailing = true)
                     )),
                     NetworkNode(NetworkKind.ROW, control = settingsActivityHttpProxyContainer, key = "network.settings_activity_http_proxy_container", padding = NetworkInsets(0f, 15f, 0f, 15f), children = listOf(
                         NetworkNode(NetworkKind.ICON, control = settingsActivityHttpIcon, key = "network.settings_activity_http_icon", margin = NetworkInsets(5f, 5f, 5f, 5f), padding = NetworkInsets(10f, 10f, 10f, 10f)),
@@ -140,11 +139,9 @@ class ProxySettingsState(context: Context) {
         ))
     ))
     fun saveChecks(bundle: Bundle) {
-        bundle.putBoolean("compose.ProxySettingsState.settingsActivitySocks5Switch", settingsActivitySocks5Switch.isChecked)
         bundle.putBoolean("compose.ProxySettingsState.settingsActivityHttpProxySwitch", settingsActivityHttpProxySwitch.isChecked)
     }
     fun restoreChecks(bundle: Bundle) {
-        if (bundle.containsKey("compose.ProxySettingsState.settingsActivitySocks5Switch")) settingsActivitySocks5Switch.isChecked = bundle.getBoolean("compose.ProxySettingsState.settingsActivitySocks5Switch")
         if (bundle.containsKey("compose.ProxySettingsState.settingsActivityHttpProxySwitch")) settingsActivityHttpProxySwitch.isChecked = bundle.getBoolean("compose.ProxySettingsState.settingsActivityHttpProxySwitch")
     }
 }

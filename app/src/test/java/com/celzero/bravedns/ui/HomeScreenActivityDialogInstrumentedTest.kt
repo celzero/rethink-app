@@ -5,10 +5,11 @@ import android.app.Application
 import android.view.MotionEvent
 import androidx.compose.ui.test.*
 import com.celzero.bravedns.R
-import com.celzero.bravedns.service.AppUpdater
+import com.celzero.bravedns.ui.HomeScreenActivity.UpdateDialogType
 import com.celzero.bravedns.ui.fixture.SafeRootHostTest
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -23,14 +24,9 @@ import org.robolectric.shadows.ShadowDialog
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-rUS-w360dp-h800dp")
 class HomeScreenActivityDialogInstrumentedTest : SafeRootHostTest() {
-    private fun show(update: Boolean = true) {
+    private fun show(type: UpdateDialogType = UpdateDialogType.UPDATE_AVAILABLE_OTHER) {
         launch()
-        compose.runOnIdle {
-            val title = activity.getString(if (update) R.string.download_update_dialog_title else R.string.download_update_dialog_message_ok_title)
-            val message = activity.getString(if (update) R.string.download_update_dialog_message else R.string.download_update_dialog_message_ok)
-            HomeScreenActivity::class.java.getDeclaredMethod("showDownloadDialog", AppUpdater.InstallSource::class.java, String::class.java, String::class.java)
-                .apply { isAccessible = true }.invoke(activity, AppUpdater.InstallSource.STORE, title, message)
-        }
+        compose.runOnIdle { activity.showDownloadDialog(type) }
         compose.onNodeWithTag("root_dialog_positive").assertIsDisplayed()
     }
     private fun touchOutside() {
@@ -45,43 +41,43 @@ class HomeScreenActivityDialogInstrumentedTest : SafeRootHostTest() {
         }
     }
     @Test fun testModalUpdateDialog_CannotBeDismissedByTappingOutside() {
-        show(); touchOutside()
+        show(UpdateDialogType.UPDATE_AVAILABLE_STORE); touchOutside()
         compose.onNodeWithTag("root_dialog_positive").assertIsDisplayed()
         compose.onNodeWithTag("root_dialog_negative").assertIsDisplayed()
         assertFalse(calls.contains("complete-update"))
     }
     @Test fun testDismissibleDialog_CanBeDismissed() {
-        show(false); touchOutside()
+        show(UpdateDialogType.UP_TO_DATE); touchOutside()
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
         assertFalse(calls.contains("complete-update"))
     }
     @Test fun testUpdateDialog_HasBothButtons() {
-        show()
+        show(UpdateDialogType.UPDATE_AVAILABLE_STORE)
         compose.onNodeWithTag("root_dialog_positive").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithTag("root_dialog_negative").assertIsDisplayed().assertHasClickAction()
     }
     @Test fun testButtonClick_DismissesDialog() {
-        show()
+        show(UpdateDialogType.UPDATE_AVAILABLE_STORE)
         compose.onNodeWithTag("root_dialog_positive").performClick()
-        assertEquals(1, calls.count { it == "complete-update" })
+        assertEquals("market://details?id=${activity.packageName}", shadowOf(activity).nextStartedActivity.data.toString())
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun testModalDialog_StaysOpenWithoutButtonClick() {
-        show()
+        show(UpdateDialogType.UPDATE_AVAILABLE_STORE)
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithTag("root_dialog_positive").assertIsDisplayed()
         assertFalse(calls.contains("complete-update"))
         assertFalse(calls.contains("postpone-update"))
     }
     @Test fun testNegativeButton_WorksCorrectly() {
-        show()
+        show(UpdateDialogType.UPDATE_AVAILABLE_STORE)
         compose.onNodeWithTag("root_dialog_negative").performClick()
         assertEquals(1, calls.count { it == "postpone-update" })
         assertFalse(calls.contains("complete-update"))
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun testInformationalDialog_OnlyHasOkButton() {
-        show(false)
+        show(UpdateDialogType.UP_TO_DATE)
         compose.onNodeWithTag("root_dialog_positive").assertTextEquals(activity.getString(R.string.hs_download_positive_default))
         compose.onNodeWithTag("root_dialog_negative").assertDoesNotExist()
         compose.onNodeWithTag("root_dialog_positive").performClick()

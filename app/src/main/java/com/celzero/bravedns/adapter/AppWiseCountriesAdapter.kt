@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 package com.celzero.bravedns.adapter
+import com.celzero.bravedns.util.UIUtils.fetchColor
 import androidx.compose.runtime.*
 import com.celzero.bravedns.ui.compose.appdetails.*
 import com.celzero.bravedns.ui.compose.wireguard.WgAlertDialogBuilder
@@ -102,7 +103,7 @@ class AppWiseCountriesAdapter(
          * bar length never depends on stale state from a previous data load.
          */
         private fun setProgress(count: Int) {
-            b.accProgress.setIndicatorColor(fetchToggleBtnColors(context, R.color.accentGood))
+            b.accProgress.setIndicatorColor(fetchColor(context, R.attr.colorOnSurfaceVariant))
             val percentage = calculatePercentage(count)
             if (isAtleastN()) {
                 b.accProgress.setProgress(percentage, true)

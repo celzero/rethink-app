@@ -183,8 +183,8 @@ internal class DnsEndpointPresenter(
                 .setPositiveButton(R.string.dns_info_positive) { dialog, _ -> dialog.dismiss() }
                 .setNeutralButton(R.string.dns_info_neutral) { _, _ ->
                     if (copy != null) {
-                        UIUtils.clipboardCopy(context, copy, context.getString(R.string.copy_clipboard_label))
-                        toast(if (ip) R.string.info_dialog_copy_toast_msg else R.string.info_dialog_url_copy_toast_msg)
+                        val copied = UIUtils.clipboardCopy(context, copy, context.getString(R.string.copy_clipboard_label))
+                        toast(if (!copied) R.string.copy_failed_toast else if (ip) R.string.info_dialog_copy_toast_msg else R.string.info_dialog_url_copy_toast_msg)
                     }
                 }.show()
         }

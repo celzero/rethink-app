@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.ui.fragment
 
+import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.ui.compose.rpn.*
 import com.celzero.bravedns.ui.compose.home.HomeTourAnchors
 import com.celzero.bravedns.ui.compose.RethinkTheme
@@ -68,6 +69,7 @@ import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusDao
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+import com.celzero.bravedns.rpnproxy.RpnProxyManager.MAX_WIN_SERVERS
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
@@ -270,12 +272,6 @@ class ServerSelectionFragment : Fragment(),
 
     companion object {
         private const val TAG = "ServerSelectionFragment"
-
-        /**
-         * Maximum number of NON-AUTO servers the user can select simultaneously.
-         * AUTO is always kept connected on top of this limit.
-         */
-        private const val MAX_SELECTIONS = 5
 
         /** Half of the error card dolphin's bob cycle (down + up = one loop). */
         private const val ERROR_DOLPHIN_BOB_HALF_MS = 1_000L
@@ -1133,7 +1129,7 @@ class ServerSelectionFragment : Fragment(),
                 groupedByKey.forEach { (key, serversWithSameKey) ->
                     // Skip if already at the non-AUTO limit
                     val nonAutoCount = localSelected.count { it.id != AUTO_SERVER_ID }
-                    if (nonAutoCount >= MAX_SELECTIONS) return@forEach
+                    if (nonAutoCount >= MAX_WIN_SERVERS) return@forEach
                     val best = serversWithSameKey.minByOrNull { it.load } ?: serversWithSameKey.first()
 
                     if (VpnController.getWinByKey(Backend.RpnWin + key) == null) {
@@ -1393,7 +1389,7 @@ class ServerSelectionFragment : Fragment(),
      */
     private fun populateAvatarRow(countries: List<CountryConfig>) {
         if (!isAdded) return
-        ui.avatars = countries.take(MAX_SELECTIONS)
+        ui.avatars = countries.take(MAX_WIN_SERVERS)
     }
 
     private fun loadRpnHeatmap() {
@@ -1757,16 +1753,21 @@ class ServerSelectionFragment : Fragment(),
     private fun refreshRemoteServiceTileState() {
         if (!DEBUG) return
         io {
-            val status = try {
-                VpnController.remoteServiceStatus()
-            } catch (e: Exception) {
-                Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
-                null
+            val statuses = GoVpnAdapter.RemoteServiceType.entries.map { type ->
+                try {
+                    VpnController.remoteServiceStatus(type)
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
+                    null
+                }
+            }
+            val anyRunning = statuses.any {
+                it == GoVpnAdapter.SVC_OK || it == GoVpnAdapter.SVC_NOT_OK
             }
             uiCtx {
                 if (!isAdded) return@uiCtx
                 ui.qsRemoteServiceState.text =
-                    if (status != null && status != -2) getString(R.string.lbl_on) else getString(R.string.lbl_off)
+                    if (anyRunning) getString(R.string.lbl_on) else getString(R.string.lbl_off)
             }
         }
     }
@@ -3007,8 +3008,8 @@ class ServerSelectionFragment : Fragment(),
             }
 
             val nonAutoCount = selectedServers.count { it.id != AUTO_SERVER_ID }
-            if (nonAutoCount >= MAX_SELECTIONS) {
-                showToast(getString(R.string.server_selection_max_reached, MAX_SELECTIONS))
+            if (nonAutoCount >= MAX_WIN_SERVERS) {
+                showToast(getString(R.string.server_selection_max_reached, MAX_WIN_SERVERS))
                 return
             }
 

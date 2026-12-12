@@ -104,6 +104,7 @@ internal fun logAnnotated(text: CharSequence): AnnotatedString {
 @Composable fun ConnectionDetailsContent(b: ConnectionDetailsState) {
     Column(Modifier.fillMaxWidth().background(themeColor(R.attr.background)).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         Handle()
+        if (b.connectionCid.isVisible) LogText(b.connectionCid, Modifier.fillMaxWidth().clickable { b.connectionCid.performClick() }.padding(16.dp))
         DetailCard(hero = true) {
             Row(Modifier.fillMaxWidth().clickable { b.bsConnTrackAppNameHeader.performClick() }.padding(start = 16.dp, end = 16.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 LogDrawable(b.bsConnTrackAppIcon, Modifier.padding(end = 12.dp).size(32.dp), stringResource(R.string.apps_icon_content_desc))
@@ -142,6 +143,7 @@ internal fun logAnnotated(text: CharSequence): AnnotatedString {
 @Composable fun DnsDetailsContent(b: DnsDetailsState) {
     Column(Modifier.fillMaxWidth().background(themeColor(R.attr.background)).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         Handle()
+        if (b.dnsCid.isVisible) LogText(b.dnsCid, Modifier.fillMaxWidth().clickable { b.dnsCid.performClick() }.padding(16.dp))
         DetailCard(hero = true) {
             Row(Modifier.fillMaxWidth().clickable { b.dnsBlockHeaderContainer.performClick() }.padding(start = 16.dp, end = 16.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 LogDrawable(b.dnsBlockFavIcon, Modifier.padding(end = 12.dp).size(24.dp), stringResource(R.string.fav_icon))

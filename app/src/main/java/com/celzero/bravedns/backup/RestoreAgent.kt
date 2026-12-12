@@ -22,21 +22,24 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_URI
 import com.celzero.bravedns.backup.BackupHelper.Companion.METADATA_FILENAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
-import com.celzero.bravedns.backup.BackupHelper.Companion.stopVpn
 import com.celzero.bravedns.backup.BackupHelper.Companion.unzip
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
+import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import com.celzero.bravedns.util.Utilities
@@ -74,22 +77,54 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         private const val PROBE_PREFIX = "restore_probe_"
 
         /**
-         * Clears SubscriptionStatus and SubscriptionStateHistory tables after a restore.
+         * Reconciles subscription rows after a backup restore.
+         *
+         * Subscription (SUBS) rows are dropped: Google Play is the single source of
+         * truth for subscriptions and recreates the current row on the next billing
+         * query, so keeping a restored SUBS row can briefly surface a subscription
+         * that no longer belongs to this Play account.
+         *
+         * One-time (INAPP) rows are preserved. Google Play does not return consumed
+         * one-time products on a new device (or after a reinstall), so the restored
+         * row is the only local record that can restore RPN access. The billing
+         * pipeline re-validates these rows against the server before expiring them.
          */
-        suspend fun clearSubscriptionEntries(appDb: AppDatabase) {
+        suspend fun reconcileSubscriptionEntries(appDb: AppDatabase) {
             try {
-                appDb.subscriptionStatusDao().deleteAll()
-                appDb.subscriptionStateHistoryDao().deleteAll()
+                val statusDao = appDb.subscriptionStatusDao()
+                val historyDao = appDb.subscriptionStateHistoryDao()
+                val restored = statusDao.getAllSubscriptions()
+                val oneTimeIds = restored
+                    .filter { SubscriptionStateMachineV2.isInAppProduct(it.productId) }
+                    .map { it.id }
+                    .toSet()
+
+                restored.filter { it.id !in oneTimeIds }.forEach { sub ->
+                    try {
+                        appDb.withTransaction {
+                            statusDao.deleteById(sub.id)
+                            historyDao.deleteHistoryBySubscriptionId(sub.id)
+                        }
+                    } catch (e: Exception) {
+                        Logger.crash(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "err while dropping restored subscription row id=${sub.id}, reason? ${e.message}",
+                            e
+                        )
+                    }
+                }
+
                 Logger.i(
                     LOG_TAG_BACKUP_RESTORE,
-                    "cleared subscription status and history entries during restore"
+                    "reconciled restored subscription entries: preserved ${oneTimeIds.size} one-time, " +
+                        "dropped ${restored.size - oneTimeIds.size} subscription row(s)"
                 )
             } catch (e: Exception) {
-                // non-fatal: reconcileWithPlayBilling() will expire orphaned rows on the
-                // next Play snapshot even if this cleanup fails
+                // Non-fatal: Play reconciliation and the empty-INAPP server validation
+                // remain as the safety nets for any row this cleanup could not process.
                 Logger.crash(
                     LOG_TAG_BACKUP_RESTORE,
-                    "err while clearing subscription entries during restore, reason? ${e.message}",
+                    "err while reconciling subscription entries during restore, reason? ${e.message}",
                     e
                 )
             }
@@ -99,13 +134,17 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     override suspend fun doWork(): Result {
         Logger.i(LOG_TAG_BACKUP_RESTORE, "restore worker started, workId? $id, isStopped? $isStopped")
         val restoreUri = inputData.getString(DATA_BUILDER_RESTORE_URI)?.toUri()
-        if (restoreUri == null) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "restore uri is null, return failure")
+        val restorePath = inputData.getString(DATA_BUILDER_RESTORE_PATH)
+        if (restoreUri == null && restorePath == null) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "restore uri and path are null, return failure")
             return Result.failure()
         }
 
-        Logger.d(LOG_TAG_BACKUP_RESTORE, "begin restore process with file uri: $restoreUri")
-        val result = startRestore(restoreUri)
+        Logger.d(
+            LOG_TAG_BACKUP_RESTORE,
+            "begin restore process with file uri: $restoreUri, path: $restorePath"
+        )
+        val result = startRestore(restoreUri, restorePath)
 
         Logger.i(LOG_TAG_BACKUP_RESTORE, "completed restore process, is successful? $result")
         return if (result) {
@@ -115,55 +154,76 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private suspend fun startRestore(importUri: Uri): Boolean {
-        stopVpn(context)
-        try {
-            val tempDir = getTempDir(context)
-            Logger.d(LOG_TAG_BACKUP_RESTORE, "restore process, temp file dir: ${tempDir.path}")
-
-            var unzipped = false
-            context.contentResolver.openInputStream(importUri)?.use { input ->
-                unzipped = unzip(input, tempDir.path)
-            }
-            if (!unzipped) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
-                return false
-            }
-
-            if (!validateMetadata(tempDir)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "backup metadata missing or unsupported version")
-                return false
-            }
-
-            if (!restoreSharedPreferencesFromFile(tempDir)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
-                return false
-            }
-
-            if (!restoreDatabaseFile(tempDir)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
-                return false
-            }
-
-            if (!restoreWireGuardFiles(tempDir)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; clearing wireguard entries")
-                wireGuardCleanup()
-            }
-
-            // HomeScreenActivity's INTENT_RESTART_APP branch ->
-            // RefreshDatabase.ACTION_REFRESH_RESTORE.
-            updateLatestVersion()
-
-            deleteRecursive(tempDir)
-            return true
+    private suspend fun startRestore(importUri: Uri?, importPath: String? = null): Boolean {
+        // a failed restore must not leave a previously-running tunnel down
+        val vpnWasRunning = VpnController.hasTunnel()
+        VpnController.stopAwait("bkup", context)
+        val restored = try {
+            doRestore(importUri, importPath)
         } catch (e: Exception) {
             Logger.crash(
                 LOG_TAG_BACKUP_RESTORE,
                 "exception during restore process, reason? ${e.message}",
                 e
             )
+            false
+        }
+        if (!restored && vpnWasRunning) BackupHelper.startVpn(context)
+        return restored
+    }
+
+    private suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
+        val tempDir = getTempDir(context)
+        // clear leftovers of a previously failed restore so a partial unzip of
+        // one backup cannot contaminate the next
+        deleteRecursive(tempDir)
+        if (!tempDir.exists() && !tempDir.mkdirs()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create temp dir ${tempDir.path}")
             return false
         }
+        Logger.d(LOG_TAG_BACKUP_RESTORE, "restore process, temp file dir: ${tempDir.path}")
+
+        var unzipped = false
+        if (importPath != null) {
+            FileInputStream(File(importPath)).use { input ->
+                unzipped = unzip(input, tempDir.path)
+            }
+        } else {
+            context.contentResolver.openInputStream(importUri ?: return false)?.use { input ->
+                unzipped = unzip(input, tempDir.path)
+            }
+        }
+        if (!unzipped) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
+            return false
+        }
+
+        if (!validateMetadata(tempDir)) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "backup metadata missing or unsupported version")
+            return false
+        }
+
+        if (!restoreSharedPreferencesFromFile(tempDir)) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
+            return false
+        }
+
+        if (!restoreDatabaseFile(tempDir)) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
+            return false
+        }
+
+        if (!restoreWireGuardFiles(tempDir)) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; clearing wireguard entries")
+            wireGuardCleanup()
+        }
+
+        // HomeScreenActivity's INTENT_RESTART_APP branch ->
+        // RefreshDatabase.ACTION_REFRESH_RESTORE.
+        updateLatestVersion()
+
+        deleteRecursive(tempDir)
+        return true
     }
 
     private fun validateMetadata(tempDir: File): Boolean {

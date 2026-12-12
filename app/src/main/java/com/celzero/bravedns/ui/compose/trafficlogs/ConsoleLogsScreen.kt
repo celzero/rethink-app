@@ -49,7 +49,7 @@ internal fun consoleLevelColorAttribute(message: String) = when (message.firstOr
 }
 @Composable fun ConsoleLogRow(log: ConsoleLog) {
     // The original skipped binding empty messages. Preserve a blank slot, not a new timestamp.
-    val timestamp = if (log.message.isEmpty()) "" else Utilities.convertLongToTime(log.timestamp, TIME_FORMAT_1)
+    val timestamp = if (log.message.isEmpty() || log.timestamp == 0L) "" else Utilities.convertLongToTime(log.timestamp, TIME_FORMAT_1)
     val size = logTextSize(R.dimen.default_font_text_view)
     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 5.dp, top = 5.5.dp, bottom = 5.5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (DEBUG && log.message.isNotEmpty()) "${kotlin.math.abs(log.id)}\n$timestamp" else timestamp, fontFamily = logFont("serif-monospace"), fontSize = size, color = themeColor(R.attr.primaryLightColorText))

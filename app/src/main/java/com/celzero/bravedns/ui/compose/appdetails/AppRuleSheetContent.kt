@@ -25,6 +25,7 @@ class DomainRuleRowState {
             if(b.bsacAppIcon.isVisible) DrawableImage(b.bsacAppIcon.drawable,Modifier.size(20.dp))
             if(b.bsacAppName.isVisible) Text(b.bsacAppName.text.toString(),Modifier.padding(start=10.dp),fontSize=12.sp)
         }
+        if (b.bsacUniversalRuleHint.isVisible) Text(stringResource(R.string.bsac_universal_rule_hint), Modifier.padding(horizontal = 20.dp))
         if(b.bsacIpRuleTxt.isVisible) Text(wgAnnotatedText(b.bsacIpRuleTxt.text),Modifier.padding(10.dp),fontSize=16.sp)
         RuleToggleRow(b.bsacIpAddressTv,b.trustIcon,b.blockIcon)
         // choose_proxy_card was GONE in the shared baseline layout and never enabled.

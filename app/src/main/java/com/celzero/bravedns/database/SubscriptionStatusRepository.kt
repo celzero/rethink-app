@@ -65,6 +65,10 @@ class SubscriptionStatusRepository(private val subscriptionStatusDAO: Subscripti
         }
     }
 
+    /** Updates an existing row without changing its priority in current-subscription queries. */
+    internal suspend fun updatePreservingTimestamp(subscriptionStatus: SubscriptionStatus): Int =
+        mutex.withLock { subscriptionStatusDAO.update(subscriptionStatus) }
+
     suspend fun insert(subscriptionStatus: SubscriptionStatus): Long {
         return mutex.withLock {
             try {

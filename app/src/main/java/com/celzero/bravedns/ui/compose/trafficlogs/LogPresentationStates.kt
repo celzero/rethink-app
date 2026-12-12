@@ -44,6 +44,7 @@ class DnsRowState(context: Context) {
 }
 
 class ConnectionDetailsState(context: Context) {
+    val connectionCid = LogControlState().apply { visibility = android.view.View.GONE }
     val bsConnAppRuleHeading = LogControlState()
     val bsConnAppRuleState = LogControlState()
     val bsConnBlockedRule2HeaderLl = LogControlState()
@@ -85,6 +86,7 @@ class ConnectionDetailsState(context: Context) {
 }
 
 class DnsDetailsState(context: Context) {
+    val dnsCid = LogControlState().apply { visibility = android.view.View.GONE }
     val bsdlAppRuleState = LogControlState()
     val bsdlAppRuleSwitch = LogControlState()
     val bsdlGlobalRuleState = LogControlState()

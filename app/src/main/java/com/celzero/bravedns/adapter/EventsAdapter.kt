@@ -1,7 +1,7 @@
 /* Copyright 2026 RethinkDNS and its authors. Licensed under Apache-2.0. */
 package com.celzero.bravedns.adapter
-import android.content.ClipData
-import android.content.ClipboardManager
+import com.celzero.bravedns.R
+import com.celzero.bravedns.util.UIUtils
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.Composable
@@ -12,9 +12,8 @@ class EventsAdapter(private val context: Context) : LogPagingPresenter<Event>(Ev
     override fun itemKey(value: Event): Any = value.id
     @Composable override fun Row(value: Event, generation: Int) {
         EventLogRow(value) { message ->
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Event Message", message))
-            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            val copied = UIUtils.clipboardCopy(context, message, "Event Message")
+            Toast.makeText(context, if (copied) R.string.copied_clipboard else R.string.copy_failed_toast, Toast.LENGTH_SHORT).show()
         }
     }
     class EventDiffCallback : DiffUtil.ItemCallback<Event>() {

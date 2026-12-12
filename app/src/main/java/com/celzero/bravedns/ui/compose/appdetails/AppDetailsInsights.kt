@@ -18,10 +18,10 @@ import com.celzero.bravedns.ui.compose.themeColor
 import com.celzero.bravedns.ui.stats.StatsInsightsMath
 import com.celzero.bravedns.util.UIUtils.getCountryNameFromFlag
 
-@Composable fun AppDetailsInsights(section:AppInsightsSection,items:List<AppConnection>) {
+@Composable fun AppDetailsInsights(section:AppInsightsSection,items:List<AppConnection>, colorAttrs: List<Int>) {
     val fractions=StatsInsightsMath.normalizeFractions(items.map{it.count.toLong()})
-    val good=themeColor(R.attr.accentGood);val bad=themeColor(R.attr.accentBad);val track=themeColor(R.attr.colorSurfaceContainerHighest)
-    val base=if(section.blocked)bad else good
+    val track = themeColor(R.attr.colorSurfaceContainerHighest)
+    val colors = items.take(5).mapIndexed { i, _ -> themeColor(colorAttrs.getOrNull(i) ?: R.attr.colorOnSurfaceVariant) }
     val rows:@Composable ()->Unit={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             items.take(5).forEachIndexed { i,item ->
@@ -35,7 +35,7 @@ import com.celzero.bravedns.util.UIUtils.getCountryNameFromFlag
                 val description=stringResource(R.string.ci_desc,label,item.count.toString())
                 Column(Modifier.semantics(mergeDescendants=true){contentDescription=description}) {
                     Row { Text(label,Modifier.weight(1f),fontSize=12.sp);Text(item.count.toString(),Modifier.padding(start=10.dp),fontSize=12.sp) }
-                    LinearProgressIndicator(progress={(fractions[i]*100).toInt()/100f},modifier=Modifier.fillMaxWidth().padding(top=5.dp).height(3.dp),color=if(!section.blocked&&item.blocked)bad else base,trackColor=track,gapSize=0.dp,drawStopIndicator={})
+                    LinearProgressIndicator(progress={(fractions[i]*100).toInt()/100f},modifier=Modifier.fillMaxWidth().padding(top=5.dp).height(3.dp),color=colors[i],trackColor=track,gapSize=0.dp,drawStopIndicator={})
                 }
             }
         }
@@ -50,7 +50,7 @@ import com.celzero.bravedns.util.UIUtils.getCountryNameFromFlag
                 drawArc(track,0f,360f,false,pos,area,style=Stroke(width))
                 var start=-90f;val alpha=listOf(255,190,140,100,70)
                 appDonutSweeps(fractions.take(5)).forEachIndexed { i,sweep ->
-                    if(sweep>2f)drawArc(base.copy(alpha=alpha[i]/255f),start,sweep-1.5f,false,pos,area,style=Stroke(width))
+                    if(sweep>2f)drawArc(colors[i].copy(alpha=alpha[i]/255f),start,sweep-1.5f,false,pos,area,style=Stroke(width))
                     start+=sweep
                 }
             }

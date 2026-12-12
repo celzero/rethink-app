@@ -5,7 +5,7 @@ import android.app.Application
 import android.view.MotionEvent
 import androidx.compose.ui.test.*
 import com.celzero.bravedns.R
-import com.celzero.bravedns.service.AppUpdater
+import com.celzero.bravedns.ui.HomeScreenActivity.UpdateDialogType
 import com.celzero.bravedns.ui.fixture.SafeRootHostTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,16 +21,11 @@ import org.robolectric.shadows.ShadowDialog
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-rUS-w360dp-h800dp")
 class HomeScreenActivityDialogTest : SafeRootHostTest() {
-    private fun show(source: AppUpdater.InstallSource, title: Int, message: Int) {
+    private fun show(type: UpdateDialogType = UpdateDialogType.UPDATE_AVAILABLE_OTHER) {
         launch()
-        compose.runOnIdle {
-            HomeScreenActivity::class.java.getDeclaredMethod("showDownloadDialog", AppUpdater.InstallSource::class.java, String::class.java, String::class.java)
-                .apply { isAccessible = true }.invoke(activity, source, activity.getString(title), activity.getString(message))
-        }
+        compose.runOnIdle { activity.showDownloadDialog(type) }
         compose.onNodeWithTag("root_dialog_positive").assertIsDisplayed()
     }
-    private fun update(source: AppUpdater.InstallSource = AppUpdater.InstallSource.OTHER) =
-        show(source, R.string.download_update_dialog_title, R.string.download_update_dialog_message)
     private fun outsideTouch() {
         compose.runOnIdle {
             val dialog = checkNotNull(ShadowDialog.getLatestDialog())
@@ -44,7 +39,7 @@ class HomeScreenActivityDialogTest : SafeRootHostTest() {
     }
 
     @Test fun `test update available dialog is modal and has correct buttons for website`() {
-        update()
+        show()
         compose.onNodeWithTag("root_dialog_positive").assertTextEquals(activity.getString(R.string.hs_download_positive_website))
         compose.onNodeWithTag("root_dialog_negative").assertTextEquals(activity.getString(R.string.hs_download_negative_default))
         outsideTouch()
@@ -52,35 +47,35 @@ class HomeScreenActivityDialogTest : SafeRootHostTest() {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
     @Test fun `test update available dialog is modal and has correct buttons for Play Store`() {
-        update(AppUpdater.InstallSource.STORE)
-        compose.onNodeWithText("A new version is available. Please update from Play Store.").assertIsDisplayed()
-        compose.onNodeWithTag("root_dialog_positive").assertTextEquals(activity.getString(R.string.hs_download_positive_default))
+        show(UpdateDialogType.UPDATE_AVAILABLE_STORE)
+        compose.onNodeWithText(activity.getString(R.string.download_update_dialog_message_play)).assertIsDisplayed()
+        compose.onNodeWithTag("root_dialog_positive").assertTextEquals(activity.getString(R.string.hs_download_positive_play_store))
         compose.onNodeWithTag("root_dialog_negative").assertIsDisplayed()
         compose.onNodeWithTag("root_dialog_positive").performClick()
-        assertEquals(1, calls.count { it == "complete-update" })
+        assertEquals("market://details?id=${activity.packageName}", shadowOf(activity).nextStartedActivity.data.toString())
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun `test up-to-date dialog is dismissible with only OK button`() {
-        show(AppUpdater.InstallSource.OTHER, R.string.download_update_dialog_message_ok_title, R.string.download_update_dialog_message_ok)
+        show(UpdateDialogType.UP_TO_DATE)
         compose.onNodeWithTag("root_dialog_positive").assertTextEquals(activity.getString(R.string.hs_download_positive_default))
         compose.onNodeWithTag("root_dialog_negative").assertDoesNotExist()
         compose.onNodeWithTag("root_dialog_positive").performClick()
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun `test error dialog is dismissible`() {
-        show(AppUpdater.InstallSource.OTHER, R.string.download_update_dialog_failure_title, R.string.download_update_dialog_failure_message)
+        show(UpdateDialogType.CHECK_FAILED)
         compose.onNodeWithTag("root_dialog_negative").assertDoesNotExist()
         outsideTouch()
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun `test quota exceeded dialog is dismissible`() {
-        show(AppUpdater.InstallSource.OTHER, R.string.download_update_dialog_trylater_title, R.string.download_update_dialog_trylater_message)
+        show(UpdateDialogType.QUOTA_EXCEEDED)
         compose.onNodeWithTag("root_dialog_negative").assertDoesNotExist()
         outsideTouch()
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun `test modal dialog cannot be dismissed by tapping outside`() {
-        update()
+        show()
         outsideTouch()
         compose.onNodeWithTag("root_dialog_positive").assertIsDisplayed()
         compose.onNodeWithTag("root_dialog_negative").performClick()
@@ -88,14 +83,14 @@ class HomeScreenActivityDialogTest : SafeRootHostTest() {
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
     }
     @Test fun `test dismissible dialog can be dismissed by tapping outside`() {
-        show(AppUpdater.InstallSource.OTHER, R.string.download_update_dialog_message_ok_title, R.string.download_update_dialog_message_ok)
+        show(UpdateDialogType.UP_TO_DATE)
         outsideTouch()
         compose.onNodeWithTag("root_dialog_positive").assertDoesNotExist()
         assertFalse(calls.contains("complete-update"))
         assertFalse(calls.contains("postpone-update"))
     }
     @Test fun `test button clicks work correctly`() {
-        update()
+        show()
         compose.onNodeWithTag("root_dialog_positive").performClick()
         val intent = shadowOf(activity).nextStartedActivity
         assertNotNull(intent)

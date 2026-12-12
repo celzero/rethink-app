@@ -660,7 +660,7 @@ class WgConfigDetailActivity : BaseActivity() {
         return DateUtils.getRelativeTimeSpanString(
             stats.lastOK,
             now,
-            DateUtils.MINUTE_IN_MILLIS,
+            DateUtils.SECOND_IN_MILLIS,
             DateUtils.FORMAT_ABBREV_RELATIVE
         )
     }
@@ -804,19 +804,19 @@ class WgConfigDetailActivity : BaseActivity() {
         }*/
 
         b.publicKeyLabel.setOnClickListener {
-            UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
+            val copied = UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
             Utilities.showToastUiCentered(
                 this,
-                getString(R.string.public_key_copy_toast_msg),
+                getString(if (copied) R.string.public_key_copy_toast_msg else R.string.copy_failed_toast),
                 Toast.LENGTH_SHORT
             )
         }
 
         b.publicKeyText.setOnClickListener {
-            UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
+            val copied = UIUtils.clipboardCopy(this, b.publicKeyText.text.toString(), CLIPBOARD_PUBLIC_KEY_LBL)
             Utilities.showToastUiCentered(
                 this,
-                getString(R.string.public_key_copy_toast_msg),
+                getString(if (copied) R.string.public_key_copy_toast_msg else R.string.copy_failed_toast),
                 Toast.LENGTH_SHORT
             )
         }
@@ -987,6 +987,19 @@ class WgConfigDetailActivity : BaseActivity() {
                     Utilities.showToastUiCentered(
                         this,
                         getString(R.string.wireguard_one_wg_active_conflict),
+                        Toast.LENGTH_LONG
+                    )
+                }
+                return@io
+            }
+
+            if (enabled && WireguardManager.isSocks5AllAppsOn()) {
+                Logger.i(LOG_TAG_PROXY, "socks5 routes all apps, cannot enable catch-all")
+                uiCtx {
+                    b.catchAllCheck.isChecked = false
+                    Utilities.showToastUiCentered(
+                        this,
+                        getString(R.string.wireguard_socks5_all_apps_conflict),
                         Toast.LENGTH_LONG
                     )
                 }

@@ -51,7 +51,6 @@ import com.celzero.bravedns.ui.activity.AppInfoActivity.Companion.INTENT_PACKAGE
 import com.celzero.bravedns.ui.activity.AppInfoActivity.Companion.INTENT_UID
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.getIcon
-import com.simplecityapps.recyclerview_fastscroll.views.FastScrollRecyclerView.SectionedAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -494,18 +493,7 @@ class FirewallAppListAdapter(
     }
 
     fun getSectionName(position: Int): String {
-        // Check if position is valid to prevent IndexOutOfBoundsException
-        if (position !in 0..<itemCount) {
-            return ""
-        }
-        
-        val appInfo = getItem(position) ?: return ""
-        
-        // Handle empty app names safely
-        return if (appInfo.appName.isNotEmpty()) {
-            appInfo.appName.substring(0, 1)
-        } else {
-            ""
-        }
+        if (position !in 0 until itemCount) return ""
+        return getItem(position)?.appName.orEmpty().take(1)
     }
 }

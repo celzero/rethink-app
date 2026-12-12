@@ -112,7 +112,7 @@ private data class Section(val type:AppInsightsSection,val heading:WgControlStat
                             Chip(stringResource(R.string.ssv_see_more),if(insights)section.insightsMore else section.more, if (insights) "aad_ia_active_conns_chip" else "aad_active_conns_chip")
                         }
                     }
-                    if(insights) { if(items.isNotEmpty()) AppDetailsInsights(section.type,items) }
+                    if(insights) { if(items.isNotEmpty()) AppDetailsInsights(section.type, items, b.insightColors[section.type].orEmpty()) }
                     else section.rows.adapter?.Content()
                 }
             }

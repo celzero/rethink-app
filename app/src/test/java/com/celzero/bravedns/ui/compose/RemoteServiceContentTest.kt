@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import com.celzero.bravedns.R
+import com.celzero.bravedns.net.go.GoVpnAdapter.RemoteServiceType
+import com.celzero.bravedns.ui.bottomsheet.RpnRemoteServiceBottomSheet.Mode
 import com.celzero.bravedns.ui.compose.rpn.RemoteServiceContent
 import com.celzero.bravedns.ui.compose.rpn.RemoteServiceState
 import org.junit.After
@@ -47,6 +49,23 @@ class RemoteServiceContentTest {
         compose.waitForIdle()
     }
 
+    @Test fun bothModeShowsIndependentEndpoints() {
+        val state = RemoteServiceState()
+        state.onMode = { state.mode = it }
+        show(state)
+        compose.onNodeWithText("Both").performClick()
+        compose.runOnIdle {
+            assertEquals(Mode.BOTH, state.mode)
+            state.endpoints.forEach { (type, endpoint) ->
+                endpoint.rmtAddr.text = type.name
+                endpoint.rmtAddrCard.isVisible = true
+            }
+        }
+        compose.onAllNodesWithTag("remote_service_address").assertCountEquals(2)
+        compose.runOnIdle { state.endpoints.getValue(RemoteServiceType.HTTP).rmtAddrCard.isVisible = false }
+        compose.onNodeWithTag("remote_service_address").assertTextEquals("SOCKS5")
+    }
+
     @Test fun busyStartStopRejectsRepeatedTapThenAllowsNextAction() {
         val state = RemoteServiceState()
         var calls = 0
@@ -63,20 +82,21 @@ class RemoteServiceContentTest {
 
     @Test fun addressCopyDisappearsOnStoppedStateAndDisposedContentHasNoActions() {
         val state = RemoteServiceState()
+        val endpoint = state.endpoints.getValue(RemoteServiceType.SOCKS5)
         var copies = 0
-        state.rmtCopy.setOnClickListener { copies++ }
+        endpoint.rmtCopy.setOnClickListener { copies++ }
         show(state)
         compose.onNodeWithTag("remote_service_copy").assertDoesNotExist()
         compose.runOnIdle {
-            state.rmtAddr.text = "192.168.1.23:43117"
-            state.rmtAddrCard.isVisible = true
+            endpoint.rmtAddr.text = "192.168.1.23:43117"
+            endpoint.rmtAddrCard.isVisible = true
         }
         compose.onNodeWithTag("remote_service_address").assertTextEquals("192.168.1.23:43117")
         compose.onNodeWithTag("remote_service_copy").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(1, copies); state.rmtAddrCard.isVisible = false }
+        compose.runOnIdle { assertEquals(1, copies); endpoint.rmtAddrCard.isVisible = false }
         compose.onNodeWithTag("remote_service_copy").assertDoesNotExist()
         compose.runOnIdle {
-            state.rmtAddrCard.isVisible = true
+            endpoint.rmtAddrCard.isVisible = true
             shown.value = false
         }
         compose.onNodeWithTag("remote_service_copy").assertDoesNotExist()

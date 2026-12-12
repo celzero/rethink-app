@@ -31,8 +31,8 @@ class RethinkEndpointPresenter(private val context: Context, private val appConf
     fun select(endpoint: RethinkDnsEndpoint) = updateConnection(endpoint)
     fun edit(endpoint: RethinkDnsEndpoint) = openEditConfiguration(endpoint)
     fun copy(endpoint: RethinkDnsEndpoint) {
-        clipboardCopy(context, endpoint.url, context.getString(R.string.copy_clipboard_label))
-        Utilities.showToastUiCentered(context, context.getString(R.string.info_dialog_url_copy_toast_msg), Toast.LENGTH_SHORT)
+        val copied = clipboardCopy(context, endpoint.url, context.getString(R.string.copy_clipboard_label))
+        Utilities.showToastUiCentered(context, context.getString(if (copied) R.string.info_dialog_url_copy_toast_msg else R.string.copy_failed_toast), Toast.LENGTH_SHORT)
     }
         private fun updateConnection(endpoint: RethinkDnsEndpoint) {
             Logger.d(

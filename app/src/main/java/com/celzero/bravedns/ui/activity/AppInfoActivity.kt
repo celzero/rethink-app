@@ -70,9 +70,11 @@ import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallManager.updateFirewallStatus
+import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.ProxyManager.ID_NONE
@@ -85,6 +87,7 @@ import com.celzero.bravedns.ui.stats.StatsViewMode
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Constants.Companion.RETHINK_PACKAGE
+import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.Constants.Companion.VIEW_PAGER_SCREEN_TO_LOAD
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -610,13 +613,44 @@ class AppInfoActivity : BaseActivity() {
      * matching Insights section (only when the Insights view is visible).
      */
     private fun hookInsightsSnapshot(section: AppInsightsSection, adapter: AppConnectionsPresenter) {
-        val observer: () -> Unit = { insightsSnapshots[section] = adapter.snapshot().items }
+        val observer: () -> Unit = {
+            val items = adapter.snapshot().items
+            insightsSnapshots[section] = items
+            b.insightColors[section] = items.take(5).map { insightColor(section, it) }
+        }
         adapter.addSnapshotListener(observer)
         insightsObservers.add(adapter to observer)
     }
 
+    private fun insightColor(section: AppInsightsSection, item: AppConnection): Int {
+        return when (section) {
+            AppInsightsSection.DOMAINS, AppInsightsSection.BLOCKED_DOMAINS -> {
+                val domain = item.appOrDnsName?.takeIf { it.isNotEmpty() } ?: return R.attr.colorOnSurfaceVariant
+                val rule = DomainRulesManager.status(domain, uid)
+                val effective = if (rule == DomainRulesManager.Status.NONE) DomainRulesManager.status(domain, UID_EVERYBODY) else rule
+                when (effective) {
+                    DomainRulesManager.Status.BLOCK -> R.attr.accentBad
+                    DomainRulesManager.Status.TRUST -> R.attr.accentGood
+                    DomainRulesManager.Status.NONE -> R.attr.colorOnSurfaceVariant
+                }
+            }
+            AppInsightsSection.ACTIVE_CONNS, AppInsightsSection.IPS, AppInsightsSection.BLOCKED_IPS -> {
+                val rule = IpRulesManager.getMostSpecificRuleMatch(item.uid, item.ipAddress)
+                val effective = if (rule == IpRulesManager.IpRuleStatus.NONE)
+                    IpRulesManager.getMostSpecificRuleMatch(UID_EVERYBODY, item.ipAddress) else rule
+                when (effective) {
+                    IpRulesManager.IpRuleStatus.BLOCK -> R.attr.accentBad
+                    IpRulesManager.IpRuleStatus.TRUST, IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL -> R.attr.accentGood
+                    IpRulesManager.IpRuleStatus.NONE -> R.attr.colorOnSurfaceVariant
+                }
+            }
+            else -> R.attr.colorOnSurfaceVariant
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        insightsObservers.forEach { (_, refresh) -> refresh() }
         // Refresh immediately; the single lifecycle-owned ticker resumes after ON_RESUME.
         if (tempAllowExpiryMs > 0L) {
             if (System.currentTimeMillis() >= tempAllowExpiryMs) {

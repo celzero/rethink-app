@@ -615,7 +615,7 @@ class DnsSettingsFragment : Fragment(),
             b.dcRefresh.isEnabled = false
             b.refreshing = true
             io { VpnController.refreshResolvers() }
-            Utilities.delay(REFRESH_TIMEOUT, lifecycleScope) {
+            Utilities.delay(REFRESH_TIMEOUT, viewLifecycleOwner.lifecycleScope) {
                 if (isAdded) {
                     b.dcRefresh.isEnabled = true
                     b.refreshing = false
@@ -772,8 +772,8 @@ class DnsSettingsFragment : Fragment(),
     private fun showSystemDnsDialog(dns: String) { b.systemDns = dns }
 
     private fun copySystemDns(dns: String) {
-        UIUtils.clipboardCopy(requireContext(), dns, requireContext().getString(R.string.copy_clipboard_label))
-        Utilities.showToastUiCentered(requireContext(), requireContext().getString(R.string.info_dialog_url_copy_toast_msg), Toast.LENGTH_SHORT)
+        val copied = UIUtils.clipboardCopy(requireContext(), dns, requireContext().getString(R.string.copy_clipboard_label))
+        Utilities.showToastUiCentered(requireContext(), requireContext().getString(if (copied) R.string.info_dialog_url_copy_toast_msg else R.string.copy_failed_toast), Toast.LENGTH_SHORT)
     }
 
 
