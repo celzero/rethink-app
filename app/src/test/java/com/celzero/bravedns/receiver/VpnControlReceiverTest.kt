@@ -2,11 +2,20 @@ package com.celzero.bravedns.receiver
 
 import android.content.Context
 import android.content.Intent
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
+import com.celzero.bravedns.database.Severity
+import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.VpnController
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.spyk
+import io.mockk.unmockkObject
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -25,6 +34,8 @@ class VpnControlReceiverTest {
 
     private lateinit var receiver: VpnControlReceiver
     private lateinit var wgCommands: WgCommands
+    private lateinit var dnsCommands: DnsCommands
+    private lateinit var eventLogger: EventLogger
     private val persistentState: PersistentState = mockk(relaxed = true)
     private val context: Context = mockk(relaxed = true)
 
@@ -40,7 +51,13 @@ class VpnControlReceiverTest {
         }
         receiver = VpnControlReceiver()
         wgCommands = mockk(relaxed = true)
+        dnsCommands = mockk(relaxed = true)
+        eventLogger = mockk(relaxed = true)
         receiver.wgCommands = wgCommands
+        receiver.dnsCommands = dnsCommands
+        receiver.eventLogger = eventLogger
+        coEvery { dnsCommands.setDns(any(), any(), any()) } returns emptyList()
+        coEvery { dnsCommands.applySettings(any(), any()) } returns emptyList()
         // tests drive identity through the seam; spoof-rejection tests restore the default
         receiver.callerResolver = { _, _ -> "com.trusted.app" }
     }
@@ -294,5 +311,229 @@ class VpnControlReceiverTest {
         }
         receiver.onReceive(context, intent)
         coVerify(exactly = 1) { wgCommands.pause(listOf(1, 3)) }
+        verify(exactly = 1) {
+            eventLogger.log(
+                EventType.PROXY_SWITCH,
+                Severity.LOW,
+                any(),
+                EventSource.AUTOMATION,
+                false,
+                match { it.contains("com.trusted.app") }
+            )
+        }
+    }
+
+    // ── DNS action gating & dispatch ─────────────────────────────────────────
+
+    @Test
+    fun `dns set dispatches string and int dns_id when dns automation toggle is on`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { persistentState.dnsTaskerAutomationEnabled } returns true
+
+        val stringIntent = Intent(VpnControlReceiver.ACTION_DNS_SET).apply {
+            putExtra(VpnControlReceiver.EXTRA_DNS_TYPE, "rdns")
+            putExtra(VpnControlReceiver.EXTRA_DNS_ID, "2")
+        }
+        receiver.onReceive(context, stringIntent)
+        coVerify(exactly = 1) { dnsCommands.setDns("rdns", "2", "com.trusted.app") }
+
+        val intIntent = Intent(VpnControlReceiver.ACTION_DNS_SET).apply {
+            putExtra(VpnControlReceiver.EXTRA_DNS_TYPE, "odoh")
+            putExtra(VpnControlReceiver.EXTRA_DNS_ID, 3)
+        }
+        receiver.onReceive(context, intIntent)
+        coVerify(exactly = 1) { dnsCommands.setDns("odoh", "3", "com.trusted.app") }
+    }
+
+    @Test
+    fun `dns set ignored and logged when dns automation toggle is off`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { persistentState.dnsTaskerAutomationEnabled } returns false
+        val intent = Intent(VpnControlReceiver.ACTION_DNS_SET).apply {
+            putExtra(VpnControlReceiver.EXTRA_DNS_TYPE, "rdns")
+            putExtra(VpnControlReceiver.EXTRA_DNS_ID, "2")
+        }
+
+        receiver.onReceive(context, intent)
+
+        coVerify(exactly = 0) { dnsCommands.setDns(any(), any(), any()) }
+        verify(exactly = 1) {
+            eventLogger.log(
+                EventType.DNS_SERVER_CHANGE,
+                Severity.MEDIUM,
+                any(),
+                EventSource.AUTOMATION,
+                false,
+                match { it.contains("com.trusted.app") }
+            )
+        }
+    }
+
+    @Test
+    fun `dns settings dispatches boolean and string extras when toggle is on`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { persistentState.dnsTaskerAutomationEnabled } returns true
+        val intent = Intent(VpnControlReceiver.ACTION_DNS_SETTINGS).apply {
+            putExtra(VpnControlReceiver.EXTRA_NEVER_PROXY_DNS, true)
+            putExtra(VpnControlReceiver.EXTRA_SPLIT_DNS, "true")
+            putExtra(VpnControlReceiver.EXTRA_PREVENT_DNS_LEAKS, false)
+            putExtra(VpnControlReceiver.EXTRA_DNS_FOR_BYPASS, "global")
+        }
+
+        receiver.onReceive(context, intent)
+
+        coVerify(exactly = 1) {
+            dnsCommands.applySettings(
+                match {
+                    it.hasNeverProxyDns && it.neverProxyDnsRaw == true &&
+                        it.hasSplitDns && it.splitDnsRaw == "true" &&
+                        it.hasPreventDnsLeaks && it.preventDnsLeaksRaw == false &&
+                        it.hasDnsForBypass && it.dnsForBypassRaw == "global"
+                },
+                "com.trusted.app"
+            )
+        }
+    }
+
+    @Test
+    fun `dns actions from untrusted sender are ignored`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { persistentState.dnsTaskerAutomationEnabled } returns true
+        receiver.callerResolver = { _, _ -> "com.untrusted.app" }
+        val intent = Intent(VpnControlReceiver.ACTION_DNS_SET).apply {
+            putExtra(VpnControlReceiver.EXTRA_DNS_TYPE, "system")
+        }
+
+        receiver.onReceive(context, intent)
+
+        coVerify(exactly = 0) { dnsCommands.setDns(any(), any(), any()) }
+        verify(exactly = 0) { eventLogger.log(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `vpn start and stop log automation events`() {
+        mockkObject(VpnController)
+        try {
+            every { persistentState.appTriggerPackages } returns "com.trusted.app"
+            every { VpnController.isOn() } returns true
+            receiver.onReceive(context, Intent(VpnControlReceiver.ACTION_START))
+            verify(exactly = 1) {
+                eventLogger.log(
+                    EventType.VPN_START,
+                    Severity.LOW,
+                    any(),
+                    EventSource.AUTOMATION,
+                    false,
+                    match { it.contains("com.trusted.app") }
+                )
+            }
+
+            every { VpnController.isOn() } returns false
+            receiver.onReceive(context, Intent(VpnControlReceiver.ACTION_STOP))
+            verify(exactly = 1) {
+                eventLogger.log(
+                    EventType.VPN_STOP,
+                    Severity.LOW,
+                    any(),
+                    EventSource.AUTOMATION,
+                    false,
+                    match { it.contains("com.trusted.app") }
+                )
+            }
+        } finally {
+            unmockkObject(VpnController)
+        }
+    }
+
+    @Test
+    fun `trusted caller with unknown action logs automation event`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        val intent = Intent("com.celzero.bravedns.intent.action.UNKNOWN")
+
+        receiver.onReceive(context, intent)
+
+        verify(exactly = 1) {
+            eventLogger.log(
+                EventType.SYSTEM_EVENT,
+                Severity.MEDIUM,
+                "Unknown automation action ignored",
+                EventSource.AUTOMATION,
+                false,
+                match { it.contains("com.trusted.app") && it.contains("UNKNOWN") }
+            )
+        }
+    }
+
+    @Test
+    fun `wg partial failure logs partially failed and full success omits empty failures`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { persistentState.wgTaskerAutomationEnabled } returns true
+        coEvery { wgCommands.start(listOf(1, 2)) } returns listOf(
+            WgCommands.Failure(2, WgCommandError.INVALID_CONFIG)
+        )
+
+        receiver.onReceive(context, trustedWgIntent(VpnControlReceiver.ACTION_WG_START, "1,2"))
+
+        verify(exactly = 1) {
+            eventLogger.log(
+                EventType.PROXY_SWITCH,
+                Severity.MEDIUM,
+                "WireGuard start partially failed via automation",
+                EventSource.AUTOMATION,
+                false,
+                match { it.contains("#2=INVALID_CONFIG") }
+            )
+        }
+
+        coEvery { wgCommands.pause(listOf(1)) } returns emptyList()
+        receiver.onReceive(context, trustedWgIntent(VpnControlReceiver.ACTION_WG_PAUSE, "1"))
+
+        verify(exactly = 1) {
+            eventLogger.log(
+                EventType.PROXY_SWITCH,
+                Severity.LOW,
+                "WireGuard pause via automation",
+                EventSource.AUTOMATION,
+                false,
+                match { !it.contains("failures:") }
+            )
+        }
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `default resolver prefers allowlisted package on shared uid`() {
+        val osIdentityReceiver = spyk(receiver)
+        every { osIdentityReceiver.sentFromPackage } returns null
+        every { osIdentityReceiver.sentFromUid } returns 1234
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { context.packageManager.getPackagesForUid(1234) } returns arrayOf("com.other.shared", "com.trusted.app")
+
+        val intent = Intent(VpnControlReceiver.ACTION_STOP)
+        assertEquals("com.trusted.app", osIdentityReceiver.defaultCallerResolver(context, intent))
+    }
+
+    @Test
+    fun `async exception in command logs HIGH severity automation event`() {
+        every { persistentState.appTriggerPackages } returns "com.trusted.app"
+        every { persistentState.dnsTaskerAutomationEnabled } returns true
+        coEvery { dnsCommands.setDns(any(), any(), any()) } throws RuntimeException("boom")
+
+        val intent = Intent(VpnControlReceiver.ACTION_DNS_SET).apply {
+            putExtra(VpnControlReceiver.EXTRA_DNS_TYPE, "rdns")
+            putExtra(VpnControlReceiver.EXTRA_DNS_ID, "1")
+        }
+        receiver.onReceive(context, intent)
+
+        verify(exactly = 1) {
+            eventLogger.log(
+                EventType.DNS_SERVER_CHANGE,
+                Severity.HIGH,
+                "DNS switch failed via automation",
+                EventSource.AUTOMATION,
+                false,
+                match { it.contains("boom") && it.contains("com.trusted.app") }
+            )
+        }
     }
 }

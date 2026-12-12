@@ -111,6 +111,8 @@
                 <action android:name="com.celzero.bravedns.intent.action.WG_STOP" />
                 <action android:name="com.celzero.bravedns.intent.action.WG_PAUSE" />
                 <action android:name="com.celzero.bravedns.intent.action.WG_RESUME" />
+                <action android:name="com.celzero.bravedns.intent.action.DNS_SET" />
+                <action android:name="com.celzero.bravedns.intent.action.DNS_SETTINGS" />
             </intent-filter>
         </receiver>
         <receiver

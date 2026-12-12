@@ -74,12 +74,18 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val PCAP_START_TIME = "pcap_start_time"
         const val REMOTE_BLOCKLIST_UPDATE = "remote_block_list_downloaded_time"
         const val DNS_ALG = "dns_alg"
+        const val SPLIT_DNS = "split_dns"
+        const val PROXY_DNS = "proxy_dns"
+        const val BLOCK_FREE_DNS_MODE = "block_free_dns_mode"
+        const val APP_TRIGGER_PACKAGES = "app_trigger_packages"
+        const val DNS_TASKER_AUTOMATION_ENABLED = "dns_tasker_automation_enabled"
         const val APP_VERSION = "app_version"
         const val PRIVATE_IPS = "private_ips"
         const val EXCLUDE_CARRIER_IPS = "exclude_carrier_ips"
         const val RETHINK_IN_RETHINK = "route_rethink_in_rethink"
         const val PREVENT_DNS_LEAKS = "prevent_dns_leaks"
         const val CONNECTIVITY_CHECKS = "connectivity_check"
+        const val PERFORM_AUTO_NETWORK_CONNECTIVITY_CHECKS = "perform_auto_network_connectivity_checks"
         const val NOTIFICATION_PERMISSION = "notification_permission_request"
         const val EXCLUDE_APPS_IN_PROXY = "exclude_apps_in_proxy"
         const val BIOMETRIC_AUTH = "biometric_authentication"
@@ -554,7 +560,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         booleanPref("connectivity_check").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
 
     // proxy dns requests over proxy
-    var proxyDns by booleanPref("proxy_dns").withDefault<Boolean>(true)
+    var proxyDns by booleanPref(PROXY_DNS).withDefault<Boolean>(true)
 
     // exclude apps which are configured in proxy (socks5, http, dns proxy)
     var excludeAppsInProxy by booleanPref("exclude_apps_in_proxy").withDefault<Boolean>(true)
@@ -585,7 +591,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var tcpKeepAlive by booleanPref("tcp_keep_alive").withDefault<Boolean>(false)
 
     // enable split dns, default on Android R and above, as we can identify app which is sending dns
-    var splitDns by booleanPref("split_dns").withDefault<Boolean>(isAtleastR())
+    var splitDns by booleanPref(SPLIT_DNS).withDefault<Boolean>(isAtleastR())
 
     // use system dns for undelegatedDomains
     var useSystemDnsForUndelegatedDomains by booleanPref("use_system_dns_for_undelegated_domains").withDefault<Boolean>(false)
@@ -612,13 +618,16 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var downloadIpInfo by booleanPref("download_ip_info").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
 
     // user setting to allow only added packages can trigger the app
-    var appTriggerPackages by stringPref("app_trigger_packages").withDefault<String>("")
+    var appTriggerPackages by stringPref(APP_TRIGGER_PACKAGES).withDefault<String>("")
 
     // external automation for wireguard related actions (via broadcasts)
     var wgTaskerAutomationEnabled by booleanPref("wg_tasker_automation_enabled").withDefault<Boolean>(false)
 
+    // external automation for dns related actions (via broadcasts)
+    var dnsTaskerAutomationEnabled by booleanPref(DNS_TASKER_AUTOMATION_ENABLED).withDefault<Boolean>(false)
+
     // perform auto or manual network connectivity checks
-    var performAutoNetworkConnectivityChecks by booleanPref("perform_auto_network_connectivity_checks").withDefault<Boolean>(true)
+    var performAutoNetworkConnectivityChecks by booleanPref(PERFORM_AUTO_NETWORK_CONNECTIVITY_CHECKS).withDefault<Boolean>(true)
 
     // stall on no network
     // TODO: add routes as normal but do not send fd to netstack
@@ -638,7 +647,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // DNS bypass mode for block-free DNS: 1=fallback, 2=global, 3=auto
     // Default is FALLBACK on Android < 11 (API < 30), AUTO on Android 11+
-    var blockFreeDnsMode by intPref("block_free_dns_mode").withDefault<Int>(
+    var blockFreeDnsMode by intPref(BLOCK_FREE_DNS_MODE).withDefault<Int>(
         if (isAtleastR()) BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.AUTO.mode
         else BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.FALLBACK.mode)
 
