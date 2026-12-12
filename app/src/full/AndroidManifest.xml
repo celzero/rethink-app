@@ -213,6 +213,10 @@
             android:finishOnTaskLaunch="true" />
         <activity android:name=".ui.activity.RpnRemoteServiceActivity"
             android:finishOnTaskLaunch="true" />
+        <activity
+            android:name=".ui.activity.AutomationActivity"
+            android:finishOnTaskLaunch="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <receiver
             android:name=".receiver.BraveAutoStartReceiver"
@@ -238,6 +242,8 @@
                 <action android:name="com.celzero.bravedns.intent.action.WG_STOP" />
                 <action android:name="com.celzero.bravedns.intent.action.WG_PAUSE" />
                 <action android:name="com.celzero.bravedns.intent.action.WG_RESUME" />
+                <action android:name="com.celzero.bravedns.intent.action.DNS_SET" />
+                <action android:name="com.celzero.bravedns.intent.action.DNS_SETTINGS" />
             </intent-filter>
         </receiver>
         <receiver

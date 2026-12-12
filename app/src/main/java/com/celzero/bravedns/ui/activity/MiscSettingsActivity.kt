@@ -62,7 +62,6 @@ import com.celzero.bravedns.ui.activity.AppLockActivity.Companion.HOME_ALIAS
 import com.celzero.bravedns.ui.activity.ConnectionCheckActivity
 import com.celzero.bravedns.ui.bottomsheet.BackupRestoreBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.PcapFilesBottomSheet
-import com.celzero.bravedns.ui.bottomsheet.TaskerAutomationBottomSheet
 import com.celzero.bravedns.util.BubbleHelper
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.FirebaseErrorReporting
@@ -244,6 +243,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
                 ?.replaceFirstChar(Char::titlecase)?.replace("_", " ")
         // set log lifespan name in the description
         b.genSettingsLogLifespanDesc.text = LogLifespan.getLifespanString(persistentState.logLifespan, this)
+        updateAutomationSummary()
 
         // for app locale (default system/user selected locale)
         if (isAtleastT()) {
@@ -676,7 +676,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
         }
 
         b.settingsTaskerRl.setOnClickListener {
-            showTaskerAutomationBottomSheet()
+            openAutomationActivity()
         }
 
         b.settingsIpInfoRl.setOnClickListener {
@@ -1024,15 +1024,37 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
           bottomSheetFragment.show(this.supportFragmentManager, bottomSheetFragment.tag)
       }
 
-      private fun showTaskerAutomationBottomSheet() {
+      private fun openAutomationActivity() {
           if (this.isFinishing || this.isDestroyed) {
-              Logger.w(LOG_TAG_UI, "err opening tasker btmsheet, activity is destroyed")
+              Logger.w(LOG_TAG_UI, "err opening automation activity, activity is destroyed")
               return
           }
 
-          val bottomSheetFragment = TaskerAutomationBottomSheet()
-          bottomSheetFragment.show(this.supportFragmentManager, TaskerAutomationBottomSheet.TAG)
-          logEvent("Tasker automation bottom sheet opened")
+          startActivity(Intent(this, AutomationActivity::class.java))
+          logEvent("Automation settings opened")
+      }
+
+      private fun updateAutomationSummary() {
+          val packages = AutomationActivity.parsePackages(persistentState.appTriggerPackages)
+          if (packages.isEmpty()) {
+              b.genSettingsTaskerDesc.text = getString(R.string.adv_taster_desc)
+              return
+          }
+          val modules = buildList {
+              add(getString(R.string.app_mode_wireguard))
+              if (persistentState.wgTaskerAutomationEnabled) add(getString(R.string.lbl_wireguard))
+              if (persistentState.dnsTaskerAutomationEnabled) add(getString(R.string.dns_mode_info_title))
+          }
+          val countText = resources.getQuantityString(
+              R.plurals.automation_status_apps_allowed,
+              packages.size,
+              packages.size
+          )
+          b.genSettingsTaskerDesc.text = getString(
+              R.string.two_argument_dot,
+              countText,
+              modules.joinToString(", ")
+          )
       }
 
       private fun openConsoleLogActivity() {
@@ -1192,6 +1214,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
 
     override fun onResume() {
         super.onResume()
+        updateAutomationSummary()
         // app notification permission android 13
         showEnableNotificationSettingIfNeeded()
 

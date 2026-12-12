@@ -54,7 +54,7 @@ import org.robolectric.shadows.ShadowVpnService
  * intent construction (auto-start vs skip and backup URI forwarding).
  *
  * Layer 2: Robolectric Activity UI tests guarded with [buildAndStartActivity], matching
- * [MiscSettingsActivityRobolectricTest] and [com.celzero.bravedns.ui.bottomsheet.TaskerAutomationBottomSheetTest]
+ * [MiscSettingsActivityRobolectricTest] and [com.celzero.bravedns.ui.activity.AutomationActivityTest]
  * when `isIncludeAndroidResources` is disabled in JVM unit tests.
  */
 @RunWith(RobolectricTestRunner::class)

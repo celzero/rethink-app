@@ -17,6 +17,7 @@ package com.celzero.bravedns.ui.fragment
 
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
 import android.view.animation.Animation
@@ -39,6 +40,7 @@ import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
+import com.celzero.bravedns.ui.activity.AutomationActivity
 import com.celzero.bravedns.ui.activity.ConfigureRethinkBasicActivity
 import com.celzero.bravedns.ui.activity.DnsListActivity
 import com.celzero.bravedns.ui.activity.PauseActivity
@@ -72,6 +74,25 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
     private val eventLogger by inject<EventLogger>()
 
     private lateinit var animation: Animation
+    private var isSyncingUi = false
+
+    private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            PersistentState.SPLIT_DNS,
+            PersistentState.DNS_ALG,
+            PersistentState.PREVENT_DNS_LEAKS,
+            PersistentState.PROXY_DNS,
+            PersistentState.BLOCK_FREE_DNS_MODE,
+            PersistentState.DNS_TASKER_AUTOMATION_ENABLED,
+            PersistentState.APP_TRIGGER_PACKAGES -> {
+                if (!isAdded || view == null) return@OnSharedPreferenceChangeListener
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
+                    if (!isAdded || view == null) return@launch
+                    syncAutomationAffectedUi()
+                }
+            }
+        }
+    }
 
     companion object {
         fun newInstance() = DnsSettingsFragment()
@@ -92,10 +113,24 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         initClickListeners()
     }
 
+    override fun onStart() {
+        super.onStart()
+        persistentState.sharedPreferences.registerOnSharedPreferenceChangeListener(prefChangeListener)
+    }
+
+    override fun onStop() {
+        persistentState.sharedPreferences.unregisterOnSharedPreferenceChangeListener(prefChangeListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         io { handleProxyDnsUi() }
         io { handlePreventDnsLeaksUi() }
+        withSyncingUi {
+            b.dcAlgSwitch.isChecked = persistentState.enableDnsAlg
+            showSplitDnsUi()
+        }
         // update selected dns values
         updateSelectedDns()
         // update local blocklist ui
@@ -104,46 +139,99 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         updateAllowedRecordTypesUi()
         // update block-free dns ui
         updateBlockFreeDnsUi()
+        // update dns automation warning banner
+        updateDnsAutomationWarningUi()
     }
 
+    private fun syncAutomationAffectedUi() {
+        withSyncingUi {
+            b.dcAlgSwitch.isChecked = persistentState.enableDnsAlg
+            b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks
+            b.dcProxyDnsSwitch.isChecked = !persistentState.proxyDns
+            showSplitDnsUi()
+        }
+        updateConnectedStatus(persistentState.connectedDnsName)
+        updateBlockFreeDnsUi()
+        updateDnsAutomationWarningUi()
+    }
+
+    private fun withSyncingUi(block: () -> Unit) {
+        isSyncingUi = true
+        try {
+            block()
+        } finally {
+            isSyncingUi = false
+        }
+    }
+
+    private fun updateDnsAutomationWarningUi() {
+        if (!persistentState.dnsTaskerAutomationEnabled) {
+            b.dcDnsAutomationWarningCard.visibility = View.GONE
+            return
+        }
+        val hasAllowedApps = AutomationActivity.parsePackages(persistentState.appTriggerPackages).isNotEmpty()
+        val stateLabel = getString(if (hasAllowedApps) R.string.lbl_active else R.string.lbl_inactive)
+        b.dcDnsAutomationWarningTitle.text = getString(
+            R.string.two_argument_dot,
+            getString(R.string.tasker_dns_automation_title),
+            stateLabel
+        )
+        b.dcDnsAutomationWarningDesc.setText(
+            if (hasAllowedApps) R.string.dns_automation_warning_desc_active
+            else R.string.dns_automation_warning_desc_no_apps
+        )
+        b.dcDnsAutomationWarningCard.visibility = View.VISIBLE
+    }
+
+    private fun isAppBackedProxyApp(proxyAppName: String?): Boolean {
+        if (proxyAppName.isNullOrBlank()) return false
+        if (proxyAppName.equals("None", ignoreCase = true) ||
+            proxyAppName.equals("Nobody", ignoreCase = true)
+        ) {
+            return false
+        }
+        return proxyAppName != getString(R.string.cd_custom_dns_proxy_default_app)
+    }
 
     private fun initView() {
         // init animation
         initAnimation()
-        // display fav icon in dns logs
-        b.dcFaviconSwitch.isChecked = persistentState.fetchFavIcon
-        // enable per-app domain rules (dns alg)
-        b.dcAlgSwitch.isChecked = persistentState.enableDnsAlg
-        // periodically check for blocklist update
-        b.dcCheckUpdateSwitch.isChecked = persistentState.periodicallyCheckBlocklistUpdate
-        // use custom download manager
-        b.dcDownloaderSwitch.isChecked = persistentState.useCustomDownloadManager
-        // enable dns caching in tunnel
-        b.dcEnableCacheSwitch.isChecked = persistentState.enableDnsCache
-        // use system dns for undelegated domains
-        b.dcUndelegatedDomainsSwitch.isChecked = persistentState.useSystemDnsForUndelegatedDomains
-        // use system dns on captive portals
-        b.dcCaptivePortalSwitch.isChecked = persistentState.useSystemDnsOnCaptivePortal
-        b.connectedStatusTitle.text = getConnectedDnsType()
-        b.dcBlockUnknownSwitch.isChecked = persistentState.blockDnsForUnknownApp
-        b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks
-        showSplitDnsUi()
+        withSyncingUi {
+            // display fav icon in dns logs
+            b.dcFaviconSwitch.isChecked = persistentState.fetchFavIcon
+            // enable per-app domain rules (dns alg)
+            b.dcAlgSwitch.isChecked = persistentState.enableDnsAlg
+            // periodically check for blocklist update
+            b.dcCheckUpdateSwitch.isChecked = persistentState.periodicallyCheckBlocklistUpdate
+            // use custom download manager
+            b.dcDownloaderSwitch.isChecked = persistentState.useCustomDownloadManager
+            // enable dns caching in tunnel
+            b.dcEnableCacheSwitch.isChecked = persistentState.enableDnsCache
+            // use system dns for undelegated domains
+            b.dcUndelegatedDomainsSwitch.isChecked = persistentState.useSystemDnsForUndelegatedDomains
+            // use system dns on captive portals
+            b.dcCaptivePortalSwitch.isChecked = persistentState.useSystemDnsOnCaptivePortal
+            b.connectedStatusTitle.text = getConnectedDnsType()
+            b.dcBlockUnknownSwitch.isChecked = persistentState.blockDnsForUnknownApp
+            b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks
+            b.dcProxyDnsSwitch.isChecked = !persistentState.proxyDns
+            showSplitDnsUi()
+        }
         updateAllowedRecordTypesUi()
         updateBlockFreeDnsUi()
+        updateDnsAutomationWarningUi()
     }
 
     private suspend fun handleProxyDnsUi() {
-        // proxy dns
-        uiCtx { b.dcProxyDnsSwitch.isChecked = !persistentState.proxyDns }
-
-        // if dns proxy enabled with any app, disable never proxy dns
-        if (!appConfig.isDnsProxyActive()) {
-            return
+        val prxyDtls = if (appConfig.isDnsProxyActive()) {
+            appConfig.getSelectedDnsProxyDetails()
+        } else {
+            null
         }
-
-        val prxyDtls = appConfig.getSelectedDnsProxyDetails()
         uiCtx {
-            if (prxyDtls?.proxyAppName.isNullOrEmpty()) {
+            withSyncingUi { b.dcProxyDnsSwitch.isChecked = !persistentState.proxyDns }
+
+            if (prxyDtls == null || !isAppBackedProxyApp(prxyDtls.proxyAppName)) {
                 b.dcProxyDnsSwitch.isEnabled = true
                 b.dcProxyDnsSwitch.isClickable = true
 
@@ -165,18 +253,15 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
     }
 
     private suspend fun handlePreventDnsLeaksUi() {
-        // prevent dns leaks
-        uiCtx { b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks }
-
-        // if dns proxy enabled with any app and loopback proxy frwdr is true, then disable
-        // prevent dns leaks
-        if (!appConfig.isDnsProxyActive()) {
-            return
+        val prxyDtls = if (appConfig.isDnsProxyActive()) {
+            appConfig.getSelectedDnsProxyDetails()
+        } else {
+            null
         }
-
-        val prxyDtls = appConfig.getSelectedDnsProxyDetails()
         uiCtx {
-            if (prxyDtls?.proxyAppName.isNullOrEmpty()) {
+            withSyncingUi { b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks }
+
+            if (prxyDtls == null || !isAppBackedProxyApp(prxyDtls.proxyAppName) || persistentState.excludeAppsInProxy) {
                 b.dcPreventDnsLeaksSwitch.isEnabled = true
                 b.dcPreventDnsLeaksSwitch.isClickable = true
 
@@ -185,8 +270,6 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
 
                 b.dcPreventDnsLeaksRl.alpha = 1f
             } else {
-                if (persistentState.excludeAppsInProxy) return@uiCtx
-
                 // disable prevent dns leaks
                 b.dcPreventDnsLeaksSwitch.isEnabled = false
                 b.dcPreventDnsLeaksSwitch.isClickable = false
@@ -197,7 +280,6 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
                 b.dcPreventDnsLeaksRl.alpha = 0.5f
             }
         }
-
     }
 
     private fun updateLocalBlocklistUi() {
@@ -248,6 +330,10 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         appConfig.getConnectedDnsObservable().observe(viewLifecycleOwner) {
             updateConnectedStatus(it)
             updateSelectedDns()
+            io {
+                handleProxyDnsUi()
+                handlePreventDnsLeaksUi()
+            }
         }
     }
 
@@ -466,6 +552,10 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
 
     private fun initClickListeners() {
 
+        b.dcDnsAutomationWarningCard.setOnClickListener {
+            startActivity(Intent(requireContext(), AutomationActivity::class.java))
+        }
+
         b.dcRestoreDefaults.setOnClickListener { showRestoreDefaultsDialog() }
 
         b.dcLocalBlocklistRl.setOnClickListener { openLocalBlocklist() }
@@ -477,6 +567,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcCheckUpdateSwitch.setOnCheckedChangeListener { _: CompoundButton, enabled: Boolean ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.periodicallyCheckBlocklistUpdate = enabled
             if (enabled) {
                 get<WorkScheduler>().scheduleBlocklistUpdateCheckJob()
@@ -495,6 +586,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcAlgSwitch.setOnCheckedChangeListener { _: CompoundButton, enabled: Boolean ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             enableAfterDelay(TimeUnit.SECONDS.toMillis(1), b.dcAlgSwitch)
             persistentState.enableDnsAlg = enabled
             if (enabled) {
@@ -503,7 +595,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
                     SnackbarHelper.showStabilityProgram(b.root, persistentState)
                 }
             }
-            updateSpiltDns()
+            withSyncingUi { updateSpiltDns() }
             logEvent(
                 "dns alg setting? $enabled",
                 "User changed dns alg setting to $enabled"
@@ -517,6 +609,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcFaviconSwitch.setOnCheckedChangeListener { _: CompoundButton, enabled: Boolean ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             enableAfterDelay(TimeUnit.SECONDS.toMillis(1), b.dcFaviconSwitch)
             persistentState.fetchFavIcon = enabled
             logEvent("fav icon? $enabled", "User changed fav icon setting to $enabled")
@@ -528,6 +621,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
 
         b.dcPreventDnsLeaksSwitch.setOnCheckedChangeListener { _: CompoundButton, enabled: Boolean
             ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             enableAfterDelay(TimeUnit.SECONDS.toMillis(1), b.dcPreventDnsLeaksSwitch)
             persistentState.preventDnsLeaks = enabled
             logEvent(
@@ -571,6 +665,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcDownloaderSwitch.setOnCheckedChangeListener { _: CompoundButton, b: Boolean ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.useCustomDownloadManager = b
             logEvent(
                 "custom download manager? $b",
@@ -583,6 +678,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcEnableCacheSwitch.setOnCheckedChangeListener { _, b ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.enableDnsCache = b
             logEvent(
                 "dns cache? $b",
@@ -590,14 +686,17 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
             )
         }
 
-        b.dcProxyDnsSwitch.setOnCheckedChangeListener { _, b -> persistentState.proxyDns = !b }
+        b.dcProxyDnsSwitch.setOnCheckedChangeListener { _, neverProxy ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
+            persistentState.proxyDns = !neverProxy
+            logEvent(
+                "proxy dns? ${!neverProxy}",
+                "User changed never proxy dns in tunnel setting to $neverProxy"
+            )
+        }
 
         b.dcProxyDnsRl.setOnClickListener {
             b.dcProxyDnsSwitch.isChecked = !b.dcProxyDnsSwitch.isChecked
-            logEvent(
-                "proxy dns? ${!b.dcProxyDnsSwitch.isChecked}",
-                "User changed proxy dns in tunnel setting to ${!b.dcProxyDnsSwitch.isChecked}"
-            )
         }
 
         b.dcRefresh.setOnClickListener {
@@ -623,12 +722,13 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcSplitDnsSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.splitDns = isChecked
             if (isChecked) {
                 // below Android R, split DNS requires ALG; auto-enable it
                 if (!isAtleastR() && !persistentState.enableDnsAlg) {
                     persistentState.enableDnsAlg = true
-                    b.dcAlgSwitch.isChecked = true
+                    withSyncingUi { b.dcAlgSwitch.isChecked = true }
                 }
                 // Enable experimental-dependent settings when experimental features are enabled
                 if (persistentState.enableStabilityDependentSettings()) {
@@ -659,6 +759,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcUndelegatedDomainsSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.useSystemDnsForUndelegatedDomains = isChecked
             logEvent(
                 "undelegated domains? $isChecked",
@@ -671,6 +772,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcCaptivePortalSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.useSystemDnsOnCaptivePortal = isChecked
             logEvent(
                 "captive portal? $isChecked",
@@ -687,6 +789,7 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         }
 
         b.dcBlockUnknownSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingUi) return@setOnCheckedChangeListener
             persistentState.blockDnsForUnknownApp = isChecked
             logEvent(
                 "block unknown apps? $isChecked",
@@ -743,7 +846,10 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
         // re-read all values from persistentState into the ui
         initView()
         updateSelectedDns()
-        io { handleProxyDnsUi() }
+        io {
+            handleProxyDnsUi()
+            handlePreventDnsLeaksUi()
+        }
     }
 
     private fun showBlockFreeDnsModeBottomSheet() {
@@ -900,6 +1006,6 @@ class DnsSettingsFragment : Fragment(R.layout.fragment_dns_configure),
 
         updateLocalBlocklistUi()
         // update custom download manager switch
-        b.dcDownloaderSwitch.isChecked = persistentState.useCustomDownloadManager
+        withSyncingUi { b.dcDownloaderSwitch.isChecked = persistentState.useCustomDownloadManager }
     }
 }

@@ -25,7 +25,6 @@ import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.PersistentState
-import com.celzero.bravedns.ui.bottomsheet.TaskerAutomationBottomSheet
 import com.celzero.bravedns.util.NotificationActionType
 import com.celzero.bravedns.util.PcapMode
 import io.mockk.Runs
@@ -69,7 +68,7 @@ import org.robolectric.shadows.ShadowLooper
  *  - Back-press behaviour with and without a pending theme change
  *  - Every toggle switch: RL-click delegation and PersistentState side-effects
  *  - Dialog creation / dismissal (PCAP, Theme, Notification, GoLogger)
- *  - Tasker row opens the automation bottom sheet (and is inert when finishing)
+ *  - Tasker row opens the AutomationActivity (and is inert when finishing)
  *  - Guard against dialog creation after the activity is finishing/destroyed
  *  - Lifecycle-safe IO: tombstone switch triggers rdb.refresh() in lifecycleScope
  *  - onResume notification / bubble sections at API 28
@@ -594,23 +593,22 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     }
 
     @Test
-    fun taskerRl_click_showsTaskerAutomationBottomSheet() {
+    fun taskerRl_click_opensAutomationActivity() {
         try {
             val activity = buildAndStartActivity() ?: return
             val rl = activity.findViewById<View>(R.id.settings_tasker_rl) ?: return
             rl.performClick()
             ShadowLooper.idleMainLooper()
-            activity.supportFragmentManager.executePendingTransactions()
-            val sheet = activity.supportFragmentManager
-                .findFragmentByTag(TaskerAutomationBottomSheet.TAG)
-            assertNotNull("Tasker RL click must show the automation bottom sheet", sheet)
+            val started = shadowOf(activity).nextStartedActivity
+            assertNotNull("Tasker RL click must start AutomationActivity", started)
+            assertEquals(AutomationActivity::class.java.name, started?.component?.className)
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
         }
     }
 
     @Test
-    fun taskerRl_whenActivityIsFinishing_doesNotShowBottomSheet() {
+    fun taskerRl_whenActivityIsFinishing_doesNotOpenAutomationActivity() {
         try {
             val controller = Robolectric.buildActivity(MiscSettingsActivity::class.java)
                 .create().start().resume()
