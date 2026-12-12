@@ -2095,6 +2095,29 @@ re
     <string name="wg_automation_action_pause" translatable="true">pause</string>
     <string name="wg_automation_action_resume" translatable="true">resume</string>
     <string name="wg_automation_action_failed" translatable="true">Action failed, try again</string>
+    <string name="tasker_dns_automation_title" translatable="true">DNS automation</string>
+    <string name="tasker_dns_automation_desc" translatable="true">Allow trusted apps to switch DNS resolvers or update DNS settings.</string>
+    <string name="notif_channel_desc_dns_automation" translatable="true">Alerts when an external automation app could not update DNS</string>
+    <plurals name="dns_automation_notif_summary">
+        <item quantity="one">Couldn\'t update DNS (%1$d issue)</item>
+        <item quantity="other">Couldn\'t update DNS (%1$d issues)</item>
+    </plurals>
+    <string name="dns_automation_endpoint_not_found" translatable="true">DNS server not found.</string>
+    <string name="dns_automation_setting_conflict" translatable="true">Cannot be changed in the current DNS or proxy state.</string>
+    <string name="dns_automation_warning_desc_active" translatable="true">External apps can switch your DNS resolver and settings automatically, overriding manual changes.</string>
+    <string name="dns_automation_warning_desc_no_apps" translatable="true">Enabled, but no allowed apps are set yet. External DNS triggers will be ignored.</string>
+    <plurals name="automation_status_apps_allowed">
+        <item quantity="one">%1$d app allowed</item>
+        <item quantity="other">%1$d apps allowed</item>
+    </plurals>
+    <string name="automation_sender_note" translatable="true">Android 14+ verifies the caller package automatically; older versions require the \"sender\" extra.</string>
+    <string name="automation_dns_set_title" translatable="true">Switch DNS</string>
+
+    <string name="dns_automation_endpoint_info" translatable="false">Automation: dns_type=%1$s, dns_id=%2$d</string>
+    <string name="automation_common_extra_note" translatable="false">Extra: key=\"sender\" value=\"your.package.name\" (e.g. com.termux)</string>
+    <string name="automation_wg_extra_desc" translatable="false">Extra: key=\"wg_ids\" value=\"1,3\"</string>
+    <string name="automation_dns_set_extras" translatable="false">• key=\"dns_type\": rdns, doh, dot, odoh, dnscrypt, dnsproxy, smart, system\n• key=\"dns_id\": numeric ID (optional for system)\nExamples: dns_type=\"rdns\", dns_id=\"2\" | dns_type=\"system\"</string>
+    <string name="automation_dns_settings_extras" translatable="false">• key=\"never_proxy_dns\": true | false\n• key=\"split_dns\": true | false\n• key=\"prevent_dns_leaks\": true | false\n• key=\"dns_for_bypass\": bootstrap | global | auto (requires split_dns=true)\nExample: split_dns=true, dns_for_bypass=\"global\"</string>
 
     <string name="set_auto_dial_title" translatable="false">Set Auto Dial</string>
     <string name="set_auto_dial_desc" translatable="false">Use parallel dialing to connect to multiple servers at once.</string>
@@ -2283,7 +2306,6 @@ re
     <string name="firewall_bubble_enable_importance_prompt_text" translatable="false">Bubbles require \"High\" notification importance. Tap to fix in settings.</string>
     <string name="firewall_bubble_action_dismiss" translatable="false">Dismiss</string>
 
-    <string name="bubble_quick_fixes_title" translatable="false">Dashboard</string>
     <string name="bubble_fix_proxy_lockdown" translatable="false">Proxy Lockdown</string>
     <string name="bubble_fix_loopback" translatable="false">Loopback</string>
     <string name="bubble_fix_loopback_proxy" translatable="false">Loopback Proxy</string>
@@ -3085,7 +3107,7 @@ re
     <string name="rpn_remote_service_no_wifi_hint" translatable="true">Join Wi-Fi, start the proxy here, then enter its address in your other device\'s proxy settings.</string>
     <string name="rpn_remote_service_info_action" translatable="true">How it works &amp; setup guide</string>
     <string name="rpn_remote_service_info_title" translatable="true">How remote proxy works</string>
-    <string name="rpn_remote_service_info_body" translatable="true">Share Auto and up to 5 added RPN servers simultaneously with other devices on the same Wi-Fi.\n\nWhat works\n• SOCKS5: Routes TCP and UDP traffic for most apps, browsers, and CLI tools.\n• HTTP: Routes HTTP and HTTPS (CONNECT) web traffic for browsers and HTTP-only tools.\n• Both: Runs SOCKS5 and HTTP proxies side by side on separate ports.\n\nRequirements\n• Rethink VPN and RPN must stay active.\n• Both devices must be on the same Wi-Fi network (router client/AP isolation must allow local connections). The service stops automatically if Wi-Fi drops, and stopping or removing a server stops sharing it.\n\nHow to connect\n1. Configure optional global sign-in or per-server ports before starting.\n2. Pick SOCKS5, HTTP, or Both on any server and enable its switch.\n3. Copy the shown Wi-Fi proxy address and enter it on your other device.</string>
+    <string name="rpn_remote_service_info_body" translatable="true">Share Auto and up to 5 added RPN locations simultaneously with other devices on the same Wi-Fi.\n\nWhat runs\n• Each selected location starts both SOCKS5 and HTTP proxies side by side on separate ports.\n• SOCKS5: Routes TCP and UDP traffic for most apps, browsers, and CLI tools.\n• HTTP: Routes HTTP and HTTPS (CONNECT) web traffic for browsers and HTTP-only tools.\n\nRequirements\n• Rethink VPN and RPN must stay active.\n• Both devices must be on the same Wi-Fi network (router client/AP isolation must allow local connections). The service stops automatically if Wi-Fi drops, and stopping or removing a location stops sharing it.\n\nHow to connect\n1. Select one or more locations (Auto is selected by default) and optionally configure global sign-in or per-location ports.\n2. Tap Start service to share SOCKS5 and HTTP proxies together.\n3. Copy the shown Wi-Fi proxy address and enter it on your other device.</string>
     <string name="rpn_remote_service_no_addr" translatable="true">Could not determine address</string>
     <string name="rpn_remote_service_settings_locked_hint" translatable="true">Stop the service to change settings</string>
     <string name="rpn_remote_service_error_same_port" translatable="true">SOCKS5 and HTTP cannot use the same port</string>
@@ -3107,6 +3129,22 @@ re
     <string name="rpn_remote_service_logs_unknown_target" translatable="true">Unknown destination</string>
     <string name="rpn_remote_service_logs_unknown_client" translatable="true">Unknown client</string>
     <string name="rpn_remote_service_logs_detail_title" translatable="true">Connection details</string>
+    <plurals name="rpn_remote_service_selected_count">
+        <item quantity="one">%1$d location selected</item>
+        <item quantity="other">%1$d locations selected</item>
+    </plurals>
+    <string name="rpn_remote_service_select_prompt" translatable="true">Select at least one location</string>
+    <string name="rpn_remote_service_hero_idle_hint" translatable="true">Starts both SOCKS5 and HTTP proxies over Wi-Fi for selected locations.</string>
+    <string name="rpn_remote_service_sharing_count" translatable="true">Sharing %1$d of %2$d locations</string>
+    <string name="rpn_remote_service_start_count" translatable="true">Start service (%1$d)</string>
+    <string name="rpn_remote_service_stop_all_count" translatable="true">Stop all (%1$d)</string>
+    <string name="rpn_remote_service_select_all" translatable="true">Select all</string>
+    <string name="rpn_remote_service_auto_only" translatable="true">Auto only</string>
+    <string name="rpn_remote_service_selected_state" translatable="true">Selected</string>
+    <string name="rpn_remote_service_ports_socks5_hint" translatable="true">SOCKS5 port</string>
+    <string name="rpn_remote_service_ports_http_hint" translatable="true">HTTP port</string>
+    <string name="rpn_remote_service_ports_auto_helper" translatable="true">Leave empty for automatic port</string>
+    <string name="rpn_remote_service_custom_ports_action" translatable="true">Configure ports</string>
 
 
     <!-- RPN bypass apps -->
