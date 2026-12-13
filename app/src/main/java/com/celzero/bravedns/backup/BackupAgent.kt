@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.room.RoomDatabase
@@ -39,7 +40,6 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
 import com.celzero.bravedns.backup.BackupHelper.Companion.deleteResidue
 import com.celzero.bravedns.backup.BackupHelper.Companion.getFileNameFromPath
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
-import com.celzero.bravedns.backup.BackupHelper.Companion.startVpn
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.service.PersistentState
@@ -54,9 +54,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
 import java.io.ObjectOutputStream
-import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -97,7 +95,6 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         )
         // the vpn was never stopped and the databases were never closed during the
         // backup, so there is no state to restore here
-        startVpn(context)
         return if (isBackupSucceed) {
             Result.success()
         } else {
@@ -246,7 +243,8 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         return "$VERSION:${persistentState.appVersion}|$PACKAGE_NAME:${context.packageName}|$CREATED_TIME:${SystemClock.elapsedRealtime()}"
     }
 
-    private fun zipAndCopyToDestination(tempDir: File, destUri: Uri?, destPath: String?): Boolean {
+    @VisibleForTesting
+    internal fun zipAndCopyToDestination(tempDir: File, destUri: Uri?, destPath: String?): Boolean {
         val bZipSucceeded: Boolean = zip(filesPathToZip, tempDir.path)
 
         Logger.i(
@@ -279,14 +277,17 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             }
 
             val dest = destUri ?: return false
-            val zipFileUri: Uri = Uri.fromFile(tempZipFile)
-            val inputStream: InputStream =
-                context.contentResolver.openInputStream(zipFileUri) ?: return false
-            val outputStream: OutputStream =
-                context.contentResolver.openOutputStream(dest) ?: return false
-
-            // streams, not files: no write access to the destination dir
-            val copySucceeded: Boolean = copyWithStream(inputStream, outputStream)
+            val copySucceeded: Boolean = FileInputStream(tempZipFile).use { inputStream ->
+                val rawOut = try {
+                    context.contentResolver.openOutputStream(dest, "wt")
+                } catch (_: Exception) {
+                    null
+                } ?: context.contentResolver.openOutputStream(dest) ?: return false
+                rawOut.use { outputStream ->
+                    // streams, not files: no write access to the destination dir
+                    copyWithStream(inputStream, outputStream)
+                }
+            }
             return if (copySucceeded) {
                 Logger.i(
                     LOG_TAG_BACKUP_RESTORE,
@@ -296,7 +297,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             } else {
                 Logger.w(
                     LOG_TAG_BACKUP_RESTORE,
-                    "copy failed to destination dir, path: ${zipFileUri.path}"
+                    "copy failed to destination dir, path: ${tempZipFile.path}"
                 )
                 false
             }
@@ -314,7 +315,8 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
 
     // VACUUM INTO (sqlite >= 3.27, first shipped in Android 10 / API 29) writes a
     // consistent, fully checkpointed snapshot of the live database to a new file
-    private fun snapshotDatabase(db: RoomDatabase, dbName: String, tempDir: File): Boolean {
+    @VisibleForTesting
+    internal fun snapshotDatabase(db: RoomDatabase, dbName: String, tempDir: File): Boolean {
         val dest = File(tempDir, dbName)
         if (dest.exists() && !dest.delete()) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to delete stale snapshot: ${dest.path}")
@@ -322,12 +324,15 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
         try {
             db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(dest.path))
-            Logger.i(
-                LOG_TAG_BACKUP_RESTORE,
-                "$dbName snapshotted via VACUUM INTO, size: ${dest.length()}"
-            )
-            filesPathToZip.add(dest.absolutePath)
-            return true
+            if (dest.exists() && dest.length() > 0) {
+                Logger.i(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "$dbName snapshotted via VACUUM INTO, size: ${dest.length()}"
+                )
+                filesPathToZip.add(dest.absolutePath)
+                return true
+            }
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "VACUUM INTO produced empty/missing file for $dbName")
         } catch (e: Exception) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
@@ -338,8 +343,21 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         return try {
             db.openHelper.writableDatabase
                 .query(SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)"))
-                .use { it.moveToFirst() }
-            if (!Utilities.copy(context.getDatabasePath(dbName).path, dest.path)) {
+                .use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val busy = cursor.getInt(0)
+                        if (busy != 0) {
+                            Logger.w(
+                                LOG_TAG_BACKUP_RESTORE,
+                                "wal_checkpoint(TRUNCATE) busy=$busy for $dbName; snapshot may be incomplete"
+                            )
+                        }
+                    }
+                }
+            if (!Utilities.copy(context.getDatabasePath(dbName).path, dest.path) ||
+                !dest.exists() ||
+                dest.length() <= 0
+            ) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to copy $dbName after checkpoint")
                 false
             } else {

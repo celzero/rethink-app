@@ -24,7 +24,6 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.service.VpnController
 import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -154,34 +153,48 @@ class BackupHelper {
         }
 
         fun unzip(inputStream: InputStream?, path: String): Boolean {
+            if (inputStream == null) return false
+            val targetDir = File(path).canonicalFile
+            val targetDirPrefix = targetDir.path + File.separator
+            var filesExtracted = 0
+            val buffer = ByteArray(8192)
             var zis: ZipInputStream? = null
             try {
                 zis = ZipInputStream(BufferedInputStream(inputStream))
                 var ze: ZipEntry? = zis.nextEntry
                 while (ze != null) {
-                    val baos = ByteArrayOutputStream()
-                    val buffer = ByteArray(1024)
-                    var count: Int
-                    val filename: String = ze.name
-                    val fout = FileOutputStream(path + File.separator + filename)
-
-                    // reading and writing
-                    while (zis.read(buffer).also { r -> count = r } != -1) {
-                        baos.write(buffer, 0, count)
-                        val bytes = baos.toByteArray()
-                        fout.write(bytes)
-                        baos.reset()
+                    val outFile = File(targetDir, ze.name).canonicalFile
+                    if (!outFile.path.startsWith(targetDirPrefix) && outFile != targetDir) {
+                        Logger.e(
+                            Logger.LOG_TAG_BACKUP_RESTORE,
+                            "zip-slip entry rejected: ${ze.name}"
+                        )
+                        return false
                     }
-                    fout.close()
+                    if (ze.isDirectory) {
+                        outFile.mkdirs()
+                        zis.closeEntry()
+                        ze = zis.nextEntry
+                        continue
+                    }
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { fout ->
+                        var count: Int
+                        while (zis.read(buffer).also { count = it } != -1) {
+                            fout.write(buffer, 0, count)
+                        }
+                    }
+                    filesExtracted++
                     zis.closeEntry()
                     ze = zis.nextEntry
                 }
             } catch (e: Exception) {
+                Logger.e(Logger.LOG_TAG_BACKUP_RESTORE, "error unzipping backup: ${e.message}", e)
                 return false
             } finally {
                 zis?.close()
             }
-            return true
+            return filesExtracted > 0
         }
 
         fun getFileNameFromPath(file: String): String {

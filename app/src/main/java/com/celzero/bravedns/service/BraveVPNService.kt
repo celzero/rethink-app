@@ -1947,7 +1947,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         vpnAdapter?.setTransparency(persistentState.endpointIndependence)
     }
 
-    private suspend fun setRDNS() {
+    internal suspend fun setRDNS() {
         logd("set brave dns mode, local/remote")
         vpnAdapter?.setRDNS()
     }

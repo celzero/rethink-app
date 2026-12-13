@@ -57,6 +57,7 @@ import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.blocklistCanonicalPath
 import com.celzero.bravedns.util.Utilities.convertLongToTime
 import com.celzero.bravedns.util.Utilities.deleteRecursive
+import com.celzero.bravedns.util.Utilities.hasLocalBlocklists
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +170,7 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun init() {
+        val filesExist = hasLocalBlocklists(requireContext(), persistentState.localBlocklistTimestamp)
         if (persistentState.localBlocklistTimestamp == INIT_TIME_MS) {
             b.lbbsDownloadLl.visibility = View.GONE
             showCheckUpdateUi()
@@ -184,6 +186,12 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
                     Constants.TIME_FORMAT_2
                 )
             )
+
+        if (!filesExist) {
+            // Stasis / missing files: surface download CTA instead of "Check for updates"
+            showUpdateUi()
+            return
+        }
 
         if (persistentState.newestLocalBlocklistTimestamp == INIT_TIME_MS) {
             showCheckUpdateUi()
@@ -251,6 +259,8 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
         b.lbbsRedownloadProgress.visibility = View.GONE
         b.lbbsDownloadImg.visibility = View.VISIBLE
         b.lbbsRedownloadImg.visibility = View.VISIBLE
+        init()
+        updateLocalBlocklistUi()
         Utilities.showToastUiCentered(
             requireActivity(),
             getString(R.string.download_update_dialog_message_success),
@@ -265,6 +275,8 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
         b.lbbsRedownloadProgress.visibility = View.GONE
         b.lbbsDownloadImg.visibility = View.VISIBLE
         b.lbbsRedownloadImg.visibility = View.VISIBLE
+        init()
+        updateLocalBlocklistUi()
         Utilities.showToastUiCentered(
             requireActivity(),
             getString(R.string.blocklist_update_check_failure),
@@ -447,6 +459,8 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
                 persistentState.localBlocklistTimestamp = INIT_TIME_MS
                 persistentState.localBlocklistStamp = ""
                 persistentState.newestLocalBlocklistTimestamp = INIT_TIME_MS
+                persistentState.blocklistEnabled = false
+                persistentState.numberOfLocalBlocklists = 0
             }
 
             // defense in depth: the job runs in the view lifecycle scope, so it
@@ -537,9 +551,14 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
             return
         }
 
+        val filesExist = hasLocalBlocklists(requireContext(), persistentState.localBlocklistTimestamp)
         if (persistentState.blocklistEnabled) {
-            Logger.v(LOG_TAG_UI, "$TAG; blocklist enabled")
+            Logger.v(LOG_TAG_UI, "$TAG; blocklist enabled (filesExist=$filesExist)")
             enableBlocklistUi()
+            if (!filesExist) {
+                b.lbbsDownloadLl.visibility = View.VISIBLE
+                showUpdateUi()
+            }
             return
         }
 

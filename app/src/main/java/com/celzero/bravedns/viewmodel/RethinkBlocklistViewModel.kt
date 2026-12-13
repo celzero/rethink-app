@@ -22,6 +22,8 @@ import androidx.lifecycle.viewModelScope
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.RethinkBlocklistManager
+import com.celzero.bravedns.service.RethinkBlocklistManager.RethinkBlocklistType.LOCAL
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -83,6 +85,15 @@ class RethinkBlocklistViewModel(
     private val stampJobSerializer = Dispatchers.Default.limitedParallelism(1)
     private var stampJob: Job? = null
 
+    private suspend fun isLocalRdnsUnavailable(): Boolean =
+        type.isLocal() && VpnController.getRDNS(LOCAL) == null
+
+    fun reconfigure(type: RethinkBlocklistManager.RethinkBlocklistType, name: String, url: String) {
+        stampJob?.cancel()
+        isConfigured = false
+        configure(type, name, url)
+    }
+
     fun configure(type: RethinkBlocklistManager.RethinkBlocklistType, name: String, url: String) {
         // The ViewModel survives configuration changes (rotation, view recreation),
         // while onCreateView() re-invokes configure(). Re-running initialization here
@@ -98,6 +109,18 @@ class RethinkBlocklistViewModel(
         this.remoteUrl = url
         this.modifiedStamp = getInitialStamp()
         viewModelScope.launch(Dispatchers.IO) {
+            if (isLocalRdnsUnavailable()) {
+                // Stasis mode: RDNS is absent (missing local blocklist files), so do not
+                // decode the stamp (which would return empty and clobber modifiedStamp).
+                // Populate UI selections directly from the backing DB instead.
+                val dbTags = RethinkBlocklistManager.getSelectedFileTagsLocal().toSet()
+                _selectedFileTags.postValue(dbTags)
+                Logger.i(
+                    LOG_TAG_UI,
+                    "configure: local RDNS unavailable; loaded ${dbTags.size} DB tags without clobbering stamp"
+                )
+                return@launch
+            }
             val tags = RethinkBlocklistManager.getTagsFromStamp(modifiedStamp, type)
             updateSelectedFileTags(tags.toMutableSet())
         }
@@ -122,6 +145,13 @@ class RethinkBlocklistViewModel(
         viewModelScope.launch(stampJobSerializer) {
             stampJob?.cancel()
             stampJob = launch(Dispatchers.IO) {
+                if (isLocalRdnsUnavailable()) {
+                    Logger.w(
+                        LOG_TAG_UI,
+                        "skip stamp overwrite: local RDNS unavailable for ${type.name}; keeping modifiedStamp='${modifiedStamp.take(32)}'"
+                    )
+                    return@launch
+                }
                 val recomputed = RethinkBlocklistManager.getStamp(tags, type)
                 // bail out if a newer selection superseded this computation
                 ensureActive()
@@ -182,6 +212,10 @@ class RethinkBlocklistViewModel(
 
     suspend fun applyStamp() {
         withContext(Dispatchers.IO) {
+            if (isLocalRdnsUnavailable()) {
+                Logger.w(LOG_TAG_UI, "Apply: local RDNS unavailable; preserving stasis stamp and selections")
+                return@withContext
+            }
             // update rethink stamp. Recompute from the authoritative selection
             // set so that an empty `modifiedStamp` (caused by RDNS being briefly
             // unavailable while toggling) does not discard the user's selections.
@@ -225,6 +259,10 @@ class RethinkBlocklistViewModel(
 
     suspend fun revertStamp() {
         withContext(Dispatchers.IO) {
+            if (isLocalRdnsUnavailable()) {
+                Logger.w(LOG_TAG_UI, "Revert: local RDNS unavailable; preserving stasis stamp and selections")
+                return@withContext
+            }
             // Revert to the old stamp for the blocklist type
             val stamp = getInitialStamp()
             val tags = RethinkBlocklistManager.getTagsFromStamp(stamp, type)

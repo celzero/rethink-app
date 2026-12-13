@@ -61,6 +61,7 @@ import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.SmartDnsEndpoint
 import com.celzero.bravedns.database.SmartDnsEndpointRepository
+import com.celzero.bravedns.download.AppDownloadManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.AppUpdater
 import com.celzero.bravedns.service.BraveVPNService
@@ -118,6 +119,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
     private val rdb by inject<RefreshDatabase>()
     private val appConfig by inject<AppConfig>()
     private val smartDnsEndpointRepository by inject<SmartDnsEndpointRepository>()
+    private val appDownloadManager by inject<AppDownloadManager>()
 
     // two launchers encode check interactivity at registration; the framework
     // redelivers flow results across recreation/process death
@@ -191,6 +193,13 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         // handle intent receiver for backup/restore
         handleIntent()
 
+        if (intent?.getBooleanExtra(INTENT_RESTART_APP, false) != true && !hasCheckedStasisAutoDownload) {
+            hasCheckedStasisAutoDownload = true
+            io {
+                appDownloadManager.autoDownloadLocalBlocklistIfMissing()
+            }
+        }
+
         initUpdateCheck()
 
         observeAppState()
@@ -245,6 +254,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
             )
         } else if (intent.getBooleanExtra(INTENT_RESTART_APP, false)) {
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
+            hasCheckedStasisAutoDownload = true
             io {
                 // post-restore DB work must run here (fresh Room connections, post
                 // process restart): the restore worker's close()/reopen() cycle
@@ -252,6 +262,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
                 RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
                 RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
                 rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE)
+                appDownloadManager.autoDownloadLocalBlocklistIfMissing()
             }
         }
     }
@@ -1014,6 +1025,11 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
         // Tapping an already-selected tab is a no-op (don't re-navigate or recreate).
         btmNavView.setOnItemReselectedListener { /* intentional no-op */ }
+    }
+
+    companion object {
+        @Volatile
+        private var hasCheckedStasisAutoDownload = false
     }
 
     private fun io(f: suspend () -> Unit) {

@@ -1,0 +1,275 @@
+/*
+ * Copyright 2026 RethinkDNS and its authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.celzero.bravedns.service
+
+import android.content.Context
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.celzero.bravedns.R
+import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.ConnectionTrackerRepository
+import com.celzero.bravedns.download.AppDownloadManager
+import com.celzero.bravedns.download.BlocklistDownloadHelper
+import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.service.RethinkBlocklistManager.DownloadType
+import com.celzero.bravedns.service.RethinkBlocklistManager.RethinkBlocklistType.LOCAL
+import com.celzero.bravedns.util.Constants
+import com.celzero.bravedns.viewmodel.RethinkBlocklistViewModel
+import com.celzero.firestack.backend.DNSResolver
+import com.celzero.firestack.backend.RDNS
+import com.celzero.firestack.intra.Tunnel
+import io.mockk.Runs
+import io.mockk.clearAllMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.spyk
+import io.mockk.unmockkAll
+import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.objenesis.ObjenesisStd
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LocalBlocklistStasisTest {
+
+    @get:Rule
+    val instantTaskExecutorRule = InstantTaskExecutorRule()
+
+    private val mainDispatcher = UnconfinedTestDispatcher()
+    private lateinit var context: Context
+    private lateinit var persistentState: PersistentState
+    private lateinit var appConfig: AppConfig
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+        context = RuntimeEnvironment.getApplication()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        persistentState = mockk(relaxed = true)
+        appConfig = mockk(relaxed = true)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        unmockkAll()
+        clearAllMocks()
+    }
+
+    private fun awaitCondition(timeoutMs: Long = 2_000L, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!predicate() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("Timed out waiting for condition", predicate())
+    }
+
+    private fun newGoVpnAdapter(tunnel: Tunnel): GoVpnAdapter {
+        val adapter = ObjenesisStd().newInstance(GoVpnAdapter::class.java)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val connTracker = mockk<ConnectionTrackerRepository>(relaxed = true)
+        val eventLogger = mockk<EventLogger>(relaxed = true)
+
+        GoVpnAdapter::class.java.getDeclaredField("persistentState\$delegate").apply {
+            isAccessible = true
+            set(adapter, lazy { persistentState })
+        }
+        GoVpnAdapter::class.java.getDeclaredField("appConfig\$delegate").apply {
+            isAccessible = true
+            set(adapter, lazy { appConfig })
+        }
+        GoVpnAdapter::class.java.getDeclaredField("connTrackerDb\$delegate").apply {
+            isAccessible = true
+            set(adapter, lazy { connTracker })
+        }
+        GoVpnAdapter::class.java.getDeclaredField("eventLogger\$delegate").apply {
+            isAccessible = true
+            set(adapter, lazy { eventLogger })
+        }
+        GoVpnAdapter::class.java.getDeclaredField("context").apply {
+            isAccessible = true
+            set(adapter, context)
+        }
+        GoVpnAdapter::class.java.getDeclaredField("externalScope").apply {
+            isAccessible = true
+            set(adapter, scope)
+        }
+        GoVpnAdapter::class.java.getDeclaredField("tunnel").apply {
+            isAccessible = true
+            set(adapter, tunnel)
+        }
+        return adapter
+    }
+
+    // ------------------------------------------------------------------------
+    // RethinkBlocklistViewModel stasis
+    // ------------------------------------------------------------------------
+
+    @Test
+    fun `RethinkBlocklistViewModel preserves stamp and selections in stasis when RDNS is null and decodes on reconfigure`() = runBlocking {
+        mockkObject(VpnController)
+        mockkObject(RethinkBlocklistManager)
+
+        every { persistentState.localBlocklistStamp } returns "1:teststamp"
+        every { persistentState.numberOfLocalBlocklists } returns 5
+        coEvery { VpnController.getRDNS(LOCAL) } returns null
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } returns listOf(1, 2, 3, 4, 5)
+
+        val vm = RethinkBlocklistViewModel(persistentState, appConfig)
+        vm.configure(LOCAL, "", "")
+
+        awaitCondition { vm.selectedFileTags.value == setOf(1, 2, 3, 4, 5) }
+        assertEquals("1:teststamp", vm.modifiedStamp)
+        assertFalse(vm.isStampChanged())
+
+        vm.applyStamp()
+        verify(exactly = 0) { persistentState.localBlocklistStamp = any() }
+        verify(exactly = 0) { persistentState.numberOfLocalBlocklists = any() }
+
+        vm.revertStamp()
+        coVerify(exactly = 0) { RethinkBlocklistManager.clearTagsSelectionLocal() }
+        verify(exactly = 0) { persistentState.numberOfLocalBlocklists = any() }
+
+        // Now RDNS becomes available; reconfigure should decode tags and update _selectedFileTags
+        val rdns = mockk<RDNS>(relaxed = true)
+        val stampEncodedLatch = CountDownLatch(1)
+        coEvery { VpnController.getRDNS(LOCAL) } returns rdns
+        coEvery { RethinkBlocklistManager.getTagsFromStamp("1:teststamp", LOCAL) } returns setOf(10, 20)
+        coEvery { RethinkBlocklistManager.getStamp(setOf(10, 20), LOCAL) } answers {
+            stampEncodedLatch.countDown()
+            "1:teststamp"
+        }
+
+        vm.reconfigure(LOCAL, "", "")
+
+        awaitCondition { vm.selectedFileTags.value == setOf(10, 20) }
+        assertTrue(stampEncodedLatch.await(2, TimeUnit.SECONDS))
+        assertEquals("1:teststamp", vm.modifiedStamp)
+    }
+
+    // ------------------------------------------------------------------------
+    // GoVpnAdapter.setRDNSLocal stasis
+    // ------------------------------------------------------------------------
+
+    @Test
+    fun `GoVpnAdapter setRDNSLocal keeps blocklistEnabled true and preserves timestamp and stamp when local files missing`() = runBlocking {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val resolver = mockk<DNSResolver>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.resolver } returns resolver
+        every {
+            resolver.setRdnsLocal(any(), any(), any(), any())
+        } throws RuntimeException("missing local blocklist files")
+
+        var blocklistEnabled = true
+        every { persistentState.blocklistEnabled } answers { blocklistEnabled }
+        every { persistentState.blocklistEnabled = any() } answers { blocklistEnabled = firstArg() }
+        every { persistentState.localBlocklistTimestamp } returns 1700000000000L
+        every { persistentState.localBlocklistStamp } returns "1:teststamp"
+
+        val adapter = newGoVpnAdapter(tunnel)
+        adapter.setRDNSLocal()
+
+        assertTrue(persistentState.blocklistEnabled)
+        verify(exactly = 0) { persistentState.blocklistEnabled = false }
+        verify(exactly = 0) { persistentState.localBlocklistTimestamp = any() }
+        verify(exactly = 0) { persistentState.localBlocklistStamp = any() }
+    }
+
+    // ------------------------------------------------------------------------
+    // AppDownloadManager
+    // ------------------------------------------------------------------------
+
+    @Test
+    fun `AppDownloadManager isDownloadRequired treats missing local files as SUCCESS even when localBlocklistTimestamp equals serverTs`() = runBlocking {
+        val serverTs = 1700000000000L
+        every { persistentState.localBlocklistTimestamp } returns serverTs
+        every { persistentState.appVersion } returns 100
+        every { persistentState.routeRethinkInRethink } returns false
+        every { persistentState.newestLocalBlocklistTimestamp = any() } just Runs
+
+        mockkObject(BlocklistDownloadHelper.Companion)
+        val response = BlocklistDownloadHelper.BlocklistUpdateServerResponse(
+            version = 1,
+            update = true,
+            timestamp = serverTs
+        )
+        coEvery {
+            BlocklistDownloadHelper.checkBlocklistUpdate(Constants.INIT_TIME_MS, 100, 0, false)
+        } returns response
+        every { BlocklistDownloadHelper.getDownloadableTimestamp(response) } returns serverTs
+
+        val spiedContext = spyk(context)
+        every { spiedContext.getString(R.string.download_err_internal) } returns "Internal error"
+
+        val manager = AppDownloadManager(spiedContext, persistentState)
+        manager.isDownloadRequired(DownloadType.LOCAL)
+
+        assertEquals(AppDownloadManager.DownloadManagerStatus.SUCCESS, manager.downloadRequired.value)
+        verify(exactly = 1) { persistentState.newestLocalBlocklistTimestamp = serverTs }
+    }
+
+    @Test
+    fun `AppDownloadManager downloadLocalBlocklist rejects updatableTs equal to INIT_TIME_MS with FAILURE`() = runBlocking {
+        every { persistentState.appVersion } returns 100
+        every { persistentState.routeRethinkInRethink } returns false
+
+        mockkObject(BlocklistDownloadHelper.Companion)
+        val response = BlocklistDownloadHelper.BlocklistUpdateServerResponse(
+            version = 1,
+            update = false,
+            timestamp = Constants.INIT_TIME_MS
+        )
+        coEvery {
+            BlocklistDownloadHelper.checkBlocklistUpdate(any(), 100, 0, false)
+        } returns response
+        every { BlocklistDownloadHelper.getDownloadableTimestamp(response) } returns Constants.INIT_TIME_MS
+
+        val spiedContext = spyk(context)
+        every { spiedContext.getString(R.string.download_err_internal) } returns "Internal error"
+
+        val manager = AppDownloadManager(spiedContext, persistentState)
+        val status = manager.downloadLocalBlocklist(1700000000000L, isRedownload = false)
+
+        assertEquals(AppDownloadManager.DownloadManagerStatus.FAILURE, status)
+        assertTrue(manager.downloadState.value is AppDownloadManager.DownloadState.Error)
+    }
+}

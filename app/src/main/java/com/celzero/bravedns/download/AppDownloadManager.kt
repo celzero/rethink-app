@@ -26,6 +26,7 @@ import android.os.SystemClock
 import androidx.lifecycle.MutableLiveData
 import androidx.work.BackoffPolicy
 import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
@@ -235,7 +236,9 @@ class AppDownloadManager(
     suspend fun isDownloadRequired(type: DownloadType) {
         downloadRequired.postValue(DownloadManagerStatus.IN_PROGRESS)
         val ts = getCurrentBlocklistTimestamp(type)
-        val response = checkBlocklistUpdate(ts, persistentState.appVersion, retryCount = 0, persistentState.routeRethinkInRethink)
+        val filesExist = if (type.isLocal()) hasLocalBlocklists(context, ts) else true
+        val queryTs = if (!filesExist) INIT_TIME_MS else ts
+        val response = checkBlocklistUpdate(queryTs, persistentState.appVersion, retryCount = 0, persistentState.routeRethinkInRethink)
         // if received response for update is null
         if (response == null) {
             Logger.w(
@@ -249,7 +252,7 @@ class AppDownloadManager(
         // new case: timestamp value is greater than current & update is set to false
         // in this case, we need to prompt user stating that the update for blocklist
         // is available but not suitable for the current version of the app
-        if (!response.update && ts < response.timestamp) {
+        if (!response.update && queryTs < response.timestamp) {
             downloadRequired.postValue(DownloadManagerStatus.NOT_AVAILABLE)
             return
         }
@@ -257,12 +260,12 @@ class AppDownloadManager(
         val updatableTs = getDownloadableTimestamp(response)
         Logger.i(
             LOG_TAG_DNS,
-            "Updatable ts: $updatableTs, current ts: $ts, blocklist type: ${type.name}"
+            "Updatable ts: $updatableTs, current ts: $ts, filesExist: $filesExist, blocklist type: ${type.name}"
         )
 
         if (updatableTs == INIT_TIME_MS) {
             downloadRequired.postValue(DownloadManagerStatus.FAILURE)
-        } else if (updatableTs > ts) {
+        } else if (!filesExist || updatableTs > ts) {
             setUpdatableTimestamp(updatableTs, type)
             downloadRequired.postValue(DownloadManagerStatus.SUCCESS)
         } else {
@@ -368,7 +371,14 @@ class AppDownloadManager(
             return DownloadManagerStatus.FAILURE
         }
 
-        val response = checkBlocklistUpdate(currentTs, persistentState.appVersion, retryCount = 0, persistentState.routeRethinkInRethink)
+        if (isDownloadWorkActive(DownloadType.LOCAL)) {
+            Logger.i(LOG_TAG_DNS, "local blocklist download already active, skipping duplicate")
+            return DownloadManagerStatus.IN_PROGRESS
+        }
+
+        val filesExist = hasLocalBlocklists(context, currentTs)
+        val queryTs = if (!filesExist) INIT_TIME_MS else currentTs
+        val response = checkBlocklistUpdate(queryTs, persistentState.appVersion, retryCount = 0, persistentState.routeRethinkInRethink)
         // if received response for update is null
         if (response == null) {
             val msg = context.getString(R.string.download_err_network)
@@ -381,6 +391,13 @@ class AppDownloadManager(
         }
 
         val updatableTs = getDownloadableTimestamp(response)
+        if (updatableTs == INIT_TIME_MS) {
+            val msg = context.getString(R.string.download_err_internal)
+            Logger.w(LOG_TAG_DNS, "local blocklist: updatableTs is (0), aborting download")
+            downloadState.postValue(DownloadState.Error(msg))
+            return DownloadManagerStatus.FAILURE
+        }
+
         val isBlocklistAvailable = hasLocalBlocklists(context, updatableTs)
 
         // no need to proceed if the current and received timestamp is same
@@ -558,6 +575,22 @@ class AppDownloadManager(
         WorkManager.getInstance(context).beginWith(downloadWatcher).enqueue()
     }
 
+    /**
+     * Triggers an in-app local blocklist download when local blocklists are enabled or have a
+     * persisted stamp, but the on-disk files are missing.
+     */
+    suspend fun autoDownloadLocalBlocklistIfMissing(): Boolean {
+        if (Utilities.isPlayStoreFlavour()) return false
+        if (!persistentState.blocklistEnabled && persistentState.localBlocklistStamp.isEmpty()) {
+            return false
+        }
+        if (hasLocalBlocklists(context, persistentState.localBlocklistTimestamp)) return false
+        if (isDownloadWorkActive(DownloadType.LOCAL)) return false
+
+        val status = downloadLocalBlocklist(INIT_TIME_MS, isRedownload = true, forceInApp = true)
+        return status == DownloadManagerStatus.STARTED
+    }
+
     private fun startLocalBlocklistCoordinator(timestamp: Long) {
         val data = Data.Builder()
         data.putLong("workerStartTime", SystemClock.elapsedRealtime())
@@ -573,7 +606,12 @@ class AppDownloadManager(
                 .addTag(LocalBlocklistCoordinator.CUSTOM_DOWNLOAD)
                 .build()
 
-        WorkManager.getInstance(context).beginWith(downloadWatcher).enqueue()
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(
+                LocalBlocklistCoordinator.CUSTOM_DOWNLOAD,
+                ExistingWorkPolicy.KEEP,
+                downloadWatcher
+            )
     }
 
     private fun initiateDownloadStatusCheck(downloadIds: LongArray, timestamp: Long) {

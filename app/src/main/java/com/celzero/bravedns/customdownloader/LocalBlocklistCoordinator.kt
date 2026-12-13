@@ -133,6 +133,7 @@ class LocalBlocklistCoordinator(val context: Context, workerParams: WorkerParame
                     // update the download related persistence status on download success
                     Logger.i(LOG_TAG_DOWNLOAD, "Local blocklist download success, updating ts: $timestamp")
                     updatePersistenceOnCopySuccess(timestamp)
+                    RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)
                     Result.success()
                 }
             }

@@ -309,7 +309,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             intent.addCategory(Intent.CATEGORY_OPENABLE)
             intent.type = "*/*"
-            val mimeTypes = arrayOf(INTENT_TYPE_OCTET, INTENT_TYPE_XZIP)
+            val mimeTypes = arrayOf(INTENT_TYPE_OCTET, INTENT_TYPE_XZIP, "application/zip")
             intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
 
             // launch is not subject to package-visibility filtering, unlike resolveActivity
@@ -516,9 +516,6 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             )
             return false
         }
-
-        // stop vpn before beginning the backup process
-        BackupHelper.stopVpn(requireContext())
 
         Logger.i(LOG_TAG_BACKUP_RESTORE, "invoke worker to initiate the backup process")
         val data = Data.Builder()

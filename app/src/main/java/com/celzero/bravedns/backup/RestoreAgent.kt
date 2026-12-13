@@ -20,6 +20,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageInfo
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.room.withTransaction
@@ -172,7 +173,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         return restored
     }
 
-    private suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
+    @VisibleForTesting
+    internal suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
         val tempDir = getTempDir(context)
         // clear leftovers of a previously failed restore so a partial unzip of
         // one backup cannot contaminate the next
@@ -183,47 +185,50 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
         Logger.d(LOG_TAG_BACKUP_RESTORE, "restore process, temp file dir: ${tempDir.path}")
 
-        var unzipped = false
-        if (importPath != null) {
-            FileInputStream(File(importPath)).use { input ->
-                unzipped = unzip(input, tempDir.path)
+        try {
+            var unzipped = false
+            if (importPath != null) {
+                FileInputStream(File(importPath)).use { input ->
+                    unzipped = unzip(input, tempDir.path)
+                }
+            } else {
+                context.contentResolver.openInputStream(importUri ?: return false)?.use { input ->
+                    unzipped = unzip(input, tempDir.path)
+                }
             }
-        } else {
-            context.contentResolver.openInputStream(importUri ?: return false)?.use { input ->
-                unzipped = unzip(input, tempDir.path)
+            if (!unzipped) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
+                return false
             }
-        }
-        if (!unzipped) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
-            return false
-        }
 
-        if (!validateMetadata(tempDir)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "backup metadata missing or unsupported version")
-            return false
+            if (!validateMetadata(tempDir)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "backup metadata missing or unsupported version")
+                return false
+            }
+
+            if (!restoreDatabaseFile(tempDir)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
+                return false
+            }
+
+            if (!restoreSharedPreferencesFromFile(tempDir)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
+                return false
+            }
+
+            if (!restoreWireGuardFiles(tempDir)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; clearing wireguard entries")
+                wireGuardCleanup()
+            }
+
+            // HomeScreenActivity's INTENT_RESTART_APP branch ->
+            // RefreshDatabase.ACTION_REFRESH_RESTORE.
+            updateLatestVersion()
+
+            return true
+        } finally {
+            deleteRecursive(tempDir)
         }
-
-        if (!restoreSharedPreferencesFromFile(tempDir)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
-            return false
-        }
-
-        if (!restoreDatabaseFile(tempDir)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
-            return false
-        }
-
-        if (!restoreWireGuardFiles(tempDir)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; clearing wireguard entries")
-            wireGuardCleanup()
-        }
-
-        // HomeScreenActivity's INTENT_RESTART_APP branch ->
-        // RefreshDatabase.ACTION_REFRESH_RESTORE.
-        updateLatestVersion()
-
-        deleteRecursive(tempDir)
-        return true
     }
 
     private fun validateMetadata(tempDir: File): Boolean {
@@ -267,13 +272,14 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun restoreSharedPreferencesFromFile(tempDir: File): Boolean {
+    @VisibleForTesting
+    internal fun restoreSharedPreferencesFromFile(tempDir: File): Boolean {
         return try {
             val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
             ObjectInputStream(FileInputStream(File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME))).use { input ->
                 @Suppress("UNCHECKED_CAST")
                 val backup = input.readObject() as Map<String, *>
-                prefs.edit {
+                prefs.edit(commit = true) {
                     clear()
                     backup.forEach { (key, value) ->
                         if (!shouldRestorePref(key)) {
@@ -286,6 +292,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                             is Int -> putInt(key, value)
                             is Long -> putLong(key, value)
                             is String -> putString(key, value)
+                            is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
                             else -> Logger.w(
                                 LOG_TAG_BACKUP_RESTORE,
                                 "skipping pref of unsupported type: $key"
@@ -315,7 +322,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     }
 
     // verdict for a single database file from the backup
-    private enum class DbVerdict {
+    @VisibleForTesting
+    internal enum class DbVerdict {
         // proven usable: swap it in
         RESTORE,
 
@@ -329,7 +337,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     // Replace the database files with the ones from the backup. Returns false only
     // for fatal problems (missing/corrupt files, or an app database newer than this
     // build); an individually unusable database is skipped and the rest proceeds.
-    private fun restoreDatabaseFile(tempDir: File): Boolean {
+    @VisibleForTesting
+    internal fun restoreDatabaseFile(tempDir: File): Boolean {
         val files = tempDir.listFiles()
         if (files == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "files to restore is empty, path: ${tempDir.path}")
@@ -364,19 +373,19 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
         val usable = verdicts.filterValues { it == DbVerdict.RESTORE }.keys
 
-        // remove stale sidecar files of the current databases so they cannot be
+        // remove stale sidecar files of the databases being restored so they cannot be
         // recovered onto the restored main file. Sidecar handling is tolerant of
         // every on-disk state: WAL (normal), TRUNCATE journal (low-RAM devices,
         // "-journal" suffix), PERSIST journal (some OEMs), or no sidecars at all.
-        deleteDatabaseSidecarFiles()
-
         usable.forEach { file ->
+            deleteDatabaseSidecarFiles(file.name)
             if (!swapDatabaseFile(file)) return false
         }
         return true
     }
 
-    private fun assessBackupDb(file: File): DbVerdict {
+    @VisibleForTesting
+    internal fun assessBackupDb(file: File): DbVerdict {
         val backupVersion = readUserVersion(file)
         val currentVersion = currentVersionOf(file.name)
         if (backupVersion > currentVersion) {
@@ -391,10 +400,9 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         if (!probeMigrations(file)) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
-                "backup ${file.name} cannot be migrated to the current schema; " +
-                    "keeping the current database"
+                "backup ${file.name} cannot be migrated to the current schema"
             )
-            return DbVerdict.SKIP
+            return if (file.name == AppDatabase.DATABASE_NAME) DbVerdict.ABORT else DbVerdict.SKIP
         }
         return DbVerdict.RESTORE
     }
@@ -474,10 +482,12 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun deleteDatabaseSidecarFiles() {
-        listOf(AppDatabase.DATABASE_NAME, LogDatabase.LOGS_DATABASE_NAME).forEach { name ->
-            DB_SIDECAR_SUFFIXES.forEach { suffix ->
-                deleteDatabaseFilesByName(name + suffix)
+    @VisibleForTesting
+    internal fun deleteDatabaseSidecarFiles(dbName: String) {
+        DB_SIDECAR_SUFFIXES.forEach { suffix ->
+            val file = context.getDatabasePath(dbName + suffix)
+            if (file.exists() && !file.delete()) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to delete sidecar file: ${file.path}")
             }
         }
     }
@@ -559,8 +569,12 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
     private fun updateLatestVersion() {
         if (isNewVersion()) {
-            persistentState.appVersion = getLatestVersion()
-            Logger.i(LOG_TAG_BACKUP_RESTORE, "app version updated to ${persistentState.appVersion}")
+            val version = getLatestVersion()
+            persistentState.appVersion = version
+            PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
+                putInt(PersistentState.APP_VERSION, version)
+            }
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "app version updated to $version")
         } else {
             Logger.i(LOG_TAG_BACKUP_RESTORE, "no need to update app version")
         }

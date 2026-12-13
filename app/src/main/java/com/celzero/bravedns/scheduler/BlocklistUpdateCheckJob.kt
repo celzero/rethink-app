@@ -23,6 +23,7 @@ import androidx.work.WorkerParameters
 import com.celzero.bravedns.download.BlocklistDownloadHelper
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.RethinkBlocklistManager
+import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Utilities
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -36,8 +37,17 @@ class BlocklistUpdateCheckJob(val context: Context, workerParameters: WorkerPara
         Logger.i(LOG_TAG_SCHEDULER, "starting blocklist update check job")
 
         if (!Utilities.isPlayStoreFlavour()) {
+            val localTs =
+                if (
+                    persistentState.blocklistEnabled &&
+                    !Utilities.hasLocalBlocklists(context, persistentState.localBlocklistTimestamp)
+                ) {
+                    Constants.INIT_TIME_MS
+                } else {
+                    persistentState.localBlocklistTimestamp
+                }
             isDownloadRequired(
-                persistentState.localBlocklistTimestamp,
+                localTs,
                 RethinkBlocklistManager.DownloadType.LOCAL
             )
         }

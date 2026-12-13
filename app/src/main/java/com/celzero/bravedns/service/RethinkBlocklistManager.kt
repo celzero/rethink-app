@@ -165,14 +165,7 @@ object RethinkBlocklistManager : KoinComponent {
 
                 dbFileTagLocal.add(l)
             }
-            val selectedTags = localFileTagRepository.getSelectedTags()
-            // edge case: found a residual block list entry still available in the database
-            // during the insertion of new block list entries. This occurred when the number of
-            // block lists in the preceding list is greater than the current list. Always
-            // empty the data base entries before creating new entries.
-            localFileTagRepository.deleteAll()
-            localFileTagRepository.insertAll(dbFileTagLocal.toList())
-            localFileTagRepository.updateTags(selectedTags.toSet(), 1)
+            localFileTagRepository.replaceAllPreservingSelections(dbFileTagLocal.toList())
             localBlocklistPacksMapRepository.deleteAll()
             // insert the packs and level mapping in the database
             localBlocklistPacksMapRepository.insertAll(
@@ -396,6 +389,41 @@ object RethinkBlocklistManager : KoinComponent {
         } catch (e: Exception) {
             Logger.e(LOG_TAG_VPN, "err tags2stamp for $stamp of type: ${type.name} ${e.message}, $e")
             setOf()
+        }
+    }
+
+    /**
+     * Reloads local RDNS after blocklist files are installed and reconciles the persisted stamp,
+     * DB tag selections, and selected count.
+     */
+    suspend fun reconcileLocalBlocklistState(persistentState: PersistentState) {
+        VpnController.setRDNS()
+        if (VpnController.getRDNS(RethinkBlocklistType.LOCAL) == null) {
+            Logger.w(LOG_TAG_DNS, "reconcileLocalBlocklistState: LOCAL RDNS unavailable; skipping")
+            return
+        }
+
+        val stamp = persistentState.localBlocklistStamp
+        if (stamp.isNotEmpty()) {
+            val tags = getTagsFromStamp(stamp, RethinkBlocklistType.LOCAL)
+            if (tags.isNotEmpty()) {
+                val dbTags = getSelectedFileTagsLocal().toSet()
+                if (dbTags != tags) {
+                    clearTagsSelectionLocal()
+                    updateFiletagsLocal(tags, 1)
+                }
+                persistentState.numberOfLocalBlocklists = tags.size
+            }
+        } else {
+            val dbTags = getSelectedFileTagsLocal()
+            if (dbTags.isNotEmpty()) {
+                val computedStamp = getStamp(dbTags.toSet(), RethinkBlocklistType.LOCAL)
+                if (computedStamp.isNotEmpty()) {
+                    persistentState.localBlocklistStamp = computedStamp
+                    persistentState.numberOfLocalBlocklists = dbTags.size
+                    VpnController.setRDNS()
+                }
+            }
         }
     }
 

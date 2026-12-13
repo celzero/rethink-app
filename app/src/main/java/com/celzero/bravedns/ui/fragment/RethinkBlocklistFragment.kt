@@ -136,11 +136,7 @@ class RethinkBlocklistFragment :
         fun newInstance() = RethinkBlocklistFragment()
     }
 
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View? {
+    private fun readBlocklistArgs(): Triple<RethinkBlocklistManager.RethinkBlocklistType, String, String> {
         val bundle = this.arguments
         val type =
             getType(
@@ -151,6 +147,15 @@ class RethinkBlocklistFragment :
             )
         val remoteName = bundle?.getString(RETHINK_BLOCKLIST_NAME, "") ?: ""
         val remoteUrl = bundle?.getString(RETHINK_BLOCKLIST_URL, "") ?: ""
+        return Triple(type, remoteName, remoteUrl)
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View? {
+        val (type, remoteName, remoteUrl) = readBlocklistArgs()
         // onCreateView() is re-invoked on view recreation while the ViewModel
         // (and its session state) survives. Avoid re-calling configure here so
         // the user's in-progress stamp/tag selection is not reset. The ViewModel
@@ -910,14 +915,23 @@ class RethinkBlocklistFragment :
         b.lbDownloadProgressRemote.visibility = View.GONE
         b.lbDownloadBtn.text = getString(R.string.rt_download)
         hideDownloadUi()
-        appDownloadManager.resetDownloadState()
-        // hasBlocklist() is triggered by resetDownloadState -> Idle
-        b.lbListToggleGroup.check(R.id.lb_simple_toggle_btn)
-        showToastUiCentered(
-            requireContext(),
-            getString(R.string.download_update_dialog_message_success),
-            Toast.LENGTH_SHORT
-        )
+        val (type, remoteName, remoteUrl) = readBlocklistArgs()
+        io {
+            if (type.isLocal()) {
+                RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)
+            }
+            uiCtx {
+                viewModel.reconfigure(type, remoteName, remoteUrl)
+                appDownloadManager.resetDownloadState()
+                // hasBlocklist() is triggered by resetDownloadState -> Idle
+                b.lbListToggleGroup.check(R.id.lb_simple_toggle_btn)
+                showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.download_update_dialog_message_success),
+                    Toast.LENGTH_SHORT
+                )
+            }
+        }
     }
 
     private suspend fun uiCtx(f: suspend () -> Unit) {
