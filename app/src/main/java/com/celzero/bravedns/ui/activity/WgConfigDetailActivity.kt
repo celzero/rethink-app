@@ -18,6 +18,7 @@ package com.celzero.bravedns.ui.activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.SpannableStringBuilder
@@ -27,10 +28,14 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
+import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -76,6 +81,7 @@ import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
 import com.celzero.bravedns.viewmodel.ProxyAppsMappingViewModel
 import com.celzero.bravedns.wireguard.Config
 import com.celzero.bravedns.wireguard.Peer
+import com.celzero.bravedns.wireguard.WgConfigExporter
 import com.celzero.bravedns.wireguard.WgHopManager
 import com.celzero.bravedns.wireguard.WgInterface
 import com.celzero.firestack.backend.IPMetadata
@@ -113,6 +119,56 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
 
     /** Coroutine that polls VpnController every [STATS_POLL_MS] ms. */
     private var statsJob: Job? = null
+
+    private val exportConfLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            io {
+                val cfg = WireguardManager.getConfigById(configId)
+                if (cfg == null) {
+                    uiCtx {
+                        Utilities.showToastUiCentered(
+                            this,
+                            getString(R.string.wg_export_error_toast),
+                            Toast.LENGTH_SHORT
+                        )
+                    }
+                    return@io
+                }
+                val payload = WgConfigExporter.formatConfigForExport(cfg)
+                val written =
+                    try {
+                        val stream =
+                            try {
+                                contentResolver.openOutputStream(uri, "wt")
+                            } catch (_: Exception) {
+                                null
+                            } ?: contentResolver.openOutputStream(uri)
+                        if (stream != null) {
+                            stream.use {
+                                it.write(payload.toByteArray(Charsets.UTF_8))
+                                it.flush()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    } catch (e: Exception) {
+                        Logger.w(LOG_TAG_UI, "failed to export wg config: ${e.message}")
+                        false
+                    }
+                uiCtx {
+                    Utilities.showToastUiCentered(
+                        this,
+                        getString(
+                            if (written) R.string.wg_export_success_toast
+                            else R.string.wg_export_error_toast
+                        ),
+                        Toast.LENGTH_SHORT
+                    )
+                }
+            }
+        }
 
     // SSID permission handling
     private val ssidPermissionCallback = object : SsidPermissionManager.PermissionCallback {
@@ -235,17 +291,6 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
     }
 
     private fun init() {
-        if (!VpnController.hasTunnel()) {
-            Logger.i(LOG_TAG_PROXY, "VPN not active, config may not be available")
-            Utilities.showToastUiCentered(
-                this,
-                        getString(R.string.settings_socks5_vpn_disabled_error),
-                Toast.LENGTH_LONG
-            )
-            finish()
-            return
-        }
-
         b.editBtn.text = getString(R.string.rt_edit_dialog_positive).uppercase()
         b.deleteBtn.text = getString(R.string.lbl_delete).uppercase()
 
@@ -339,7 +384,7 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
         io { updateFlag(configId) }
         prefillConfig(config)
         refreshHopStatus()
-        if (persistentState.downloadIpInfo && mapping?.isActive == true) {
+        if (persistentState.downloadIpInfo && mapping?.isActive == true && VpnController.hasTunnel()) {
             resolveClientIps(configId)
         } else {
             b.shimmerClientInfo.stopShimmer()
@@ -379,7 +424,7 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
     private suspend fun updateStatusUi(id: Int) {
         val config = WireguardManager.getConfigFilesById(id)
         val cid = ID_WG_BASE + id
-        if (config?.isActive == true) {
+        if (config?.isActive == true && VpnController.hasTunnel()) {
             val statusPair = VpnController.getProxyStatusById(cid)
             val stats = VpnController.getProxyStats(cid)
             val ps = UIUtils.ProxyStatus.entries.find { it.id == statusPair.first }
@@ -434,6 +479,7 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
      */
     private fun startStatsPolling(id: Int) {
         cancelStatsJob()
+        if (!VpnController.hasTunnel()) return
         val config = WireguardManager.getConfigFilesById(id)
         if (config?.isActive != true) return
 
@@ -482,7 +528,7 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
 
     private suspend fun updateFlag(id: Int) {
         val cid = ID_WG_BASE + id
-        val addr = VpnController.getProxyAddrById(cid)
+        val addr = if (VpnController.hasTunnel()) VpnController.getProxyAddrById(cid) else null
 
         var ip: String? = addr?.split(",")?.firstOrNull()?.trim()?.let { stripPort(it) }
 
@@ -784,6 +830,45 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
         }
     }
 
+    private fun showQrCodeDialog(bitmap: android.graphics.Bitmap) {
+        val density = resources.displayMetrics.density
+        val padOuter = (20 * density).toInt()
+        val padQr = (16 * density).toInt()
+        val qrSize = (260 * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(padOuter, padOuter, padOuter, padOuter / 2)
+        }
+
+        val qrView = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            setBackgroundColor(Color.WHITE)
+            setPadding(padQr, padQr, padQr, padQr)
+            adjustViewBounds = true
+            layoutParams = LinearLayout.LayoutParams(qrSize, qrSize)
+        }
+
+        val warningTv = TextView(this).apply {
+            text = getString(R.string.wg_qr_private_key_warning)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, padOuter, 0, 0)
+        }
+
+        container.addView(qrView)
+        container.addView(warningTv)
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.wg_qr_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.lbl_dismiss, null)
+            .create()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+    }
+
     private fun setupClickListeners() {
         b.editBtn.setOnClickListener {
             val intent = Intent(this, WgConfigEditorActivity::class.java)
@@ -868,6 +953,54 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
 
         b.logsBtnX.setOnClickListener {
             startActivity(ID_WG_BASE + configId)
+        }
+
+        b.exportConfBtnX.setOnClickListener {
+            val cfg = WireguardManager.getConfigById(configId) ?: run {
+                Utilities.showToastUiCentered(
+                    this,
+                    getString(R.string.wg_export_error_toast),
+                    Toast.LENGTH_SHORT
+                )
+                return@setOnClickListener
+            }
+            exportConfLauncher.launch(WgConfigExporter.sanitizeFileName(cfg.getName(), configId))
+        }
+
+        b.qrCodeBtnX.setOnClickListener {
+            val cfg = WireguardManager.getConfigById(configId) ?: run {
+                Utilities.showToastUiCentered(
+                    this,
+                    getString(R.string.wg_export_error_toast),
+                    Toast.LENGTH_SHORT
+                )
+                return@setOnClickListener
+            }
+            val payload = WgConfigExporter.formatConfigForExport(cfg)
+            if (!WgConfigExporter.isWithinQrLimit(payload)) {
+                Utilities.showToastUiCentered(
+                    this,
+                    getString(R.string.wg_qr_too_large_error),
+                    Toast.LENGTH_LONG
+                )
+                return@setOnClickListener
+            }
+            io {
+                val bitmap = withContext(Dispatchers.Default) {
+                    WgConfigExporter.generateQrBitmap(payload)
+                }
+                uiCtx {
+                    if (bitmap == null) {
+                        Utilities.showToastUiCentered(
+                            this,
+                            getString(R.string.wg_qr_too_large_error),
+                            Toast.LENGTH_LONG
+                        )
+                        return@uiCtx
+                    }
+                    showQrCodeDialog(bitmap)
+                }
+            }
         }
 
         b.hopBtnX.setOnClickListener {

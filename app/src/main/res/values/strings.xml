@@ -3162,4 +3162,10 @@
     <string name="tv_rpn_stats_empty_fmt" translatable="true">No connections have gone through selected servers in the last %1$dh.</string>
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">Inspect individual RPN-routed connections.</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
+    <string name="wg_export_conf">Export .conf</string>
+    <string name="wg_export_success_toast">WireGuard config exported</string>
+    <string name="wg_export_error_toast">Failed to export WireGuard config</string>
+    <string name="wg_qr_dialog_title">WireGuard QR Code</string>
+    <string name="wg_qr_private_key_warning">Contains your private key. Keep this QR code private.</string>
+    <string name="wg_qr_too_large_error">Config is too large to encode as a QR code. Use Export .conf instead.</string>
 </resources>

@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.room.RoomDatabase
@@ -46,6 +47,7 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.copyWithStream
+import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.BufferedInputStream
@@ -172,7 +174,8 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun backupWireGuardConfig(tempDir: File): Boolean {
+    @VisibleForTesting
+    internal fun backupWireGuardConfig(tempDir: File): Boolean {
         // get all the wireguard config from the database,
         // loop through them and get the path from the database
         // create a copy of a encrypted file to normal file in the temp dir
@@ -186,9 +189,14 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
 
         try {
-            val mappings = WireguardManager.getAllMappings()
+            val mappings = try {
+                runBlocking { WireguardManager.getAllMappingsFromDb() }
+            } catch (_: Exception) {
+                WireguardManager.getAllMappings()
+            }
+            var backedUp = 0
             mappings.forEach { m ->
-                val file = File(m.configPath)
+                val file = WireguardManager.resolveConfigFile(m.id, m.configPath)
                 if (!file.exists()) {
                     Logger.w(LOG_TAG_BACKUP_RESTORE, "wg config file missing for ${m.id}, ${m.configPath}")
                     return@forEach
@@ -201,11 +209,13 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                         writer.flush()
                     }
                     filesPathToZip.add(tmpWgFile.absolutePath)
+                    backedUp++
                     Logger.v(LOG_TAG_BACKUP_RESTORE, "wg ${m.id}.conf added to backup, path: ${tmpWgFile.path}")
                 } else {
                     Logger.w(LOG_TAG_BACKUP_RESTORE, "empty config for ${m.id}, ${m.configPath}")
                 }
             }
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "backed up $backedUp of ${mappings.size} WireGuard configs")
             return true
         } catch (e: Exception) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "err while backing up wg config, ${e.message}", e)

@@ -1,0 +1,389 @@
+/*
+ * Copyright 2026 RethinkDNS and its authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.celzero.bravedns.service
+
+import android.content.Context
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.work.WorkerParameters
+import com.celzero.bravedns.backup.BackupAgent
+import com.celzero.bravedns.backup.BackupHelper
+import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.WgConfigFiles
+import com.celzero.bravedns.database.WgConfigFilesImmutable
+import com.celzero.bravedns.database.WgConfigFilesRepository
+import com.celzero.bravedns.database.WgHopMapRepository
+import com.celzero.bravedns.shadows.ShadowBackend
+import com.celzero.bravedns.shadows.ShadowGoSeq
+import com.celzero.bravedns.wireguard.Config
+import com.celzero.bravedns.wireguard.KeyPair
+import com.celzero.bravedns.wireguard.Peer
+import com.celzero.bravedns.wireguard.WgConfigExporter
+import com.celzero.bravedns.wireguard.WgHopManager
+import com.celzero.bravedns.wireguard.WgInterface
+import com.celzero.firestack.backend.Backend
+import com.celzero.firestack.backend.WgKey
+import io.mockk.Runs
+import io.mockk.clearMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.mockkStatic
+import io.mockk.unmockkAll
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.koin.test.KoinTest
+import org.robolectric.RobolectricTestRunner
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.CopyOnWriteArraySet
+import org.robolectric.annotation.Config as RobolectricConfig
+
+@ExperimentalCoroutinesApi
+@RunWith(RobolectricTestRunner::class)
+@RobolectricConfig(sdk = [28], shadows = [ShadowBackend::class, ShadowGoSeq::class])
+class WireguardPortabilityAndExportTest : KoinTest {
+
+    companion object {
+        // WireguardManager is a Kotlin object whose `by inject()` delegates resolve once and
+        // cache the injected instances across test methods, so share these mocks.
+        private val mockDb: WgConfigFilesRepository = mockk(relaxed = true)
+        private val mockContext: Context = mockk(relaxed = true)
+        private val mockAppConfig: AppConfig = mockk(relaxed = true)
+        private val mockPersistentState: PersistentState = mockk(relaxed = true)
+    }
+
+    @get:Rule
+    val instantTaskExecutorRule = InstantTaskExecutorRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    private lateinit var filesDir: File
+
+    private val sampleWgConfig = """
+        [Interface]
+        PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        Address = 10.0.0.2/32
+
+        [Peer]
+        PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
+        AllowedIPs = 0.0.0.0/0
+        Endpoint = 1.2.3.4:51820
+    """.trimIndent() + "\n"
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+
+        filesDir = tempFolder.newFolder("app_files")
+        clearMocks(mockDb, mockContext, mockAppConfig, mockPersistentState)
+
+        every { mockContext.applicationContext } returns mockContext
+        every { mockContext.filesDir } returns filesDir
+        every { mockPersistentState.wireguardPlainFileMigrationDone } returns true
+        every { mockPersistentState.goLoggerLevel } returns 0
+
+        startKoin {
+            modules(module {
+                single { mockPersistentState }
+                single { mockDb }
+                single { mockContext }
+                single { mockAppConfig }
+                single { mockk<WgHopMapRepository>(relaxed = true) }
+            })
+        }
+
+        coEvery { mockDb.getLastAddedConfigId() } returns 0
+        coEvery { mockDb.getWgConfigs() } returns emptyList()
+        coEvery { mockDb.update(any()) } just Runs
+        coEvery { mockDb.deleteConfig(any()) } just Runs
+        coEvery { mockDb.disableConfig(any()) } just Runs
+
+        every { mockAppConfig.removeAllProxies() } just Runs
+
+        mockkObject(ProxyManager)
+        coEvery { ProxyManager.removeProxyId(any()) } just Runs
+
+        mockkObject(WgHopManager)
+        coEvery { WgHopManager.handleWgDelete(any()) } just Runs
+
+        mockkObject(VpnController)
+        coEvery { VpnController.removeWireGuardProxy(any()) } just Runs
+
+        mockBackendKeys()
+        clearWireguardManagerState()
+    }
+
+    @After
+    fun tearDown() {
+        clearWireguardManagerState()
+        Dispatchers.resetMain()
+        stopKoin()
+        unmockkAll()
+    }
+
+    private fun mockBackendKeys() {
+        mockkStatic(Backend::class)
+        every { Backend.newWgPrivateKeyOf(any()) } answers {
+            val b64 = firstArg<String>()
+            mockk<WgKey>(relaxed = true) {
+                every { base64() } returns b64
+                every { hex() } returns "aa".repeat(32)
+                every { mult() } returns mockk(relaxed = true) {
+                    every { base64() } returns "pub_$b64"
+                }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun clearWireguardManagerState() {
+        val mappingsField = WireguardManager::class.java.getDeclaredField("mappings")
+        mappingsField.isAccessible = true
+        (mappingsField.get(WireguardManager) as CopyOnWriteArraySet<WgConfigFilesImmutable>).clear()
+
+        val configsField = WireguardManager::class.java.getDeclaredField("configs")
+        configsField.isAccessible = true
+        (configsField.get(WireguardManager) as CopyOnWriteArraySet<Config>).clear()
+
+        val lastIdField = WireguardManager::class.java.getDeclaredField("lastAddedConfigId")
+        lastIdField.isAccessible = true
+        lastIdField.set(WireguardManager, 0)
+    }
+
+    @Test
+    fun `performRestore rebases foreign configPath and updates db without deleting config`() = runBlocking {
+        val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
+        File(tempWgDir, "7.conf").writeText(sampleWgConfig)
+
+        val foreignPath = "/data/user/10/com.other.pkg/files/wireguard/wg7.conf"
+        val dbEntry = WgConfigFiles(
+            id = 7,
+            name = "ForeignWg",
+            configPath = foreignPath,
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(dbEntry)
+
+        WireguardManager.performRestore()
+
+        val canonicalTarget = File(File(filesDir, "wireguard"), "wg7.conf")
+        assertTrue("Restored canonical file must exist", canonicalTarget.exists())
+        assertEquals(sampleWgConfig, canonicalTarget.readText())
+        assertFalse("temp_wireguard should be removed after restore", tempWgDir.exists())
+
+        coVerify(exactly = 1) {
+            mockDb.update(match { it.id == 7 && it.configPath == canonicalTarget.absolutePath })
+        }
+        coVerify(exactly = 0) { mockDb.deleteConfig(7) }
+    }
+
+    @Test
+    fun `performRestore matches wg-id-conf staged naming fallback and removes temp_wireguard`() = runBlocking {
+        val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
+        File(tempWgDir, "wg9.conf").writeText(sampleWgConfig)
+
+        val dbEntry = WgConfigFiles(
+            id = 9,
+            name = "StagedFallback",
+            configPath = "/old/path/wg9.conf",
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(dbEntry)
+
+        WireguardManager.performRestore()
+
+        val canonicalTarget = File(File(filesDir, "wireguard"), "wg9.conf")
+        assertTrue("Restored canonical file must exist", canonicalTarget.exists())
+        assertEquals(sampleWgConfig, canonicalTarget.readText())
+        assertFalse("temp_wireguard must be deleted cleanly", tempWgDir.exists())
+        coVerify(exactly = 1) {
+            mockDb.update(match { it.id == 9 && it.configPath == canonicalTarget.absolutePath })
+        }
+    }
+
+    @Test
+    fun `load with forceRefresh rebases stale foreign configPath when canonical file exists`() = runBlocking {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val canonicalFile = File(wgDir, "wg5.conf")
+        canonicalFile.writeText(sampleWgConfig)
+
+        val staleEntry = WgConfigFiles(
+            id = 5,
+            name = "StalePath",
+            configPath = "/data/user/10/com.other.pkg/files/wireguard/wg5.conf",
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(staleEntry)
+
+        val loadedCount = WireguardManager.load(forceRefresh = true)
+
+        assertEquals(1, loadedCount)
+        coVerify(exactly = 1) {
+            mockDb.update(match { it.id == 5 && it.configPath == canonicalFile.absolutePath })
+        }
+        val mapping = WireguardManager.getAllMappings().find { it.id == 5 }
+        assertNotNull(mapping)
+        assertEquals(canonicalFile.absolutePath, mapping!!.configPath)
+    }
+
+    @Test
+    fun `deleteAllConfigs deletes ghost DB rows absent from in-memory configs`() = runBlocking {
+        val ghostEntry = WgConfigFiles(
+            id = 11,
+            name = "GhostConfig",
+            configPath = "/nonexistent/wg11.conf",
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(ghostEntry)
+
+        WireguardManager.deleteAllConfigs()
+
+        coVerify(exactly = 1) { mockDb.deleteConfig(11) }
+        verify(exactly = 1) { mockAppConfig.removeAllProxies() }
+    }
+
+    @Test
+    fun `backupWireGuardConfig backs up from Room DB and canonical fallback when in-memory mappings empty`() {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val canonicalFile = File(wgDir, "wg12.conf")
+        canonicalFile.writeText(sampleWgConfig)
+
+        val dbEntry = WgConfigFiles(
+            id = 12,
+            name = "DbOnlyConfig",
+            configPath = "/stale/foreign/wg12.conf",
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(dbEntry)
+        assertTrue(WireguardManager.getAllMappings().isEmpty())
+
+        val backupTempDir = tempFolder.newFolder("backup_temp")
+        val agent = BackupAgent(mockContext, mockk<WorkerParameters>(relaxed = true))
+        val success = agent.backupWireGuardConfig(backupTempDir)
+
+        assertTrue(success)
+        val backedUpFile = File(File(backupTempDir, BackupHelper.BACKUP_WG_DIR), "12.conf")
+        assertTrue("Backed up 12.conf must exist", backedUpFile.exists())
+        assertEquals(sampleWgConfig, backedUpFile.readText())
+        assertTrue(agent.filesPathToZip.contains(backedUpFile.absolutePath))
+    }
+
+    @Test
+    fun `WgInterface toWgQuickString emits search domain DNS and round-trips through Config parse`() {
+        val key = Backend.newWgPrivateKeyOf("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        val wgInterface = WgInterface.Builder()
+            .setKeyPair(KeyPair(key))
+            .parseAddresses("10.0.0.2/32")
+            .parseDnsServers("corp.local")
+            .build()
+
+        assertTrue(wgInterface.dnsServers.isEmpty())
+        assertTrue(wgInterface.dnsSearchDomains.contains("corp.local"))
+
+        val quickInterface = wgInterface.toWgQuickString()
+        assertTrue("Expected DNS = corp.local in:\n$quickInterface", quickInterface.contains("DNS = corp.local\n"))
+
+        val peer = Peer.Builder()
+            .parsePublicKey("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")
+            .parseAllowedIPs("0.0.0.0/0")
+            .parseEndpoint("1.2.3.4:51820")
+            .build()
+        val config = Config.Builder()
+            .setId(1)
+            .setName("CorpTest")
+            .setInterface(wgInterface)
+            .addPeer(peer)
+            .build()
+
+        val serialized = config.toWgQuickString()
+        val reparsed = Config.parse(ByteArrayInputStream(serialized.toByteArray(Charsets.UTF_8)))
+        assertTrue(reparsed.getInterface()!!.dnsServers.isEmpty())
+        assertEquals(setOf("corp.local"), reparsed.getInterface()!!.dnsSearchDomains)
+    }
+
+    @Test
+    fun `WgConfigExporter sanitizeFileName formatConfigForExport and generateQrBitmap behave as expected`() {
+        assertEquals("My_VPN_Home.conf", WgConfigExporter.sanitizeFileName("My VPN @ Home! ", 1))
+        assertEquals("work.conf", WgConfigExporter.sanitizeFileName("work.conf", 2))
+        assertEquals("work.conf", WgConfigExporter.sanitizeFileName("work.CONF", 3))
+        assertEquals("wg42.conf", WgConfigExporter.sanitizeFileName("   ///   ", 42))
+
+        val parsed = Config.parse(ByteArrayInputStream(sampleWgConfig.toByteArray(Charsets.UTF_8)))
+        val exported = WgConfigExporter.formatConfigForExport(parsed)
+        val roundTripped = Config.parse(ByteArrayInputStream(exported.toByteArray(Charsets.UTF_8)))
+        assertEquals(parsed.getInterface()!!.getAddresses(), roundTripped.getInterface()!!.getAddresses())
+        assertEquals(parsed.getPeers()!!.size, roundTripped.getPeers()!!.size)
+
+        val validBitmap = WgConfigExporter.generateQrBitmap(exported, sizePx = 256)
+        assertNotNull("Valid config should produce a QR bitmap", validBitmap)
+        assertEquals(256, validBitmap!!.width)
+        assertEquals(256, validBitmap.height)
+
+        assertNull("Blank content must return null", WgConfigExporter.generateQrBitmap("   "))
+        val oversized = "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES + 1)
+        assertNull("Oversized content must return null", WgConfigExporter.generateQrBitmap(oversized))
+    }
+}
