@@ -467,10 +467,10 @@ class GoVpnAdapter : KoinComponent {
                 return
             }
             val proxy = odoh.proxy
+            resolver = odoh.resolver
             if (proxy.isNotBlank() && !ODoHUrlValidator.isValidHttpsProxyUrl(proxy)) {
                 throw IllegalArgumentException("Invalid ODoH proxy URL")
             }
-            resolver = odoh.resolver
             val proxyIps = ""
             // add replaces the existing transport with the same id if successful
             // so no need to remove the transport before adding
