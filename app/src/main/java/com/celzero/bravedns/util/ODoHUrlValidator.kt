@@ -19,6 +19,27 @@ import java.net.URI
 import java.net.URISyntaxException
 
 object ODoHUrlValidator {
+    fun normalizeToHttps(url: String): String {
+        val trimmedUrl = url.trim()
+        if (trimmedUrl.isEmpty()) return ""
+
+        val schemeSeparator = trimmedUrl.indexOf("://")
+        val hasLeadingScheme =
+            schemeSeparator > 0 &&
+                trimmedUrl.substring(0, schemeSeparator)
+                    .matches(Regex("[A-Za-z][A-Za-z0-9+.-]*"))
+        if (!hasLeadingScheme) return "https://$trimmedUrl"
+
+        val scheme = trimmedUrl.substring(0, schemeSeparator)
+        return if (scheme.equals("http", ignoreCase = true) ||
+            scheme.equals("https", ignoreCase = true)
+        ) {
+            "https://${trimmedUrl.substring(schemeSeparator + 3)}"
+        } else {
+            trimmedUrl
+        }
+    }
+
     fun isValidHttpsProxyUrl(url: String): Boolean {
         return try {
             val uri = URI(url)

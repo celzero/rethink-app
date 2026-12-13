@@ -466,9 +466,9 @@ class GoVpnAdapter : KoinComponent {
                 fallbackToRethinkDefault()
                 return
             }
-            val proxy = odoh.proxy
+            val proxy = ODoHUrlValidator.normalizeToHttps(odoh.proxy)
             resolver = odoh.resolver
-            if (proxy.isNotBlank() && !ODoHUrlValidator.isValidHttpsProxyUrl(proxy)) {
+            if (proxy.isNotEmpty() && !ODoHUrlValidator.isValidHttpsProxyUrl(proxy)) {
                 throw IllegalArgumentException("Invalid ODoH proxy URL")
             }
             val proxyIps = ""
