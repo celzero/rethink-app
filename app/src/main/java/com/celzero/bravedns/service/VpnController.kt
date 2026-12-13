@@ -31,6 +31,7 @@ import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Utilities
 import com.celzero.firestack.backend.Client
@@ -111,6 +112,7 @@ object VpnController : KoinComponent {
     }
 
     fun start(context: Context, autoAttempt: Boolean = false) {
+        VpnAutoRestartManager.cancel(context, persistentState, "vpn_start")
         val b = rvpn
         // if the tunnel has the go-adapter then there's nothing to do
         if (b?.hasTunnel() == true) {
@@ -153,6 +155,7 @@ object VpnController : KoinComponent {
         Logger.i(LOG_TAG_VPN, "VPN Controller stop with context: $context")
         vpnState = null
         onConnectionStateChanged(null)
+        VpnAutoRestartManager.scheduleOnUserStop(context, persistentState, reason, userInitiated)
         val b = rvpn
         if (b == null) {
             persistentState.setVpnEnabled(false)
@@ -166,6 +169,7 @@ object VpnController : KoinComponent {
         Logger.i(LOG_TAG_VPN, "VPN Controller stop-await with context: $context")
         vpnState = null
         onConnectionStateChanged(null)
+        VpnAutoRestartManager.scheduleOnUserStop(context, persistentState, reason, userInitiated)
         val b = rvpn
         if (b == null) {
             persistentState.setVpnEnabled(false)

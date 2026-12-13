@@ -82,6 +82,7 @@ import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.RpnType
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
 import com.celzero.bravedns.scheduler.RpnProxyUpdateWorker
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.scheduler.WgProxyPingController
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
@@ -228,7 +229,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         const val NW_ENGINE_NOTIFICATION_ID = 29002
         const val IP_MISMATCH_NOTIFICATION_ID = 29003
 
-        private const val MAIN_CHANNEL_ID = "vpn"
+        internal const val MAIN_CHANNEL_ID = "vpn"
         private const val WARNING_CHANNEL_ID = "warning"
 
         // notification request codes
@@ -1282,6 +1283,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             // this should always be set before ConnectionMonitor is init-d
             // see restartVpn and updateTun which expect this to be the case
             persistentState.setVpnEnabled(true)
+            VpnAutoRestartManager.cancel(this, persistentState, "service_start")
 
             // periodic health-check that re-adds proxies missing from the tunnel
             GlobalProxyHandler.start(vpnScope)
@@ -4548,6 +4550,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // autostart receiver relaunches us on the next boot / unlock /
         // package-replace because activationRequested is still true.
         Logger.i(LOG_TAG_VPN, "onRevoke, treating as user-initiated stop")
+        VpnAutoRestartManager.cancel(this, persistentState, "revoked")
         signalStopService("revoked", userInitiated = true)
     }
 

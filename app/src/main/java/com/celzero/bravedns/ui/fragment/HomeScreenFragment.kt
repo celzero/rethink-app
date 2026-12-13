@@ -82,6 +82,7 @@ import com.celzero.bravedns.databinding.ViewHomeLogsAppsBinding
 import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.EventLogger
@@ -148,6 +149,7 @@ import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -232,6 +234,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     // pending revert of the header back to window totals after a bar tap
     private var topAppsHeaderRevertJob: Job? = null
+
+    // periodic 30s refresh of the auto-restart countdown banner while visible
+    private var autoRestartTickerJob: Job? = null
 
     // swipeable rules card: one page per universal rule type (firewall, IP,
     // domain); counts are pushed in by the rule-count LiveData observers
@@ -464,6 +469,16 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private fun initializeClickListeners() {
         setupFirewallRulesCard()
 
+        b.fhsAutoRestartCancelChip.setOnClickListener {
+            VpnAutoRestartManager.cancel(requireContext(), persistentState, "home_banner")
+            updateAutoRestartBannerUi()
+            showToastUiCentered(
+                requireContext(),
+                getString(R.string.hsf_auto_restart_cancelled_toast),
+                Toast.LENGTH_SHORT
+            )
+        }
+
         b.fhsCardAppsCv.setOnClickListener {
             Logger.v(LOG_TAG_UI, "$TAG: click event on apps card")
             startAppsActivity()
@@ -680,6 +695,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             syncDnsStatus()
             handleShimmer()
         }
+
+        persistentState.vpnAutoRestartScheduledAtLiveData.observe(viewLifecycleOwner) {
+            updateAutoRestartBannerUi()
+        }
     }
 
     /**
@@ -726,6 +745,40 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             btn.setTextColor(UIUtils.fetchColor(ctx, R.attr.invertedPrimaryTextColor))
             startBorderAnimation()
         }
+        updateAutoRestartBannerUi()
+    }
+
+    private fun updateAutoRestartBannerUi() {
+        if (!isAdded || view == null) return
+        val remainingMs = VpnAutoRestartManager.getRemainingMs(persistentState)
+        val vpnInactive = !VpnController.hasTunnel() && !VpnController.state().activationRequested
+        if (vpnInactive && remainingMs > 0L) {
+            b.fhsAutoRestartBanner.visibility = View.VISIBLE
+            b.fhsAutoRestartTxt.text =
+                getString(
+                    R.string.hsf_auto_restart_banner_text,
+                    VpnAutoRestartManager.formatRemainingShort(remainingMs)
+                )
+            startAutoRestartTicker()
+        } else {
+            b.fhsAutoRestartBanner.visibility = View.GONE
+            stopAutoRestartTicker()
+        }
+    }
+
+    private fun startAutoRestartTicker() {
+        if (autoRestartTickerJob?.isActive == true) return
+        autoRestartTickerJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive) {
+                kotlinx.coroutines.delay(30_000L)
+                updateAutoRestartBannerUi()
+            }
+        }
+    }
+
+    private fun stopAutoRestartTicker() {
+        autoRestartTickerJob?.cancel()
+        autoRestartTickerJob = null
     }
 
     /**
@@ -2825,6 +2878,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         super.onResume()
         isVpnActivated = VpnController.state().activationRequested
         updateMainButtonUi()
+        updateAutoRestartBannerUi()
         handleShimmer()
         maybeAutoStartVpn()
         updateCardsUi()
@@ -3145,6 +3199,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsDotsHideJob = null
         topAppsHeaderRevertJob?.cancel()
         topAppsHeaderRevertJob = null
+        stopAutoRestartTicker()
         rulesPagerCallback?.let { b.fhsFirewallRulesPager.unregisterOnPageChangeCallback(it) }
         rulesPagerCallback = null
         // RecyclerView unregisters its AdapterDataObserver only on adapter

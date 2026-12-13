@@ -21,14 +21,17 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.VpnService
 import android.widget.Toast
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.RefreshDatabase
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.ui.HomeScreenActivity
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.OrbotHelper
 import com.celzero.bravedns.util.OrbotHelper.Companion.NOTIF_CHANNEL_ID_PROXY_ALERTS
@@ -68,6 +71,9 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
             Constants.NOTIF_ACTION_DB_CORRUPTED_CLEAR -> clearCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_DB_CORRUPTED_DISMISS -> dismissCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_RETHINK_BLOCK_DISMISS -> dismissRethinkBlock(manager)
+            Constants.NOTIF_ACTION_CANCEL_AUTO_RESTART ->
+                VpnAutoRestartManager.cancel(context, persistentState, "notif_cancel")
+            Constants.NOTIF_ACTION_RESTART_VPN_NOW -> restartVpnNow(context)
         }
     }
 
@@ -112,6 +118,27 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
 
     private fun stopVpn(context: Context) {
         VpnController.stop("notif", context)
+    }
+
+    private fun restartVpnNow(context: Context) {
+        VpnAutoRestartManager.cancel(context, persistentState, "notif_restart_now")
+        val prepareIntent =
+            try {
+                VpnService.prepare(context)
+            } catch (_: NullPointerException) {
+                return
+            } catch (_: IllegalStateException) {
+                return
+            }
+        if (prepareIntent == null) {
+            VpnController.start(context)
+        } else {
+            val launchIntent =
+                Intent(context, HomeScreenActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            context.startActivity(launchIntent)
+        }
     }
 
     private fun dismissCorruptedDatabase(manager: NotificationManager) {
