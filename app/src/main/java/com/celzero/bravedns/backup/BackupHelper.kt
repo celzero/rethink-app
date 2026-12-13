@@ -198,7 +198,7 @@ class BackupHelper {
         }
 
         fun getFileNameFromPath(file: String): String {
-            return file.substring(file.lastIndexOf("/") + 1)
+            return File(file).name
         }
 
         // display name for a document uri; falls back to the path segment when the

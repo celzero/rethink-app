@@ -412,10 +412,10 @@ class BackupRestoreAtomicityTest {
 
         ZipFile(outFile).use { zip ->
             val entryNames = zip.entries().asSequence().map { it.name }.toSet()
-            assertTrue(entryNames.any { it.endsWith(BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME) })
-            assertTrue(entryNames.any { it.endsWith(AppDatabase.DATABASE_NAME) })
-            assertTrue(entryNames.any { it.endsWith(LogDatabase.LOGS_DATABASE_NAME) })
-            assertTrue(entryNames.any { it.endsWith(BackupHelper.METADATA_FILENAME) })
+            assertTrue(entryNames.contains(BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME))
+            assertTrue(entryNames.contains(AppDatabase.DATABASE_NAME))
+            assertTrue(entryNames.contains(LogDatabase.LOGS_DATABASE_NAME))
+            assertTrue(entryNames.contains(BackupHelper.METADATA_FILENAME))
         }
 
         verify(exactly = 0) { VpnController.stop(any(), any()) }
