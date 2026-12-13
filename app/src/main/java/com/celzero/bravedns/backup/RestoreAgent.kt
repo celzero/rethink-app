@@ -29,11 +29,16 @@ import androidx.work.WorkerParameters
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_WG_RESTORE_POLICY
 import com.celzero.bravedns.backup.BackupHelper.Companion.METADATA_FILENAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
+import com.celzero.bravedns.backup.BackupHelper.Companion.WG_RESTORE_MANIFEST_FILE
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
+import com.celzero.bravedns.backup.BackupHelper.Companion.getWgPreserveDir
+import com.celzero.bravedns.backup.BackupHelper.Companion.isWgExcludedMetadata
+import com.celzero.bravedns.backup.BackupHelper.Companion.serializeWgRestoreManifest
 import com.celzero.bravedns.backup.BackupHelper.Companion.unzip
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.AppDatabase
@@ -41,6 +46,7 @@ import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import com.celzero.bravedns.util.Utilities
@@ -136,6 +142,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         Logger.i(LOG_TAG_BACKUP_RESTORE, "restore worker started, workId? $id, isStopped? $isStopped")
         val restoreUri = inputData.getString(DATA_BUILDER_RESTORE_URI)?.toUri()
         val restorePath = inputData.getString(DATA_BUILDER_RESTORE_PATH)
+        val requestedPolicy =
+            WgRestorePolicy.fromName(inputData.getString(DATA_BUILDER_WG_RESTORE_POLICY))
         if (restoreUri == null && restorePath == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "restore uri and path are null, return failure")
             return Result.failure()
@@ -143,9 +151,9 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
         Logger.d(
             LOG_TAG_BACKUP_RESTORE,
-            "begin restore process with file uri: $restoreUri, path: $restorePath"
+            "begin restore process with file uri: $restoreUri, path: $restorePath, policy: $requestedPolicy"
         )
-        val result = startRestore(restoreUri, restorePath)
+        val result = startRestore(restoreUri, restorePath, requestedPolicy)
 
         Logger.i(LOG_TAG_BACKUP_RESTORE, "completed restore process, is successful? $result")
         return if (result) {
@@ -155,12 +163,16 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private suspend fun startRestore(importUri: Uri?, importPath: String? = null): Boolean {
+    private suspend fun startRestore(
+        importUri: Uri?,
+        importPath: String? = null,
+        requestedPolicy: WgRestorePolicy = WgRestorePolicy.REPLACE
+    ): Boolean {
         // a failed restore must not leave a previously-running tunnel down
         val vpnWasRunning = VpnController.hasTunnel()
         VpnController.stopAwait("bkup", context)
         val restored = try {
-            doRestore(importUri, importPath)
+            doRestore(importUri, importPath, requestedPolicy)
         } catch (e: Exception) {
             Logger.crash(
                 LOG_TAG_BACKUP_RESTORE,
@@ -174,7 +186,11 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     }
 
     @VisibleForTesting
-    internal suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
+    internal suspend fun doRestore(
+        importUri: Uri?,
+        importPath: String?,
+        requestedPolicy: WgRestorePolicy = WgRestorePolicy.REPLACE
+    ): Boolean {
         val tempDir = getTempDir(context)
         // clear leftovers of a previously failed restore so a partial unzip of
         // one backup cannot contaminate the next
@@ -212,17 +228,31 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                 return false
             }
 
+            val metaFile = File(tempDir, METADATA_FILENAME)
+            val metaText = if (metaFile.exists()) metaFile.readText(Charsets.UTF_8) else null
+            val wgExcludedBackup = isWgExcludedMetadata(metaText)
+            val effectivePolicy =
+                if (wgExcludedBackup) WgRestorePolicy.KEEP_CURRENT else requestedPolicy
+
+            if (!snapshotLocalWireGuardState(effectivePolicy, wgExcludedBackup)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to snapshot local WireGuard state")
+                getWgPreserveDir(context).deleteRecursively()
+                return false
+            }
+
             if (!restoreDatabaseFile(tempDir)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
+                getWgPreserveDir(context).deleteRecursively()
                 return false
             }
 
             if (!applySharedPreferencesBackup(prefsBackup)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
+                getWgPreserveDir(context).deleteRecursively()
                 return false
             }
 
-            if (!restoreWireGuardFiles(tempDir)) {
+            if (!restoreWireGuardFiles(tempDir, effectivePolicy)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; clearing wireguard entries")
                 wireGuardCleanup()
             }
@@ -234,6 +264,117 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             return true
         } finally {
             deleteRecursive(tempDir)
+        }
+    }
+
+    @VisibleForTesting
+    internal suspend fun snapshotLocalWireGuardState(
+        policy: WgRestorePolicy,
+        wgExcludedBackup: Boolean
+    ): Boolean {
+        val preserveDir = getWgPreserveDir(context)
+        preserveDir.deleteRecursively()
+        if (!preserveDir.mkdirs()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create preserve dir: ${preserveDir.path}")
+            return false
+        }
+
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val localProxyProvider =
+            prefs.getString("proxy_proxyprovider", AppConfig.ProxyProvider.NONE.name)
+                ?: AppConfig.ProxyProvider.NONE.name
+        val localProxyType =
+            prefs.getString("proxy_proxytype", AppConfig.ProxyType.NONE.name)
+                ?: AppConfig.ProxyType.NONE.name
+
+        val preservedConfigs = mutableListOf<PreservedWgConfig>()
+        val preservedHops = mutableListOf<PreservedWgHop>()
+
+        if (policy == WgRestorePolicy.KEEP_CURRENT || policy == WgRestorePolicy.MERGE_INACTIVE) {
+            try {
+                val localConfigs = appDatabase.wgConfigFilesDAO().getWgConfigs()
+                val localHops =
+                    appDatabase.wgHopMapDao().getAll().filter {
+                        WireguardManager.isWgProxyId(it.src) || WireguardManager.isWgProxyId(it.hop)
+                    }
+
+                val liveWgDir = File(context.filesDir, BACKUP_WG_DIR)
+                for (cfg in localConfigs) {
+                    val primaryFile = File(cfg.configPath)
+                    val fallbackFile = File(liveWgDir, "wg${cfg.id}.conf")
+                    val srcFile =
+                        when {
+                            cfg.configPath.isNotEmpty() &&
+                                primaryFile.exists() &&
+                                primaryFile.length() > 0 -> primaryFile
+                            fallbackFile.exists() && fallbackFile.length() > 0 -> fallbackFile
+                            else -> null
+                        }
+                    val targetName = "wg${cfg.id}.conf"
+                    var copied = false
+                    if (srcFile != null && srcFile.canRead()) {
+                        val destFile = File(preserveDir, targetName)
+                        copied = Utilities.copy(srcFile.path, destFile.path)
+                    }
+                    preservedConfigs.add(
+                        PreservedWgConfig(
+                            id = cfg.id,
+                            name = cfg.name,
+                            configPath = cfg.configPath,
+                            serverResponse = cfg.serverResponse,
+                            isActive = cfg.isActive,
+                            isCatchAll = cfg.isCatchAll,
+                            isLockdown = cfg.isLockdown,
+                            oneWireGuard = cfg.oneWireGuard,
+                            useOnlyOnMetered = cfg.useOnlyOnMetered,
+                            isDeletable = cfg.isDeletable,
+                            ssidEnabled = cfg.ssidEnabled,
+                            ssids = cfg.ssids,
+                            modifiedTs = cfg.modifiedTs,
+                            confFileName = if (copied) targetName else ""
+                        )
+                    )
+                }
+
+                for (hop in localHops) {
+                    preservedHops.add(
+                        PreservedWgHop(
+                            src = hop.src,
+                            hop = hop.hop,
+                            isActive = hop.isActive,
+                            status = hop.status
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "err snapshotting local WireGuard state: ${e.message}",
+                    e
+                )
+                return false
+            }
+        }
+
+        return try {
+            val manifest = WgRestoreManifest(
+                policy = policy,
+                wgExcludedBackup = wgExcludedBackup,
+                localProxyProvider = localProxyProvider,
+                localProxyType = localProxyType,
+                configs = preservedConfigs,
+                hops = preservedHops
+            )
+            File(preserveDir, WG_RESTORE_MANIFEST_FILE)
+                .writeText(serializeWgRestoreManifest(manifest), Charsets.UTF_8)
+            true
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "err writing WireGuard restore manifest: ${e.message}",
+                e
+            )
+            false
         }
     }
 
@@ -557,7 +698,10 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         return copied
     }
 
-    private fun restoreWireGuardFiles(dir: File): Boolean {
+    private fun restoreWireGuardFiles(
+        dir: File,
+        effectivePolicy: WgRestorePolicy = WgRestorePolicy.REPLACE
+    ): Boolean {
         // store the wireguard files in the temp_wireguard folder; copying them into
         // the live wireguard folder (and clearing stale database entries) is handled
         // by RefreshDatabase after the app restarts
@@ -566,6 +710,11 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         if (!tempWgDir.mkdirs()) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create $TEMP_WG_DIR folder")
             return false
+        }
+
+        if (effectivePolicy == WgRestorePolicy.KEEP_CURRENT) {
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping backup WireGuard files copy for policy $effectivePolicy")
+            return true
         }
 
         // .conf files may sit at the root of old backups or in the wireguard/

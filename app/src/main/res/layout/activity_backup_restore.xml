@@ -111,6 +111,20 @@
                 android:src="@drawable/ic_right_arrow_white" />
         </RelativeLayout>
 
+        <com.google.android.material.checkbox.MaterialCheckBox
+            android:id="@+id/brbs_include_wg_checkbox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="42dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginTop="4dp"
+            android:checked="true"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:text="@string/brbs_include_wg_profiles"
+            android:textColor="?attr/primaryTextColor"
+            android:textSize="@dimen/large_font_text_view" />
+
         <RelativeLayout
             android:id="@+id/brbs_restore"
             android:layout_width="wrap_content"

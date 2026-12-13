@@ -24,11 +24,64 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.service.VpnController
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class WgRestorePolicy {
+    REPLACE,
+    KEEP_CURRENT,
+    MERGE_INACTIVE;
+
+    companion object {
+        fun fromName(value: String?): WgRestorePolicy =
+            entries.firstOrNull { it.name == value } ?: REPLACE
+    }
+}
+
+data class BackupArchiveInspection(
+    val wgExcluded: Boolean,
+    val hasWgConfEntries: Boolean,
+    val metadataFound: Boolean
+)
+
+data class PreservedWgConfig(
+    val id: Int,
+    val name: String,
+    val configPath: String,
+    val serverResponse: String,
+    val isActive: Boolean,
+    val isCatchAll: Boolean,
+    val isLockdown: Boolean,
+    val oneWireGuard: Boolean,
+    val useOnlyOnMetered: Boolean,
+    val isDeletable: Boolean,
+    val ssidEnabled: Boolean,
+    val ssids: String,
+    val modifiedTs: Long,
+    val confFileName: String
+)
+
+data class PreservedWgHop(
+    val src: String,
+    val hop: String,
+    val isActive: Boolean,
+    val status: String
+)
+
+data class WgRestoreManifest(
+    val policy: WgRestorePolicy,
+    val wgExcludedBackup: Boolean,
+    val localProxyProvider: String,
+    val localProxyType: String,
+    val configs: List<PreservedWgConfig>,
+    val hops: List<PreservedWgHop>
+)
 
 class BackupHelper {
 
@@ -87,6 +140,13 @@ class BackupHelper {
 
         // while restoring the wireguard config, the temp dir to store the wireguard config
         const val TEMP_WG_DIR = "temp_wireguard"
+
+        // wireguard backup opt-out and restore policy constants
+        const val DATA_BUILDER_INCLUDE_WG = "includeWireGuard"
+        const val DATA_BUILDER_WG_RESTORE_POLICY = "wgRestorePolicy"
+        const val WG_EXCLUDED = "wgExcluded"
+        const val TEMP_WG_PRESERVE_DIR = "temp_wireguard_preserve"
+        const val WG_RESTORE_MANIFEST_FILE = "wg_restore_manifest.json"
 
         // metadata constants
         // version
@@ -217,6 +277,178 @@ class BackupHelper {
                 Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "err querying uri name: ${e.message}")
             }
             return uri.lastPathSegment?.substringAfterLast('/') ?: ""
+        }
+
+        fun getWgPreserveDir(context: Context): File = File(context.filesDir, TEMP_WG_PRESERVE_DIR)
+
+        fun parseMetadata(content: String): Map<String, String> {
+            if (content.isBlank()) return emptyMap()
+            val result = mutableMapOf<String, String>()
+            for (part in content.split("|")) {
+                val kv = part.split(":", limit = 2)
+                if (kv.size == 2) {
+                    val key = kv[0].trim()
+                    val value = kv[1].trim()
+                    if (key.isNotEmpty()) {
+                        result[key] = value
+                    }
+                }
+            }
+            return result
+        }
+
+        fun isWgExcludedMetadata(content: String?): Boolean {
+            return content != null && parseMetadata(content)[WG_EXCLUDED].equals("true", ignoreCase = true)
+        }
+
+        fun inspectBackupArchive(inputStream: InputStream): BackupArchiveInspection {
+            var wgExcluded = false
+            var hasWgConfEntries = false
+            var metadataFound = false
+            val maxMetadataBytes = 8192
+            val buffer = ByteArray(1024)
+            try {
+                ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
+                    var entry: ZipEntry? = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val baseName = getFileNameFromPath(entry.name)
+                            if (baseName == METADATA_FILENAME) {
+                                val out = ByteArrayOutputStream()
+                                var totalRead = 0
+                                while (totalRead < maxMetadataBytes) {
+                                    val toRead = minOf(buffer.size, maxMetadataBytes - totalRead)
+                                    val read = zis.read(buffer, 0, toRead)
+                                    if (read == -1) break
+                                    out.write(buffer, 0, read)
+                                    totalRead += read
+                                }
+                                val text = out.toString(Charsets.UTF_8.name())
+                                metadataFound = true
+                                wgExcluded = isWgExcludedMetadata(text)
+                            } else if (baseName.endsWith(".conf", ignoreCase = true)) {
+                                hasWgConfEntries = true
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            } catch (e: Exception) {
+                Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "err inspecting backup archive: ${e.message}")
+            }
+            return BackupArchiveInspection(
+                wgExcluded = wgExcluded,
+                hasWgConfEntries = hasWgConfEntries,
+                metadataFound = metadataFound
+            )
+        }
+
+        fun serializeWgRestoreManifest(manifest: WgRestoreManifest): String {
+            val root = JSONObject()
+            root.put("policy", manifest.policy.name)
+            root.put("wgExcludedBackup", manifest.wgExcludedBackup)
+            root.put("localProxyProvider", manifest.localProxyProvider)
+            root.put("localProxyType", manifest.localProxyType)
+
+            val configsArr = JSONArray()
+            for (cfg in manifest.configs) {
+                val obj = JSONObject()
+                obj.put("id", cfg.id)
+                obj.put("name", cfg.name)
+                obj.put("configPath", cfg.configPath)
+                obj.put("serverResponse", cfg.serverResponse)
+                obj.put("isActive", cfg.isActive)
+                obj.put("isCatchAll", cfg.isCatchAll)
+                obj.put("isLockdown", cfg.isLockdown)
+                obj.put("oneWireGuard", cfg.oneWireGuard)
+                obj.put("useOnlyOnMetered", cfg.useOnlyOnMetered)
+                obj.put("isDeletable", cfg.isDeletable)
+                obj.put("ssidEnabled", cfg.ssidEnabled)
+                obj.put("ssids", cfg.ssids)
+                obj.put("modifiedTs", cfg.modifiedTs)
+                obj.put("confFileName", cfg.confFileName)
+                configsArr.put(obj)
+            }
+            root.put("configs", configsArr)
+
+            val hopsArr = JSONArray()
+            for (hop in manifest.hops) {
+                val obj = JSONObject()
+                obj.put("src", hop.src)
+                obj.put("hop", hop.hop)
+                obj.put("isActive", hop.isActive)
+                obj.put("status", hop.status)
+                hopsArr.put(obj)
+            }
+            root.put("hops", hopsArr)
+
+            return root.toString()
+        }
+
+        fun parseWgRestoreManifest(json: String): WgRestoreManifest? {
+            if (json.isBlank()) return null
+            return try {
+                val root = JSONObject(json)
+                val policy = WgRestorePolicy.fromName(root.optString("policy", null))
+                val wgExcludedBackup = root.optBoolean("wgExcludedBackup", false)
+                val localProxyProvider = root.optString("localProxyProvider", "")
+                val localProxyType = root.optString("localProxyType", "")
+
+                val configs = mutableListOf<PreservedWgConfig>()
+                val configsArr = root.optJSONArray("configs")
+                if (configsArr != null) {
+                    for (i in 0 until configsArr.length()) {
+                        val obj = configsArr.optJSONObject(i) ?: continue
+                        configs.add(
+                            PreservedWgConfig(
+                                id = obj.optInt("id"),
+                                name = obj.optString("name", ""),
+                                configPath = obj.optString("configPath", ""),
+                                serverResponse = obj.optString("serverResponse", ""),
+                                isActive = obj.optBoolean("isActive", false),
+                                isCatchAll = obj.optBoolean("isCatchAll", false),
+                                isLockdown = obj.optBoolean("isLockdown", false),
+                                oneWireGuard = obj.optBoolean("oneWireGuard", false),
+                                useOnlyOnMetered = obj.optBoolean("useOnlyOnMetered", false),
+                                isDeletable = obj.optBoolean("isDeletable", true),
+                                ssidEnabled = obj.optBoolean("ssidEnabled", false),
+                                ssids = obj.optString("ssids", ""),
+                                modifiedTs = obj.optLong("modifiedTs", 0L),
+                                confFileName = obj.optString("confFileName", "")
+                            )
+                        )
+                    }
+                }
+
+                val hops = mutableListOf<PreservedWgHop>()
+                val hopsArr = root.optJSONArray("hops")
+                if (hopsArr != null) {
+                    for (i in 0 until hopsArr.length()) {
+                        val obj = hopsArr.optJSONObject(i) ?: continue
+                        hops.add(
+                            PreservedWgHop(
+                                src = obj.optString("src", ""),
+                                hop = obj.optString("hop", ""),
+                                isActive = obj.optBoolean("isActive", false),
+                                status = obj.optString("status", "")
+                            )
+                        )
+                    }
+                }
+
+                WgRestoreManifest(
+                    policy = policy,
+                    wgExcludedBackup = wgExcludedBackup,
+                    localProxyProvider = localProxyProvider,
+                    localProxyType = localProxyType,
+                    configs = configs,
+                    hops = hops
+                )
+            } catch (e: Exception) {
+                Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "err parsing wg restore manifest: ${e.message}")
+                null
+            }
         }
     }
 }
