@@ -148,7 +148,7 @@ fun DohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                         when {
                             saving -> R.string.lbl_saving
                             editing != null -> R.string.lbl_save
-                            else -> R.string.tv_dns_save_activate
+                            else -> R.string.proxy_editor_save_activate
                         },
                     ),
                     enabled = !saving && url.isNotBlank(),
@@ -161,7 +161,7 @@ fun DohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                         }
                         when {
                             !isValidHttpsDnsUrl(trimmedUrl) -> {
-                                saveError = context.getString(R.string.tv_dns_doh_err_url)
+                                saveError = context.getString(R.string.tv_dns_odoh_err_resolver)
                             }
                             invalidIp != null -> {
                                 saveError = context.getString(R.string.tv_dns_doh_err_ip_fmt, invalidIp)

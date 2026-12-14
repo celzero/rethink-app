@@ -142,7 +142,7 @@ fun ProxyAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                         when {
                             saving -> R.string.lbl_saving
                             editing != null -> R.string.lbl_save
-                            else -> R.string.tv_dns_save_activate
+                            else -> R.string.proxy_editor_save_activate
                         },
                     ),
                     enabled = !saving,
@@ -233,7 +233,7 @@ private fun parseProxyForm(context: Context, ip: String, port: String): ProxyFor
     return when {
         ips.isEmpty() -> ProxyForm.Error(context.getString(R.string.tv_dns_proxy_err_no_ip))
         invalidIps.isNotEmpty() ->
-            ProxyForm.Error(context.getString(R.string.tv_dns_proxy_err_bad_ip_fmt, invalidIps.joinToString(", ")))
+            ProxyForm.Error(context.getString(R.string.tv_dns_doh_err_ip_fmt, invalidIps.joinToString(", ")))
         portInt == null -> ProxyForm.Error(context.getString(R.string.tv_dns_proxy_err_port_nan))
         portInt !in 1..65535 -> ProxyForm.Error(context.getString(R.string.tv_dns_proxy_err_port_range))
         lanPortInvalid ->

@@ -325,7 +325,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                 dirty = true
                 RdnsAdvancedBlocklistStore.applyPending = true
                 applyError = result.exceptionOrNull()?.message
-                    ?: context.getString(R.string.tv_rdns_adv_saved_locally)
+                    ?: context.getString(R.string.tv_rdns_saved_locally)
             }
         }
         return applied

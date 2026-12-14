@@ -144,7 +144,7 @@ fun OdohAddScreen(navController: NavController? = null, endpointId: Int = -1) {
                         when {
                             saving -> R.string.lbl_saving
                             editing != null -> R.string.lbl_save
-                            else -> R.string.tv_dns_save_activate
+                            else -> R.string.proxy_editor_save_activate
                         },
                     ),
                     enabled = !saving && resolver.isNotBlank(),

@@ -166,7 +166,7 @@ fun DnscryptAddScreen(
                         when {
                             saving -> R.string.lbl_saving
                             editing != null || relayMode -> R.string.lbl_save
-                            else -> R.string.tv_dns_save_activate
+                            else -> R.string.proxy_editor_save_activate
                         },
                     ),
                     enabled = !saving && stamp.isNotBlank(),

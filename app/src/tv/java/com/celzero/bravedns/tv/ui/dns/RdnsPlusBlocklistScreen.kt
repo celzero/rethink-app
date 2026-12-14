@@ -335,7 +335,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
             persistentState.rdnsPlusApplyPending = true
             Utilities.showToastUiCentered(
                 context,
-                context.getString(R.string.tv_rdns_plus_saved_locally),
+                context.getString(R.string.tv_rdns_saved_locally),
                 Toast.LENGTH_LONG,
             )
             navController?.popBackStack()

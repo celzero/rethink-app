@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.tv.material3.Border
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
@@ -83,6 +86,7 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.ui.activity.AutomationActivity
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
@@ -269,6 +273,13 @@ fun DnsScreen(navController: NavController? = null) {
             ) {
                 item(key = "current-resolver", contentType = "banner") {
                     CurrentResolverBanner(name = connectedDnsName, type = activeType)
+                }
+
+                if (persistentState.dnsTaskerAutomationEnabled) {
+                    item(key = "dns-automation-warning", contentType = "warning") {
+                        val hasAllowedApps = AutomationActivity.parsePackages(persistentState.appTriggerPackages).isNotEmpty()
+                        DnsAutomationWarningBanner(hasAllowedApps = hasAllowedApps)
+                    }
                 }
 
                 if (notice != null) {
@@ -878,6 +889,60 @@ private fun SystemDnsPanel(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun DnsAutomationWarningBanner(hasAllowedApps: Boolean) {
+    val title = stringResource(
+        R.string.two_argument_dot,
+        stringResource(R.string.tasker_dns_automation_title),
+        stringResource(if (hasAllowedApps) R.string.lbl_active else R.string.lbl_inactive)
+    )
+    val descRes = if (hasAllowedApps) {
+        R.string.dns_automation_warning_desc_active
+    } else {
+        R.string.dns_automation_warning_desc_no_apps
+    }
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Large,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = TvColors.OnSurface,
+        ),
+        border = Border(
+            border = BorderStroke(1.dp, TvColors.Warning.copy(alpha = 0.65f)),
+            shape = TvShapes.Large,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Info,
+                contentDescription = null,
+                tint = TvColors.Warning,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = TvColors.Warning,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(descRes),
+                    color = TvColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
