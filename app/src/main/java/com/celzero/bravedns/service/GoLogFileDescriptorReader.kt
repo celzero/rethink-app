@@ -28,7 +28,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
 import com.celzero.bravedns.service.BraveVPNService.Companion.NW_ENGINE_NOTIFICATION_ID
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities
@@ -157,7 +156,7 @@ class GoLogFileDescriptorReader(
         val pendingIntent =
             Utilities.getActivityPendingIntent(
                 ctx,
-                Intent(ctx, AppLockActivity::class.java),
+                Utilities.getMainActivityIntent(ctx),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 mutable = false
             )

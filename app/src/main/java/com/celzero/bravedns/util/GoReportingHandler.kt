@@ -18,7 +18,6 @@ import com.celzero.bravedns.service.GoLogFileDescriptorReader
 import com.celzero.bravedns.service.GoMemLogConsumer
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities.isFdroidFlavour
 import com.celzero.bravedns.util.Utilities.isWebsiteDegoogledFlavour
@@ -144,7 +143,7 @@ class GoReportingHandler private constructor(private val scope: CoroutineScope, 
         val pendingIntent =
             Utilities.getActivityPendingIntent(
                 ctx,
-                Intent(ctx, AppLockActivity::class.java),
+                Utilities.getMainActivityIntent(ctx),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 mutable = false
             )
