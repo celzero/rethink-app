@@ -190,6 +190,11 @@ class AppLockActivity : BaseActivity(R.layout.activity_app_lock) {
                 return@post
             }
             val i = Intent(this, HomeScreenActivity::class.java).apply {
+                action = intent.action
+                if (intent.data != null) {
+                    setDataAndType(intent.data, intent.type)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 putExtras(intent)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }

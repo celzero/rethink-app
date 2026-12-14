@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/bs_conn_top_layout"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -14,13 +15,14 @@
         android:layout_gravity="center"
         android:layout_marginTop="10dp"
         android:layout_marginBottom="10dp"
-        android:background="?attr/border" />
+        android:background="?attr/border"
+        android:importantForAccessibility="no" />
 
     <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:layout_marginBottom="30dp"
+        android:layout_marginBottom="24dp"
         android:gravity="center"
         android:orientation="horizontal"
         android:padding="5dp">
@@ -30,6 +32,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_centerVertical="true"
+            android:accessibilityHeading="true"
             android:gravity="center"
             android:text="@string/brbs_title"
             android:textColor="?attr/primaryLightColorText"
@@ -45,14 +48,44 @@
         android:layout_marginEnd="5dp"
         android:orientation="vertical">
 
+        <LinearLayout
+            android:id="@+id/brbs_progress_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="16dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/brbs_progress_bar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:indeterminate="true"
+                app:indicatorColor="?attr/colorPrimary"
+                app:trackColor="?attr/colorSurfaceVariant" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/brbs_progress_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="@dimen/default_font_text_view" />
+        </LinearLayout>
+
         <RelativeLayout
             android:id="@+id/brbs_backup"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="1dp"
             android:background="?android:attr/selectableItemBackground"
-            android:paddingTop="5dp"
-            android:paddingBottom="5dp">
+            android:clickable="true"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
 
             <ImageView
                 android:id="@+id/brbs_backup_icon"
@@ -66,7 +99,7 @@
                 android:layout_marginEnd="5dp"
                 android:layout_marginBottom="5dp"
                 android:alpha="0.5"
-                android:contentDescription="@string/apps_icon_content_desc"
+                android:importantForAccessibility="no"
                 android:padding="5dp"
                 android:src="@drawable/ic_backup" />
 
@@ -107,19 +140,89 @@
                 android:layout_marginTop="5dp"
                 android:layout_marginEnd="5dp"
                 android:layout_marginBottom="5dp"
+                android:importantForAccessibility="no"
                 android:padding="5dp"
                 android:src="@drawable/ic_right_arrow_white" />
         </RelativeLayout>
 
         <RelativeLayout
-            android:id="@+id/brbs_restore"
-            android:layout_width="wrap_content"
+            android:id="@+id/brbs_include_logs_row"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="8dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/brbs_include_logs_icon"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_alignParentStart="true"
+                android:layout_centerVertical="true"
+                android:layout_marginStart="5dp"
+                android:layout_marginTop="5dp"
+                android:layout_marginEnd="5dp"
+                android:layout_marginBottom="5dp"
+                android:alpha="0.5"
+                android:importantForAccessibility="no"
+                android:padding="5dp"
+                android:src="@drawable/ic_logs" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_centerVertical="true"
+                android:layout_toStartOf="@id/brbs_include_logs_switch"
+                android:layout_toEndOf="@id/brbs_include_logs_icon"
+                android:orientation="vertical">
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="5dp"
+                    android:paddingEnd="5dp"
+                    android:text="@string/brbs_include_logs_title"
+                    android:textColor="?attr/primaryTextColor"
+                    android:textSize="@dimen/large_font_text_view" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="5dp"
+                    android:paddingEnd="5dp"
+                    android:text="@string/brbs_include_logs_desc"
+                    android:textColor="?attr/primaryLightColorText"
+                    android:textSize="@dimen/default_font_text_view" />
+            </LinearLayout>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/brbs_include_logs_switch"
+                style="@style/CustomWidget.Material3.CompoundButton.MaterialSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:checked="false"
+                android:contentDescription="@string/brbs_include_logs_title"
+                android:padding="8dp" />
+        </RelativeLayout>
+
+        <RelativeLayout
+            android:id="@+id/brbs_restore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
             android:layout_marginBottom="1dp"
             android:background="?android:attr/selectableItemBackground"
-            android:paddingTop="5dp"
-            android:paddingBottom="5dp">
+            android:clickable="true"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
 
             <ImageView
                 android:id="@+id/brbs_restore_icon"
@@ -133,7 +236,7 @@
                 android:layout_marginEnd="5dp"
                 android:layout_marginBottom="5dp"
                 android:alpha="0.5"
-                android:contentDescription="@string/apps_icon_content_desc"
+                android:importantForAccessibility="no"
                 android:padding="5dp"
                 android:src="@drawable/ic_restore" />
 
@@ -176,10 +279,10 @@
                 android:layout_marginTop="5dp"
                 android:layout_marginEnd="5dp"
                 android:layout_marginBottom="5dp"
+                android:importantForAccessibility="no"
                 android:padding="5dp"
                 android:src="@drawable/ic_right_arrow_white" />
         </RelativeLayout>
-
 
         <androidx.appcompat.widget.AppCompatTextView
             android:layout_width="match_parent"
@@ -187,7 +290,9 @@
             android:layout_gravity="center"
             android:alpha="0.75"
             android:gravity="center"
+            android:paddingStart="12dp"
             android:paddingTop="20dp"
+            android:paddingEnd="12dp"
             android:text="@string/brbs_backup_restore_desc"
             android:textColor="?attr/primaryLightColorText"
             android:textSize="@dimen/default_font_text_view" />
@@ -196,6 +301,7 @@
             android:id="@+id/brbs_app_version"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
             android:alpha="0.75"
             android:gravity="center"
             android:textIsSelectable="true"

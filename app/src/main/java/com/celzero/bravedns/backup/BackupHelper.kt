@@ -17,14 +17,17 @@ package com.celzero.bravedns.backup
 
 import com.celzero.bravedns.util.Logger
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.service.VpnController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -83,11 +86,58 @@ class BackupHelper {
         // unique work name shared by backup and restore so they never run concurrently
         const val BACKUP_RESTORE_WORK_NAME = "backupRestoreWork"
 
+        // opt-in flag to include LogDatabase (rethink_logs.db) in backups
+        const val DATA_INCLUDE_LOGS = "includeLogs"
+
+        // structured worker output keys
+        const val DATA_ERROR_REASON = "errorReason"
+        const val DATA_LOGS_SKIPPED = "logsSkipped"
+
+        // persisted in default SharedPreferences across process restart so post-restore
+        // reconciliation runs even if INTENT_RESTART_APP is dropped by launcher/task routing
+        const val PREF_PENDING_POST_RESTORE = "pending_post_restore_refresh"
+
+        // structured error reason codes returned via WorkManager outputData
+        const val ERR_INVALID_INPUT = "invalid_input"
+        const val ERR_UNZIP_FAILED = "unzip_failed"
+        const val ERR_UNSUPPORTED_VERSION = "unsupported_version"
+        const val ERR_NEWER_BACKUP = "newer_backup"
+        const val ERR_MISSING_APP_DB = "missing_app_db"
+        const val ERR_CORRUPT_APP_DB = "corrupt_app_db"
+        const val ERR_APP_DB_MIGRATION_FAILED = "app_db_migration_failed"
+        const val ERR_PREFS_FAILED = "prefs_failed"
+        const val ERR_DB_SWAP_FAILED = "db_swap_failed"
+        const val ERR_BACKUP_DB_FAILED = "backup_db_failed"
+        const val ERR_BACKUP_ZIP_FAILED = "backup_zip_failed"
+        const val ERR_BACKUP_WRITE_FAILED = "backup_write_failed"
+        const val ERR_STORAGE_FULL = "storage_full"
+        const val ERR_UNKNOWN = "unknown"
+
         // wireguard dir to backup the wireguard configs
         const val BACKUP_WG_DIR = "wireguard"
 
         // while restoring the wireguard config, the temp dir to store the wireguard config
         const val TEMP_WG_DIR = "temp_wireguard"
+
+        // process-scoped flag set once RestoreAgent swaps database files on disk so any UI
+        // screen returning to foreground restarts the process even if the initiating sheet
+        // or observer was detached while the worker ran
+        @Volatile
+        var isRestoreRestartPending: Boolean = false
+
+        // Do a force restart of app: sometimes a restored database throws SQLITE_READONLY_DBMOVED
+        // (error code 1032) if modified on an already-open connection; restarting gives Room fresh
+        // SQLite handles. https://issuetracker.google.com/issues/37047677
+        fun restartApp(context: Context) {
+            val appContext = context.applicationContext
+            val launchIntent =
+                appContext.packageManager.getLaunchIntentForPackage(appContext.packageName) ?: return
+            val componentName = launchIntent.component ?: return
+            val mainIntent = Intent.makeRestartActivityTask(componentName)
+            mainIntent.putExtra(INTENT_RESTART_APP, true)
+            appContext.startActivity(mainIntent)
+            Runtime.getRuntime().exit(0)
+        }
 
         // metadata constants
         // version
@@ -137,7 +187,7 @@ class BackupHelper {
         // fail-open false: a failed lookup must not block a new backup/restore
         fun isBackupRestoreActive(context: Context): Boolean {
             return try {
-                WorkManager.getInstance(context)
+                WorkManager.getInstance(context.applicationContext)
                     .getWorkInfosForUniqueWork(BACKUP_RESTORE_WORK_NAME)
                     .get()
                     .any { !it.state.isFinished }
@@ -147,6 +197,20 @@ class BackupHelper {
             }
         }
 
+        // non-blocking lookup on IO so UI can inspect or reconnect to an active worker
+        suspend fun getActiveWorkInfo(context: Context): WorkInfo? =
+            withContext(Dispatchers.IO) {
+                try {
+                    WorkManager.getInstance(context.applicationContext)
+                        .getWorkInfosForUniqueWork(BACKUP_RESTORE_WORK_NAME)
+                        .get()
+                        .firstOrNull { !it.state.isFinished }
+                } catch (e: Exception) {
+                    Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "err querying active work: ${e.message}")
+                    null
+                }
+            }
+
         fun deleteResidue(backupFile: File) {
             if (backupFile.exists()) {
                 backupFile.delete()
@@ -154,38 +218,97 @@ class BackupHelper {
         }
 
         fun unzip(inputStream: InputStream?, path: String): Boolean {
-            var zis: ZipInputStream? = null
-            try {
-                zis = ZipInputStream(BufferedInputStream(inputStream))
-                var ze: ZipEntry? = zis.nextEntry
-                while (ze != null) {
-                    val baos = ByteArrayOutputStream()
-                    val buffer = ByteArray(1024)
-                    var count: Int
-                    val filename: String = ze.name
-                    val fout = FileOutputStream(path + File.separator + filename)
-
-                    // reading and writing
-                    while (zis.read(buffer).also { r -> count = r } != -1) {
-                        baos.write(buffer, 0, count)
-                        val bytes = baos.toByteArray()
-                        fout.write(bytes)
-                        baos.reset()
-                    }
-                    fout.close()
-                    zis.closeEntry()
-                    ze = zis.nextEntry
-                }
-            } catch (e: Exception) {
+            if (inputStream == null) return false
+            val destDir = File(path)
+            if (!destDir.exists() && !destDir.mkdirs()) {
+                Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "unzip: cannot create dest dir: $path")
                 return false
-            } finally {
-                zis?.close()
             }
-            return true
+            val canonicalDest = destDir.canonicalFile
+            val canonicalDestPrefix = canonicalDest.path + File.separator
+            var extractedCount = 0
+            return try {
+                ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
+                    val buffer = ByteArray(8192)
+                    var ze: ZipEntry? = zis.nextEntry
+                    while (ze != null) {
+                        val outFile = File(canonicalDest, ze.name).canonicalFile
+                        if (
+                            outFile.path != canonicalDest.path &&
+                                !outFile.path.startsWith(canonicalDestPrefix)
+                        ) {
+                            Logger.w(
+                                Logger.LOG_TAG_BACKUP_RESTORE,
+                                "unzip: blocked zip-slip entry: ${ze.name}"
+                            )
+                            return false
+                        }
+                        if (ze.isDirectory) {
+                            if (!outFile.exists() && !outFile.mkdirs()) {
+                                Logger.w(
+                                    Logger.LOG_TAG_BACKUP_RESTORE,
+                                    "unzip: cannot create entry dir: ${outFile.path}"
+                                )
+                                return false
+                            }
+                        } else {
+                            val parent = outFile.parentFile
+                            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                                Logger.w(
+                                    Logger.LOG_TAG_BACKUP_RESTORE,
+                                    "unzip: cannot create parent dir: ${parent.path}"
+                                )
+                                return false
+                            }
+                            FileOutputStream(outFile).use { fout ->
+                                var count: Int
+                                while (zis.read(buffer).also { count = it } != -1) {
+                                    fout.write(buffer, 0, count)
+                                }
+                            }
+                            extractedCount++
+                        }
+                        zis.closeEntry()
+                        ze = zis.nextEntry
+                    }
+                }
+                extractedCount > 0
+            } catch (e: Exception) {
+                Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "unzip failed: ${e.message}", e)
+                false
+            }
         }
 
         fun getFileNameFromPath(file: String): String {
             return file.substring(file.lastIndexOf("/") + 1)
+        }
+
+        fun resolveBackupErrorMessageRes(reason: String?): Int {
+            return when (reason) {
+                ERR_INVALID_INPUT -> R.string.brbs_err_invalid_input
+                ERR_PREFS_FAILED -> R.string.brbs_err_prefs_failed
+                ERR_BACKUP_DB_FAILED -> R.string.brbs_err_backup_db_failed
+                ERR_BACKUP_ZIP_FAILED -> R.string.brbs_err_backup_zip_failed
+                ERR_BACKUP_WRITE_FAILED -> R.string.brbs_err_backup_write_failed
+                ERR_STORAGE_FULL -> R.string.brbs_err_storage_full
+                else -> R.string.brbs_backup_dialog_failure_message
+            }
+        }
+
+        fun resolveRestoreErrorMessageRes(reason: String?): Int {
+            return when (reason) {
+                ERR_INVALID_INPUT -> R.string.brbs_err_invalid_input
+                ERR_UNZIP_FAILED -> R.string.brbs_err_unzip_failed
+                ERR_UNSUPPORTED_VERSION -> R.string.brbs_err_unsupported_version
+                ERR_NEWER_BACKUP -> R.string.brbs_err_newer_backup
+                ERR_MISSING_APP_DB -> R.string.brbs_err_missing_app_db
+                ERR_CORRUPT_APP_DB -> R.string.brbs_err_corrupt_app_db
+                ERR_APP_DB_MIGRATION_FAILED -> R.string.brbs_err_app_db_migration_failed
+                ERR_PREFS_FAILED -> R.string.brbs_err_prefs_failed
+                ERR_DB_SWAP_FAILED -> R.string.brbs_err_db_swap_failed
+                ERR_STORAGE_FULL -> R.string.brbs_err_storage_full
+                else -> R.string.brbs_restore_dialog_failure_message
+            }
         }
 
         // display name for a document uri; falls back to the path segment when the

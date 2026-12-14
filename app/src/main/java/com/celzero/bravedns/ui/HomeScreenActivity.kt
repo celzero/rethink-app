@@ -32,6 +32,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -40,6 +41,7 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavOptions
 import androidx.navigation.fragment.NavHostFragment
+import androidx.preference.PreferenceManager
 import androidx.work.BackoffPolicy
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -150,6 +152,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
     // TODO: see if this can be replaced with a more robust solution
     // keep track of when app went to background
     private var appInBackground = false
+    private var restoreRestartScheduled: Boolean = false
 
     // TODO - #324 - Usage of isDarkTheme() in all activities.
     private fun Context.isDarkThemeOn(): Boolean {
@@ -216,8 +219,18 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         regenerateFirebaseTokenIfNeeded()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (BackupHelper.isRestoreRestartPending && !restoreRestartScheduled) {
+            triggerRestoreRestart()
+            return
+        }
         // if app is coming from background, don't reset the activity stack
         if (appInBackground) {
             appInBackground = false
@@ -242,30 +255,101 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         return !this.isFinishing && !this.isDestroyed
     }
 
-    private fun handleIntent() {
-        val intent = this.intent ?: return
-        if (
-            intent.scheme?.equals(INTENT_SCHEME) == true &&
-            intent.data?.path?.contains(BACKUP_FILE_EXTN) == true
+    private fun isPostRestorePendingOrRestart(targetIntent: Intent? = this.intent): Boolean {
+        if (targetIntent?.getBooleanExtra(INTENT_RESTART_APP, false) == true) return true
+        return PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
+    }
+
+    private fun isBackupFileUri(uri: Uri?): Boolean {
+        if (uri == null) return false
+        val name = BackupHelper.getBackupFileNameFromUri(this, uri)
+        if (name.endsWith(BACKUP_FILE_EXTN, ignoreCase = true) ||
+            name.endsWith(BACKUP_FILE_EXTN_ALPHA, ignoreCase = true)
         ) {
-            Logger.i(LOG_TAG_UI, "handleIntent: backup intent")
-            handleRestoreProcess(intent.data)
-        } else if (intent.scheme?.equals(INTENT_SCHEME) == true) {
-            Logger.i(LOG_TAG_UI, "handleIntent: restore intent")
+            return true
+        }
+        val path = uri.path.orEmpty()
+        return path.endsWith(BACKUP_FILE_EXTN, ignoreCase = true) ||
+            path.endsWith(BACKUP_FILE_EXTN_ALPHA, ignoreCase = true)
+    }
+
+    private fun handleIntent() {
+        val currentIntent = this.intent ?: return
+        val scheme = currentIntent.scheme
+        val isSupportedFileScheme =
+            scheme.equals(INTENT_SCHEME, ignoreCase = true) ||
+                scheme.equals("file", ignoreCase = true)
+
+        if (isSupportedFileScheme && currentIntent.data != null) {
+            val uri = currentIntent.data
+            currentIntent.data = null
+            if (isBackupFileUri(uri)) {
+                Logger.i(LOG_TAG_UI, "handleIntent: backup intent")
+                handleRestoreProcess(uri)
+            } else {
+                Logger.i(LOG_TAG_UI, "handleIntent: non-backup uri intent ($uri)")
+                val expectedExtension =
+                    if (Utilities.isAlphaBuild()) BACKUP_FILE_EXTN_ALPHA else BACKUP_FILE_EXTN
+                showToastUiCentered(
+                    this,
+                    getString(R.string.brbs_restore_invalid_file, expectedExtension),
+                    Toast.LENGTH_LONG
+                )
+            }
+        } else if (isSupportedFileScheme) {
+            Logger.i(LOG_TAG_UI, "handleIntent: restore intent with null data")
             showToastUiCentered(
                 this,
                 getString(R.string.brbs_restore_no_uri_toast),
                 Toast.LENGTH_SHORT
             )
-        } else if (intent.getBooleanExtra(INTENT_RESTART_APP, false)) {
+        }
+
+        if (isPostRestorePendingOrRestart(currentIntent)) {
+            currentIntent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
             io {
                 // post-restore DB work must run here (fresh Room connections, post
                 // process restart): the restore worker's close()/reopen() cycle
                 // permanently poisons the previous process' RoomDatabase instances
-                RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                if (
+                    !Utilities.hasRemoteBlocklists(
+                        applicationContext,
+                        persistentState.remoteBlocklistTimestamp
+                    )
+                ) {
+                    RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                } else {
+                    RethinkBlocklistManager.readJson(
+                        applicationContext,
+                        RethinkBlocklistManager.DownloadType.REMOTE,
+                        persistentState.remoteBlocklistTimestamp
+                    )
+                }
+
+                if (
+                    persistentState.localBlocklistTimestamp > Constants.INIT_TIME_MS &&
+                        !Utilities.hasLocalBlocklists(
+                            applicationContext,
+                            persistentState.localBlocklistTimestamp
+                        )
+                ) {
+                    Logger.i(
+                        LOG_TAG_UI,
+                        "Local blocklist files missing after restore (ts=${persistentState.localBlocklistTimestamp}); disabling local blocklist until re-downloaded"
+                    )
+                    persistentState.localBlocklistTimestamp = Constants.INIT_TIME_MS
+                    persistentState.blocklistEnabled = false
+                }
+
                 RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
-                rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE)
+                rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
+                    PreferenceManager.getDefaultSharedPreferences(applicationContext)
+                        .edit(commit = true) {
+                            putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
+                        }
+                }
             }
         }
     }
@@ -283,8 +367,11 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         // alpha builds accept only .rbka backups, other builds only .rbk
         val expectedExtension =
             if (Utilities.isAlphaBuild()) BACKUP_FILE_EXTN_ALPHA else BACKUP_FILE_EXTN
-        val fileName = BackupHelper.getBackupFileNameFromUri(this, uri)
-        if (!fileName.endsWith(expectedExtension)) {
+        val fileName =
+            BackupHelper.getBackupFileNameFromUri(this, uri).ifBlank {
+                uri.path?.substringAfterLast('/').orEmpty()
+            }
+        if (fileName.isNotBlank() && !fileName.endsWith(expectedExtension, ignoreCase = true)) {
             Logger.w(
                 LOG_TAG_UI,
                 "invalid backup file selected: $fileName, expected extension: $expectedExtension"
@@ -325,8 +412,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         builder.setTitle(R.string.brbs_restore_dialog_title)
         builder.setMessage(R.string.brbs_restore_dialog_message)
         builder.setPositiveButton(getString(R.string.brbs_restore_dialog_positive)) { _, _ ->
-            val workId = startRestore(uri)
-            observeRestoreWorker(workId)
+            startAndObserveRestore(uri)
         }
 
         builder.setNegativeButton(getString(R.string.lbl_cancel)) { _, _ ->
@@ -338,38 +424,71 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         dialog.show()
     }
 
-    private fun startRestore(fileUri: Uri): java.util.UUID? {
-        if (BackupHelper.isBackupRestoreActive(this)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "backup/restore already active, dropping restore")
-            showToastUiCentered(
-                this,
-                getString(R.string.brbs_backup_restore_in_progress),
-                Toast.LENGTH_SHORT
-            )
-            return null
-        }
-        Logger.i(LOG_TAG_BACKUP_RESTORE, "invoke worker to initiate the restore process")
-        val data = Data.Builder()
-        data.putString(BackupHelper.DATA_BUILDER_RESTORE_URI, fileUri.toString())
-
-        val importWorker =
-            OneTimeWorkRequestBuilder<RestoreAgent>()
-                .setInputData(data.build())
-                .setBackoffCriteria(
-                    BackoffPolicy.LINEAR,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS
+    private fun startAndObserveRestore(fileUri: Uri) {
+        lifecycleScope.launch {
+            val active = withContext(Dispatchers.IO) {
+                BackupHelper.isBackupRestoreActive(this@HomeScreenActivity)
+            }
+            if (active) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "backup/restore already active, dropping restore")
+                showToastUiCentered(
+                    this@HomeScreenActivity,
+                    getString(R.string.brbs_backup_restore_in_progress),
+                    Toast.LENGTH_SHORT
                 )
-                .addTag(RestoreAgent.TAG)
-                .build()
-        // unique work shared with backup: a concurrent backup or restore would
-        // close/copy the same database files and corrupt them
-        WorkManager.getInstance(this).enqueueUniqueWork(
-            BackupHelper.BACKUP_RESTORE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
-            importWorker
-        )
-        return importWorker.id
+                return@launch
+            }
+            try {
+                contentResolver.takePersistableUriPermission(
+                    fileUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Non-persistable URI grants still remain valid for the active process/worker
+            }
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "invoke worker to initiate the restore process")
+            val data = Data.Builder()
+            data.putString(BackupHelper.DATA_BUILDER_RESTORE_URI, fileUri.toString())
+
+            val importWorker =
+                OneTimeWorkRequestBuilder<RestoreAgent>()
+                    .setInputData(data.build())
+                    .setBackoffCriteria(
+                        BackoffPolicy.LINEAR,
+                        WorkRequest.MIN_BACKOFF_MILLIS,
+                        TimeUnit.MILLISECONDS
+                    )
+                    .addTag(RestoreAgent.TAG)
+                    .build()
+            // unique work shared with backup: a concurrent backup or restore would
+            // close/copy the same database files and corrupt them
+            val workManager = WorkManager.getInstance(applicationContext)
+            workManager.enqueueUniqueWork(
+                BackupHelper.BACKUP_RESTORE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                importWorker
+            )
+            val accepted = try {
+                withContext(Dispatchers.IO) {
+                    workManager.getWorkInfosForUniqueWork(BackupHelper.BACKUP_RESTORE_WORK_NAME)
+                        .get()
+                        .any { it.id == importWorker.id }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                true
+            }
+            if (!accepted) {
+                showToastUiCentered(
+                    this@HomeScreenActivity,
+                    getString(R.string.brbs_backup_restore_in_progress),
+                    Toast.LENGTH_SHORT
+                )
+                return@launch
+            }
+            observeRestoreWorker(importWorker.id)
+        }
     }
 
     private fun observeRestoreWorker(workId: java.util.UUID?) {
@@ -387,25 +506,18 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
                 "WorkManager state: ${workInfo.state} for ${RestoreAgent.TAG}"
             )
             if (WorkInfo.State.SUCCEEDED == workInfo.state) {
-                showToastUiCentered(
-                    this,
-                    getString(R.string.brbs_restore_complete_toast),
-                    Toast.LENGTH_SHORT
-                )
-                workManager.pruneWork()
-                // restart the app so that Room gets fresh SQLite connections
-                lifecycleScope.launch {
-                    delay(1000.milliseconds)
-                    restartApp()
-                }
+                val logsSkipped = workInfo.outputData.getBoolean(BackupHelper.DATA_LOGS_SKIPPED, false)
+                triggerRestoreRestart(logsSkipped)
             } else if (
                 WorkInfo.State.CANCELLED == workInfo.state ||
                 WorkInfo.State.FAILED == workInfo.state
             ) {
+                val reason = workInfo.outputData.getString(BackupHelper.DATA_ERROR_REASON)
+                val msgRes = BackupHelper.resolveRestoreErrorMessageRes(reason)
                 showToastUiCentered(
                     this,
-                    getString(R.string.brbs_restore_no_uri_toast),
-                    Toast.LENGTH_SHORT
+                    getString(msgRes),
+                    Toast.LENGTH_LONG
                 )
                 // no cancelAllWorkByTag here: the observed work is already terminal and
                 // a tag-scoped cancel would only kill a different, running restore
@@ -416,13 +528,23 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         }
     }
 
-    private fun restartApp() {
-        val pm: PackageManager = packageManager
-        val intent = pm.getLaunchIntentForPackage(packageName) ?: return
-        val mainIntent = Intent.makeRestartActivityTask(intent.component)
-        mainIntent.putExtra(INTENT_RESTART_APP, true)
-        startActivity(mainIntent)
-        Runtime.getRuntime().exit(0)
+    private fun triggerRestoreRestart(logsSkipped: Boolean = false) {
+        if (restoreRestartScheduled) return
+        restoreRestartScheduled = true
+        val toastRes =
+            if (logsSkipped) R.string.brbs_restore_complete_logs_skipped_toast
+            else R.string.brbs_restore_complete_toast
+        showToastUiCentered(
+            this,
+            getString(toastRes),
+            Toast.LENGTH_LONG
+        )
+        WorkManager.getInstance(applicationContext).pruneWork()
+        // restart the app so that Room gets fresh SQLite connections
+        lifecycleScope.launch {
+            delay(1000.milliseconds)
+            BackupHelper.restartApp(applicationContext)
+        }
     }
 
     private fun observeAppState() {
@@ -445,7 +567,9 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         if (persistentState.defaultDnsUrl.contains("dns.google.com")) {
             persistentState.defaultDnsUrl = Constants.DEFAULT_DNS_LIST[2].url
         }
-        moveRemoteBlocklistFileFromAsset()
+        if (!isPostRestorePendingOrRestart(this.intent)) {
+            moveRemoteBlocklistFileFromAsset()
+        }
 
         try {
             io {
@@ -527,7 +651,11 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
             // already there is a remote blocklist file available
             if (
                 persistentState.remoteBlocklistTimestamp >
-                Constants.PACKAGED_REMOTE_FILETAG_TIMESTAMP
+                Constants.PACKAGED_REMOTE_FILETAG_TIMESTAMP &&
+                Utilities.hasRemoteBlocklists(
+                    this@HomeScreenActivity,
+                    persistentState.remoteBlocklistTimestamp
+                )
             ) {
                 RethinkBlocklistManager.readJson(
                     this,
@@ -554,8 +682,9 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
     private fun isBackupOrRestoreIntent(): Boolean {
         val currentIntent = this.intent ?: return false
-        return currentIntent.scheme?.equals(INTENT_SCHEME) == true ||
-            currentIntent.getBooleanExtra(INTENT_RESTART_APP, false)
+        return currentIntent.scheme?.equals(INTENT_SCHEME, ignoreCase = true) == true ||
+            currentIntent.scheme?.equals("file", ignoreCase = true) == true ||
+            isPostRestorePendingOrRestart(currentIntent)
     }
 
     @SuppressLint("InlinedApi")

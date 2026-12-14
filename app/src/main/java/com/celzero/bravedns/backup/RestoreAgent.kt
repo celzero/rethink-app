@@ -17,18 +17,34 @@ package com.celzero.bravedns.backup
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageInfo
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteFullException
 import android.net.Uri
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_ERROR_REASON
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_LOGS_SKIPPED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_APP_DB_MIGRATION_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_CORRUPT_APP_DB
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_DB_SWAP_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_INVALID_INPUT
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_MISSING_APP_DB
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_NEWER_BACKUP
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_PREFS_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_STORAGE_FULL
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_UNKNOWN
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_UNSUPPORTED_VERSION
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_UNZIP_FAILED
 import com.celzero.bravedns.backup.BackupHelper.Companion.METADATA_FILENAME
+import com.celzero.bravedns.backup.BackupHelper.Companion.PREF_PENDING_POST_RESTORE
 import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
@@ -44,22 +60,22 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.deleteRecursive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
 import java.io.FileInputStream
 import java.io.ObjectInputStream
-import androidx.core.content.edit
-import com.celzero.bravedns.BuildConfig
-import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 
 class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams), KoinComponent {
 
-    private val logDatabase by inject<LogDatabase>()
-    private val appDatabase by inject<AppDatabase>()
     private val appConfig by inject<AppConfig>()
-    private val persistentState by inject<PersistentState>()
+    internal var lastErrorReason: String = ERR_UNKNOWN
+        private set
+    internal var logsSkipped: Boolean = false
+        private set
 
     companion object {
         const val TAG = "RestoreAgent"
@@ -75,6 +91,16 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
         // file name prefix for the throwaway copies used to rehearse migrations
         private const val PROBE_PREFIX = "restore_probe_"
+
+        // must match PersistentState.firstTimeLaunch key
+        private const val PREF_FIRST_TIME_LAUNCH = "is_first_time_launch"
+
+        // device-local prefs that belong to this install/device rather than a backup archive
+        private val DEVICE_LOCAL_PREF_KEYS = setOf(
+            "firebase_user_token",
+            "firebase_user_token_timestamp",
+            "app_test_mode"
+        )
 
         /**
          * Reconciles subscription rows after a backup restore.
@@ -131,13 +157,13 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         Logger.i(LOG_TAG_BACKUP_RESTORE, "restore worker started, workId? $id, isStopped? $isStopped")
         val restoreUri = inputData.getString(DATA_BUILDER_RESTORE_URI)?.toUri()
         val restorePath = inputData.getString(DATA_BUILDER_RESTORE_PATH)
         if (restoreUri == null && restorePath == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "restore uri and path are null, return failure")
-            return Result.failure()
+            return@withContext Result.failure(workDataOf(DATA_ERROR_REASON to ERR_INVALID_INPUT))
         }
 
         Logger.d(
@@ -146,21 +172,29 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         )
         val result = startRestore(restoreUri, restorePath)
 
-        Logger.i(LOG_TAG_BACKUP_RESTORE, "completed restore process, is successful? $result")
-        return if (result) {
-            Result.success()
+        Logger.i(
+            LOG_TAG_BACKUP_RESTORE,
+            "completed restore process, is successful? $result, logsSkipped? $logsSkipped"
+        )
+        if (result) {
+            Result.success(workDataOf(DATA_LOGS_SKIPPED to logsSkipped))
         } else {
-            Result.failure()
+            Result.failure(workDataOf(DATA_ERROR_REASON to lastErrorReason))
         }
     }
 
     private suspend fun startRestore(importUri: Uri?, importPath: String? = null): Boolean {
+        lastErrorReason = ERR_UNKNOWN
+        logsSkipped = false
         // a failed restore must not leave a previously-running tunnel down
         val vpnWasRunning = VpnController.hasTunnel()
         VpnController.stopAwait("bkup", context)
         val restored = try {
             doRestore(importUri, importPath)
         } catch (e: Exception) {
+            if (isStorageFullError(e)) {
+                lastErrorReason = ERR_STORAGE_FULL
+            }
             Logger.crash(
                 LOG_TAG_BACKUP_RESTORE,
                 "exception during restore process, reason? ${e.message}",
@@ -172,13 +206,14 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         return restored
     }
 
-    private suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
+    private fun doRestore(importUri: Uri?, importPath: String?): Boolean {
         val tempDir = getTempDir(context)
         // clear leftovers of a previously failed restore so a partial unzip of
         // one backup cannot contaminate the next
         deleteRecursive(tempDir)
         if (!tempDir.exists() && !tempDir.mkdirs()) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create temp dir ${tempDir.path}")
+            lastErrorReason = ERR_UNZIP_FAILED
             return false
         }
         Logger.d(LOG_TAG_BACKUP_RESTORE, "restore process, temp file dir: ${tempDir.path}")
@@ -189,12 +224,16 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                 unzipped = unzip(input, tempDir.path)
             }
         } else {
-            context.contentResolver.openInputStream(importUri ?: return false)?.use { input ->
+            context.contentResolver.openInputStream(importUri ?: run {
+                lastErrorReason = ERR_INVALID_INPUT
+                return false
+            })?.use { input ->
                 unzipped = unzip(input, tempDir.path)
             }
         }
         if (!unzipped) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
+            lastErrorReason = ERR_UNZIP_FAILED
             return false
         }
 
@@ -203,13 +242,32 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             return false
         }
 
-        if (!restoreSharedPreferencesFromFile(tempDir)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
+        // 1. Validate database backup verdicts before mutating any on-disk state
+        val usableDatabases = validateDatabaseBackup(tempDir) ?: run {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "database backup validation failed; aborting restore")
             return false
         }
 
-        if (!restoreDatabaseFile(tempDir)) {
+        // 2. Parse and validate shared preferences in memory before touching disk
+        val parsedPrefs = readAndValidateSharedPreferences(tempDir) ?: run {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to read shared preferences from backup")
+            lastErrorReason = ERR_PREFS_FAILED
+            return false
+        }
+
+        // 3. Atomically swap validated database files
+        if (!applyValidatedDatabaseRestore(usableDatabases)) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
+            lastErrorReason = ERR_DB_SWAP_FAILED
+            return false
+        }
+
+        // 4. Commit shared preferences only after DB swap succeeds, preserving device-local keys
+        //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
+        //    runs any required version migrations after process restart.
+        if (!applySharedPreferences(parsedPrefs)) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
+            lastErrorReason = ERR_PREFS_FAILED
             return false
         }
 
@@ -218,21 +276,24 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             wireGuardCleanup()
         }
 
-        // HomeScreenActivity's INTENT_RESTART_APP branch ->
-        // RefreshDatabase.ACTION_REFRESH_RESTORE.
-        updateLatestVersion()
-
         deleteRecursive(tempDir)
+        BackupHelper.isRestoreRestartPending = true
         return true
     }
 
-    private fun validateMetadata(tempDir: File): Boolean {
+    internal fun validateMetadata(tempDir: File): Boolean {
         val prefsVersion = readPrefsBackupVersion(tempDir)
-        if (prefsVersion != null && prefsVersion >= MIN_SUPPORTED_BACKUP_VERSION) return true
-
-        val metadataVersion = readMetadataVersion(tempDir) ?: return false
-        return metadataVersion >= MIN_SUPPORTED_BACKUP_VERSION &&
-            persistentState.appVersion >= metadataVersion
+        val metadataVersion = readMetadataVersion(tempDir)
+        val version = prefsVersion ?: metadataVersion
+        if (version == null) {
+            lastErrorReason = ERR_UNSUPPORTED_VERSION
+            return false
+        }
+        if (version < MIN_SUPPORTED_BACKUP_VERSION) {
+            lastErrorReason = ERR_UNSUPPORTED_VERSION
+            return false
+        }
+        return true
     }
 
     private fun readPrefsBackupVersion(tempDir: File): Int? {
@@ -256,7 +317,11 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             val metadata = File(tempDir, METADATA_FILENAME).readText()
             if (!metadata.contains(VERSION)) return null
             // format: "version:<int>|package:<pkg>|createdTs:<ts>"
-            metadata.split("|").first().split(":")[1].toIntOrNull()?.takeIf { it > 0 }
+            metadata.split("|")
+                .firstOrNull { it.startsWith("$VERSION:") }
+                ?.substringAfter(':')
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
         } catch (e: Exception) {
             Logger.crash(
                 LOG_TAG_BACKUP_RESTORE,
@@ -267,34 +332,57 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun restoreSharedPreferencesFromFile(tempDir: File): Boolean {
+    internal fun readAndValidateSharedPreferences(tempDir: File): Map<String, Any?>? {
+        val file = File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME)
+        if (!file.exists()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "shared prefs backup file missing: ${file.path}")
+            return null
+        }
         return try {
-            val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            ObjectInputStream(FileInputStream(File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME))).use { input ->
-                @Suppress("UNCHECKED_CAST")
-                val backup = input.readObject() as Map<String, *>
-                prefs.edit {
-                    clear()
-                    backup.forEach { (key, value) ->
-                        if (!shouldRestorePref(key)) {
-                            Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping security pref: $key")
-                            return@forEach
-                        }
-                        when (value) {
-                            is Boolean -> putBoolean(key, value)
-                            is Float -> putFloat(key, value)
-                            is Int -> putInt(key, value)
-                            is Long -> putLong(key, value)
-                            is String -> putString(key, value)
-                            else -> Logger.w(
-                                LOG_TAG_BACKUP_RESTORE,
-                                "skipping pref of unsupported type: $key"
-                            )
-                        }
+            ObjectInputStream(FileInputStream(file)).use { input ->
+                val raw = input.readObject() as? Map<*, *> ?: return null
+                val out = LinkedHashMap<String, Any?>(raw.size)
+                raw.forEach { (k, v) ->
+                    if (k is String) {
+                        out[k] = v
                     }
                 }
-                Logger.i(LOG_TAG_BACKUP_RESTORE, "restored ${backup.size} shared pref entries")
+                out
             }
+        } catch (e: Exception) {
+            Logger.crash(
+                LOG_TAG_BACKUP_RESTORE,
+                "exception while reading shared pref backup, reason? ${e.message}",
+                e
+            )
+            null
+        }
+    }
+
+    internal fun applySharedPreferences(backup: Map<String, Any?>): Boolean {
+        return try {
+            val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+            // Snapshot device-local / security entries before clear() so they survive restore
+            val preservedEntries = prefs.all.filterKeys { !shouldRestorePref(it) }
+            prefs.edit(commit = true) {
+                clear()
+                backup.forEach { (key, value) ->
+                    if (!shouldRestorePref(key)) {
+                        Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping protected/local pref: $key")
+                        return@forEach
+                    }
+                    putPrefValue(this, key, value)
+                }
+                preservedEntries.forEach { (key, value) ->
+                    putPrefValue(this, key, value)
+                }
+                // Restored installs must never fall back into first-time onboarding
+                putBoolean(PREF_FIRST_TIME_LAUNCH, false)
+                // Persisted across process restart so HomeScreenActivity reconciles even if
+                // INTENT_RESTART_APP is dropped by launcher/singleTask intent routing
+                putBoolean(PREF_PENDING_POST_RESTORE, true)
+            }
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "restored ${backup.size} shared pref entries")
             true
         } catch (e: Exception) {
             Logger.crash(
@@ -306,12 +394,33 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    // encryption key material must never come from a backup; the device generates
-    // its own (androidx.security keyset, master key)
+    private fun putPrefValue(editor: SharedPreferences.Editor, key: String, value: Any?) {
+        when (value) {
+            is Boolean -> editor.putBoolean(key, value)
+            is Float -> editor.putFloat(key, value)
+            is Int -> editor.putInt(key, value)
+            is Long -> editor.putLong(key, value)
+            is String -> editor.putString(key, value)
+            is Set<*> -> {
+                val strings = value.filterIsInstance<String>().toSet()
+                editor.putStringSet(key, strings)
+            }
+            else -> Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "skipping pref of unsupported type for $key: ${value?.javaClass?.simpleName}"
+            )
+        }
+    }
+
+    // Encryption key material, device-local tokens, and restore-control flags must never
+    // be overwritten from a backup archive.
     private fun shouldRestorePref(key: String): Boolean {
         return !key.contains("androidx.security", ignoreCase = true) &&
-                !key.contains("keyset", ignoreCase = true) &&
-                !key.contains("master_key", ignoreCase = true)
+            !key.contains("keyset", ignoreCase = true) &&
+            !key.contains("master_key", ignoreCase = true) &&
+            key !in DEVICE_LOCAL_PREF_KEYS &&
+            key != PREF_FIRST_TIME_LAUNCH &&
+            key != PREF_PENDING_POST_RESTORE
     }
 
     // verdict for a single database file from the backup
@@ -319,81 +428,112 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         // proven usable: swap it in
         RESTORE,
 
-        // not usable by this build: keep the current database
+        // optional database not usable by this build: keep the current database
         SKIP,
 
-        // fatal: abort the whole database restore, change nothing on disk
+        // fatal: abort the whole restore, change nothing on disk
         ABORT
     }
 
-    // Replace the database files with the ones from the backup. Returns false only
-    // for fatal problems (missing/corrupt files, or an app database newer than this
-    // build); an individually unusable database is skipped and the rest proceeds.
-    private fun restoreDatabaseFile(tempDir: File): Boolean {
+    // Validate backup database files before touching preferences or on-disk DB files.
+    // AppDatabase is mandatory (any failure aborts); LogDatabase is optional (absent,
+    // corrupt, newer, or unmigratable log DBs are skipped so settings/rules restore cleanly).
+    internal fun validateDatabaseBackup(tempDir: File): List<File>? {
         val files = tempDir.listFiles()
         if (files == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "files to restore is empty, path: ${tempDir.path}")
-            return false
+            lastErrorReason = ERR_MISSING_APP_DB
+            return null
         }
 
-        val mainNames = listOf(AppDatabase.DATABASE_NAME, LogDatabase.LOGS_DATABASE_NAME)
-        val mainFiles = mainNames.map { name ->
-            files.firstOrNull { it.name == name } ?: run {
-                Logger.w(
-                    LOG_TAG_BACKUP_RESTORE,
-                    "backup is missing database file: $name, found: ${files.map { it.name }}"
-                )
-                return false
-            }
+        val appDbFile = files.firstOrNull { it.name == AppDatabase.DATABASE_NAME } ?: run {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "backup is missing required database file: ${AppDatabase.DATABASE_NAME}, found: ${files.map { it.name }}"
+            )
+            lastErrorReason = ERR_MISSING_APP_DB
+            return null
         }
 
-        // a file that is not even a sqlite database must never replace the working one
-        mainFiles.forEach { file ->
-            if (!AppDatabase.isValidSQLiteFile(file)) {
-                Logger.w(
-                    LOG_TAG_BACKUP_RESTORE,
-                    "backup db file is not a valid sqlite file: ${file.name}, " +
-                        "size: ${file.length()}; aborting database restore"
-                )
-                return false
-            }
+        if (!AppDatabase.isValidSQLiteFile(appDbFile)) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "backup app db file is not a valid sqlite file: ${appDbFile.name}, size: ${appDbFile.length()}; aborting restore"
+            )
+            lastErrorReason = ERR_CORRUPT_APP_DB
+            return null
         }
 
-        val verdicts = mainFiles.associateWith { assessBackupDb(it) }
-        if (DbVerdict.ABORT in verdicts.values) return false
+        val appVerdict = assessBackupDb(appDbFile, isRequired = true)
+        if (appVerdict != DbVerdict.RESTORE) {
+            return null
+        }
 
-        val usable = verdicts.filterValues { it == DbVerdict.RESTORE }.keys
+        val usable = mutableListOf(appDbFile)
+        val logDbFile = files.firstOrNull { it.name == LogDatabase.LOGS_DATABASE_NAME }
+        if (logDbFile == null) {
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "backup does not contain ${LogDatabase.LOGS_DATABASE_NAME}; skipping logs")
+            return usable
+        }
 
-        // remove stale sidecar files of the current databases so they cannot be
-        // recovered onto the restored main file. Sidecar handling is tolerant of
-        // every on-disk state: WAL (normal), TRUNCATE journal (low-RAM devices,
-        // "-journal" suffix), PERSIST journal (some OEMs), or no sidecars at all.
-        deleteDatabaseSidecarFiles()
+        if (!AppDatabase.isValidSQLiteFile(logDbFile)) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "backup log db is not a valid sqlite file (${logDbFile.length()} bytes); skipping logs"
+            )
+            logsSkipped = true
+            return usable
+        }
 
+        if (assessBackupDb(logDbFile, isRequired = false) == DbVerdict.RESTORE) {
+            usable.add(logDbFile)
+        } else {
+            logsSkipped = true
+        }
+        return usable
+    }
+
+    private fun applyValidatedDatabaseRestore(usable: Collection<File>): Boolean {
+        if (usable.isEmpty()) return false
+        deleteDatabaseSidecarFiles(usable.map { it.name })
         usable.forEach { file ->
             if (!swapDatabaseFile(file)) return false
         }
+        deleteDatabaseSidecarFiles(usable.map { it.name })
         return true
     }
 
-    private fun assessBackupDb(file: File): DbVerdict {
+    private fun assessBackupDb(file: File, isRequired: Boolean): DbVerdict {
         val backupVersion = readUserVersion(file)
         val currentVersion = currentVersionOf(file.name)
+        if (backupVersion <= 0) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "backup ${file.name} has invalid user_version=$backupVersion")
+            if (isRequired) {
+                lastErrorReason = ERR_CORRUPT_APP_DB
+                return DbVerdict.ABORT
+            }
+            return DbVerdict.SKIP
+        }
         if (backupVersion > currentVersion) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
                 "backup ${file.name} (v$backupVersion) is newer than the app (v$currentVersion)"
             )
-            // Room cannot downgrade; a newer app database would brick the install,
-            // a newer log database is simply not worth risking over current logs
-            return if (file.name == AppDatabase.DATABASE_NAME) DbVerdict.ABORT else DbVerdict.SKIP
+            if (isRequired) {
+                lastErrorReason = ERR_NEWER_BACKUP
+                return DbVerdict.ABORT
+            }
+            return DbVerdict.SKIP
         }
         if (!probeMigrations(file)) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
-                "backup ${file.name} cannot be migrated to the current schema; " +
-                    "keeping the current database"
+                "backup ${file.name} cannot be migrated to the current schema"
             )
+            if (isRequired) {
+                lastErrorReason = ERR_APP_DB_MIGRATION_FAILED
+                return DbVerdict.ABORT
+            }
             return DbVerdict.SKIP
         }
         return DbVerdict.RESTORE
@@ -416,13 +556,30 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    // schema version this build is running, straight from the live singletons --
-    // never hardcoded, so it can never drift from the migration chain
+    // Schema version this build expects, read directly from the Room companion
+    // constants without opening the live singletons (important so LogDatabase is not
+    // lazily opened right before its on-disk file is swapped).
     private fun currentVersionOf(dbName: String): Int {
         return when (dbName) {
-            AppDatabase.DATABASE_NAME -> appDatabase.openHelper.writableDatabase.version
-            else -> logDatabase.openHelper.writableDatabase.version
+            AppDatabase.DATABASE_NAME -> AppDatabase.SCHEMA_VERSION
+            else -> LogDatabase.SCHEMA_VERSION
         }
+    }
+
+    private fun isStorageFullError(e: Throwable?): Boolean {
+        var current = e
+        while (current != null) {
+            if (current is SQLiteFullException) return true
+            val msg = current.message.orEmpty()
+            if (msg.contains("ENOSPC", ignoreCase = true) ||
+                msg.contains("No space left", ignoreCase = true) ||
+                msg.contains("database or disk is full", ignoreCase = true)
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     // Rehearse the restore on a throwaway copy: the backup file is copied to a
@@ -474,10 +631,13 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun deleteDatabaseSidecarFiles() {
-        listOf(AppDatabase.DATABASE_NAME, LogDatabase.LOGS_DATABASE_NAME).forEach { name ->
+    private fun deleteDatabaseSidecarFiles(dbNames: Collection<String>) {
+        dbNames.forEach { name ->
             DB_SIDECAR_SUFFIXES.forEach { suffix ->
-                deleteDatabaseFilesByName(name + suffix)
+                val sidecar = context.getDatabasePath(name + suffix)
+                if (sidecar.exists() && !sidecar.delete()) {
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to delete database sidecar: ${sidecar.path}")
+                }
             }
         }
     }
@@ -556,24 +716,4 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     }
 
     // endregion
-
-    private fun updateLatestVersion() {
-        if (isNewVersion()) {
-            persistentState.appVersion = getLatestVersion()
-            Logger.i(LOG_TAG_BACKUP_RESTORE, "app version updated to ${persistentState.appVersion}")
-        } else {
-            Logger.i(LOG_TAG_BACKUP_RESTORE, "no need to update app version")
-        }
-    }
-
-    private fun isNewVersion(): Boolean {
-        val versionStored = persistentState.appVersion
-        val version = getLatestVersion()
-        return (version != 0 && version != versionStored)
-    }
-
-    private fun getLatestVersion(): Int {
-        Logger.i(LOG_TAG_UI, "base version code: ${BuildConfig.BASE_VERSION_CODE}")
-        return BuildConfig.BASE_VERSION_CODE
-    }
 }
