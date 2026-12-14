@@ -554,7 +554,7 @@ class AppInfoActivity : BaseActivity(R.layout.activity_app_details) {
                 )
             mb.iconTint =
                 ColorStateList.valueOf(
-                    UIUtils.fetchColor(this, R.attr.homeScreenHeaderTextColor)
+                    UIUtils.fetchColor(this, R.attr.invertedPrimaryTextColor)
                 )
         } else {
             mb.backgroundTintList =

@@ -171,7 +171,7 @@ class DnsRecordTypesBottomSheet : BaseBottomSheetDialogFragment() {
     private fun selectToggleBtnUi(b: MaterialButton) {
         b.backgroundTintList =
             ColorStateList.valueOf(fetchToggleBtnColors(requireContext(), R.color.accentGood))
-        b.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.homeScreenHeaderTextColor))
+        b.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(b: MaterialButton) {

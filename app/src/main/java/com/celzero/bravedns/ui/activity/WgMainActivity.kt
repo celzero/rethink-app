@@ -262,7 +262,7 @@ class WgMainActivity :
     private fun selectToggleBtnUi(b: MaterialButton) {
         b.backgroundTintList =
             ColorStateList.valueOf(fetchToggleBtnColors(this, R.color.accentGood))
-        b.setTextColor(UIUtils.fetchColor(this, R.attr.homeScreenHeaderTextColor))
+        b.setTextColor(UIUtils.fetchColor(this, R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(b: MaterialButton) {

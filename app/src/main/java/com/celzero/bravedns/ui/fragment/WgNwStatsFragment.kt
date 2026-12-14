@@ -210,7 +210,7 @@ class WgNwStatsFragment : Fragment(R.layout.fragment_wg_nw_stats) {
             ColorStateList.valueOf(
                 UIUtils.fetchToggleBtnColors(requireContext(), R.color.accentGood)
             )
-        mb.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.homeScreenHeaderTextColor))
+        mb.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(mb: MaterialButton) {
