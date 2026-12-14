@@ -51,15 +51,15 @@
     <string name="lbl_create" translatable="true">Create</string>
     <string name="lbl_qr_code" translatable="true">QR Code</string>
     <string name="lbl_import" translatable="true">Import</string>
-    <string name="import_rules_guide_domain" translatable="true">• Plain-text file (one domain/wildcard/URL per line, or /etc/hosts lines like 0.0.0.0 example.com)\n• Comments (# or !) and loopback hosts are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal domain rules allowed</string>
-    <string name="import_rules_guide_ip" translatable="true">• Plain-text file (one IP, CIDR subnet, wildcard, or IP:port per line)\n• Examples: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, ffff::/104, [::1]:8080\n• Comments (# or ;) and blank lines are ignored\n• Matching universal rules are updated to the selected action\n• Maximum %1$s universal IP rules allowed</string>
-    <string name="import_rules_preview_summary" translatable="true">Valid: %1$s (New: %2$s, Existing: %3$s)\nDuplicates: %4$s · Invalid skipped: %5$s</string>
-    <string name="import_rules_summary" translatable="true">Added: %1$s\nUpdated: %2$s\nUnchanged: %3$s\nInvalid skipped: %4$s</string>
-    <string name="import_rules_limit_exceeded" translatable="true">Maximum %1$s universal rules allowed (current: %2$s, new: %3$s).</string>
+    <string name="import_rules_guide_domain" translatable="true">• Plain-text file: one domain, wildcard, or URL per line (or hosts-file lines like 0.0.0.0 example.com)\n• Comments (# or !) and localhost entries are ignored\n• Existing universal rules are updated to the selected action\n• Up to %1$s universal domain rules allowed</string>
+    <string name="import_rules_guide_ip" translatable="true">• Plain-text file: one IP, CIDR range, wildcard, or IP:port per line\n• Examples: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, [::1]:8080\n• Comments (# or ;) and blank lines are ignored\n• Existing universal rules are updated to the selected action\n• Up to %1$s universal IP rules allowed</string>
+    <string name="import_rules_preview_summary" translatable="true">Valid: %1$s (New: %2$s, Existing: %3$s)\nDuplicates: %4$s · Invalid (skipped): %5$s</string>
+    <string name="import_rules_summary" translatable="true">Added: %1$s\nUpdated: %2$s\nUnchanged: %3$s\nInvalid (skipped): %4$s</string>
+    <string name="import_rules_limit_exceeded" translatable="true">Limit of %1$s universal rules exceeded (current: %2$s, new: %3$s).</string>
     <string name="import_rules_err_file" translatable="true">Could not read plain-text rules from the selected file.</string>
-    <string name="import_rules_err_file_too_large" translatable="true">Selected file exceeds the maximum supported size (up to %1$s universal rules allowed).</string>
-    <string name="import_rules_err_no_valid_rules" translatable="true">No valid rules found in file (skipped: %1$s).</string>
-    <string name="import_rules_non_ascii_notice" translatable="true">Non-ASCII domains: %1$s converted to ASCII, %2$s skipped</string>
+    <string name="import_rules_err_file_too_large" translatable="true">This file is too large to import (up to %1$s universal rules allowed).</string>
+    <string name="import_rules_err_no_valid_rules" translatable="true">No valid rules found in this file (%1$s skipped).</string>
+    <string name="import_rules_non_ascii_notice" translatable="true">International domains: %1$s converted, %2$s skipped</string>
     <string name="lbl_wireguard" translatable="true">WireGuard</string>
     <string name="lbl_public_key" translatable="true">Public Key</string>
     <string name="lbl_addresses" translatable="true">Addresses</string>
@@ -95,8 +95,7 @@
     <string name="proxy_app_routed_via" translatable="true">Routed via %1$s</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s is already routed via %2$s. Remove it there first.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Apps (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 proxy is on</string>
+    <string name="settings_proxy_heading_on" translatable="true">%1$s proxy is on</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d WireGuard config is on</item>
         <item quantity="other">%1$d WireGuard configs are on</item>
@@ -107,38 +106,32 @@
     <string name="socks5_auth_user" translatable="true">Username: %1$s</string>
     <string name="socks5_options_title" translatable="true">Options</string>
     <string name="socks5_forwarder_title" translatable="true">Forwarder app</string>
-    <string name="socks5_forwarder_desc" translatable="true">The app that runs the SOCKS5 server on this device. Its own traffic is never sent back into SOCKS5.</string>
+    <string name="proxy_forwarder_desc" translatable="true">The app that runs the proxy server on this device. Its own traffic is never sent back into this proxy.</string>
     <string name="socks5_revert" translatable="true">Revert</string>
-    <string name="socks5_saved_toast" translatable="true">SOCKS5 settings saved</string>
+    <string name="proxy_saved_toast" translatable="true">Proxy settings saved</string>
     <string name="socks5_discard_title" translatable="true">Discard unsaved changes?</string>
-    <string name="socks5_discard" translatable="true">Discard</string>
     <string name="socks5_all_apps_label" translatable="true">All apps</string>
-    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 is routing all apps. Switch SOCKS5 to Advanced first.</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 is routing all apps. Turn off SOCKS5 or disable \"Route all apps\" first.</string>
     <string name="socks5_uptime" translatable="true">%1$s · up %2$s</string>
-    <string name="socks5_lockdown_loopback" translatable="true">Always on while Android\'s \"Block connections without VPN\" is on: Android blocks apps outside the VPN, so the forwarder app\'s traffic goes through Rethink. <u>See VPN settings</u>.</string>
+    <string name="socks5_lockdown_loopback" translatable="true">Always enabled while Android\'s \"Block connections without VPN\" is active, because Android blocks apps excluded from the VPN. <u>See VPN settings</u>.</string>
     <string name="proxy_route_all_apps_title" translatable="true">Route all apps</string>
-    <string name="socks5_route_all_apps_desc" translatable="true">Forward connections from all apps through this SOCKS5 proxy.</string>
-    <string name="http_route_all_apps_desc" translatable="true">Forward connections from all apps through this HTTP proxy.</string>
-    <string name="settings_http_proxy_heading_on" translatable="true">HTTP proxy is on</string>
-    <string name="settings_http_proxy_status" translatable="true">%1$s · %2$s</string>
-    <string name="http_proxy_forwarder_desc" translatable="true">The app that runs the HTTP proxy server on this device. Its own traffic is never sent back into this HTTP proxy.</string>
-    <string name="http_proxy_saved_toast" translatable="true">HTTP proxy settings saved</string>
+    <string name="proxy_route_all_apps_desc" translatable="true">Forward connections from all apps through this proxy.</string>
 
-    <string name="proxy_list_subtitle_single_active" translatable="true">Only one proxy can be active at a time</string>
+    <string name="proxy_list_subtitle_single_active" translatable="true">Only one profile in this list can be active at a time</string>
     <string name="proxy_list_empty_title" translatable="true">No %1$s proxies added</string>
     <string name="proxy_list_empty_desc" translatable="true">Add a proxy endpoint to route selected apps or all traffic.</string>
     <string name="proxy_list_add_btn" translatable="true">Add proxy</string>
     <string name="proxy_list_switched_toast" translatable="true">Switched to %1$s</string>
-    <string name="proxy_list_active_no_apps_warning" translatable="true">No apps selected — tap to pick apps or enable Route all apps</string>
+    <string name="proxy_list_active_no_apps_warning" translatable="true">No apps selected. Choose apps or turn on \"Route all apps\".</string>
     <string name="proxy_list_chip_auth" translatable="true">Auth</string>
     <string name="proxy_list_chip_forwarder" translatable="true">Via %1$s</string>
 
-    <string name="proxy_editor_server_tip" translatable="true">Leave name blank to use the server address. Valid ports: 1–65535 (1024–65535 for LAN).</string>
+    <string name="proxy_editor_server_tip" translatable="true">Leave the name blank to use the server address. Valid ports: 1-65535.</string>
     <string name="proxy_editor_err_host_invalid" translatable="true">Enter a valid hostname or IP address</string>
     <string name="proxy_editor_save_activate" translatable="true">Save &amp; Activate</string>
-    <string name="proxy_editor_delete_msg_active" translatable="true">This proxy is currently active. Deleting it will turn it off and remove its app routing list.</string>
-    <string name="proxy_editor_delete_msg" translatable="true">This will remove the saved proxy profile and its app routing list.</string>
-    <string name="proxy_editor_https_not_supported" translatable="true">Only http:// endpoints are supported for new proxies</string>
+    <string name="proxy_editor_delete_msg_active" translatable="true">This proxy is currently active. Deleting it will turn it off and remove its assigned apps.</string>
+    <string name="proxy_editor_delete_msg" translatable="true">This will delete the saved proxy profile and its assigned apps.</string>
+    <string name="proxy_editor_https_not_supported" translatable="true">HTTPS proxy addresses aren\'t supported. Use http:// instead.</string>
     <string name="proxy_editor_save_before_apps" translatable="true">Enter a valid host and port first</string>
     <string name="lbl_fast" translatable="true">fast</string>
     <string name="lbl_slow" translatable="true">slow</string>
@@ -212,6 +205,9 @@
 
     <string name="ip_mismatch_notification_title" translatable="true">Network protocol mismatch</string>
     <string name="ip_mismatch_notification_content" translatable="true">Your selected IP protocol is not available on the current network. Switch to \"IPv4 &amp; IPv6\" or \"Auto\" mode to stay connected.</string>
+
+    <string name="bootstrap_dns_unreachable_notification_title" translatable="true">Bootstrap DNS unreachable</string>
+    <string name="bootstrap_dns_unreachable_notification_content" translatable="true">Bootstrap DNS (%1$s) is not responding, which can prevent your encrypted DNS from connecting. Tap to choose a different Bootstrap DNS.</string>
 
     <string name="rethink_block_notification_title" translatable="false">Rethink blocked its own traffic</string>
     <string name="rethink_block_notification_desc" translatable="false">Rethink is blocked by the "%1$s" rule.</string>
@@ -600,7 +596,7 @@
     <string name="settings_connectivity_checks_desc" translatable="true">Connectivity checks are sent to ascertain reachability.</string>
 
     <string name="settings_allow_lan_heading" translatable="true">Do not route Private IPs</string>
-    <string name="settings_allow_lan_desc" translatable="true">Exclude LAN, loopback, broadcast, link-local routes from Rethink\'s VPN tunnel.</string>
+    <string name="settings_allow_lan_desc" translatable="true">Exclude LAN, loopback, broadcast, and link-local routes from Rethink\'s VPN tunnel.</string>
 
     <string name="settings_exclude_carrier_ips_heading" translatable="true">Do not route carrier IPs</string>
     <string name="settings_exclude_carrier_ips_desc" translatable="true">Exclude the Wi-Fi calling IP ranges of your SIM carrier from Rethink\'s VPN tunnel.</string>
@@ -678,7 +674,7 @@
     <string name="settings_https_disabled_error" translatable="true">Connected to %1$s. Turn it off to continue.</string>
 
     <string name="settings_orbot_notification_content" translatable="true">Failure starting Tor-as-a-Proxy. Open the Orbot app to start it manually.</string>
-re
+
     <string name="settings_orbot_notification_action" translatable="true">Open Orbot</string>
 
     <string name="settings_general_header" translatable="true">General</string>
@@ -921,11 +917,11 @@ re
     <string name="logs_card_traffic_stat_min" translatable="true">min</string>
     <string name="logs_card_traffic_stat_avg" translatable="true">avg</string>
     <string name="logs_card_traffic_stat_max" translatable="true">max</string>
-    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide upload (TX) on top and download (RX) on bottom over the last 24 hours. Each wave uses an independent logarithmic scale showing min–avg band, avg rate, and max bursts. Tap a point to inspect a 10-minute window.</string>
-    <string name="logs_card_traffic_chart_summary_desc" translatable="true">Upload %1$s: min %2$s, avg %3$s, max %4$s. Download %5$s: min %6$s, avg %7$s, max %8$s.</string>
+    <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide upload on top and download on bottom over the last 24 hours, showing minimum, average, and peak traffic. Tap a point to inspect a 10-minute window.</string>
+    <string name="logs_card_traffic_chart_summary_desc" translatable="true">Upload %1$s: minimum %2$s, average %3$s, max %4$s. Download %5$s: minimum %6$s, average %7$s, max %8$s.</string>
 
     <string name="hsf_vpn_dialog_header" translatable="true">Local VPN Permission</string>
-    <string name="hsf_vpn_dialog_message" translatable="true">Rethink uses a local on-device VPN tunnel to encrypt DNS, monitor connections, and enforce firewall rules. No traffic leaves your device unless you configure a proxy.</string>
+    <string name="hsf_vpn_dialog_message" translatable="true">Rethink uses a local on-device VPN tunnel to encrypt DNS, monitor connections, and enforce firewall rules. Your traffic is not sent to a remote VPN server unless you enable RPN or configure a proxy.</string>
 
     <string name="hsf_vpn_prepare_failure" translatable="true">Either VPN permission missing, or another app is in Always-on VPN mode.</string>
 
@@ -1372,8 +1368,8 @@ re
     <string name="fapps_firewall_filter_desc" translatable="true"><![CDATA[Showing <u>%1$s</u> %2$s apps]]></string>
     <string name="fapps_firewall_filter_desc_category" translatable="true"><![CDATA[Showing <u>%1$s</u> %2$s apps in categories: %3$s]]></string>
 
-    <string name="fapps_installed_apps_perm_banner_msg" translatable="true">User-installed apps may be hidden by your device\'s permissions. Grant \"Read installed apps\" permission to list all apps.</string>
-    <string name="fapps_installed_apps_perm_dialog_msg" translatable="true">%1$s needs the \"Read installed apps\" (Get installed apps) permission on this device to list user-installed apps. Open App Info → Permissions and allow access, then return.</string>
+    <string name="fapps_installed_apps_perm_banner_msg" translatable="true">Some installed apps may be hidden by your device. Grant the \"Read installed apps\" permission to list all apps.</string>
+    <string name="fapps_installed_apps_perm_dialog_msg" translatable="true">%1$s needs the \"Read installed apps\" (Get installed apps) permission on this device to show user-installed apps. Open App Info → Permissions, allow access, and return here.</string>
 
     <!-- Unicode -->
     <string name="unicode_warning_sign" translatable="false">\u26a0</string>
@@ -1572,8 +1568,8 @@ re
     <string name="cd_dialog_edittext_hint" translatable="true">Enter %1$s</string>
     <string name="cd_dialog_error_invalid_domain" translatable="true">Invalid URL or domain name</string>
     <string name="cd_dialog_error_invalid_wildcard" translatable="true">Invalid wildcard URL or domain</string>
-    <string name="cd_dialog_error_non_ascii" translatable="true">Contains non-ASCII characters. Use standard ASCII characters (e.g., * and .).</string>
-    <string name="cd_dialog_idn_converted_hint" translatable="true">Non-ASCII domain will be saved as %1$s</string>
+    <string name="cd_dialog_error_non_ascii" translatable="true">Contains unsupported characters. Use standard letters, numbers, hyphens, dots (.), and wildcards (*).</string>
+    <string name="cd_dialog_idn_converted_hint" translatable="true">International domain will be saved as %1$s</string>
 
     <string name="cd_blocked_initial" translatable="true">B</string>
 
@@ -1761,16 +1757,19 @@ re
     <string name="lbbs_download" translatable="true">Update blocklists</string>
     <string name="lbbs_heading" translatable="true">Configure 195+ blocklists</string>
 
-    <!-- backup / restore bottom sheet -->
     <string name="brbs_title" translatable="true">Backup &amp; restore</string>
     <string name="brbs_backup_title" translatable="true">Backup</string>
-    <string name="brbs_backup_desc" translatable="true">Backup app settings, network, and dns logs</string>
+    <string name="brbs_backup_desc" translatable="true">Backup app settings, firewall rules, and proxies</string>
     <string name="brbs_restore_title" translatable="true">Restore</string>
     <string name="brbs_restore_desc" translatable="true">Restore from a backup file</string>
-    <string name="brbs_backup_restore_desc" translatable="true">Doesn\'t work across app versions</string>
+    <string name="brbs_backup_restore_desc" translatable="true">Backups from older versions migrate automatically. Newer backups require updating the app first.</string>
+    <string name="brbs_include_logs_title" translatable="true">Include network and DNS logs</string>
+    <string name="brbs_include_logs_desc" translatable="true">Off by default for smaller, faster backups</string>
+    <string name="brbs_backup_in_progress" translatable="true">Creating backup…</string>
+    <string name="brbs_restore_in_progress" translatable="true">Restoring backup…</string>
 
     <string name="brbs_backup_dialog_title" translatable="true">Take backup</string>
-    <string name="brbs_backup_dialog_message" translatable="true">Backs up app settings, network, and dns logs to a file. This will restart the VPN.</string>
+    <string name="brbs_backup_dialog_message" translatable="true">Backs up your app settings, firewall rules, and proxy configurations to a file.</string>
     <string name="brbs_backup_dialog_positive" translatable="true">Backup</string>
 
     <string name="brbs_restore_dialog_title" translatable="true">Restore backup</string>
@@ -1786,10 +1785,25 @@ re
     <string name="brbs_restore_dialog_failure_positive" translatable="true">Retry Restore</string>
 
     <string name="brbs_restore_complete_toast" translatable="true">Restore completed, restarting app…</string>
+    <string name="brbs_restore_complete_logs_skipped_toast" translatable="true">Restore completed (logs skipped), restarting app…</string>
     <string name="brbs_backup_complete_toast" translatable="true">Backup completed</string>
+    <string name="brbs_backup_complete_logs_skipped_toast" translatable="true">Backup completed (logs skipped)</string>
+    <string name="brbs_err_invalid_input" translatable="true">No backup file or destination was provided.</string>
+    <string name="brbs_err_unzip_failed" translatable="true">The selected file could not be opened as a valid backup archive.</string>
+    <string name="brbs_err_unsupported_version" translatable="true">This backup format is from an unsupported app version.</string>
+    <string name="brbs_err_newer_backup" translatable="true">This backup was created by a newer version of Rethink. Update the app and try again.</string>
+    <string name="brbs_err_missing_app_db" translatable="true">The backup archive is missing the app configuration database.</string>
+    <string name="brbs_err_corrupt_app_db" translatable="true">The backup database is damaged or incomplete. Your current settings were not changed.</string>
+    <string name="brbs_err_app_db_migration_failed" translatable="true">The backup database could not be upgraded to this version. Your current settings were not changed.</string>
+    <string name="brbs_err_prefs_failed" translatable="true">Could not read or apply preferences from the backup.</string>
+    <string name="brbs_err_db_swap_failed" translatable="true">Could not replace the database files on storage.</string>
+    <string name="brbs_err_backup_db_failed" translatable="true">Could not snapshot the app database for backup.</string>
+    <string name="brbs_err_backup_zip_failed" translatable="true">Could not package the backup archive.</string>
+    <string name="brbs_err_backup_write_failed" translatable="true">Could not write the backup file to the chosen location.</string>
+    <string name="brbs_err_storage_full" translatable="true">Not enough free storage space to complete the operation.</string>
     <string name="brbs_restore_invalid_file" translatable="false">Invalid backup file. Please select a %1$s backup file for this build.</string>
     <string name="brbs_restore_no_uri_toast" translatable="true">Restore failed; try again</string>
-    <string name="brbs_no_file_picker_backup" translatable="true">No file picker is available and app storage cannot be written. Backup was not saved.</string>
+    <string name="brbs_no_file_picker_backup" translatable="true">No file picker is available and app storage is not writable. Backup was not saved.</string>
     <string name="brbs_backup_saved_app_folder_warning" translatable="true">Backup will be saved to %1$s. Files here are deleted if the app is uninstalled.</string>
     <string name="brbs_backup_saved_to" translatable="false">Saving backup to %1$s</string>
     <string name="brbs_no_file_picker_restore" translatable="true">No file picker available on this device.</string>
@@ -2103,14 +2117,14 @@ re
         <item quantity="other">Couldn\'t update DNS (%1$d issues)</item>
     </plurals>
     <string name="dns_automation_endpoint_not_found" translatable="true">DNS server not found.</string>
-    <string name="dns_automation_setting_conflict" translatable="true">Cannot be changed in the current DNS or proxy state.</string>
+    <string name="dns_automation_setting_conflict" translatable="true">Cannot be changed with the current DNS or proxy settings.</string>
     <string name="dns_automation_warning_desc_active" translatable="true">External apps can switch your DNS resolver and settings automatically, overriding manual changes.</string>
     <string name="dns_automation_warning_desc_no_apps" translatable="true">Enabled, but no allowed apps are set yet. External DNS triggers will be ignored.</string>
     <plurals name="automation_status_apps_allowed">
         <item quantity="one">%1$d app allowed</item>
         <item quantity="other">%1$d apps allowed</item>
     </plurals>
-    <string name="automation_sender_note" translatable="true">Android 14+ verifies the caller package automatically; older versions require the \"sender\" extra.</string>
+    <string name="automation_sender_note" translatable="true">Android 14+ verifies the sending app automatically; older versions require the \"sender\" extra.</string>
     <string name="automation_dns_set_title" translatable="true">Switch DNS</string>
 
     <string name="dns_automation_endpoint_info" translatable="false">Automation: dns_type=%1$s, dns_id=%2$d</string>
@@ -2249,7 +2263,7 @@ re
 
     <string name="title_database_dump" translatable="true">Database</string>
     <string name="copied_clipboard" translatable="true">Copied</string>
-    <string name="copy_failed_toast" translatable="false">Could not copy to clipboard</string>
+    <string name="copy_failed_toast" translatable="true">Could not copy to clipboard</string>
 
     <string name="lbl_ssids" translatable="false">SSIDs</string>
     <string name="lbl_ssid" translatable="false">SSID</string>
@@ -2329,6 +2343,14 @@ re
     <string name="bubble_time_hours_ago" translatable="false">%d hr ago</string>
 
     <string name="bubble_allowed_title" translatable="false">Temporarily Allowed Apps</string>
+    <string name="assist_blocked_title" translatable="true">Recently Blocked</string>
+    <string name="assist_blocked_domains_empty" translatable="true">No blocked domains</string>
+    <string name="assist_trust_domain_universal_btn" translatable="true">Trust (All)</string>
+    <string name="assist_domain_universal_scope" translatable="true">Universal rule</string>
+    <string name="assist_domain_trusted_app_toast" translatable="true">Trusted %1$s for %2$s</string>
+    <string name="assist_domain_trusted_universal_toast" translatable="true">Trusted %1$s for all apps</string>
+    <string name="assist_blocked_domains_count" translatable="true">%d domains</string>
+    <string name="assist_blocked_apps_count" translatable="true">%d apps</string>
     <string name="settings_locale_dialog_default" translatable="true">System default</string>
 
     <string name="settings_allow_incoming_wg_packets" translatable="true">WireGuard P2P</string>
@@ -2642,7 +2664,7 @@ re
     <string name="ack_failure_play_only_message" translatable="false">"Google Play could not acknowledge your purchase. Please check your connection and retry, or contact support."</string>
     <string name="ack_retrying_now" translatable="false">Re-checking with Google Play and our server…</string>
     <string name="ack_refund_initiated" translatable="false">A refund has been initiated via Google Play.</string>
-    <string name="ack_resolved_success" translatable="false">Verification complete — your subscription is now active.</string>
+    <string name="ack_resolved_success" translatable="false">Verification complete. Your subscription is now active.</string>
 
     <!-- Customer Support Activity -->
     <string name="support_section_describe" translatable="false">Describe Your Issue</string>
@@ -3060,7 +3082,7 @@ re
     <string name="sponsor_action_label" translatable="false">Contribute %1$s</string>
     <string name="sponsor_pay_via_stripe" translatable="false">Sponsor via Stripe</string>
     <string name="sponsor_play_unavailable_msg" translatable="false">Google Play billing isn\'t available on this device. You can still sponsor us via Stripe.</string>
-    <string name="sponsor_already_sponsor" translatable="false">You\'re already a sponsor — thank you! Contribute again any time.</string>
+    <string name="sponsor_already_sponsor" translatable="false">You\'re already a sponsor. Thank you! Contribute again any time.</string>
 
     <!-- Blocklist Download Strings -->
     <string name="download_err_network" translatable="true">Network connection issue. Please check your internet and try again.</string>
@@ -3086,40 +3108,39 @@ re
     <string name="qs_remote_service_label" translatable="true">Connect</string>
     <string name="rpn_remote_service_title" translatable="true">Connect any device</string>
     <string name="rpn_remote_service_subtitle" translatable="true">Share RPN servers over Wi-Fi</string>
-    <string name="rpn_remote_service_section_proxy_type" translatable="true">Proxy type</string>
     <string name="rpn_remote_service_mode_both" translatable="true">Both</string>
     <string name="rpn_remote_service_caption_socks5" translatable="true">Works with most apps and browsers</string>
     <string name="rpn_remote_service_caption_http" translatable="true">HTTP/HTTPS proxy for browsers and apps</string>
-    <string name="rpn_remote_service_caption_both" translatable="true">Run the SOCKS5 and HTTP proxies together</string>
+    <string name="rpn_remote_service_caption_both" translatable="true">Run SOCKS5 and HTTP proxies together</string>
     <string name="rpn_remote_service_hero_stopped" translatable="true">Service stopped</string>
     <string name="rpn_remote_service_hero_starting" translatable="true">Starting…</string>
     <string name="rpn_remote_service_hero_stopping" translatable="true">Stopping…</string>
-    <string name="rpn_remote_service_hero_listening" translatable="true">Listening</string>
-    <string name="rpn_remote_service_hero_listening_hint" translatable="true">Enter the address below in your other device\'s proxy settings on the same Wi-Fi.</string>
+    <string name="rpn_remote_service_hero_listening" translatable="true">Running</string>
+    <string name="rpn_remote_service_hero_listening_hint" translatable="true">On the same Wi-Fi, enter the address below in your other device\'s proxy settings.</string>
     <string name="rpn_remote_service_start" translatable="true">Start service</string>
     <string name="rpn_remote_service_waiting" translatable="true">Waiting for connection…</string>
     <string name="rpn_remote_service_not_ok" translatable="true">Not reachable</string>
     <string name="rpn_remote_service_failed" translatable="true">Failed to start</string>
-    <string name="rpn_remote_service_no_tunnel_hint" translatable="true">Start Rethink VPN and join Wi-Fi, then start a proxy here to share it with other devices.</string>
+    <string name="rpn_remote_service_no_tunnel_hint" translatable="true">Start Rethink VPN and connect to Wi-Fi to share RPN with other devices.</string>
     <string name="rpn_remote_service_no_rpn" translatable="true">Enable RPN first</string>
-    <string name="rpn_remote_service_no_rpn_hint" translatable="true">Turn on RPN first, then start a proxy here to share it over Wi-Fi.</string>
+    <string name="rpn_remote_service_no_rpn_hint" translatable="true">Turn on RPN to share it with other devices over Wi-Fi.</string>
     <string name="rpn_remote_service_no_wifi" translatable="true">Connect to Wi-Fi</string>
-    <string name="rpn_remote_service_no_wifi_hint" translatable="true">Join Wi-Fi, start the proxy here, then enter its address in your other device\'s proxy settings.</string>
+    <string name="rpn_remote_service_no_wifi_hint" translatable="true">Connect to Wi-Fi to share RPN with other devices on your network.</string>
     <string name="rpn_remote_service_info_action" translatable="true">How it works &amp; setup guide</string>
-    <string name="rpn_remote_service_info_title" translatable="true">How remote proxy works</string>
-    <string name="rpn_remote_service_info_body" translatable="true">Share Auto and up to 5 added RPN locations simultaneously with other devices on the same Wi-Fi.\n\nWhat runs\n• Each selected location starts both SOCKS5 and HTTP proxies side by side on separate ports.\n• SOCKS5: Routes TCP and UDP traffic for most apps, browsers, and CLI tools.\n• HTTP: Routes HTTP and HTTPS (CONNECT) web traffic for browsers and HTTP-only tools.\n\nRequirements\n• Rethink VPN and RPN must stay active.\n• Both devices must be on the same Wi-Fi network (router client/AP isolation must allow local connections). The service stops automatically if Wi-Fi drops, and stopping or removing a location stops sharing it.\n\nHow to connect\n1. Select one or more locations (Auto is selected by default) and optionally configure global sign-in or per-location ports.\n2. Tap Start service to share SOCKS5 and HTTP proxies together.\n3. Copy the shown Wi-Fi proxy address and enter it on your other device.</string>
+    <string name="rpn_remote_service_info_title" translatable="true">How remote service works</string>
+    <string name="rpn_remote_service_info_body" translatable="true">Share your active RPN locations with other devices on the same local network.\n\nProxy types\n• SOCKS5: Works with most apps and browsers (TCP and UDP).\n• HTTP: Works with web browsers and apps that only support HTTP/HTTPS proxies.\n\nRequirements\n• Rethink VPN and RPN must stay turned on.\n• Both devices must be on the same network, with local device connections allowed by your router.\n• If your network disconnects, sharing stops automatically.\n\nHow to connect\n1. Choose the locations you want to share (Auto is selected by default). Optionally set a username/password or custom ports.\n2. Start the service.\n3. Enter the shown proxy address in your other device\'s proxy settings.</string>
     <string name="rpn_remote_service_no_addr" translatable="true">Could not determine address</string>
     <string name="rpn_remote_service_settings_locked_hint" translatable="true">Stop the service to change settings</string>
     <string name="rpn_remote_service_error_same_port" translatable="true">SOCKS5 and HTTP cannot use the same port</string>
     <string name="rpn_remote_service_error_credentials" translatable="true">Enter both username and password, or leave both empty</string>
     <string name="rpn_remote_service_notif_running_title" translatable="true">Remote service running</string>
     <string name="rpn_remote_service_notif_stopped_title" translatable="true">Remote service stopped</string>
-    <string name="rpn_remote_service_notif_stopped_wifi" translatable="true">Wi-Fi is no longer active. Reconnect to Wi-Fi to start the remote service again.</string>
+    <string name="rpn_remote_service_notif_stopped_wifi" translatable="true">Wi-Fi disconnected. Reconnect to Wi-Fi to start the remote service again.</string>
     <string name="rpn_remote_service_logs_subtitle" translatable="true">Inspect remote device connections</string>
     <string name="rpn_remote_service_logs_screen_title" translatable="true">Remote service logs</string>
     <string name="rpn_remote_service_logs_search_hint" translatable="true">Search IP, host, proxy, or ID</string>
     <string name="rpn_remote_service_logs_empty" translatable="true">No remote service logs</string>
-    <string name="rpn_remote_service_logs_empty_desc" translatable="true">Connections routed through the local SOCKS5 or HTTP service will appear here.</string>
+    <string name="rpn_remote_service_logs_empty_desc" translatable="true">Connections from other devices using the remote service will appear here.</string>
     <string name="rpn_remote_service_logs_disabled_hint" translatable="true">Connection logging is disabled in Settings. Enable logs to record remote service connections.</string>
     <string name="rpn_remote_service_logs_clear_title" translatable="true">Clear remote service logs?</string>
     <string name="rpn_remote_service_logs_clear_desc" translatable="true">This deletes all saved remote service connection entries.</string>
@@ -3138,12 +3159,10 @@ re
     <string name="rpn_remote_service_sharing_count" translatable="true">Sharing %1$d of %2$d locations</string>
     <string name="rpn_remote_service_start_count" translatable="true">Start service (%1$d)</string>
     <string name="rpn_remote_service_stop_all_count" translatable="true">Stop all (%1$d)</string>
-    <string name="rpn_remote_service_select_all" translatable="true">Select all</string>
     <string name="rpn_remote_service_auto_only" translatable="true">Auto only</string>
-    <string name="rpn_remote_service_selected_state" translatable="true">Selected</string>
     <string name="rpn_remote_service_ports_socks5_hint" translatable="true">SOCKS5 port</string>
     <string name="rpn_remote_service_ports_http_hint" translatable="true">HTTP port</string>
-    <string name="rpn_remote_service_ports_auto_helper" translatable="true">Leave empty for automatic port</string>
+    <string name="rpn_remote_service_ports_auto_helper" translatable="true">Leave blank to choose a port automatically</string>
     <string name="rpn_remote_service_custom_ports_action" translatable="true">Configure ports</string>
 
 
@@ -3246,5 +3265,7 @@ re
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
 
     <string name="welcome_grant_and_start" translatable="true">Grant &amp; Start</string>
-    <string name="welcome_perm_local_net_desc" translatable="true">Needed on Android 16+ for private routing</string>
+    <string name="welcome_perm_local_net_desc" translatable="true">Needed to route local network traffic and reach LAN devices</string>
+    <string name="notif_dns_mode_lockdown_error" translatable="true">Cannot switch to DNS-only mode while VPN lockdown is enabled.</string>
+    <string name="notif_dns_mode_proxy_error" translatable="true">Cannot switch to DNS-only mode while a proxy is active.</string>
 </resources>
