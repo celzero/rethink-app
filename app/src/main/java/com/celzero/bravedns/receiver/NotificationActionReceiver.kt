@@ -25,6 +25,7 @@ import android.widget.Toast
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.RefreshDatabase
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.PersistentState
@@ -96,8 +97,9 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
 
     private fun pauseApp(context: Context) {
         if (!VpnController.hasTunnel()) {
+            val toastCtx = context.applicationContext ?: context
             Utilities.showToastUiCentered(
-                context,
+                toastCtx,
                 context.getString(R.string.hsf_pause_vpn_failure),
                 Toast.LENGTH_SHORT
             )
@@ -129,14 +131,27 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
     }
 
     private fun dnsMode(context: Context) {
-        if (appConfig.isProxyEnabled()) {
+        val toastCtx = context.applicationContext ?: context
+        if (VpnController.isVpnLockdown()) {
+            Logger.i(LOG_TAG_VPN, "ignoring dns mode notification action: vpn lockdown enabled")
             Utilities.showToastUiCentered(
-                context,
-                context.getString(R.string.settings_lock_down_proxy_desc),
+                toastCtx,
+                context.getString(R.string.notif_dns_mode_lockdown_error),
                 Toast.LENGTH_SHORT
             )
             return
         }
+        if (appConfig.isProxyEnabled() || RpnProxyManager.isRpnActive()) {
+            Logger.i(LOG_TAG_VPN, "ignoring dns mode notification action: proxy or rpn active")
+            Utilities.showToastUiCentered(
+                toastCtx,
+                context.getString(R.string.notif_dns_mode_proxy_error),
+                Toast.LENGTH_SHORT
+            )
+            return
+        }
+        if (appConfig.getBraveMode().isDnsMode()) return
+
         io { appConfig.changeBraveMode(AppConfig.BraveMode.DNS.mode) }
     }
 
@@ -176,7 +191,8 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
             } else {
                 context.getString(R.string.new_app_notification_action_toast_allow)
             }
-        Utilities.showToastUiCentered(context, text, Toast.LENGTH_SHORT)
+        val toastCtx = context.applicationContext ?: context
+        Utilities.showToastUiCentered(toastCtx, text, Toast.LENGTH_SHORT)
 
         io { FirewallManager.updateFirewalledApps(uid, connectionStatus) }
     }
