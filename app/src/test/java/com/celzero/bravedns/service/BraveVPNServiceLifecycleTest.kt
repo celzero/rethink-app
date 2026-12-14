@@ -11,25 +11,49 @@ import android.net.NetworkCapabilities
 import android.os.Looper
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.RefreshDatabase
+import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.net.go.RemoteServiceStartResult
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.shadows.LenientResourcesShadow
 import com.celzero.bravedns.shadows.ShadowBackend
+import com.celzero.bravedns.util.CoFactory
 import com.celzero.bravedns.util.OrbotHelper
+import com.celzero.bravedns.wireguard.Config as WgConfig
 import com.celzero.firestack.backend.Backend
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.spyk
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,6 +71,9 @@ import org.robolectric.Shadows
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import java.net.InetAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.atomic.AtomicBoolean
 
 // SDK pinned: hermetic sandbox (see app/src/test/resources/robolectric.properties).
 // LenientResourcesShadow: without merged app resources, notification-channel
@@ -62,6 +89,10 @@ class BraveVPNServiceLifecycleTest : KoinTest {
     private val rdb = mockk<RefreshDatabase>(relaxed = true)
     private val netLogTracker = mockk<NetLogTracker>(relaxed = true)
     private val eventLogger = mockk<EventLogger>(relaxed = true)
+    private val connTrackRepository = mockk<ConnectionTrackerRepository>(relaxed = true)
+    private val logActivityAggregator = mockk<LogActivityAggregator>(relaxed = true)
+    private val trafficStatsAggregator =
+        spyk(TrafficStatsAggregator(mockk(relaxed = true), mockk(relaxed = true)))
 
     @Before
     fun setup() {
@@ -69,6 +100,10 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         // WorkManager must be initialized (the manifest initializer is not
         // active under Robolectric) or WorkManager.getInstance() throws.
         WorkManagerTestInitHelper.initializeTestWorkManager(RuntimeEnvironment.getApplication())
+        every { trafficStatsAggregator.start(any(), any()) } just Runs
+        coEvery { trafficStatsAggregator.reanchor() } just Runs
+        every { trafficStatsAggregator.pulse } returns
+            MutableStateFlow(TrafficPulseState(0L, emptyList())).asStateFlow()
         mockkObject(IpRulesManager)
         startKoin {
             modules(module {
@@ -78,6 +113,9 @@ class BraveVPNServiceLifecycleTest : KoinTest {
                 single { rdb }
                 single { netLogTracker }
                 single { eventLogger }
+                single { connTrackRepository }
+                single { logActivityAggregator }
+                single { trafficStatsAggregator }
             })
         }
         mockkObject(VpnController)
@@ -91,6 +129,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         unmockkObject(VpnController)
         VpnController.onVpnDestroyed()
         unmockkObject(RpnProxyManager)
+        unmockkObject(WireguardManager)
     }
 
     @Test
@@ -173,22 +212,32 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         }
     }
 
-    private fun capsFor(hasWifi: Boolean, hasEthernet: Boolean = false): NetworkCapabilities {
+    private fun capsFor(
+        hasWifi: Boolean = false,
+        hasEthernet: Boolean = false,
+        hasCellular: Boolean = false,
+        hasVpn: Boolean = false
+    ): NetworkCapabilities {
         return mockk {
             every { hasTransport(any()) } returns false
             every { hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns hasWifi
             every { hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } returns hasEthernet
+            every { hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) } returns hasCellular
+            every { hasTransport(NetworkCapabilities.TRANSPORT_VPN) } returns hasVpn
+            every { hasCapability(any()) } returns false
+            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns hasWifi
         }
     }
 
     private fun linkPropsFor(vararg addrs: InetAddress): LinkProperties {
         val linkAddrs = addrs.map { addr ->
-            mockk<LinkAddress> {
+            mockk<LinkAddress>(relaxed = true) {
                 every { address } returns addr
             }
         }
-        return mockk {
+        return mockk(relaxed = true) {
             every { linkAddresses } returns linkAddrs
+            every { dnsServers } returns emptyList()
         }
     }
 
@@ -201,15 +250,17 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         hasWifi: Boolean,
         lp: LinkProperties?,
         hasEthernet: Boolean = false,
+        hasCellular: Boolean = !hasWifi && !hasEthernet,
     ): ConnectionMonitor.NetworkProperties {
         return ConnectionMonitor.NetworkProperties(
             network = networkWithHandle(handle),
-            capabilities = capsFor(hasWifi = hasWifi, hasEthernet = hasEthernet),
+            capabilities = capsFor(hasWifi = hasWifi, hasEthernet = hasEthernet, hasCellular = hasCellular),
             linkProperties = lp,
             networkType = when {
                 hasWifi -> "WIFI"
                 hasEthernet -> "ETHERNET"
-                else -> "CELLULAR"
+                hasCellular -> "CELLULAR"
+                else -> "OTHER"
             },
             ssid = if (hasWifi) "TestWifi" else null
         )
@@ -414,7 +465,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
                 addr = "0.0.0.0:1080",
                 port = "1080"
             )
-            coEvery { adapter.startRemoteService(any(), any()) } returns startedInfo
+            coEvery { adapter.startRemoteService(any(), any(), any(), any()) } returns startedInfo
             coEvery { adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.SOCKS5) } returns GoVpnAdapter.SVC_OK
             coEvery { adapter.remoteServiceStatus(GoVpnAdapter.RemoteServiceType.HTTP) } returns null
             every { adapter.remoteServiceInfo(GoVpnAdapter.RemoteServiceType.SOCKS5) } returns startedInfo
@@ -439,7 +490,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
                 RemoteServiceConfig(port = 1080)
             )
             assertEquals(RemoteServiceStartResult.NoWifi, noWifiRes)
-            coVerify(exactly = 0) { adapter.startRemoteService(any(), any()) }
+            coVerify(exactly = 0) { adapter.startRemoteService(any(), any(), any(), any()) }
 
             // 2. Wi-Fi active -> Started, running notification posted
             val wifi = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.42"))
@@ -460,7 +511,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
             assertNotNull(shadowNm.getNotification(BraveVPNService.REMOTE_SERVICE_NOTIFICATION_ID))
             assertNull(shadowNm.getNotification(BraveVPNService.REMOTE_SERVICE_ERROR_NOTIFICATION_ID))
 
-            // 3. Wi-Fi IP changes -> updates notification IP without stopping/restarting listener
+            // 3. Wi-Fi IP changes -> rebinds active listeners to new Wi-Fi IP and updates notification
             val wifi2 = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.99"))
             every { mockCm.activeNetwork } returns wifi2.network
             every { mockCm.getNetworkCapabilities(wifi2.network) } returns wifi2.capabilities
@@ -469,6 +520,14 @@ class BraveVPNServiceLifecycleTest : KoinTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
 
             assertEquals("192.168.1.99", service.getRemoteServiceLanIp())
+            coVerify(exactly = 1) {
+                adapter.startRemoteService(
+                    GoVpnAdapter.RemoteServiceType.SOCKS5,
+                    any(),
+                    RemoteServiceConfig.AUTO_KEY,
+                    "192.168.1.99"
+                )
+            }
             coVerify(exactly = 0) { adapter.stopAllRemoteServices() }
             assertNotNull(shadowNm.getNotification(BraveVPNService.REMOTE_SERVICE_NOTIFICATION_ID))
 
@@ -537,11 +596,11 @@ class BraveVPNServiceLifecycleTest : KoinTest {
                 port = "8080"
             )
             val activeStatuses = mutableMapOf<GoVpnAdapter.RemoteServiceType, Int>()
-            coEvery { adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, any()) } answers {
+            coEvery { adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.SOCKS5, any(), any(), any()) } answers {
                 activeStatuses[GoVpnAdapter.RemoteServiceType.SOCKS5] = GoVpnAdapter.SVC_OK
                 socksInfo
             }
-            coEvery { adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.HTTP, any()) } answers {
+            coEvery { adapter.startRemoteService(GoVpnAdapter.RemoteServiceType.HTTP, any(), any(), any()) } answers {
                 activeStatuses[GoVpnAdapter.RemoteServiceType.HTTP] = GoVpnAdapter.SVC_OK
                 httpInfo
             }
@@ -647,7 +706,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
 
             val activeStatuses = mutableMapOf<GoVpnAdapter.RemoteServiceKey, Int>()
             val activeInfos = mutableMapOf<GoVpnAdapter.RemoteServiceKey, GoVpnAdapter.RemoteServiceInfo>()
-            coEvery { adapter.startRemoteService(any(), any(), any()) } answers {
+            coEvery { adapter.startRemoteService(any(), any(), any(), any()) } answers {
                 val type = firstArg<GoVpnAdapter.RemoteServiceType>()
                 val cfg = secondArg<RemoteServiceConfig>()
                 val srvKey = RemoteServiceConfig.normalizeServerKey(thirdArg())
@@ -765,7 +824,9 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         every { RpnProxyManager.isRpnActive() } returns true
 
         val adapter = mockk<GoVpnAdapter>(relaxed = true)
+        every { persistentState.getVpnEnabled() } returns true
         every { adapter.hasTunnel() } returns true
+        coEvery { adapter.updateTun(any()) } returns true
         val startedInfo = GoVpnAdapter.RemoteServiceInfo(
             type = GoVpnAdapter.RemoteServiceType.SOCKS5,
             id = "svcsocks5",
@@ -840,7 +901,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
 
             val activeStatuses = mutableMapOf<GoVpnAdapter.RemoteServiceKey, Int>()
             val activeInfos = mutableMapOf<GoVpnAdapter.RemoteServiceKey, GoVpnAdapter.RemoteServiceInfo>()
-            coEvery { adapter.startRemoteService(any(), any(), any()) } answers {
+            coEvery { adapter.startRemoteService(any(), any(), any(), any()) } answers {
                 val type = firstArg<GoVpnAdapter.RemoteServiceType>()
                 val cfg = secondArg<RemoteServiceConfig>()
                 val srvKey = RemoteServiceConfig.normalizeServerKey(thirdArg())
@@ -941,4 +1002,895 @@ class BraveVPNServiceLifecycleTest : KoinTest {
             coVerify(atLeast = 1) { adapter.stopAllRemoteServices() }
             assertTrue(service.getActiveRemoteServices().isEmpty())
         }
+
+    @Test
+    fun `onStartCommand coalesces duplicate starts while database refresh is pending`() {
+        val service = serviceController.create().get()
+        preResolveEventLogger(service)
+        val refreshStarted = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<Unit>()
+        coEvery { rdb.refresh(any(), any()) } coAnswers {
+            refreshStarted.complete(Unit)
+            refreshGate.await()
+            secondArg<suspend () -> Unit>().invoke()
+        }
+
+        val intent = Intent(service, BraveVPNService::class.java)
+        service.onStartCommand(intent, 0, 1)
+        assertTrue(service.isStartCommandInProgress())
+
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runBlocking { refreshStarted.await() }
+        assertTrue(service.isStartCommandInProgress())
+
+        // Duplicate start while refresh + restart is still pending must coalesce cleanly.
+        service.onStartCommand(intent, 0, 2)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        coVerify(exactly = 1) { rdb.refresh(any(), any()) }
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        refreshGate.complete(Unit)
+        assertFalse(service.isStartCommandInProgress())
+    }
+
+    @Test
+    fun `VpnController start skips autoAttempt only while start command is in progress`() {
+        unmockkObject(VpnController)
+        val mockService = mockk<BraveVPNService>(relaxed = true)
+        every { mockService.hasTunnel() } returns false
+        every { mockService.isStartCommandInProgress() } returns true
+        VpnController.onVpnCreated(mockService)
+
+        val ctx = mockk<Context>(relaxed = true)
+        VpnController.start(ctx, autoAttempt = true)
+        verify(exactly = 0) { ctx.startForegroundService(any()) }
+        verify(exactly = 0) { ctx.startService(any()) }
+
+        every { mockService.isStartCommandInProgress() } returns false
+        VpnController.start(ctx, autoAttempt = true)
+        verify(exactly = 1) { ctx.startForegroundService(any()) }
+    }
+
+    @Test
+    fun `onStartCommand supersedes pending signalStopService and clears vpnStopRequested`() {
+        val service = serviceController.create().get()
+        preResolveEventLogger(service)
+
+        val adapter = mockk<GoVpnAdapter>(relaxed = true)
+        every { persistentState.getVpnEnabled() } returns true
+        every { adapter.hasTunnel() } returns true
+        coEvery { adapter.updateTun(any()) } returns true
+        val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
+        vpnAdapterField.isAccessible = true
+        vpnAdapterField.set(service, adapter)
+
+        val vpnStopField = BraveVPNService::class.java.getDeclaredField("vpnStopRequested")
+        vpnStopField.isAccessible = true
+        val vpnStopRequested = vpnStopField.get(service) as AtomicBoolean
+
+        val drainStarted = CompletableDeferred<Unit>()
+        val drainGate = CompletableDeferred<Unit>()
+        coEvery { trafficStatsAggregator.stopWithFinalDrain() } coAnswers {
+            drainStarted.complete(Unit)
+            drainGate.await()
+        }
+
+        val refreshStarted = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<Unit>()
+        coEvery { rdb.refresh(any(), any()) } coAnswers {
+            refreshStarted.complete(Unit)
+            refreshGate.await()
+            secondArg<suspend () -> Unit>().invoke()
+        }
+
+        service.signalStopService("testStop", userInitiated = true)
+        assertTrue(vpnStopRequested.get())
+        runBlocking { drainStarted.await() }
+
+        // A new start arriving while stop teardown is still running must clear vpnStopRequested
+        // and supersede the stale stopSelf / closeTun.
+        service.onStartCommand(Intent(service, BraveVPNService::class.java), 0, 2)
+        assertFalse(vpnStopRequested.get())
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        drainGate.complete(Unit)
+        Thread.sleep(100)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(Shadows.shadowOf(service).isStoppedBySelf)
+        coVerify(exactly = 0) { adapter.closeTun() }
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        refreshGate.complete(Unit)
+    }
+
+    @Test
+    fun `onStartCommand recovers after completed signalStopServiceAwait on reused service`(): Unit =
+        runBlocking {
+            val service = serviceController.create().get()
+            preResolveEventLogger(service)
+
+            val adapter = mockk<GoVpnAdapter>(relaxed = true)
+            every { adapter.hasTunnel() } returns true
+            val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
+            vpnAdapterField.isAccessible = true
+            vpnAdapterField.set(service, adapter)
+
+            val vpnStopField = BraveVPNService::class.java.getDeclaredField("vpnStopRequested")
+            vpnStopField.isAccessible = true
+            val vpnStopRequested = vpnStopField.get(service) as AtomicBoolean
+
+            service.signalStopServiceAwait("testStopAwait", userInitiated = true)
+            assertTrue(vpnStopRequested.get())
+            assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
+            coVerify(exactly = 1) { adapter.closeTun() }
+
+            val refreshStarted = CompletableDeferred<Unit>()
+            val refreshGate = CompletableDeferred<Unit>()
+            coEvery { rdb.refresh(any(), any()) } coAnswers {
+                refreshStarted.complete(Unit)
+                refreshGate.await()
+                secondArg<suspend () -> Unit>().invoke()
+            }
+
+            // Re-start delivered to the same Service instance before onDestroy must recover.
+            service.onStartCommand(Intent(service, BraveVPNService::class.java), 0, 2)
+            assertFalse(vpnStopRequested.get())
+            assertTrue(service.isStartCommandInProgress())
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            refreshStarted.await()
+
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            refreshGate.complete(Unit)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `collectCoalescedRestarts fires repeated identical reasons`() = runTest {
+        val ch = Channel<BraveVPNService.RestartRequest>(Channel.CONFLATED)
+        val fired = mutableListOf<String>()
+        val job = launch {
+            BraveVPNService.collectCoalescedRestarts(
+                channel = ch,
+                initialLastRestartMs = 0L,
+                clockMs = { testScheduler.currentTime }
+            ) { fired.add(it) }
+        }
+
+        ch.trySend(BraveVPNService.RestartRequest("nwDisconnect", testScheduler.currentTime))
+        advanceTimeBy(BraveVPNService.VPN_RESTART_DEBOUNCE_MS - 1)
+        runCurrent()
+        assertTrue(fired.isEmpty())
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("nwDisconnect"), fired)
+
+        ch.trySend(BraveVPNService.RestartRequest("nwDisconnect", testScheduler.currentTime))
+        advanceTimeBy(BraveVPNService.VPN_RESTART_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(listOf("nwDisconnect", "nwDisconnect"), fired)
+
+        ch.close()
+        job.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `collectCoalescedRestarts flushes at maxWait under continuous rapid bursts`() = runTest {
+        val ch = Channel<BraveVPNService.RestartRequest>(Channel.CONFLATED)
+        val fired = mutableListOf<String>()
+        val job = launch {
+            BraveVPNService.collectCoalescedRestarts(
+                channel = ch,
+                initialLastRestartMs = 0L,
+                clockMs = { testScheduler.currentTime }
+            ) { fired.add(it) }
+        }
+
+        ch.trySend(BraveVPNService.RestartRequest("burst-0", testScheduler.currentTime))
+        for (i in 1..8) {
+            advanceTimeBy(1000L)
+            runCurrent()
+            ch.trySend(BraveVPNService.RestartRequest("burst-$i", testScheduler.currentTime))
+        }
+        assertTrue(fired.isEmpty())
+
+        advanceTimeBy(1000L)
+        runCurrent()
+        assertEquals(listOf("burst-8"), fired)
+
+        ch.close()
+        job.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `collectCoalescedRestarts enforces minimum interval for Firestack uptimeThreshold`() =
+        runTest {
+            val ch = Channel<BraveVPNService.RestartRequest>(Channel.CONFLATED)
+            val firedAt = mutableListOf<Pair<String, Long>>()
+            val job = launch {
+                BraveVPNService.collectCoalescedRestarts(
+                    channel = ch,
+                    initialLastRestartMs = 0L,
+                    debounceMs = 500L,
+                    maxWaitMs = 1500L,
+                    minIntervalMs = BraveVPNService.VPN_RESTART_MIN_INTERVAL_MS,
+                    clockMs = { testScheduler.currentTime }
+                ) { reason ->
+                    firedAt.add(reason to testScheduler.currentTime)
+                }
+            }
+
+            ch.trySend(BraveVPNService.RestartRequest("first", testScheduler.currentTime))
+            advanceTimeBy(3000L)
+            runCurrent()
+            assertEquals(listOf("first" to 3000L), firedAt)
+
+            ch.trySend(BraveVPNService.RestartRequest("second", testScheduler.currentTime))
+            advanceTimeBy(2999L)
+            runCurrent()
+            assertEquals(1, firedAt.size)
+
+            advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(listOf("first" to 3000L, "second" to 6000L), firedAt)
+
+            ch.close()
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `collectCoalescedRestarts exits cleanly when channel closes while waiting`() = runTest {
+        val ch = Channel<BraveVPNService.RestartRequest>(Channel.CONFLATED)
+        val fired = mutableListOf<String>()
+        val job = launch {
+            BraveVPNService.collectCoalescedRestarts(
+                channel = ch,
+                initialLastRestartMs = 0L,
+                clockMs = { testScheduler.currentTime }
+            ) { fired.add(it) }
+        }
+
+        ch.trySend(BraveVPNService.RestartRequest("pending", testScheduler.currentTime))
+        advanceTimeBy(1000L)
+        runCurrent()
+        ch.close()
+        advanceTimeBy(5000L)
+        runCurrent()
+
+        assertTrue(fired.isEmpty())
+        assertTrue(job.isCompleted)
+    }
+
+    @Test
+    fun `resolveProxyNetworkState useActive true handles cellular without leaking wifi ssid`() {
+        val cell = netProp(101L, hasWifi = false, lp = linkPropsFor("10.0.0.5"))
+        val wifi = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.42"))
+        val networks =
+            ConnectionMonitor.UnderlyingNetworks(
+                ipv4Net = listOf(wifi, cell),
+                ipv6Net = listOf(cell),
+                vpnRoutes = null,
+                useActive = true,
+                minMtu = 1500,
+                isActiveNetworkMetered = true,
+                isActiveNetworkCellular = true,
+                activeSsid = null,
+                lastUpdated = 1L,
+                dnsServers = emptyMap()
+            )
+
+        val state =
+            BraveVPNService.resolveProxyNetworkState(
+                networks = networks,
+                activeNetwork = cell.network,
+                activeCapabilities = capsFor(hasCellular = true),
+                observedNetworks = emptyList(),
+                useMultipleNetworks = false
+            )
+
+        assertTrue(state.isMobileActive)
+        assertFalse(state.isWifiActive)
+        assertEquals("", state.ssid)
+    }
+
+    @Test
+    fun `resolveProxyNetworkState useActive true reports no mobile or wifi on ethernet`() {
+        val eth = netProp(303L, hasWifi = false, lp = linkPropsFor("192.168.2.10"), hasEthernet = true)
+        val networks = underlyingNetworks(v4 = listOf(eth), useActive = true)
+
+        val state =
+            BraveVPNService.resolveProxyNetworkState(
+                networks = networks,
+                activeNetwork = eth.network,
+                activeCapabilities = eth.capabilities,
+                observedNetworks = emptyList(),
+                useMultipleNetworks = false
+            )
+
+        assertFalse(state.isMobileActive)
+        assertFalse(state.isWifiActive)
+        assertEquals("", state.ssid)
+    }
+
+    @Test
+    fun `resolveProxyNetworkState useMultipleNetworks Option A distinguishes dual-stack wifi vs split-family`() {
+        val cell = netProp(101L, hasWifi = false, lp = linkPropsFor("10.0.0.5"))
+        val wifi = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.42"))
+
+        val dualWifi = underlyingNetworks(
+            v4 = listOf(wifi, cell),
+            v6 = listOf(wifi, cell),
+            useActive = false
+        )
+        val dualWifiState =
+            BraveVPNService.resolveProxyNetworkState(
+                networks = dualWifi,
+                activeNetwork = networkWithHandle(999L),
+                activeCapabilities = capsFor(hasWifi = true, hasCellular = true, hasVpn = true),
+                observedNetworks = emptyList(),
+                useMultipleNetworks = true
+            )
+        assertFalse(dualWifiState.isMobileActive)
+        assertTrue(dualWifiState.isWifiActive)
+        assertEquals("TestWifi", dualWifiState.ssid)
+
+        val split = underlyingNetworks(
+            v4 = listOf(wifi),
+            v6 = listOf(cell),
+            useActive = false
+        )
+        val splitState =
+            BraveVPNService.resolveProxyNetworkState(
+                networks = split,
+                activeNetwork = networkWithHandle(999L),
+                activeCapabilities = capsFor(hasWifi = true, hasCellular = true, hasVpn = true),
+                observedNetworks = emptyList(),
+                useMultipleNetworks = true
+            )
+        assertTrue(splitState.isMobileActive)
+        assertTrue(splitState.isWifiActive)
+        assertEquals("TestWifi", splitState.ssid)
+    }
+
+    @Test
+    fun `resolveObserverProxyNetworkState handles ethernet active and offline empty state`() {
+        val eth = netProp(303L, hasWifi = false, lp = null, hasEthernet = true)
+        val standbyCell = netProp(101L, hasWifi = false, lp = null)
+
+        val ethState =
+            BraveVPNService.resolveObserverProxyNetworkState(
+                observedNetworks = listOf(standbyCell),
+                recentlyLostHandles = emptySet(),
+                underlyingNetworks = null,
+                activeNetwork = eth.network,
+                activeCapabilities = eth.capabilities,
+                useMultipleNetworks = false,
+                eventNetwork = standbyCell.network,
+                eventType = NetworkLifecycleObserver.EventType.NETWORK_ADDED
+            )
+        assertFalse(ethState.isMobileActive)
+        assertFalse(ethState.isWifiActive)
+        assertEquals("", ethState.ssid)
+
+        val offlineState =
+            BraveVPNService.resolveObserverProxyNetworkState(
+                observedNetworks = emptyList(),
+                recentlyLostHandles = setOf(standbyCell.network.networkHandle),
+                underlyingNetworks = null,
+                activeNetwork = null,
+                activeCapabilities = null,
+                useMultipleNetworks = false,
+                eventNetwork = standbyCell.network,
+                eventType = NetworkLifecycleObserver.EventType.NETWORK_LOST
+            )
+        assertFalse(offlineState.isMobileActive)
+        assertFalse(offlineState.isWifiActive)
+        assertEquals("", offlineState.ssid)
+    }
+
+    @Test
+    fun `resolveObserverProxyNetworkState under useMultipleNetworks promotes cellular on wifi loss and keeps split family`() {
+        val cell = netProp(101L, hasWifi = false, lp = null)
+        val wifi = netProp(202L, hasWifi = true, lp = null)
+        val multi = underlyingNetworks(
+            v4 = listOf(wifi, cell),
+            v6 = listOf(wifi, cell),
+            useActive = false
+        )
+
+        val promotedState =
+            BraveVPNService.resolveObserverProxyNetworkState(
+                observedNetworks = listOf(cell),
+                recentlyLostHandles = setOf(wifi.network.networkHandle),
+                underlyingNetworks = multi,
+                activeNetwork = null,
+                activeCapabilities = null,
+                useMultipleNetworks = true,
+                eventNetwork = wifi.network,
+                eventType = NetworkLifecycleObserver.EventType.NETWORK_LOST
+            )
+        assertTrue(promotedState.isMobileActive)
+        assertFalse(promotedState.isWifiActive)
+        assertEquals("", promotedState.ssid)
+
+        val split = underlyingNetworks(
+            v4 = listOf(wifi.copy(ssid = null)),
+            v6 = listOf(cell),
+            useActive = false
+        )
+        val updatedWifi = wifi.copy(ssid = "FreshWifi")
+        val splitUpdatedState =
+            BraveVPNService.resolveObserverProxyNetworkState(
+                observedNetworks = listOf(updatedWifi, cell),
+                recentlyLostHandles = emptySet(),
+                underlyingNetworks = split,
+                activeNetwork = null,
+                activeCapabilities = null,
+                useMultipleNetworks = true,
+                eventNetwork = updatedWifi.network,
+                eventType = NetworkLifecycleObserver.EventType.CAPABILITY_CHANGE
+            )
+        assertTrue(splitUpdatedState.isMobileActive)
+        assertTrue(splitUpdatedState.isWifiActive)
+        assertEquals("FreshWifi", splitUpdatedState.ssid)
+    }
+
+    private data class PauseResumeInvocation(
+        val isMobileActive: Boolean,
+        val isWifiActive: Boolean,
+        val ssid: String
+    )
+
+    private data class ProxyTestHarness(
+        val service: BraveVPNService,
+        val adapter: GoVpnAdapter,
+        val cm: ConnectivityManager,
+        val serializer: CoroutineDispatcher,
+        val pauseResumeMutex: Mutex
+    )
+
+    private fun createProxyTestHarness(): ProxyTestHarness {
+        val service = serviceController.create().get()
+        preResolveEventLogger(service)
+        every { persistentState.wgTaskerAutomationEnabled } returns false
+        every { persistentState.useMultipleNetworks } returns false
+
+        val adapter = mockk<GoVpnAdapter>(relaxed = true)
+        every { persistentState.getVpnEnabled() } returns true
+        every { adapter.hasTunnel() } returns true
+        coEvery { adapter.updateTun(any()) } returns true
+        val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
+        vpnAdapterField.isAccessible = true
+        vpnAdapterField.set(service, adapter)
+
+        val mockCm = mockk<ConnectivityManager>(relaxed = true)
+        val cmField = BraveVPNService::class.java.getDeclaredField("cm")
+        cmField.isAccessible = true
+        cmField.set(service, mockCm)
+
+        val serializerField = BraveVPNService::class.java.getDeclaredField("serializer")
+        serializerField.isAccessible = true
+        val serializer = serializerField.get(service) as CoroutineDispatcher
+
+        val mutexField = BraveVPNService::class.java.getDeclaredField("proxyPauseResumeMutex")
+        mutexField.isAccessible = true
+        val mutex = mutexField.get(service) as Mutex
+
+        return ProxyTestHarness(service, adapter, mockCm, serializer, mutex)
+    }
+
+    private fun stubSingleSsidWgConfig(
+        id: Int = 1,
+        useOnlyOnMetered: Boolean = false,
+        ssidEnabled: Boolean = true,
+        oneWireGuard: Boolean = false
+    ) {
+        mockkObject(WireguardManager)
+        mockkObject(RpnProxyManager)
+        every { RpnProxyManager.isRpnActive() } returns false
+        coEvery { RpnProxyManager.getEnabledConfigs() } returns emptySet()
+
+        val wgCfg = mockk<WgConfig>()
+        every { wgCfg.getId() } returns id
+        val wgFiles = WgConfigFilesImmutable(
+            id = id,
+            name = "wg-$id",
+            configPath = "/test/wg$id.conf",
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = oneWireGuard,
+            useOnlyOnMetered = useOnlyOnMetered,
+            isDeletable = true,
+            ssidEnabled = ssidEnabled,
+            ssids = "",
+            isSplitProxy = false
+        )
+        every { WireguardManager.getActiveConfigs() } returns listOf(wgCfg)
+        every { WireguardManager.getConfigFilesById(id) } returns wgFiles
+    }
+
+    private fun awaitCondition(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!predicate() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertTrue("Timed out after ${timeoutMs}ms waiting for condition", predicate())
+    }
+
+    private fun runOnSerializer(harness: ProxyTestHarness, block: suspend () -> Unit) {
+        val done = CompletableDeferred<Throwable?>()
+        CoroutineScope(Dispatchers.IO).launch(harness.serializer) {
+            try {
+                block()
+                done.complete(null)
+            } catch (t: Throwable) {
+                done.complete(t)
+            }
+        }
+        awaitCondition { done.isCompleted }
+        runBlocking { done.await() }?.let { throw it }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun snapshotObservedHandles(harness: ProxyTestHarness): List<Long> {
+        var handles = emptyList<Long>()
+        val field = BraveVPNService::class.java.getDeclaredField("observedNetworks")
+        field.isAccessible = true
+        runOnSerializer(harness) {
+            val set = field.get(harness.service) as LinkedHashSet<ConnectionMonitor.NetworkProperties>
+            handles = set.map { it.network.networkHandle }
+        }
+        return handles
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun snapshotRecentlyLostHandles(harness: ProxyTestHarness): Set<Long> {
+        var handles = emptySet<Long>()
+        val field = BraveVPNService::class.java.getDeclaredField("recentlyLostObservedHandles")
+        field.isAccessible = true
+        runOnSerializer(harness) {
+            handles = (field.get(harness.service) as LinkedHashSet<Long>).toSet()
+        }
+        return handles
+    }
+
+    @Test
+    fun `refreshOrPauseOrResumeOrReAddProxies releases proxyPauseResumeMutex during refreshAndReAddProxies and snapshots post-refresh state`() {
+        val harness = createProxyTestHarness()
+        stubSingleSsidWgConfig(id = 1, ssidEnabled = true)
+
+        val cell = netProp(101L, hasWifi = false, lp = linkPropsFor("10.0.0.5"))
+        val wifi = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.42"))
+        every { harness.cm.activeNetwork } returns cell.network
+        every { harness.cm.getNetworkCapabilities(cell.network) } returns cell.capabilities
+        harness.service.underlyingNetworks = underlyingNetworks(v4 = listOf(cell), useActive = true)
+
+        val refreshStarted = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<Unit>()
+        coEvery { harness.adapter.refreshAndReAddProxies() } coAnswers {
+            refreshStarted.complete(Unit)
+            refreshGate.await()
+        }
+
+        val invocations = CopyOnWriteArrayList<PauseResumeInvocation>()
+        coEvery {
+            harness.adapter.pauseAndResumeProxies(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            invocations +=
+                PauseResumeInvocation(
+                    isMobileActive = thirdArg(),
+                    isWifiActive = arg(3),
+                    ssid = arg(4)
+                )
+        }
+
+        runBlocking { harness.service.refreshOrPauseOrResumeOrReAddProxies() }
+        awaitCondition { refreshStarted.isCompleted }
+
+        // Switch to Wi-Fi while refreshAndReAddProxies() is still stalled on Firestack I/O:
+        // the observer pause/resume path must complete immediately without waiting on refresh.
+        every { harness.cm.activeNetwork } returns wifi.network
+        every { harness.cm.getNetworkCapabilities(wifi.network) } returns wifi.capabilities
+        harness.service.onNetworkEvent(wifi.network, NetworkLifecycleObserver.EventType.NETWORK_ADDED, "TestWifi")
+        awaitCondition { invocations.size == 1 }
+        assertFalse(refreshGate.isCompleted)
+        assertEquals(PauseResumeInvocation(isMobileActive = false, isWifiActive = true, ssid = "TestWifi"), invocations[0])
+
+        // Update ConnectionMonitor state and let refreshAndReAddProxies() finish: the subsequent
+        // pauseAndResumeProxies() pass must snapshot the fresh post-refresh Wi-Fi state.
+        harness.service.underlyingNetworks = underlyingNetworks(v4 = listOf(wifi), useActive = true)
+        refreshGate.complete(Unit)
+        awaitCondition { invocations.size == 2 }
+        assertEquals(PauseResumeInvocation(isMobileActive = false, isWifiActive = true, ssid = "TestWifi"), invocations[1])
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `onNetworkDisconnected serializes disconnect pauses under proxyPauseResumeMutex including oneWireGuard`() {
+        val harness = createProxyTestHarness()
+        mockkObject(WireguardManager)
+        mockkObject(RpnProxyManager)
+        every { RpnProxyManager.isRpnActive() } returns true
+        coEvery { RpnProxyManager.getEnabledConfigs() } returns emptySet()
+
+        val oneWgCfg = mockk<WgConfig>()
+        every { oneWgCfg.getId() } returns 1
+        val oneWgFiles = WgConfigFilesImmutable(
+            id = 1,
+            name = "one-wg-mobile",
+            configPath = "/test/wg1.conf",
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = true,
+            useOnlyOnMetered = true,
+            isDeletable = true,
+            ssidEnabled = false,
+            ssids = "",
+            isSplitProxy = false
+        )
+        val ssidWgCfg = mockk<WgConfig>()
+        every { ssidWgCfg.getId() } returns 2
+        val ssidWgFiles = WgConfigFilesImmutable(
+            id = 2,
+            name = "ssid-wg",
+            configPath = "/test/wg2.conf",
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false,
+            isDeletable = true,
+            ssidEnabled = true,
+            ssids = "",
+            isSplitProxy = false
+        )
+        every { WireguardManager.getActiveConfigs() } returns listOf(oneWgCfg, ssidWgCfg)
+        every { WireguardManager.getConfigFilesById(1) } returns oneWgFiles
+        every { WireguardManager.getConfigFilesById(2) } returns ssidWgFiles
+
+        val wifi = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.42"))
+        every { harness.cm.activeNetwork } returns wifi.network
+        every { harness.cm.getNetworkCapabilities(wifi.network) } returns wifi.capabilities
+        harness.service.underlyingNetworks = underlyingNetworks(v4 = listOf(wifi), useActive = true)
+
+        val observerInLock = CompletableDeferred<Unit>()
+        val observerGate = CompletableDeferred<Unit>()
+        coEvery {
+            harness.adapter.pauseAndResumeProxies(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            observerInLock.complete(Unit)
+            observerGate.await()
+        }
+
+        harness.service.onNetworkEvent(wifi.network, NetworkLifecycleObserver.EventType.NETWORK_ADDED, "TestWifi")
+        awaitCondition { observerInLock.isCompleted }
+
+        val pausedIds = CopyOnWriteArrayList<String>()
+        val rpnPaused = AtomicBoolean(false)
+        coEvery { harness.adapter.pauseWireguard(any()) } coAnswers {
+            pausedIds.add(firstArg())
+            true
+        }
+        coEvery { harness.adapter.pauseMobileOrSsidRpnOnNoNw() } answers {
+            rpnPaused.set(true)
+        }
+
+        runOnSerializer(harness) {
+            harness.service.onNetworkDisconnected(underlyingNetworks(), forceRestart = true)
+        }
+        Thread.sleep(50)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("disconnect pauses must wait for proxyPauseResumeMutex", pausedIds.isEmpty())
+        assertFalse(rpnPaused.get())
+
+        observerGate.complete(Unit)
+        awaitCondition {
+            pausedIds.contains("${ProxyManager.ID_WG_BASE}1") &&
+                pausedIds.contains("${ProxyManager.ID_WG_BASE}2") &&
+                rpnPaused.get()
+        }
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `onNetworkDisconnected skips stale disconnect pause when connectivity recovers before acquiring proxyPauseResumeMutex`() {
+        val harness = createProxyTestHarness()
+        stubSingleSsidWgConfig(id = 1, ssidEnabled = true)
+
+        val wifi = netProp(202L, hasWifi = true, lp = linkPropsFor("192.168.1.42"))
+        val pausedIds = CopyOnWriteArrayList<String>()
+        val resumeSeen = CompletableDeferred<Unit>()
+        coEvery { harness.adapter.pauseWireguard(any()) } coAnswers {
+            pausedIds.add(firstArg())
+            true
+        }
+        coEvery {
+            harness.adapter.pauseAndResumeProxies(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            resumeSeen.complete(Unit).let {}
+        }
+
+        // Hold proxyPauseResumeMutex while disconnect and immediate recovery race.
+        runBlocking { harness.pauseResumeMutex.lock() }
+        try {
+            runOnSerializer(harness) {
+                harness.service.onNetworkDisconnected(underlyingNetworks(), forceRestart = true)
+            }
+            // Yield briefly so io("pauseOnNoNw") reaches proxyPauseResumeMutex.lock() before recovery runs.
+            Thread.sleep(50)
+            every { harness.cm.activeNetwork } returns wifi.network
+            every { harness.cm.getNetworkCapabilities(wifi.network) } returns wifi.capabilities
+            runOnSerializer(harness) {
+                harness.service.onNetworkConnected(
+                    underlyingNetworks(v4 = listOf(wifi), useActive = true),
+                    forceRestart = false
+                )
+            }
+        } finally {
+            harness.pauseResumeMutex.unlock()
+        }
+
+        awaitCondition { resumeSeen.isCompleted }
+        runBlocking { harness.service.pauseRestrictedProxiesOnDisconnect() }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("stale disconnect pause must be skipped after recovery", pausedIds.isEmpty())
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `onNetworkEvent applies observedNetworks in arrival order and coalesces bursts`() {
+        val harness = createProxyTestHarness()
+        stubSingleSsidWgConfig(id = 1, ssidEnabled = true)
+
+        val wifi1 = netProp(201L, hasWifi = true, lp = null).copy(ssid = "WifiOne")
+        val cell1 = netProp(101L, hasWifi = false, lp = null)
+        val wifi2 = netProp(202L, hasWifi = true, lp = null).copy(ssid = "FinalWifi")
+
+        every { harness.cm.activeNetwork } returns null
+        every { harness.cm.getNetworkCapabilities(wifi1.network) } returns wifi1.capabilities
+        every { harness.cm.getNetworkCapabilities(cell1.network) } returns cell1.capabilities
+        every { harness.cm.getNetworkCapabilities(wifi2.network) } returns wifi2.capabilities
+
+        val firstCallStarted = CompletableDeferred<Unit>()
+        val firstCallGate = CompletableDeferred<Unit>()
+        val invocations = CopyOnWriteArrayList<PauseResumeInvocation>()
+        coEvery {
+            harness.adapter.pauseAndResumeProxies(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            val idx = invocations.size
+            invocations +=
+                PauseResumeInvocation(
+                    isMobileActive = thirdArg(),
+                    isWifiActive = arg(3),
+                    ssid = arg(4)
+                )
+            if (idx == 0) {
+                firstCallStarted.complete(Unit)
+                firstCallGate.await()
+            }
+        }
+
+        harness.service.onNetworkEvent(wifi1.network, NetworkLifecycleObserver.EventType.NETWORK_ADDED, "WifiOne")
+        awaitCondition { firstCallStarted.isCompleted }
+
+        // Fire a rapid burst while the first call still holds proxyPauseResumeMutex.
+        harness.service.onNetworkEvent(cell1.network, NetworkLifecycleObserver.EventType.NETWORK_ADDED, null)
+        harness.service.onNetworkEvent(wifi2.network, NetworkLifecycleObserver.EventType.NETWORK_ADDED, "Burst1")
+        harness.service.onNetworkEvent(wifi2.network, NetworkLifecycleObserver.EventType.CAPABILITY_CHANGE, "Burst2")
+        harness.service.onNetworkEvent(wifi1.network, NetworkLifecycleObserver.EventType.NETWORK_LOST, null)
+        harness.service.onNetworkEvent(wifi2.network, NetworkLifecycleObserver.EventType.CAPABILITY_CHANGE, "FinalWifi")
+
+        // Barrier on single-threaded serializer guarantees all queued state updates ran in arrival order.
+        val handles = snapshotObservedHandles(harness)
+        assertEquals(listOf(202L, 101L), handles)
+
+        firstCallGate.complete(Unit)
+        awaitCondition { invocations.size == 2 }
+        Thread.sleep(100)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("6 queued events after lock busy should coalesce to 1 pass", 2, invocations.size)
+        assertEquals(PauseResumeInvocation(isMobileActive = false, isWifiActive = true, ssid = "FinalWifi"), invocations[1])
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `recentlyLostObservedHandles retains unresolved handles preserves newest on overflow and prunes on connect`() {
+        val harness = createProxyTestHarness()
+        stubSingleSsidWgConfig(id = 1, ssidEnabled = true)
+
+        val wifi1 = netProp(201L, hasWifi = true, lp = null)
+        val wifi2 = netProp(202L, hasWifi = true, lp = null)
+        every { harness.cm.getNetworkCapabilities(wifi1.network) } returns wifi1.capabilities
+        every { harness.cm.getNetworkCapabilities(wifi2.network) } returns wifi2.capabilities
+        every { harness.cm.activeNetwork } returns wifi2.network
+
+        // Mark wifi1 lost; a stale snapshot still listing [wifi1, wifi2] must retain wifi1's lost handle.
+        harness.service.onNetworkEvent(wifi1.network, NetworkLifecycleObserver.EventType.NETWORK_LOST, null)
+        assertEquals(setOf(201L), snapshotRecentlyLostHandles(harness))
+
+        runOnSerializer(harness) {
+            harness.service.onNetworkConnected(
+                underlyingNetworks(v4 = listOf(wifi1, wifi2), useActive = true),
+                forceRestart = false
+            )
+        }
+        assertEquals(setOf(201L), snapshotRecentlyLostHandles(harness))
+
+        // Once ConnectionMonitor delivers a fresh snapshot without wifi1, the lost handle is pruned.
+        runOnSerializer(harness) {
+            harness.service.onNetworkConnected(
+                underlyingNetworks(v4 = listOf(wifi2), useActive = true),
+                forceRestart = false
+            )
+        }
+        assertTrue(snapshotRecentlyLostHandles(harness).isEmpty())
+
+        // Losing more than 64 networks evicts only the oldest entries rather than clearing all 64.
+        for (h in 1L..70L) {
+            val n = networkWithHandle(h)
+            every { harness.cm.getNetworkCapabilities(n) } returns capsFor(hasCellular = true)
+            harness.service.onNetworkEvent(n, NetworkLifecycleObserver.EventType.NETWORK_LOST, null)
+        }
+        val retained = snapshotRecentlyLostHandles(harness)
+        assertEquals(64, retained.size)
+        assertEquals((7L..70L).toSet(), retained)
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `onDestroy closes serializer and initialized CoFactory executors without touching lazy delegates`() {
+        val service = serviceController.create().get()
+
+        val serializerField = BraveVPNService::class.java.getDeclaredField("serializer")
+        serializerField.isAccessible = true
+        val serializer = serializerField.get(service) as ExecutorCoroutineDispatcher
+        val serializerExec = serializer.executor as ExecutorService
+        assertFalse(serializerExec.isShutdown)
+
+        val bind4DelegateField = BraveVPNService::class.java.getDeclaredField("bind4Dispatcher\$delegate")
+        bind4DelegateField.isAccessible = true
+        val bind4Delegate = bind4DelegateField.get(service) as Lazy<*>
+
+        val dnsQueryDelegateField = BraveVPNService::class.java.getDeclaredField("dnsQueryDispatcher\$delegate")
+        dnsQueryDelegateField.isAccessible = true
+        val dnsQueryDelegate = dnsQueryDelegateField.get(service) as Lazy<*>
+
+        assertFalse(bind4Delegate.isInitialized())
+        assertFalse(dnsQueryDelegate.isInitialized())
+
+        val bind4Factory = bind4Delegate.value as CoFactory<*>
+        assertTrue(bind4Delegate.isInitialized())
+        assertFalse(bind4Factory.isShutdown())
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Expected serializer executor to shut down on destroy", serializerExec.isShutdown)
+        assertTrue("Expected initialized CoFactory executor to shut down on destroy", bind4Factory.isShutdown())
+        assertFalse("Untouched lazy CoFactory must not be initialized during destroy", dnsQueryDelegate.isInitialized())
+    }
 }

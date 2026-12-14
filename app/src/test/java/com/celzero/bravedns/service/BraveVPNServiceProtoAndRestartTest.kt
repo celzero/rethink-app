@@ -20,6 +20,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.net.go.GoVpnAdapter
@@ -40,8 +41,12 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -51,6 +56,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -80,13 +86,22 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
     private val rdb = mockk<RefreshDatabase>(relaxed = true)
     private val netLogTracker = mockk<NetLogTracker>(relaxed = true)
     private val eventLogger = mockk<EventLogger>(relaxed = true)
+    private val connTrackRepository = mockk<ConnectionTrackerRepository>(relaxed = true)
+    private val logActivityAggregator = mockk<LogActivityAggregator>(relaxed = true)
+    private val trafficStatsAggregator =
+        spyk(TrafficStatsAggregator(mockk(relaxed = true), mockk(relaxed = true)))
     private val vpnAdapter = mockk<GoVpnAdapter>(relaxed = true)
     private var injectedTestScope: TestScope? = null
+    private var testSerializer: ExecutorCoroutineDispatcher? = null
 
     @Before
     fun setup() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         WorkManagerTestInitHelper.initializeTestWorkManager(RuntimeEnvironment.getApplication())
+        every { trafficStatsAggregator.start(any(), any()) } just Runs
+        coEvery { trafficStatsAggregator.reanchor() } just Runs
+        every { trafficStatsAggregator.pulse } returns
+            MutableStateFlow(TrafficPulseState(0L, emptyList())).asStateFlow()
         mockkObject(IpRulesManager)
         mockkObject(VpnController)
         every { persistentState.advSettingForcePTModeId } returns -1
@@ -106,11 +121,21 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
                 single { rdb }
                 single { netLogTracker }
                 single { eventLogger }
+                single { connTrackRepository }
+                single { logActivityAggregator }
+                single { trafficStatsAggregator }
             })
         }
         serviceController = Robolectric.buildService(BraveVPNService::class.java)
         service = serviceController.create().get()
-        setField(service, "serializer", UnconfinedTestDispatcher())
+        try {
+            val field = BraveVPNService::class.java.getDeclaredField("serializer")
+            field.isAccessible = true
+            (field.get(service) as? ExecutorCoroutineDispatcher)?.close()
+        } catch (_: Exception) {
+        }
+        testSerializer = Executor { it.run() }.asCoroutineDispatcher()
+        setField(service, "serializer", testSerializer)
         preResolveEventLogger(service)
         setField(service, "vpnAdapter", vpnAdapter)
     }
@@ -119,6 +144,12 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
     fun tearDown() {
         injectedTestScope?.cancel()
         injectedTestScope = null
+        try {
+            service.vpnRestartChannel.close()
+        } catch (_: Exception) {
+        }
+        testSerializer?.close()
+        testSerializer = null
         // Cancel default vpnScope if still active so no background coroutines outlive Koin
         try {
             val scopeField = BraveVPNService::class.java.getDeclaredField("vpnScope")
@@ -199,7 +230,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
 
             service.handleIPProtoChanges()
 
-            assertEquals("ipProto: ${proto.id}", service.vpnRestartTrigger.value)
+            assertEquals("ipProto: ${proto.id}", service.vpnRestartChannel.tryReceive().getOrNull()?.reason)
             verify(exactly = idx + 1) { mockMonitor.onUserPreferenceChanged() }
             verify(exactly = idx + 1) { vpnAdapter.setTunMode(any()) }
         }
@@ -228,7 +259,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
             vpnAdapter.setTunMode(capture(tunOptionsSlot))
         }
         assertEquals(AppConfig.ProtoTranslationMode.PTMODEFORCE, tunOptionsSlot.captured.ptMode)
-        assertNull(service.vpnRestartTrigger.value)
+        assertNull(service.vpnRestartChannel.tryReceive().getOrNull())
     }
 
     @Test
@@ -250,7 +281,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
 
         coVerify(exactly = 1) { vpnAdapter.setLinkMtu(1500) }
         verify(exactly = 0) { vpnAdapter.setTunMode(any()) }
-        assertNull(service.vpnRestartTrigger.value)
+        assertNull(service.vpnRestartChannel.tryReceive().getOrNull())
     }
 
     // --- Track 6B Tests ---
@@ -266,7 +297,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         setField(spyService, "vpnScope", testScope)
         coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
 
-        spyService.observeVpnRestartRequests()
+        spyService.observeVpnRestartRequests(clockMs = { scheduler.currentTime })
         testScope.runCurrent()
         testScope.advanceTimeBy(10_000)
         testScope.runCurrent()
@@ -286,8 +317,8 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         setField(spyService, "vpnScope", testScope)
         coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
 
-        spyService.vpnRestartTrigger.value = "nwConnect;"
-        spyService.observeVpnRestartRequests()
+        spyService.requestVpnRestart("nwConnect;")
+        spyService.observeVpnRestartRequests(clockMs = { scheduler.currentTime })
         testScope.runCurrent()
 
         testScope.advanceTimeBy(2_999)
@@ -310,15 +341,15 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         setField(spyService, "vpnScope", testScope)
         coEvery { spyService.restartVpnWithNewAppConfig(any()) } just Runs
 
-        spyService.observeVpnRestartRequests()
+        spyService.observeVpnRestartRequests(clockMs = { scheduler.currentTime })
         testScope.runCurrent()
 
-        spyService.vpnRestartTrigger.value = "ipProto: 0"
+        spyService.requestVpnRestart("ipProto: 0")
         testScope.runCurrent()
         testScope.advanceTimeBy(1_500)
         testScope.runCurrent()
 
-        spyService.vpnRestartTrigger.value = "ipProto: 3"
+        spyService.requestVpnRestart("ipProto: 3")
         testScope.runCurrent()
         testScope.advanceTimeBy(2_999)
         testScope.runCurrent()

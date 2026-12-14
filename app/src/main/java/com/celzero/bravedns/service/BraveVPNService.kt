@@ -46,6 +46,7 @@ import android.os.Build.VERSION_CODES
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.os.SystemClock.elapsedRealtime
 import android.system.OsConstants.AF_INET
 import android.system.OsConstants.AF_INET6
@@ -76,6 +77,7 @@ import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.SubscriptionCheckWorker
+import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.net.go.GoVpnAdapter
 import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.net.go.RemoteServiceStartResult
@@ -91,7 +93,6 @@ import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_AL
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
 import com.celzero.bravedns.tunnel.TunDnsManager
 import com.celzero.bravedns.ui.NotificationHandlerActivity
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.ui.activity.MiscSettingsActivity
 import com.celzero.bravedns.ui.activity.TunnelSettingsActivity
 import com.celzero.bravedns.util.BackgroundAccessibilityService
@@ -119,6 +120,9 @@ import com.celzero.bravedns.util.TunnelRoutes
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.notifySafely
+import com.celzero.bravedns.util.safeActiveNetwork
+import com.celzero.bravedns.util.safeGetLinkProperties
+import com.celzero.bravedns.util.safeGetNetworkCapabilities
 import com.celzero.bravedns.util.Utilities.isAtleastO
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.isAtleastS
@@ -152,23 +156,25 @@ import com.celzero.bravedns.ui.custom.formatCompactRate
 import com.google.common.collect.Sets
 import inet.ipaddr.HostName
 import inet.ipaddr.IPAddressString
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
 import java.io.IOException
 import java.net.Inet4Address
@@ -177,20 +183,22 @@ import java.net.InetAddress
 import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.milliseconds
 
 class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, NetworkLifecycleObserver.Listener, Bridge, OnSharedPreferenceChangeListener {
 
     private val vpnScope = MainScope()
 
     // used mostly for service to adapter creation and updates
-    private val serializer: CoroutineDispatcher = Daemons.make("vpnser")
+    private val serializer: ExecutorCoroutineDispatcher = Daemons.make("vpnser")
 
     private val connectionMonitor: ConnectionMonitor = ConnectionMonitor(this, this, serializer, vpnScope)
 
@@ -208,18 +216,28 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     // set and unset this variable on the serializer thread
     @Volatile
     private var vpnAdapter: GoVpnAdapter? = null
-    // serialises the tunnel work of repeated start commands; a later one waits and then updates
-    private val startCommandMutex = Mutex()
+    // tracks the single active startup coroutine across RefreshDatabase + restartVpn/updateTun
+    private val activeStartJob = AtomicReference<Job?>(null)
+    private val startGeneration = AtomicLong(0L)
+    private val observersRegistered = AtomicBoolean(false)
+    @Volatile
+    private var latestStartId: Int = -1
     private val vpnStopRequested = AtomicBoolean(false)
-    private val dnsQueryDispatcher by lazy { Daemons.ioDispatcher("onquery", DNSOpts(), vpnScope) }
-    private val flowDispatcher by lazy { Daemons.ioDispatcher("flow", Mark(),  vpnScope) }
-    private val inflowDispatcher by lazy { Daemons.ioDispatcher("inflow", Mark(), vpnScope) }
-    private val preflowDispatcher by lazy { Daemons.ioDispatcher("preflow", PreMark(), vpnScope) }
-    private val bind4Dispatcher by lazy { Daemons.ioDispatcher("bind4", Unit, vpnScope) }
-    private val bind6Dispatcher by lazy { Daemons.ioDispatcher("bind6", Unit, vpnScope) }
-    private val protectDispatcher by lazy { Daemons.ioDispatcher("protect", Unit, vpnScope) }
-    private val proxyAddedDispatcher by lazy { Daemons.ioDispatcher("pxycallback", Unit, vpnScope) }
-    private val upstreamQueryDispatcher by lazy { Daemons.ioDispatcher("upstreamQ", DNSOpts(), vpnScope) }
+    private val initializedCoFactories = ConcurrentHashMap.newKeySet<CoFactory<*>>()
+
+    private fun <T> lazyCoFactory(tag: String, defaultProvider: () -> T): Lazy<CoFactory<T>> = lazy {
+        Daemons.ioDispatcher(tag, defaultProvider(), vpnScope).also { initializedCoFactories.add(it) }
+    }
+
+    private val dnsQueryDispatcher by lazyCoFactory("onquery") { DNSOpts() }
+    private val flowDispatcher by lazyCoFactory("flow") { Mark() }
+    private val inflowDispatcher by lazyCoFactory("inflow") { Mark() }
+    private val preflowDispatcher by lazyCoFactory("preflow") { PreMark() }
+    private val bind4Dispatcher by lazyCoFactory("bind4") { Unit }
+    private val bind6Dispatcher by lazyCoFactory("bind6") { Unit }
+    private val protectDispatcher by lazyCoFactory("protect") { Unit }
+    private val proxyAddedDispatcher by lazyCoFactory("pxycallback") { Unit }
+    private val upstreamQueryDispatcher by lazyCoFactory("upstreamQ") { DNSOpts() }
 
     private val wgProxyPingController by lazy { WgProxyPingController(vpnScope) }
 
@@ -240,6 +258,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         const val IP_MISMATCH_NOTIFICATION_ID = 29003
         const val REMOTE_SERVICE_NOTIFICATION_ID = 29004
         const val REMOTE_SERVICE_ERROR_NOTIFICATION_ID = 29005
+        const val PROXY_FAILURE_NOTIFICATION_ID = 29006
+        const val BOOTSTRAP_DNS_UNREACHABLE_NOTIFICATION_ID = 29007
 
         private const val MAIN_CHANNEL_ID = "vpn"
         private const val WARNING_CHANNEL_ID = "warning"
@@ -255,6 +275,197 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         private const val NOTIF_ID_ACCESSIBILITY_FAILURE = 104
         private const val NOTIF_ACTION_REMOTE_SERVICE_OPEN = 105
         private const val NOTIF_ACTION_REMOTE_SERVICE_STOP = 106
+        private const val NOTIF_ACTION_MODE_BOOTSTRAP_DNS = 107
+
+        internal data class ProxyNetworkState(
+            val isMobileActive: Boolean,
+            val isWifiActive: Boolean,
+            val ssid: String,
+            val hasActiveNetwork: Boolean = isMobileActive || isWifiActive
+        )
+
+        private fun stateFromPrimaries(
+            primaries: List<ConnectionMonitor.NetworkProperties>,
+            fallbackWifiSsid: String? = null
+        ): ProxyNetworkState {
+            val isMobile =
+                primaries.any {
+                    it.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                }
+            val wifiPrimary =
+                primaries.firstOrNull {
+                    it.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                }
+            val isWifi = wifiPrimary != null
+            val ssid = if (isWifi) (wifiPrimary.ssid ?: fallbackWifiSsid).orEmpty() else ""
+            return ProxyNetworkState(
+                isMobileActive = isMobile,
+                isWifiActive = isWifi,
+                ssid = ssid,
+                hasActiveNetwork = primaries.isNotEmpty()
+            )
+        }
+
+        internal fun resolveProxyNetworkState(
+            networks: ConnectionMonitor.UnderlyingNetworks?,
+            activeNetwork: Network?,
+            activeCapabilities: NetworkCapabilities?,
+            observedNetworks: Collection<ConnectionMonitor.NetworkProperties>,
+            useMultipleNetworks: Boolean
+        ): ProxyNetworkState {
+            val effectiveActiveNet =
+                activeNetwork?.takeIf {
+                    activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
+                }
+
+            if (networks != null) {
+                if (networks.ipv4Net.isEmpty() && networks.ipv6Net.isEmpty()) {
+                    return ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+                }
+                if (networks.useActive) {
+                    if (effectiveActiveNet != null) {
+                        val prop =
+                            (networks.ipv4Net + networks.ipv6Net).firstOrNull {
+                                isNetworkSame(it.network, effectiveActiveNet)
+                            }
+                        if (prop != null) {
+                            return stateFromPrimaries(listOf(prop), networks.activeSsid)
+                        }
+                        val isMobile =
+                            activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                        val isWifi =
+                            activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                        val ssid = if (isWifi) networks.activeSsid.orEmpty() else ""
+                        return ProxyNetworkState(
+                            isMobileActive = isMobile,
+                            isWifiActive = isWifi,
+                            ssid = ssid,
+                            hasActiveNetwork = true
+                        )
+                    }
+                    val primary = networks.ipv4Net.firstOrNull() ?: networks.ipv6Net.firstOrNull()
+                    return if (primary != null) {
+                        stateFromPrimaries(listOf(primary), networks.activeSsid)
+                    } else {
+                        ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+                    }
+                }
+                // useActive == false (useMultipleNetworks == true): Option A (per-family primaries)
+                val primaries =
+                    listOfNotNull(networks.ipv4Net.firstOrNull(), networks.ipv6Net.firstOrNull())
+                return stateFromPrimaries(primaries, networks.activeSsid)
+            }
+
+            // Startup before ConnectionMonitor delivers the first UnderlyingNetworks snapshot
+            if (effectiveActiveNet != null && activeCapabilities != null) {
+                val isMobile =
+                    activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                val isWifi = activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                val ssid =
+                    if (isWifi) {
+                        observedNetworks.firstOrNull {
+                            isNetworkSame(it.network, effectiveActiveNet)
+                        }?.ssid.orEmpty()
+                    } else {
+                        ""
+                    }
+                return ProxyNetworkState(isMobileActive = isMobile, isWifiActive = isWifi, ssid = ssid, hasActiveNetwork = true)
+            }
+            if (useMultipleNetworks && observedNetworks.isNotEmpty()) {
+                val nonMet =
+                    observedNetworks.firstOrNull {
+                        it.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    } ?: observedNetworks.first()
+                return stateFromPrimaries(listOf(nonMet))
+            }
+            val firstObserved = observedNetworks.firstOrNull()
+            return if (firstObserved != null) {
+                stateFromPrimaries(listOf(firstObserved))
+            } else {
+                ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+            }
+        }
+
+        internal fun resolveObserverProxyNetworkState(
+            observedNetworks: Collection<ConnectionMonitor.NetworkProperties>,
+            recentlyLostHandles: Set<Long>,
+            underlyingNetworks: ConnectionMonitor.UnderlyingNetworks?,
+            activeNetwork: Network?,
+            activeCapabilities: NetworkCapabilities?,
+            useMultipleNetworks: Boolean,
+            eventNetwork: Network?,
+            eventType: NetworkLifecycleObserver.EventType
+        ): ProxyNetworkState {
+            val effectiveActiveNet =
+                activeNetwork?.takeIf {
+                    activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
+                }
+            if (!useMultipleNetworks) {
+                if (effectiveActiveNet != null) {
+                    val prop =
+                        observedNetworks.firstOrNull {
+                            isNetworkSame(it.network, effectiveActiveNet)
+                        }
+                    if (prop != null) {
+                        return stateFromPrimaries(listOf(prop))
+                    }
+                    if (activeCapabilities != null) {
+                        val isMobile =
+                            activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        val isWifi =
+                            activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        return ProxyNetworkState(isMobileActive = isMobile, isWifiActive = isWifi, ssid = "", hasActiveNetwork = true)
+                    }
+                    return ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+                }
+                val firstObserved = observedNetworks.firstOrNull()
+                return if (firstObserved != null) {
+                    stateFromPrimaries(listOf(firstObserved))
+                } else {
+                    ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+                }
+            }
+
+            // useMultipleNetworks == true (Option A)
+            if (underlyingNetworks != null && !underlyingNetworks.useActive) {
+                val v4Remaining =
+                    underlyingNetworks.ipv4Net.filterNot {
+                        it.network.networkHandle in recentlyLostHandles
+                    }
+                val v6Remaining =
+                    underlyingNetworks.ipv6Net.filterNot {
+                        it.network.networkHandle in recentlyLostHandles
+                    }
+                val eventAlreadyTracked =
+                    eventNetwork != null &&
+                        (v4Remaining.any { isNetworkSame(it.network, eventNetwork) } ||
+                            v6Remaining.any { isNetworkSame(it.network, eventNetwork) })
+                if ((v4Remaining.isNotEmpty() || v6Remaining.isNotEmpty()) &&
+                    (eventType == NetworkLifecycleObserver.EventType.NETWORK_LOST ||
+                        eventAlreadyTracked)
+                ) {
+                    val observedByHandle =
+                        observedNetworks.associateBy { it.network.networkHandle }
+                    val primaries =
+                        listOfNotNull(v4Remaining.firstOrNull(), v6Remaining.firstOrNull()).map { prop ->
+                            val updated = observedByHandle[prop.network.networkHandle]
+                            if (updated?.ssid != null && updated.ssid != prop.ssid) {
+                                prop.copy(ssid = updated.ssid)
+                            } else {
+                                prop
+                            }
+                        }
+                    return stateFromPrimaries(primaries)
+                }
+            }
+
+            val firstObserved = observedNetworks.firstOrNull()
+            return if (firstObserved != null) {
+                stateFromPrimaries(listOf(firstObserved))
+            } else {
+                ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+            }
+        }
 
         internal fun resolveWifiIp(
             networks: ConnectionMonitor.UnderlyingNetworks?,
@@ -350,7 +561,50 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // vpnRoutes are only used for diagnostics, the current implementation will taken
         // into account the vpn routes are handled properly, case: do not route private ips
         private const val RECONCILE_WITH_VPN_ROUTES = false
+
+        internal const val VPN_RESTART_DEBOUNCE_MS = 3000L
+        internal const val VPN_RESTART_MAX_WAIT_MS = 9000L
+        // Matches Firestack's waitForEndpoint uptimeThreshold (3s) so rapid restarts do not
+        // exhaust maxchecks and trigger an autonomous native disconnect.
+        internal const val VPN_RESTART_MIN_INTERVAL_MS = 3000L
+
+        internal suspend fun collectCoalescedRestarts(
+            channel: Channel<RestartRequest>,
+            initialLastRestartMs: Long,
+            debounceMs: Long = VPN_RESTART_DEBOUNCE_MS,
+            maxWaitMs: Long = VPN_RESTART_MAX_WAIT_MS,
+            minIntervalMs: Long = VPN_RESTART_MIN_INTERVAL_MS,
+            clockMs: () -> Long = ::elapsedRealtime,
+            onRestart: suspend (String) -> Unit
+        ) {
+            var lastRestartCompletedAt = initialLastRestartMs
+            while (true) {
+                var pending = channel.receiveCatching().getOrNull() ?: return
+                val firstQueuedAt = clockMs()
+                while (true) {
+                    val remainingMaxWait = (firstQueuedAt + maxWaitMs) - clockMs()
+                    if (remainingMaxWait <= 0L) break
+                    val waitMs = minOf(debounceMs, remainingMaxWait)
+                    val newer = withTimeoutOrNull(waitMs) { channel.receiveCatching().getOrNull() }
+                    if (newer == null) {
+                        if (channel.isClosedForReceive) return
+                        break
+                    }
+                    pending = newer
+                }
+                val sinceLast = clockMs() - lastRestartCompletedAt
+                if (sinceLast < minIntervalMs) {
+                    delay(minIntervalMs - sinceLast)
+                    if (channel.isClosedForReceive) return
+                    channel.tryReceive().getOrNull()?.let { pending = it }
+                }
+                onRestart(pending.reason)
+                lastRestartCompletedAt = clockMs()
+            }
+        }
     }
+
+    internal data class RestartRequest(val reason: String, val requestedAtMs: Long)
 
     private val isLockDownPrevious = AtomicBoolean(false)
 
@@ -372,6 +626,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     // Tracks whether the IP protocol-mismatch notification is currently on screen, so the
     // warning is posted exactly once per mismatch condition and removed once it clears.
     private val ipMismatchNotifShown = AtomicBoolean(false)
+    private val bootstrapDnsHealthMonitor = BootstrapDnsHealthMonitor()
+    @Volatile
+    private var bootstrapProbeJob: Job? = null
 
     @Volatile
     var accessibilityHearbeatTimestamp: Long = INIT_TIME_MS
@@ -409,6 +666,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     private val orbotMutex = Mutex()
     // serializes remote service start, stop, and network reconciliation
     private val remoteServiceMutex = Mutex()
+    // Serializes proxy pause/resume transitions across ConnectionMonitor, disconnect, and
+    // NetworkLifecycleObserver paths. Lock order: always acquire proxyPauseResumeMutex on
+    // Dispatchers.IO *before* entering withContext(serializer); never acquire it on serializer.
+    private val proxyPauseResumeMutex = Mutex()
+    private val observerProxySyncPending = AtomicBoolean(false)
 
     private val activeRemoteServices =
         ConcurrentHashMap<GoVpnAdapter.RemoteServiceKey, GoVpnAdapter.RemoteServiceInfo>()
@@ -424,9 +686,25 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     // Networks currently tracked from NetworkLifecycleObserver events (WiFi + Cellular),
     // maintained in priority order (active first, then non-metered, then metered) by
     // rearrangeObservedNetworks(). Mutated only on the serializer; @Volatile so the
-    // reassignment in stop() is visible across threads.
+    // reassignment in onDestroy() is visible across threads.
     @Volatile
     private var observedNetworks: LinkedHashSet<ConnectionMonitor.NetworkProperties> = linkedSetOf()
+    @Volatile
+    private var recentlyLostObservedHandles: LinkedHashSet<Long> = linkedSetOf()
+    // Mutated only on the serializer.
+    private var lastObserverEventNetwork: Network? = null
+    private var lastObserverEventType: NetworkLifecycleObserver.EventType =
+        NetworkLifecycleObserver.EventType.NETWORK_LOST
+    // Monotonic epoch incremented on the serializer when connectivity returns/updates so stale
+    // disconnect pause tasks do not undo a newer connection or observer resume.
+    private var proxyConnectEpoch: Long = 0L
+
+    private data class ObserverProxySnapshot(
+        val state: ProxyNetworkState,
+        val adapter: GoVpnAdapter?,
+        val observedCount: Int,
+        val eventType: NetworkLifecycleObserver.EventType
+    )
 
     @Volatile
     var overlayNetworks: OverlayNetworks = OverlayNetworks()
@@ -591,8 +869,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     }
 
     fun protectFdForConnectivityChecks(fd: Long) {
-        this.protect(fd.toInt())
-        Logger.v(LOG_TAG_CONNECTION, "fd($fd) protected for connectivity checks")
+        val ok = this.protect(fd.toInt())
+        Logger.v(LOG_TAG_CONNECTION, "fd($fd) protected for connectivity checks? $ok")
     }
 
     suspend fun getPlusResolvers(): List<String> {
@@ -605,15 +883,15 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     fun getRemoteServiceLanIp(): String? {
         if (!::cm.isInitialized) return null
-        val active = cm.activeNetwork
+        val active = cm.safeActiveNetwork()
         val isActiveVpn = active != null &&
-            cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            cm.safeGetNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         // Temporary debug bypass for proxy testing without Wi-Fi.
         val wifiIp = resolveWifiIp(
             networks = underlyingNetworks,
             activeNetwork = active,
             isActiveVpn = isActiveVpn,
-            fallbackLinkProps = { net -> cm.getLinkProperties(net) }
+            fallbackLinkProps = { net -> cm.safeGetLinkProperties(net) }
         )
         return wifiIp ?: if (DEBUG) "127.0.0.1" else null
     }
@@ -635,6 +913,25 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         if (lanIp.isNullOrEmpty()) {
             return@withLock RemoteServiceStartResult.NoWifi
         }
+        if (config.port != RemoteServiceConfig.AUTO_PORT) {
+            val runningPorts = activeRemoteServices
+                .mapValues { (_, info) -> info.port.toIntOrNull() ?: RemoteServiceConfig.AUTO_PORT }
+                .filterValues { it != RemoteServiceConfig.AUTO_PORT }
+            val conflict = RemoteServiceConfig.findPortConflict(
+                targetServerKey = normKey,
+                targetType = type,
+                port = config.port,
+                configuredPorts = emptyMap(),
+                runningPorts = runningPorts
+            )
+            if (conflict != null) {
+                Logger.w(
+                    LOG_TAG_VPN,
+                    "$TAG remote service($normKey/${type.name}) port ${config.port} conflicts with ${conflict.serverKey}/${conflict.type.name}"
+                )
+                return@withLock RemoteServiceStartResult.Failed
+            }
+        }
         if (normKey != RemoteServiceConfig.AUTO_KEY) {
             val childProxy = adapter.getWinByKey(normKey)
                 ?: if (!normKey.startsWith(Backend.RpnWin)) {
@@ -646,8 +943,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 return@withLock RemoteServiceStartResult.ServerUnavailable
             }
         }
-        val info = adapter.startRemoteService(type, config, normKey)
+        var info = adapter.startRemoteService(type, config, normKey, lanIp)
             ?: return@withLock RemoteServiceStartResult.Failed
+        if (vpnAdapter !== adapter || !adapter.hasTunnel()) {
+            Logger.w(LOG_TAG_VPN, "$TAG tunnel disconnected during remote service start($normKey/${type.name}), discarding")
+            adapter.stopRemoteService(type, normKey)
+            return@withLock RemoteServiceStartResult.NoTunnel
+        }
         val verifiedIp = getRemoteServiceLanIp()
         if (verifiedIp.isNullOrEmpty()) {
             adapter.stopAllRemoteServices()
@@ -655,6 +957,15 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             cancelRemoteServiceRunningNotification()
             showRemoteServiceErrorNotification()
             return@withLock RemoteServiceStartResult.NoWifi
+        }
+        if (verifiedIp != lanIp) {
+            info = adapter.startRemoteService(type, config, normKey, verifiedIp)
+                ?: return@withLock RemoteServiceStartResult.Failed
+            if (vpnAdapter !== adapter || !adapter.hasTunnel()) {
+                Logger.w(LOG_TAG_VPN, "$TAG tunnel disconnected during remote service rebind($normKey/${type.name}), discarding")
+                adapter.stopRemoteService(type, normKey)
+                return@withLock RemoteServiceStartResult.NoTunnel
+            }
         }
         val key = GoVpnAdapter.RemoteServiceKey.of(normKey, type)
         activeRemoteServices[key] = info
@@ -708,6 +1019,16 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 syncActiveRemoteServices(remaining)
                 activeRemoteServiceIp = ip
                 showRemoteServiceRunningNotification(remaining, ip)
+            }
+        }
+    }
+
+    private fun onRemoteServicesDiscarded(discardedKeys: Set<GoVpnAdapter.RemoteServiceKey>) {
+        if (discardedKeys.isEmpty()) return
+        io("remoteSvcPrune") {
+            remoteServiceMutex.withLock {
+                discardedKeys.forEach { activeRemoteServices.remove(it) }
+                reconcileAfterStopLocked(vpnAdapter)
             }
         }
     }
@@ -791,10 +1112,53 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 showRemoteServiceErrorNotification()
                 return@withLock
             }
+            if (wifiIp != activeRemoteServiceIp) {
+                val rebound = mutableListOf<GoVpnAdapter.RemoteServiceInfo>()
+                for (existingInfo in currentActive) {
+                    val key = GoVpnAdapter.RemoteServiceKey.of(existingInfo.serverKey, existingInfo.type)
+                    val cfg = persistentState.buildRemoteServiceConfig(key.serverKey, key.type)
+                    val newInfo = if (cfg != null) {
+                        adapter.startRemoteService(key.type, cfg, key.serverKey, wifiIp)
+                    } else {
+                        null
+                    }
+                    if (newInfo != null) {
+                        rebound.add(newInfo)
+                    } else {
+                        Logger.w(
+                            LOG_TAG_VPN,
+                            "$TAG failed rebinding remote service(${key.serverKey}/${key.type.name}) to $wifiIp, stopping"
+                        )
+                        adapter.stopRemoteService(key.type, key.serverKey)
+                    }
+                }
+                if (vpnAdapter !== adapter || !adapter.hasTunnel()) {
+                    clearRemoteServiceOnTeardown()
+                    return@withLock
+                }
+                val latestIp = getRemoteServiceLanIp()
+                if (latestIp.isNullOrEmpty() || rebound.isEmpty()) {
+                    adapter.stopAllRemoteServices()
+                    clearActiveRemoteServiceState()
+                    cancelRemoteServiceRunningNotification()
+                    showRemoteServiceErrorNotification()
+                    return@withLock
+                }
+                if (latestIp != wifiIp) {
+                    Logger.i(LOG_TAG_VPN, "$TAG remote service LAN IP changed during rebind ($wifiIp -> $latestIp)")
+                    io("remoteSvcRebind") { reconcileRemoteServiceWithNetwork() }
+                    return@withLock
+                }
+                syncActiveRemoteServices(rebound)
+                activeRemoteServiceIp = latestIp
+                cancelRemoteServiceErrorNotification()
+                showRemoteServiceRunningNotification(rebound, latestIp)
+                return@withLock
+            }
             val currentMap = currentActive.associateBy {
                 GoVpnAdapter.RemoteServiceKey.of(it.serverKey, it.type)
             }
-            if (wifiIp != activeRemoteServiceIp || currentMap != activeRemoteServices) {
+            if (currentMap != activeRemoteServices) {
                 syncActiveRemoteServices(currentActive)
                 activeRemoteServiceIp = wifiIp
                 showRemoteServiceRunningNotification(currentActive, wifiIp)
@@ -1026,7 +1390,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val split = ipOrUrl.split(":")
             val scheme = split.firstOrNull() ?: ConnectionMonitor.SCHEME_HTTPS
             val protocol = split.getOrNull(1) ?: ConnectionMonitor.PROTOCOL_V4
-            val defaultIps = persistentState.pingv4Ips.split(",").map { it.trim() }
+            val defaultIps = if (protocol == ConnectionMonitor.PROTOCOL_V6) {
+                persistentState.pingv6Ips.split(",").map { it.trim() }
+            } else {
+                persistentState.pingv4Ips.split(",").map { it.trim() }
+            }
             if (nws.isEmpty()) {
                 val res = ConnectivityCheckHelper.probeConnectivityInAutoMode(scheme = scheme, protocol = protocol, ipOrUrl = defaultIps, useKotlinChecks = ConnectionMonitor.USE_KOTLIN_REACHABILITY_CHECKS)
                 return ConnectionMonitor.ProbeResult("", res, null)
@@ -1039,7 +1407,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             }
             return ConnectionMonitor.ProbeResult("", false, null)
         } else {
-            val activeCap = cm.getNetworkCapabilities(cm.activeNetwork) // can be null
+            val activeCap = cm.safeGetNetworkCapabilities(cm.safeActiveNetwork()) // can be null
             val useKotlinConnectivityChecks = ConnectionMonitor.USE_KOTLIN_REACHABILITY_CHECKS
             return ConnectivityCheckHelper.probeIpOrUrl(
                 ipOrUrl,
@@ -1311,6 +1679,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     private fun registerUserPresentReceiver() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
         registerReceiver(userPresentReceiver, filter)
@@ -1372,7 +1741,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
                     val reason =
                         "excludeApps: ${latestExcludedApps.size} apps, at: ${elapsedRealtime()}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                 } catch (e: Exception) { // NoSuchElementException, ConcurrentModification
                     Logger.e(
                         LOG_TAG_VPN,
@@ -1443,7 +1812,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     private val appLockPendingIntent: PendingIntent by lazy(LazyThreadSafetyMode.PUBLICATION) {
         Utilities.getActivityPendingIntent(
             this,
-            Intent(this, AppLockActivity::class.java),
+            Utilities.getMainActivityIntent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             mutable = false
         )
@@ -1751,37 +2120,51 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         return isAccessibilityServiceFunctional
     }
 
-    @VisibleForTesting internal val vpnRestartTrigger: MutableStateFlow<String?> = MutableStateFlow(null)
-    @OptIn(FlowPreview::class)
+    @VisibleForTesting internal val vpnRestartChannel = Channel<RestartRequest>(Channel.CONFLATED)
+
     @VisibleForTesting
-    internal fun observeVpnRestartRequests() {
-        vpnScope.launch {
+    internal fun requestVpnRestart(reason: String) {
+        vpnRestartChannel.trySend(RestartRequest(reason, elapsedRealtime()))
+    }
+
+    private fun drainPendingRestartRequests(cutoffMs: Long) {
+        val latest = vpnRestartChannel.tryReceive().getOrNull() ?: return
+        if (latest.requestedAtMs > cutoffMs) {
+            vpnRestartChannel.trySend(latest)
+        }
+    }
+
+    @VisibleForTesting
+    internal fun observeVpnRestartRequests(clockMs: () -> Long = ::elapsedRealtime) {
+        vpnScope.launch(CoroutineName("restartMgr")) {
             Logger.i(LOG_TAG_VPN, "start restart manager flow")
-            vpnRestartTrigger
-                .filterNotNull()
-                .debounce(3000.milliseconds)
-                .collect { reason ->
-                    Logger.v(LOG_TAG_VPN, "RESTART; new restart request: $reason")
-                    restartVpnWithNewAppConfig(reason)
-                    io("eventLogger") {
-                        eventLogger.logHigh(
-                            EventType.VPN_RESTART,
-                            "Vpn Restart",
-                            EventSource.VPN,
-                            userAction = false,
-                            details = "reason: $reason"
-                        )
-                    }
+            collectCoalescedRestarts(
+                channel = vpnRestartChannel,
+                initialLastRestartMs = clockMs(),
+                clockMs = clockMs
+            ) { reason ->
+                Logger.v(LOG_TAG_VPN, "RESTART; new restart request: $reason")
+                restartVpnWithNewAppConfig(reason)
+                io("eventLogger") {
+                    eventLogger.logHigh(
+                        EventType.VPN_RESTART,
+                        "Vpn Restart",
+                        EventSource.VPN,
+                        userAction = false,
+                        details = "reason: $reason"
+                    )
                 }
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val pid = Process.myPid()
 
         Logger.i(
             LOG_TAG_VPN,
-            "onStartCommand, us: ${Process.myUid()} / pid: $pid, primary? ${isPrimaryUser()}"
+            "onStartCommand, us: ${Process.myUid()} / pid: $pid, startId: $startId, primary? ${isPrimaryUser()}"
         )
 
         // Initialize the value whenever the vpn is started.
@@ -1826,10 +2209,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             Logger.e(LOG_TAG_VPN, "err updating fg notification: ${e.message}", e)
         }
 
-        if (vpnStopRequested.get()) {
-            Logger.i(LOG_TAG_VPN, "ignoring onStartCommand while VPN service stop is pending")
-            return START_STICKY
-        }
+        // A fresh onStartCommand cancels any pending stop state on a reused Service instance.
+        startGeneration.incrementAndGet()
+        vpnStopRequested.set(false)
 
         runStartCommand()
         return START_STICKY
@@ -1858,7 +2240,20 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         notificationManager.notifySafely(SERVICE_ID, updateNotificationBuilder(ensureChannel = false))
     }
 
+    private suspend fun awaitDatabaseRefresh() {
+        val refreshed = CompletableDeferred<Unit>()
+        rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO) {
+            refreshed.complete(Unit)
+        }
+        refreshed.await()
+    }
+
     private fun runStartCommand() {
+        if (activeStartJob.get()?.isActive == true) {
+            Logger.i(LOG_TAG_VPN, "start command already in progress, coalescing duplicate start")
+            return
+        }
+
         VpnController.onConnectionStateChanged(State.NEW)
 
         // traffic sampler: idempotent, survives tunnel updates; skipped on TV
@@ -1871,100 +2266,118 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             }
         }
 
-        ui {
-            // this should always be set before ConnectionMonitor is init-d
-            // see restartVpn and updateTun which expect this to be the case
-            persistentState.setVpnEnabled(true)
+        val job =
+            vpnScope.launch(CoroutineName("startVpn") + Dispatchers.Main, start = CoroutineStart.LAZY) {
+                try {
+                    // this should always be set before ConnectionMonitor is init-d
+                    // see restartVpn and updateTun which expect this to be the case
+                    persistentState.setVpnEnabled(true)
 
-            // periodic health-check that re-adds proxies missing from the tunnel
-            GlobalProxyHandler.start(vpnScope)
+                    // periodic health-check that re-adds proxies missing from the tunnel
+                    GlobalProxyHandler.start(vpnScope)
 
-            startOrbotAsyncIfNeeded()
+                    startOrbotAsyncIfNeeded()
 
-            val isNewVpn = connectionMonitor.onVpnStart(this)
+                    val isNewVpn = connectionMonitor.onVpnStart(this@BraveVPNService)
 
-            // observe raw network lifecycle events independently of ConnectionMonitor
-            val observerStarted = networkLifecycleObserver.start()
-            if (!observerStarted) {
-                Logger.w(LOG_TAG_VPN, "networkLifecycleObserver.start() failed; raw lifecycle events will not be tracked")
-            }
-
-            if (isNewVpn) {
-                // clear the underlying networks, so that the new vpn can be created with the
-                // current active network.
-                underlyingNetworks = null
-                Logger.i(LOG_TAG_VPN, "new vpn")
-            }
-
-            val opts =
-                appConfig.newTunnelOptions(
-                    this,
-                    getFakeDns(),
-                    calculatePtMode()
-                )
-
-            val isVpnEnabled = persistentState.getVpnEnabled()
-            Logger.i(LOG_TAG_VPN, "start-fg with opts $opts (for new-vpn? $isNewVpn), isEnabled? $isVpnEnabled")
-            io(if (isNewVpn) "startVpn" else "ensureVpn") {
-                startCommandMutex.withLock {
-                    if (vpnStopRequested.get()) {
-                        Logger.i(LOG_TAG_VPN, "skipping start command because service stop is pending")
-                        return@withLock
-                    }
-                    val tunnelIsUp =
-                        withContext(serializer) {
-                            val adapter = vpnAdapter
-                            if (adapter?.hasTunnel() == true) {
-                                true
-                            } else {
-                                if (adapter != null) {
-                                    clearRemoteServiceOnTeardown()
-                                    adapter.closeTun()
-                                    vpnAdapter = null
-                                }
-                                false
-                            }
-                        }
-
-                    if (tunnelIsUp) {
-                        updateTun(opts)
-                        eventLogger.logLow(
-                            EventType.VPN_START,
-                            "update existing vpn from onStartCommand",
-                            EventSource.VPN,
-                            userAction = false,
-                            details = "opts: $opts"
+                    // observe raw network lifecycle events independently of ConnectionMonitor
+                    val observerStarted = networkLifecycleObserver.start()
+                    if (!observerStarted) {
+                        Logger.w(
+                            LOG_TAG_VPN,
+                            "networkLifecycleObserver.start() failed; raw lifecycle events will not be tracked"
                         )
-                    } else {
-                        // Refresh before rebuilding so the new adapter has current rules.
-                        rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO) {
+                    }
+
+                    if (isNewVpn) {
+                        // clear the underlying networks, so that the new vpn can be created with the
+                        // current active network.
+                        underlyingNetworks = null
+                        Logger.i(LOG_TAG_VPN, "new vpn")
+                    }
+
+                    val opts =
+                        appConfig.newTunnelOptions(
+                            this@BraveVPNService,
+                            getFakeDns(),
+                            calculatePtMode()
+                        )
+
+                    val isVpnEnabled = persistentState.getVpnEnabled()
+                    Logger.i(
+                        LOG_TAG_VPN,
+                        "start-fg with opts $opts (for new-vpn? $isNewVpn), isEnabled? $isVpnEnabled"
+                    )
+                    withContext(
+                        CoroutineName(if (isNewVpn) "startVpn" else "ensureVpn") + Dispatchers.IO
+                    ) {
+                        if (vpnStopRequested.get()) {
+                            Logger.i(LOG_TAG_VPN, "skipping start command because service stop is pending")
+                            return@withContext
+                        }
+                        val tunnelIsUp =
+                            withContext(serializer) {
+                                val adapter = vpnAdapter
+                                if (adapter?.hasTunnel() == true) {
+                                    true
+                                } else {
+                                    if (adapter != null) {
+                                        clearRemoteServiceOnTeardown()
+                                        adapter.closeTun()
+                                        vpnAdapter = null
+                                    }
+                                    false
+                                }
+                            }
+
+                        val startupDrainCutoffMs = elapsedRealtime()
+                        if (tunnelIsUp) {
+                            updateTun(opts)
+                            eventLogger.logLow(
+                                EventType.VPN_START,
+                                "update existing vpn from onStartCommand",
+                                EventSource.VPN,
+                                userAction = false,
+                                details = "opts: $opts"
+                            )
+                        } else {
+                            // Refresh before rebuilding so the new adapter has current rules.
+                            awaitDatabaseRefresh()
+                            if (vpnStopRequested.get()) {
+                                Logger.i(
+                                    LOG_TAG_VPN,
+                                    "skipping tunnel rebuild after refresh because service stop is pending"
+                                )
+                                return@withContext
+                            }
                             restartVpn(
                                 this@BraveVPNService,
                                 opts,
                                 why = if (isNewVpn) "startVpn" else "recoverMissingTunnel"
                             )
-                            if (isNewVpn && !vpnStopRequested.get()) {
-                                // Start collecting debounced restart requests only after initial cold-start
-                                // restartVpn completes (vpnRestartTrigger starts null, so "startVpn" is not replayed).
-                                observeVpnRestartRequests()
-                                uiCtx("observers") { observeChanges() }
-                            }
+                            eventLogger.logLow(
+                                EventType.VPN_START,
+                                if (isNewVpn) "start new vpn from onStartCommand"
+                                else "recover missing vpn adapter from onStartCommand",
+                                EventSource.VPN,
+                                userAction = false,
+                                details = "opts: $opts"
+                            )
                         }
-                        eventLogger.logLow(
-                            EventType.VPN_START,
-                            if (isNewVpn) "start new vpn from onStartCommand" else "recover missing vpn adapter from onStartCommand",
-                            EventSource.VPN,
-                            userAction = false,
-                            details = "opts: $opts"
-                        )
-                    }
 
-                    if (isNewVpn && tunnelIsUp) {
-                        observeVpnRestartRequests()
-                        uiCtx("observers") { observeChanges() }
+                        if (!vpnStopRequested.get() && hasTunnel() && observersRegistered.compareAndSet(false, true)) {
+                            drainPendingRestartRequests(startupDrainCutoffMs)
+                            observeVpnRestartRequests()
+                            uiCtx("observers") { observeChanges() }
+                        }
                     }
+                } finally {
+                    activeStartJob.compareAndSet(coroutineContext[Job], null)
                 }
             }
+        activeStartJob.set(job)
+        if (!job.start()) {
+            activeStartJob.compareAndSet(job, null)
         }
     }
 
@@ -2018,8 +2431,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 Logger.i(LOG_TAG_VPN, "handleRpnProxies(rpn): adapter null, no-op")
                 return
             }
-            // win proxy is handled separately
-            handleWinProxy()
+            // win proxy is handled separately; skip child servers if WIN registration failed
+            if (!handleWinProxy()) return
             // TODO: get the list of other countries other than default, add all of them
             // make sure it doesn't exceed the max number of allowed configs (5)
             // if the user has selected a country, then add that country to the list
@@ -2045,7 +2458,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
     }
 
-    private suspend fun handleWinProxy() {
+    private suspend fun handleWinProxy(): Boolean {
         // see if win is already registered and last connected is less than 60 mins
         val isWinRegistered = vpnAdapter?.isWinRegistered() == true
         Logger.d(LOG_TAG_VPN, "$TAG handleRpnProxies: win(rpn) registered? $isWinRegistered")
@@ -2057,18 +2470,17 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     LOG_TAG_VPN,
                     "$TAG handleRpnProxies: RpnProxyUpdateWorker scheduled (fresh timer) after WIN registration"
                 )
+                return true
             } else {
                 Logger.e(LOG_TAG_VPN, "$TAG handleRpnProxies: win(rpn) registration failed")
-                // Track the WIN proxy so GlobalProxyHandler's periodic checker (every
-                // 2 min) re-attempts registration. Without this, a failed registration
-                // is never retried until the next full VPN restart, since the proxy is
-                // only tracked inside GoVpnAdapter on a *successful* Go-side add.
-                // track() is idempotent and resets the retry budget; a later successful
-                // registration re-tracks with a fresh entry.
-                GlobalProxyHandler.track(Backend.RpnWin)
+                // Track the WIN proxy (if absent) so GlobalProxyHandler's periodic checker
+                // (every 2 min) re-attempts handleRpnProxies() without wiping retry state.
+                GlobalProxyHandler.trackIfAbsent(Backend.RpnWin)
+                return false
             }
         } else {
             Logger.i(LOG_TAG_VPN, "$TAG handleRpnProxies: win(rpn) already registered, periodic update worker handles refresh")
+            return true
         }
     }
 
@@ -2233,7 +2645,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     // change in brave mode, requires restart of the vpn (to set routes in vpn),
                     // tunMode (to set the tun mode), and dnsAlg (to update the dns alg) in go
                     val reason = "braveMode: ${appConfig.getBraveMode()}}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                     setTunMode()
                     updateDnsAlg()
                 }
@@ -2327,6 +2739,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             }
 
             PersistentState.DEFAULT_DNS_SERVER -> {
+                resetBootstrapDnsHealthMonitor(dismissNotification = true)
                 io("defaultDnsServer") {
                     logd(
                         "default transport server changed, change: ${persistentState.defaultDnsUrl}"
@@ -2347,39 +2760,47 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 io("dnsAlg") { updateDnsAlg() }
             }
 
+            PersistentState.SPLIT_DNS -> {
+                io("splitDns") { updateDnsAlg() }
+            }
+
             PersistentState.PRIVATE_IPS -> {
                 // restart vpn to enable/disable route lan traffic
                 val reason = "routeLanTraffic: ${persistentState.privateIps}"
-                vpnRestartTrigger.value = reason
+                requestVpnRestart(reason)
             }
 
             PersistentState.EXCLUDE_CARRIER_IPS -> {
                 // restart vpn to add/remove the carrier ip routes
                 val reason = "excludeCarrierIps: ${persistentState.excludeCarrierIps}"
-                vpnRestartTrigger.value = reason
+                requestVpnRestart(reason)
             }
 
             PersistentState.ALLOW_BYPASS -> {
                 // restart vpn to allow/disallow apps to bypass the tunnel
                 val reason = "allowBypass: ${persistentState.allowBypass}"
-                vpnRestartTrigger.value = reason
+                requestVpnRestart(reason)
             }
 
             PersistentState.RETHINK_IN_RETHINK -> {
                 // restart vpn to allow/disallow rethink traffic in rethink
                 io("routeRethinkInRethink") {
                     val reason = "routeRethinkInRethink: ${persistentState.routeRethinkInRethink}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                     vpnAdapter?.notifyLoopback()
                     setNetworkAndDefaultDnsIfNeeded(forceUpdate = true)
                 }
             }
 
-            PersistentState.CONNECTIVITY_CHECKS -> {
+            PersistentState.CONNECTIVITY_CHECKS,
+            PersistentState.PERFORM_AUTO_NETWORK_CONNECTIVITY_CHECKS -> {
                 Logger.i(
                     LOG_TAG_VPN,
-                    "connectivity checks changed, ${persistentState.connectivityChecks}"
+                    "connectivity checks changed, enabled=${persistentState.connectivityChecks}, auto=${persistentState.performAutoNetworkConnectivityChecks}"
                 )
+                if (!persistentState.connectivityChecks) {
+                    resetBootstrapDnsHealthMonitor(dismissNotification = true)
+                }
                 io("connectivityChecks") { notifyConnectionMonitor() }
             }
 
@@ -2396,7 +2817,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 // restart vpn to exclude apps if either proxy or dns proxy is enabled
                 if (appConfig.isProxyEnabled() || appConfig.isDnsProxyActive()) {
                     val reason = "excludeAppsInProxy: ${persistentState.excludeAppsInProxy}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                 } else {
                     // no-op, no need to restart vpn as no proxy/dns proxy is enabled
                 }
@@ -2458,7 +2879,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     notifyConnectionMonitor()
                 }
                 val reason = "stallOnNoNetwork: ${persistentState.stallOnNoNetwork}"
-                vpnRestartTrigger.value = reason
+                requestVpnRestart(reason)
             }
             PersistentState.TUN_NETWORK_POLICY -> {
                 io("tunNetworkPolicy") {
@@ -2476,21 +2897,21 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     }
                     Logger.i(LOG_TAG_VPN, "use max mtu changed, new mtu: $newMtu")
                     val reason = "useMaxMtu: ${persistentState.useMaxMtu}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                 }
             }
             PersistentState.SET_VPN_BUILDER_TO_METERED -> {
                 io("setVpnBuilderToMetered") {
                     Logger.i(LOG_TAG_VPN, "set vpn builder to metered: ${persistentState.setVpnBuilderToMetered}")
                     val reason = "setVpnBuilderToMetered: ${persistentState.setVpnBuilderToMetered}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                 }
             }
             PersistentState.CUSTOM_LAN_MODE_IPS_CHANGED -> {
                 if (persistentState.customModeOrIpChanged) {
                     io("customIpsChanged") {
                         val reason = "customIpsChanged: ${System.currentTimeMillis()}"
-                        vpnRestartTrigger.value = reason
+                        requestVpnRestart(reason)
                     }
                 } else {
                     // no-op
@@ -2576,7 +2997,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
                 AppConfig.DnsType.DNS_PROXY -> {
                     val reason = "dnsProxy: ${appConfig.getSelectedDnsProxyDetails()?.id}"
-                    vpnRestartTrigger.value = reason
+                    requestVpnRestart(reason)
                     addTransport()
                 }
 
@@ -2648,7 +3069,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // and tracked networks update, and onNetworkChange -> handleIpProtocolMismatch runs for non-Auto modes too.
         notifyConnectionMonitor()
         val reason = "ipProto: ${persistentState.internetProtocolType}"
-        vpnRestartTrigger.value = reason
+        requestVpnRestart(reason)
         setTunMode()
     }
 
@@ -2692,11 +3113,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             Logger.i(LOG_TAG_VPN, "handle custom socks5 change, enabled? $enabled")
             // the socks5 forwarder app is excluded from the vpn while socks5 is on, so restart vpn
             val ep = appConfig.getSocks5ProxyDetails()
-            // vpnRestartTrigger is a StateFlow and drops a value equal to the current one, so
-            // the reason must name everything the tunnel builder reads: the forwarder app is
-            // excluded at build time, and a forwarder-only change must still restart the vpn
-            vpnRestartTrigger.value =
+            // Include the forwarder package in the reason so diagnostics and log entries identify
+            // which forwarder change triggered the restart.
+            requestVpnRestart(
                 "customSocks5: $enabled, ${ep?.proxyIP}:${ep?.proxyPort}, fwdr: ${ep?.proxyAppName}"
+            )
             if (enabled) {
                 vpnAdapter?.readdSocks5Proxy()
             } else {
@@ -2713,8 +3134,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             Logger.i(LOG_TAG_VPN, "handle custom http change, enabled? $enabled")
             // the http forwarder app is excluded from the vpn while custom http is on, so restart vpn
             val ep = appConfig.getHttpProxyDetails()
-            vpnRestartTrigger.value =
+            requestVpnRestart(
                 "customHttp: $enabled, ${ep?.proxyIP}, fwdr: ${ep?.proxyAppName}"
+            )
             if (enabled) {
                 vpnAdapter?.readdHttpProxy()
             } else {
@@ -2731,7 +3153,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val type = appConfig.getOrbotProxyType()
             Logger.i(LOG_TAG_VPN, "handle orbot change, enabled? $enabled, type: $type")
             // orbot app is excluded from the vpn while orbot is on, so restart vpn
-            vpnRestartTrigger.value = "orbot: $enabled, type: $type"
+            requestVpnRestart("orbot: $enabled, type: $type")
             if (enabled) {
                 vpnAdapter?.readdOrbotProxy()
             } else {
@@ -2762,55 +3184,75 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     fun signalStopService(reason: String, userInitiated: Boolean = true) {
         if (!userInitiated) notifyUserOnVpnFailure()
+        val stopGen = startGeneration.get()
+        val stopStartId = latestStartId
         vpnStopRequested.set(true)
+        activeStartJob.getAndSet(null)?.cancel()
         io(reason) {
-            try {
-                if (!isAppRunningOnTv()) {
-                    try {
-                        // freeze the in-flight bucket's percentiles; timeout-capped
-                        // and best-effort
-                        trafficStatsAggregator.stopWithFinalDrain()
-                    } catch (e: Exception) {
-                        Logger.w(LOG_TAG_VPN, "trafficPulseStop failed: ${e.message}")
-                    }
-                }
-                stopVpnAdapter()
-                eventLogger.logHigh(
-                    EventType.VPN_STOP, "vpn service destroyed",
-                    EventSource.SERVICE, userAction = userInitiated, details = "vpn destroyed"
-                )
-            } finally {
-                Logger.i(LOG_TAG_VPN, "stopped vpn adapter & service: $reason, $userInitiated")
-                stopSelf()
-            }
+            stopVpnAndService(reason, userInitiated, stopGen, stopStartId)
         }
     }
 
     // suspending variant for callers that must not race the teardown (restore)
     suspend fun signalStopServiceAwait(reason: String, userInitiated: Boolean = true) {
         if (!userInitiated) notifyUserOnVpnFailure()
+        val stopGen = startGeneration.get()
+        val stopStartId = latestStartId
         vpnStopRequested.set(true)
+        activeStartJob.getAndSet(null)?.cancel()
+        stopVpnAndService(reason, userInitiated, stopGen, stopStartId)
+    }
+
+    private suspend fun stopVpnAndService(
+        reason: String,
+        userInitiated: Boolean,
+        stopGen: Long,
+        stopStartId: Int
+    ) {
         try {
-            if (!isAppRunningOnTv()) {
+            if (!isAppRunningOnTv() && startGeneration.get() == stopGen) {
                 try {
+                    // freeze the in-flight bucket's percentiles; timeout-capped
+                    // and best-effort
                     trafficStatsAggregator.stopWithFinalDrain()
                 } catch (e: Exception) {
                     Logger.w(LOG_TAG_VPN, "trafficPulseStop failed: ${e.message}")
                 }
+                if (startGeneration.get() != stopGen) {
+                    try {
+                        trafficStatsAggregator.start(applicationContext, screenInteractive = isUserPresent)
+                    } catch (e: Exception) {
+                        Logger.w(LOG_TAG_VPN, "traffic sampler restart failed: ${e.message}")
+                    }
+                }
             }
-            stopVpnAdapter()
-            eventLogger.logHigh(
-                EventType.VPN_STOP, "vpn service destroyed",
-                EventSource.SERVICE, userAction = userInitiated, details = "vpn destroyed"
-            )
+            stopVpnAdapter(expectedGen = stopGen)
+            if (startGeneration.get() == stopGen) {
+                eventLogger.logHigh(
+                    EventType.VPN_STOP, "vpn service destroyed",
+                    EventSource.SERVICE, userAction = userInitiated, details = "vpn destroyed"
+                )
+            }
         } finally {
-            Logger.i(LOG_TAG_VPN, "stopped vpn adapter & service: $reason, $userInitiated")
-            stopSelf()
+            if (startGeneration.get() == stopGen) {
+                Logger.i(LOG_TAG_VPN, "stopped vpn adapter & service: $reason, $userInitiated")
+                if (stopStartId > 0) {
+                    stopSelf(stopStartId)
+                } else {
+                    stopSelf()
+                }
+            } else {
+                Logger.i(LOG_TAG_VPN, "skipping stopSelf($stopStartId) for $reason; superseded by newer start")
+            }
         }
     }
 
-    private suspend fun stopVpnAdapter() =
+    private suspend fun stopVpnAdapter(expectedGen: Long? = null) =
         withContext(CoroutineName("stopVpn") + serializer) {
+            if (expectedGen != null && startGeneration.get() != expectedGen) {
+                Logger.i(LOG_TAG_VPN, "skipping stopVpnAdapter; superseded by newer start")
+                return@withContext
+            }
             clearRemoteServiceOnTeardown()
             if (vpnAdapter == null) {
                 Logger.i(LOG_TAG_VPN, "vpn adapter already stopped")
@@ -2891,7 +3333,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         if (networks.useActive) {
             // setUnderlyingNetworks(null); use  active network.
             // iterate each protocol list and verify the entry matches cm.activeNetwork.
-            val activeNetwork = cm.activeNetwork
+            val activeNetwork = activeNonVpnNetwork()
             if (activeNetwork == null) {
                 // cm.activeNetwork not yet available; treat the first known network as active.
                 // Pick the first network from whichever list is non-empty and check what
@@ -3012,6 +3454,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 }
                 val tunFd = establishVpn(nws, mtu)
                 if (tunFd == null) {
+                    if (vpnStopRequested.get()) {
+                        Logger.i(LOG_TAG_VPN, "$why, aborting restart because service stop is pending")
+                        return@withContext
+                    }
                     io("noTunRestart1") {
                         Logger.i(LOG_TAG_VPN, "-------------------------RESTART-ERR1----------------------")
                         logAndToastIfNeeded("$why, cannot restart-vpn, no tun-fd", Log.ERROR)
@@ -3042,6 +3488,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     }
                 }
                 if (!ok) {
+                    if (vpnStopRequested.get()) {
+                        Logger.i(LOG_TAG_VPN, "$why, aborting restart because service stop is pending")
+                        return@withContext
+                    }
                     io("noTunnelRestart2") {
                         Logger.i(LOG_TAG_VPN, "----------------------RESTART-ERR2----------------------")
                         logAndToastIfNeeded("$why, cannot restart-vpn, no vpn-adapter", Log.ERROR)
@@ -3106,7 +3556,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     }
 
     fun isStartCommandInProgress(): Boolean {
-        return startCommandMutex.isLocked
+        return activeStartJob.get()?.isActive == true
     }
 
     suspend fun refreshResolvers() {
@@ -3141,23 +3591,37 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     return@withContext noTun
                 }
                 GoVpnAdapter.configureTunFdDuplication(firestackMustDupFd)
-                val fd = if (firestackMustDupFd) {
-                    tunFd.fd.toLong()
-                } else {
-                    tunFd.detachFd().toLong()
+                // Delay detachFd() until immediately before handing the raw FD to Firestack so
+                // any earlier Kotlin validation or state bailout closes tunFd via finally.
+                val takeFd: () -> Long = {
+                    if (firestackMustDupFd) {
+                        tunFd.fd.toLong()
+                    } else {
+                        tunFd.detachFd().toLong()
+                    }
                 }
 
-                if (vpnAdapter == null) {
+                val currentAdapter = vpnAdapter
+                if (currentAdapter == null) {
                     // create a new vpn adapter
                     val ifaceAddresses = getAddresses()
-                    Logger.i(LOG_TAG_VPN, "vpn-adapter doesn't exists, create one, fd: $fd, lockdown: $lockdown, protos: $protos, ifaddr: $ifaceAddresses, opts: $opts, mtu: $mtu, nwMtu: $nwMtu")
                     GoVpnAdapter.setLogLevel(persistentState.goLoggerLevel.toInt(), includeFileTrace = persistentState.includeFileTrace)
+                    val fd = takeFd()
+                    Logger.i(LOG_TAG_VPN, "vpn-adapter doesn't exists, create one, fd: $fd, lockdown: $lockdown, protos: $protos, ifaddr: $ifaceAddresses, opts: $opts, mtu: $mtu, nwMtu: $nwMtu")
                     vpnAdapter = GoVpnAdapter(ctx, vpnScope, fd, ifaceAddresses, mtu, nwMtu, opts) // may throw
+                    vpnAdapter?.setOnRemoteServicesDiscardedListener { discardedKeys ->
+                        onRemoteServicesDiscarded(discardedKeys)
+                    }
                     Logger.d(LOG_TAG_VPN, "vpn-adapter created with ifaddr: $ifaceAddresses, protos: $protos")
                     io("tunInit") { vpnAdapter?.initResolverProxiesPcap(opts) }
                     io("rpnCheck") { checkForPlusSubscription() }
                     return@withContext ok
                 } else {
+                    if (!currentAdapter.hasTunnel()) {
+                        Logger.w(LOG_TAG_VPN, "vpn-adapter disconnected before fd handoff")
+                        return@withContext noTun
+                    }
+                    val fd = takeFd()
                     Logger.i(LOG_TAG_VPN, "vpn-adapter exists, fd: $fd, policy: ${restartPolicy.name}, lockdown: $lockdown, protos: $protos, mtu: $mtu, nwMtu: $nwMtu")
                     when (restartPolicy) {
                         VpnBuilderPolicy.GoVpnAdapterBehaviour.NEVER_RESTART -> {
@@ -3170,7 +3634,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                                 vpnAdapter?.unlink()
                             } */
                             // in case, if vpn-adapter exists, update the existing vpn-adapter
-                            if (vpnAdapter?.updateLinkAndRoutes(fd, mtu, nwMtu, protos) == false) {
+                            if (currentAdapter.updateLinkAndRoutes(fd, mtu, nwMtu, protos) == false) {
                                 Logger.e(LOG_TAG_VPN, "err update vpn-adapter")
                                 return@withContext noTun
                             }
@@ -3180,12 +3644,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                             // TODO: should we check for lockdown mode and decide to restart? or just restart always?
                             // if vpn-adapter exists, recreate vpn-adapter only on lockdown mode
                             if (lockdown) {
-                                if (vpnAdapter?.restartTunnel(fd, mtu, nwMtu, protos) == false) {
+                                if (currentAdapter.restartTunnel(fd, mtu, nwMtu, protos) == false) {
                                     Logger.e(LOG_TAG_VPN, "err recreate vpn-adapter")
                                     return@withContext noTun
                                 }
                             } else {
-                                if (vpnAdapter?.updateLinkAndRoutes(fd, mtu, nwMtu, protos) == false) {
+                                if (currentAdapter.updateLinkAndRoutes(fd, mtu, nwMtu, protos) == false) {
                                     Logger.e(LOG_TAG_VPN, "err update vpn-adapter")
                                     return@withContext noTun
                                 }
@@ -3213,8 +3677,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     // TODO: #294 - Figure out a way to show users that the device is offline instead of status as
     // failing.
     suspend fun onNetworkDisconnected(networks: ConnectionMonitor.UnderlyingNetworks, forceRestart: Boolean = false) {
+        resetBootstrapDnsHealthMonitor(dismissNotification = true)
         underlyingNetworks = networks
         underlyingNetworks?.vpnLockdown = isLockdown()
+        recentlyLostObservedHandles.clear()
 
         val underlyingNws = getUnderlays()
         withContext(Dispatchers.Main) {
@@ -3234,12 +3700,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
 
         val reason = "nwDisconnect"
-        vpnRestartTrigger.value = reason
+        requestVpnRestart(reason)
         eventLogger.logMedium(EventType.SYSTEM_EVENT, "network disconnected, restart vpn",
             EventSource.SERVICE, userAction = false, details = "networks: ${networks.ipv4Net.size + networks.ipv6Net.size}")
-        // pause mobile-only wgs on no network
-        pauseMobileOnlyWireGuardOnNoNw()
-        pauseSsidEnabledWireGuardOnNoNw()
+        // pause mobile-only and ssid-based wgs / rpn on no network off the serializer
+        val connectEpoch = proxyConnectEpoch
+        io("pauseOnNoNw") { pauseRestrictedProxiesOnDisconnect(connectEpoch) }
         setNetworkAndDefaultDnsIfNeeded(true)
         VpnController.onConnectionStateChanged(null)
     }
@@ -3257,6 +3723,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val currSize = networks.ipv4Net.size + networks.ipv6Net.size
             // force restart if no networks before or after
             val forceRestart  = (prevSize == 0 && currSize > 0) || (prevSize > 0 && currSize == 0)
+            if (forceRestart) {
+                resetBootstrapDnsHealthMonitor(dismissNotification = true)
+            }
             if (currSize > 0) {
                 onNetworkConnected(networks, forceRestart)
             } else {
@@ -3323,7 +3792,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         if (elapsed >= lastRxTrafficTime + DATA_STALL_THRESHOLD_MS) {
             Logger.w(LOG_TAG_VPN, "diags; no flow call for 30 seconds, restarting vpn, last: $lastRxTrafficTime")
             val reason = "diags ${elapsed/(10*1000L)}" // restart once in a given 10 sec interval
-            vpnRestartTrigger.value = reason
+            requestVpnRestart(reason)
         } else {
             Logger.d(LOG_TAG_VPN, "diags; flow call recd, no restart needed, last: $lastRxTrafficTime")
         }
@@ -3332,6 +3801,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     // Lightweight, independent tracking of raw network lifecycle events delivered by
     // NetworkLifecycleObserver. Intentionally does NOT trigger any VPN orchestration
     // here (that is ConnectionMonitor's responsibility); this is a passive observer.
+    private fun activeNonVpnNetwork(): Network? {
+        if (!::cm.isInitialized) return null
+        val active = cm.safeActiveNetwork() ?: return null
+        val cap = cm.safeGetNetworkCapabilities(active)
+        return if (cap?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) null else active
+    }
+
     override fun onNetworkEvent(
         network: Network,
         eventType: NetworkLifecycleObserver.EventType,
@@ -3346,9 +3822,20 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // the only two inputs the refresh logic consumes -- so skip them to avoid
         // redundant adapter work on every link-property callback.
         if (eventType == NetworkLifecycleObserver.EventType.LINK_PROPERTY_CHANGE) return
-        io("nwLifecycle") {
-            withContext(CoroutineName("nwLifecycle") + serializer) {
-                refreshOrPauseOrResumeOrReAddProxiesFromObserver(network, eventType, ssid)
+        // Apply observed-network updates directly on the single-threaded serializer in
+        // strict callback arrival order, then coalesce proxy pause/resume onto IO.
+        vpnScope.launch(CoroutineName("nwLifecycleState") + serializer) {
+            updateObservedNetworks(network, eventType, ssid)
+            observedNetworks = rearrangeObservedNetworks(observedNetworks)
+            lastObserverEventNetwork = network
+            lastObserverEventType = eventType
+            if (eventType != NetworkLifecycleObserver.EventType.NETWORK_LOST) {
+                proxyConnectEpoch++
+            }
+            if (observerProxySyncPending.compareAndSet(false, true)) {
+                io("nwLifecycle") {
+                    refreshOrPauseOrResumeOrReAddProxiesFromObserver()
+                }
             }
         }
     }
@@ -3419,6 +3906,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         val isSsidChanged = out.ssidChanged
         underlyingNetworks = networks
         underlyingNetworks?.vpnLockdown = isLockdown()
+        proxyConnectEpoch++
+        if (recentlyLostObservedHandles.isNotEmpty()) {
+            val currentHandles = HashSet<Long>(networks.ipv4Net.size + networks.ipv6Net.size)
+            networks.ipv4Net.forEach { currentHandles.add(it.network.networkHandle) }
+            networks.ipv6Net.forEach { currentHandles.add(it.network.networkHandle) }
+            recentlyLostObservedHandles.retainAll(currentHandles)
+        }
 
         // always reset the system dns server ip of the active network with the tunnel
         setNetworkAndDefaultDnsIfNeeded(isRoutesChanged || isBoundNetworksChanged)
@@ -3451,7 +3945,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 reason += "nws: ${curnet?.ipv4Net?.size}/${curnet?.ipv6Net?.size} > new: ${networks.ipv4Net.size}/${networks.ipv6Net.size} ($isBoundNetworksChanged), "
                 reason += "force: $forceRestart, lock: ${curnet?.vpnLockdown}/${networks.vpnLockdown}, "
                 reason += "nwConnect;"
-                vpnRestartTrigger.value = reason
+                requestVpnRestart(reason)
                 // not needed as the refresh is done in go, TODO: remove below code later
                 // only after set links and routes, wg can be refreshed
                 // if (isRoutesChanged) {
@@ -3463,8 +3957,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             // update the network mtu even though no restart is needed
             // can set multiple times, no issues
             vpnAdapter?.setLinkMtu(mtu())
-            if (isBoundNetworksChanged) {
-                // Underlying v4/v6 availability changed without triggering a full VPN restart
+            if (curnet?.useActive != networks.useActive || isBoundNetworksChanged) {
+                // Underlying v4/v6 availability or useActive changed without triggering a full VPN restart
                 // (e.g., leaving Auto restored a probe-dropped family, or switching networks
                 // in IPv4/IPv6/ALWAYSv46 mode); refresh protocol translation mode on the tunnel.
                 setTunMode()
@@ -3582,18 +4076,24 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
         logd("tun: has4: $builderHas4, wants4: $tunWants4, vpnHas4: $vpnHas4, has6: $builderHas6, wants6: $tunWants6, vpnHas6: $vpnHas6, routesChanged? $routesChanged")
 
+        val useActiveChanged = old.useActive != new.useActive
         if (new.useActive) {
-            cm.activeNetwork?.let { activ ->
+            activeNonVpnNetwork()?.let { activ ->
                 // val tunWants4 = activHas4 && auxHas4
                 // val tunWants6 = activHas6 && auxHas6
                 val activHas4 = isNetworkSame(new.ipv4Net.firstOrNull()?.network, activ)
                 val activHas6 = isNetworkSame(new.ipv6Net.firstOrNull()?.network, activ)
                 val oldActivHas4 = isNetworkSame(old.ipv4Net.firstOrNull()?.network, activ)
                 val oldActivHas6 = isNetworkSame(old.ipv6Net.firstOrNull()?.network, activ)
-                val okActiv4 = oldActivHas4 == activHas4 // routing for ipv4 is same in old and new FIRST network
-                val okActiv6 = oldActivHas6 == activHas6 // routing for ipv6 is same in old and new FIRST network
-                val netChanged = !okActiv4 || !okActiv6
-                val netChangedReason = "v4[o:$oldActivHas4,n:$activHas4,ok:$okActiv4] v6[o:$oldActivHas6,n:$activHas6,ok:$okActiv6] chg(!ok4 || !ok6)? $netChanged"
+                val oldFirst4 = old.ipv4Net.firstOrNull()?.network
+                val newFirst4 = new.ipv4Net.firstOrNull()?.network
+                val oldFirst6 = old.ipv6Net.firstOrNull()?.network
+                val newFirst6 = new.ipv6Net.firstOrNull()?.network
+                val okActiv4 = oldActivHas4 == activHas4 && isNetworkSame(oldFirst4, newFirst4)
+                val okActiv6 = oldActivHas6 == activHas6 && isNetworkSame(oldFirst6, newFirst6)
+                val netChanged = useActiveChanged || !okActiv4 || !okActiv6
+                val netChangedReason =
+                    "useActive[$useActiveChanged] v4[o:$oldActivHas4,n:$activHas4,ok:$okActiv4] v6[o:$oldActivHas6,n:$activHas6,ok:$okActiv6] chg? $netChanged"
 
                 val ssidChanged = old.activeSsid != new.activeSsid
                 val ssidChangedReason = "[o:${old.activeSsid},n:${new.activeSsid}] chg?{$ssidChanged}"
@@ -3606,33 +4106,28 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 logd("tun: oldActiveSsid: ${old.activeSsid}, newActiveSsid: ${new.activeSsid}, ssidChanged? $ssidChanged")
                 // for active networks, changes in routes includes all possible network changes;
                 return NetworkChanges(routesChanged, netChanged, mtuChanged, ssidChanged, reason)
-            } // active network null, fallthrough to check for netChanged
+            } // active network null or VPN, fallthrough to check list changes
         }
-        // check if ipv6 or ipv4 routes are different in old and new networks
-        // val oldHas6 = old.ipv6Net.isNotEmpty() || tunHas6
-        // val oldHas4 = old.ipv4Net.isNotEmpty() || tunHas4
-        // val newHas6 = new.ipv6Net.isNotEmpty()
-        // val newHas4 = new.ipv4Net.isNotEmpty()
-        // val tunWants4 = newHas4 && auxHas4
-        // val tunWants6 = newHas6 && auxHas6
-        // check if the first networks are different to urge rebinds where necessary (ex: WireGuard)
-        val oldFirst6 = old.ipv6Net.firstOrNull()?.network
-        val newFirst6 = new.ipv6Net.firstOrNull()?.network
-        val oldFirst4 = old.ipv4Net.firstOrNull()?.network
-        val newFirst4 = new.ipv4Net.firstOrNull()?.network
-        val isOld4New4Same = isNetworkSame(oldFirst4, newFirst4)
-        val isOld6New6Same = isNetworkSame(oldFirst6, newFirst6)
-        val netChanged = !isOld6New6Same || !isOld4New4Same
-        val netChangedReason = "v4[o:$oldFirst4,n:$newFirst4,s:$isOld4New4Same] v6[o:$oldFirst6,n:$newFirst6,s:$isOld6New6Same], changed(!v4s || !v6s)? {$netChanged}"
+        val v4Changed =
+            old.ipv4Net.map { it.network.networkHandle } != new.ipv4Net.map { it.network.networkHandle }
+        val v6Changed =
+            old.ipv6Net.map { it.network.networkHandle } != new.ipv6Net.map { it.network.networkHandle }
+        val netChanged = useActiveChanged || v4Changed || v6Changed
+        val netChangedReason =
+            "useActive[$useActiveChanged] v4Chg[$v4Changed] v6Chg[$v6Changed], changed? {$netChanged}"
 
         val oldSsidFirst4 = old.ipv4Net.firstOrNull()?.ssid
         val newSsidFirst4 = new.ipv4Net.firstOrNull()?.ssid
         val oldSsidFirst6 = old.ipv6Net.firstOrNull()?.ssid
         val newSsidFirst6 = new.ipv6Net.firstOrNull()?.ssid
-        val ssidChanged = oldSsidFirst4 != newSsidFirst4 || oldSsidFirst6 != newSsidFirst6
-        val ssidChangedReason = "v4[o:$oldSsidFirst4,n:$newSsidFirst4] v6[o:$oldSsidFirst6,n:$newSsidFirst6] chg?{$ssidChanged}"
+        val ssidChanged =
+            oldSsidFirst4 != newSsidFirst4 ||
+                oldSsidFirst6 != newSsidFirst6 ||
+                old.activeSsid != new.activeSsid
+        val ssidChangedReason =
+            "v4[o:$oldSsidFirst4,n:$newSsidFirst4] v6[o:$oldSsidFirst6,n:$newSsidFirst6] a[o:${old.activeSsid},n:${new.activeSsid}] chg?{$ssidChanged}"
 
-        logd("tun: oldFirst4: $oldFirst4, newFirst4: $newFirst4, oldFirst6: $oldFirst6, newFirst6: $newFirst6, netChanged? $netChanged")
+        logd("tun: v4Changed: $v4Changed, v6Changed: $v6Changed, useActiveChanged: $useActiveChanged, netChanged? $netChanged")
         logd("tun: oldSsidFirst4: $oldSsidFirst4, newSsidFirst4: $newSsidFirst4, oldSsidFirst6: $oldSsidFirst6, newSsidFirst6: $newSsidFirst6, ssidChanged? $ssidChanged")
         var reason = ""
         if (routesChanged) { reason += routeChangeReason }
@@ -3648,13 +4143,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         withContext(serializer) {
             val currNet = underlyingNetworks
             // get dns servers from the first network or active network
-            val active = cm.activeNetwork
+            val active = cm.safeActiveNetwork()
             val dnsServers: MutableSet<InetAddress> =
-            if (cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+            if (cm.safeGetNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
                 Logger.i(LOG_TAG_VPN, "active network is vpn, so no need get dns servers")
                 mutableSetOf()
             } else {
-                val lp = cm.getLinkProperties(active)
+                val lp = cm.safeGetLinkProperties(active)
                 // here dnsServers are validated with underlyingNetworks, so there may be a case
                 // where v6 address is added when v6 network is not available
                 // so, dnsServers will have both v4 and v6 addresses
@@ -3760,7 +4255,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         Logger.i(LOG_TAG_VPN, "vpn lockdown mode change, restarting")
         io("lockdownSync") {
             val reason = "lockdown: ${VpnController.isVpnLockdown()}"
-            vpnRestartTrigger.value = reason
+            requestVpnRestart(reason)
             vpnAdapter?.notifyLoopback()
         }
     }
@@ -3809,7 +4304,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val pendingIntent =
                 Utilities.getActivityPendingIntent(
                     this,
-                    Intent(this, AppLockActivity::class.java),
+                    Utilities.getMainActivityIntent(this),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     mutable = false
                 )
@@ -3919,6 +4414,218 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
     }
 
+    private fun handleBootstrapDnsResponse(summary: DNSSummary?) {
+        if (summary == null || isAppRunningOnTv() || vpnStopRequested.get()) return
+        if (!persistentState.connectivityChecks) {
+            if (bootstrapDnsHealthMonitor.reset()) {
+                cancelBootstrapDnsUnreachableNotification()
+            }
+            return
+        }
+
+        when (val action = bootstrapDnsHealthMonitor.onDnsResponse(summary.id, summary.status, summary.cached)) {
+            is BootstrapDnsHealthMonitor.ResponseAction.ProbeConnectivity -> {
+                bootstrapProbeJob = io("bootstrapProbe") { checkNonDnsConnectivityAndNotify(action) }
+            }
+            BootstrapDnsHealthMonitor.ResponseAction.DismissNotification -> {
+                Logger.i(LOG_TAG_VPN, "bootstrap dns recovered; removing notification")
+                bootstrapProbeJob?.cancel()
+                bootstrapProbeJob = null
+                cancelBootstrapDnsUnreachableNotification()
+            }
+            BootstrapDnsHealthMonitor.ResponseAction.None -> {}
+        }
+    }
+
+    private suspend fun checkNonDnsConnectivityAndNotify(
+        action: BootstrapDnsHealthMonitor.ResponseAction.ProbeConnectivity
+    ) {
+        var isOnlineWithoutDns = false
+        try {
+            if (vpnStopRequested.get() || isAppRunningOnTv() || !persistentState.connectivityChecks) {
+                bootstrapDnsHealthMonitor.onProbeResult(action.generation, isOnlineWithoutDns = false)
+                return
+            }
+
+            val nws = underlyingNetworks
+            if (nws == null || nws.isActiveNetworkCaptive || (nws.ipv4Net.isEmpty() && nws.ipv6Net.isEmpty())) {
+                bootstrapDnsHealthMonitor.onProbeResult(action.generation, isOnlineWithoutDns = false)
+                return
+            }
+
+            isOnlineWithoutDns = probeNonDnsIpReachability(nws)
+        } catch (e: CancellationException) {
+            bootstrapDnsHealthMonitor.onProbeResult(action.generation, isOnlineWithoutDns = false)
+            throw e
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_VPN, "bootstrap dns connectivity probe failed: ${e.message}")
+            bootstrapDnsHealthMonitor.onProbeResult(action.generation, isOnlineWithoutDns = false)
+            return
+        }
+
+        val outcome = bootstrapDnsHealthMonitor.onProbeResult(action.generation, isOnlineWithoutDns)
+        if (outcome is BootstrapDnsHealthMonitor.ProbeAction.ShowNotification &&
+            !vpnStopRequested.get() &&
+            !isAppRunningOnTv() &&
+            persistentState.connectivityChecks
+        ) {
+            val bootstrapName = resolveBootstrapDnsDisplayName()
+            val lastStatus = Transaction.Status.fromId(action.lastStatus)
+            Logger.w(
+                LOG_TAG_VPN,
+                "bootstrap dns unreachable ($bootstrapName); failures=${action.failureCount}, lastStatus=$lastStatus, non-dns probe ok"
+            )
+            eventLogger.logHigh(
+                EventType.DNS_FAIL,
+                "bootstrap dns unreachable",
+                EventSource.DNS,
+                userAction = false,
+                details = "bootstrap=$bootstrapName, failures=${action.failureCount}, lastStatus=$lastStatus"
+            )
+            showBootstrapDnsUnreachableNotification(bootstrapName)
+        }
+    }
+
+    private suspend fun probeNonDnsIpReachability(
+        nws: ConnectionMonitor.UnderlyingNetworks
+    ): Boolean {
+        val proto = InternetProtocol.getInternetProtocol(persistentState.internetProtocolType)
+        val useAuto = persistentState.performAutoNetworkConnectivityChecks
+
+        if (proto != InternetProtocol.IPv6 &&
+            probeNonDnsIpFamily(
+                networks = nws.ipv4Net,
+                ipsCsv = persistentState.pingv4Ips,
+                fallbackIps = Constants.ip4probes,
+                protocol = ConnectionMonitor.PROTOCOL_V4,
+                useAuto = useAuto
+            )
+        ) {
+            return true
+        }
+
+        if (proto != InternetProtocol.IPv4 &&
+            probeNonDnsIpFamily(
+                networks = nws.ipv6Net,
+                ipsCsv = persistentState.pingv6Ips,
+                fallbackIps = Constants.ip6probes,
+                protocol = ConnectionMonitor.PROTOCOL_V6,
+                useAuto = useAuto
+            )
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    private suspend fun probeNonDnsIpFamily(
+        networks: Collection<ConnectionMonitor.NetworkProperties>,
+        ipsCsv: String,
+        fallbackIps: List<String>,
+        protocol: String,
+        useAuto: Boolean
+    ): Boolean {
+        if (networks.isEmpty()) return false
+        val ips =
+            ipsCsv
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { fallbackIps }
+        for (prop in networks) {
+            val ok =
+                if (useAuto) {
+                    ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                        nw = prop.network,
+                        scheme = ConnectionMonitor.SCHEME_IP,
+                        protocol = protocol,
+                        ipOrUrl = ips,
+                        useKotlinChecks = ConnectionMonitor.USE_KOTLIN_REACHABILITY_CHECKS
+                    )
+                } else {
+                    ConnectivityCheckHelper.probeConnectivityInManualMode(
+                        ipOrUrls = ips,
+                        nw = prop.network,
+                        useKotlinChecks = ConnectionMonitor.USE_KOTLIN_REACHABILITY_CHECKS
+                    )
+                }
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun resolveBootstrapDnsDisplayName(): String {
+        val url = persistentState.defaultDnsUrl
+        return Constants.DEFAULT_DNS_LIST.firstOrNull { it.url == url }?.name
+            ?: Constants.DEFAULT_DNS_LIST[0].name
+    }
+
+    private fun showBootstrapDnsUnreachableNotification(bootstrapName: String) {
+        ui {
+            if (!bootstrapDnsHealthMonitor.isAlertActive() || vpnStopRequested.get() || isAppRunningOnTv()) {
+                return@ui
+            }
+            if (!::notificationManager.isInitialized) return@ui
+
+            if (isAtleastO()) {
+                val name: CharSequence = getString(R.string.notif_channel_firewall_alerts)
+                val channel = NotificationChannel(
+                    NOTIF_CHANNEL_ID_FIREWALL_ALERTS,
+                    name,
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+                channel.description = getString(R.string.notif_channel_desc_firewall_alerts)
+                notificationManager.createNotificationChannel(channel)
+            }
+
+            val intent = Intent(this, NotificationHandlerActivity::class.java).apply {
+                putExtra(
+                    Constants.NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_NAME,
+                    Constants.NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_VALUE
+                )
+            }
+            val pendingIntent = Utilities.getActivityPendingIntent(
+                this,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                mutable = false,
+                requestCode = NOTIF_ACTION_MODE_BOOTSTRAP_DNS
+            )
+
+            val content = getString(R.string.bootstrap_dns_unreachable_notification_content, bootstrapName)
+            val builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
+                .setSmallIcon(R.drawable.ic_notification_icon)
+                .setContentTitle(getString(R.string.bootstrap_dns_unreachable_notification_title))
+                .setContentText(content)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+                .setContentIntent(pendingIntent)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+            builder.color = ContextCompat.getColor(this, getAccentColor(persistentState.theme))
+            notificationManager.notifySafely(BOOTSTRAP_DNS_UNREACHABLE_NOTIFICATION_ID, builder.build())
+        }
+    }
+
+    private fun cancelBootstrapDnsUnreachableNotification() {
+        if (!::notificationManager.isInitialized) return
+        try {
+            notificationManager.cancel(BOOTSTRAP_DNS_UNREACHABLE_NOTIFICATION_ID)
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_VPN, "err cancelling bootstrap dns notification: ${e.message}")
+        }
+    }
+
+    private fun resetBootstrapDnsHealthMonitor(dismissNotification: Boolean) {
+        bootstrapProbeJob?.cancel()
+        bootstrapProbeJob = null
+        val wasAlertShown = bootstrapDnsHealthMonitor.reset()
+        if (dismissNotification && wasAlertShown) {
+            cancelBootstrapDnsUnreachableNotification()
+        }
+    }
+
     override fun onDestroy() {
         // Dismiss the firewall bubble and tear down its observer.
         //
@@ -3954,6 +4661,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         underlyingNetworks = null
         // reset the observer-tracked network set (observer is already stopped by now)
         observedNetworks = linkedSetOf()
+        recentlyLostObservedHandles = linkedSetOf()
+        lastObserverEventNetwork = null
+        lastObserverEventType = NetworkLifecycleObserver.EventType.NETWORK_LOST
+        observerProxySyncPending.set(false)
 
         // TunFlowManager is a singleton that outlives the service; clear its
         // conn-tracking state so the next VPN session doesn't inherit stale
@@ -3967,8 +4678,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         unobserveDnsRelay()
         persistentState.sharedPreferences.unregisterOnSharedPreferenceChangeListener(this)
 
-        // onVpnStart is also called from the main thread (ui)
-        io("cmVpnStop") { connectionMonitor.onVpnStop() }
+        // Unregister callbacks and diagnostics synchronously before cancelling vpnScope so
+        // NetworkCallbacks and DiagnosticsManager's executor are never leaked on teardown.
+        connectionMonitor.onVpnStop()
         networkLifecycleObserver.stop()
         GlobalProxyHandler.stop()
         wgProxyPingController.stopAll()
@@ -3987,8 +4699,21 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             }
         }
         try {
-            // this will also cancels the restarter state flow
+            activeStartJob.getAndSet(null)?.cancel()
+            resetBootstrapDnsHealthMonitor(dismissNotification = true)
+            cancelBootstrapDnsUnreachableNotification()
+            observersRegistered.set(false)
+            vpnRestartChannel.close()
             vpnScope.cancel("vpnDestroy")
+            initializedCoFactories.forEach { factory ->
+                try {
+                    factory.close()
+                } catch (_: Exception) { }
+            }
+            initializedCoFactories.clear()
+            try {
+                serializer.close()
+            } catch (_: Exception) { }
         } catch (_: IllegalStateException) {
         } catch (_: CancellationException) {
         } catch (_: Exception) { }
@@ -4042,7 +4767,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     private fun handleVpnServiceOnAppStateChange() { // paused or resumed
         val reason = if (isAppPaused()) "pause" else "resume"
-        vpnRestartTrigger.value = reason
+        requestVpnRestart(reason)
         ui { notificationManager.notifySafely(SERVICE_ID, updateNotificationBuilder()) }
     }
 
@@ -4123,7 +4848,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val pendingIntent =
                 Utilities.getActivityPendingIntent(
                     this,
-                    Intent(this, AppLockActivity::class.java),
+                    Utilities.getMainActivityIntent(this),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     mutable = false
                 )
@@ -4247,7 +4972,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                         overlayIpv6
                     }
                 } else {
-                    val activeNetwork = cm.activeNetwork
+                    val activeNetwork = activeNonVpnNetwork()
 
                     if (activeNetwork == null) {
                         Logger.i(LOG_TAG_VPN, "r6: missing active network, use the first network")
@@ -4317,7 +5042,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 // only for overlay network changes. Therefore, the VPN needs to be restarted
                 // to recalculate the decision of adding routes.
                 val reason = "overlayNwChanged [reason: ${interestingNet.reason}], routes: $isRoutesChanged, mtu: $isMtuChanged, at: ${elapsedRealtime()}"
-                vpnRestartTrigger.value = reason
+                requestVpnRestart(reason)
             } else {
                 Logger.i(LOG_TAG_VPN, "overlay routes or mtu not changed, no restart needed")
             }
@@ -4361,7 +5086,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                         return overlayIpv4
                     }
                 } else {
-                    val activeNetwork = cm.activeNetwork
+                    val activeNetwork = activeNonVpnNetwork()
                     if (activeNetwork == null) {
                         Logger.i(LOG_TAG_VPN, "r4: missing active network, use the first network")
                         return underlay.ipv4Net.isNotEmpty() && overlayIpv4
@@ -4653,7 +5378,30 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     override fun onQuery(origin: String, fid: String, uidGostr: String, fqdn: String, qtype: Long): DNSOpts {
         return go2kt(dnsQueryDispatcher) {
             Logger.vv(LOG_TAG_VPN, "onQuery: fid: $fid, origin: $origin, uid: $uidGostr, fqdn: $fqdn, qtype: $qtype")
-            val d = TunDnsManager.DnsParams(origin, uidGostr, fqdn, qtype, isLockdown(), getUnderlyingSsid(), isIfaceCellular(""), isCaptivePortal(), fid)
+            val active = activeNonVpnNetwork()
+            val activeCap =
+                if (active != null && ::cm.isInitialized) cm.safeGetNetworkCapabilities(active) else null
+            val proxyState =
+                resolveProxyNetworkState(
+                    networks = underlyingNetworks,
+                    activeNetwork = active,
+                    activeCapabilities = activeCap,
+                    observedNetworks = emptyList(),
+                    useMultipleNetworks = persistentState.useMultipleNetworks
+                )
+            val d = TunDnsManager.DnsParams(
+                origin,
+                uidGostr,
+                fqdn,
+                qtype,
+                isLockdown(),
+                proxyState.ssid.takeIf { it.isNotEmpty() },
+                isIfaceCellular(""),
+                isCaptivePortal(),
+                fid,
+                isWifiActive = proxyState.isWifiActive,
+                hasActiveNetwork = proxyState.hasActiveNetwork || underlyingNetworks == null
+            )
             TunDnsManager.handleOnQuery(d)
         }
     }
@@ -4664,7 +5412,16 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     }
 
     private fun getUnderlyingSsid(): String? {
-        return underlyingNetworks?.activeSsid ?: underlyingNetworks?.ipv4Net?.firstOrNull { it.ssid != null }?.ssid ?: underlyingNetworks?.ipv6Net?.firstOrNull { it.ssid != null }?.ssid
+        val active = activeNonVpnNetwork()
+        val activeCap =
+            if (active != null && ::cm.isInitialized) cm.safeGetNetworkCapabilities(active) else null
+        return resolveProxyNetworkState(
+            networks = underlyingNetworks,
+            activeNetwork = active,
+            activeCapabilities = activeCap,
+            observedNetworks = emptyList(),
+            useMultipleNetworks = persistentState.useMultipleNetworks
+        ).ssid.takeIf { it.isNotEmpty() }
     }
 
     override fun onResponse(summary: DNSSummary?) {
@@ -4673,6 +5430,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 regionLiveData.postValue(region)
             }
         }
+        handleBootstrapDnsResponse(summary)
     }
 
     fun getRegionLiveData(): LiveData<String> {
@@ -4957,26 +5715,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     private fun isActiveIfaceMetered(): Boolean {
         val curnet = underlyingNetworks ?: return false
-        val now = elapsedRealtime()
-        val ts = curnet.lastUpdated
-        if (abs(now - ts) > Constants.ACTIVE_NETWORK_CHECK_THRESHOLD_MS) {
-            curnet.lastUpdated = now
-            curnet.isActiveNetworkMetered = cm.isActiveNetworkMetered
-        }
+        curnet.refreshActiveFlagsIfStale(cm)
         return curnet.isActiveNetworkMetered
     }
 
     private fun isActiveIfaceCellular(): Boolean {
         val curnet = underlyingNetworks ?: return false
-        val now = elapsedRealtime()
-        val ts = curnet.lastUpdated
-        if (abs(now - ts) > Constants.ACTIVE_NETWORK_CHECK_THRESHOLD_MS) {
-            curnet.lastUpdated = now
-            val activeNetwork = cm.activeNetwork
-            val cap = cm.getNetworkCapabilities(activeNetwork) ?: return false
-            val isCellular = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-            curnet.isActiveNetworkCellular = isCellular
-        }
+        curnet.refreshActiveFlagsIfStale(cm)
         return curnet.isActiveNetworkCellular
     }
 
@@ -5057,7 +5802,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
     }
 
-    suspend fun pauseMobileOnlyWireGuardOnNoNw() {
+    suspend fun pauseMobileOnlyWireGuardOnNoNw(adapter: GoVpnAdapter? = vpnAdapter) {
         if (persistentState.wgTaskerAutomationEnabled) {
             // wg automation is owned by an external app (tasker et al), see VpnControlReceiver
             return
@@ -5073,11 +5818,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val id = ID_WG_BASE + config.getId()
             logd("pause wg from tunnel (mobile): $id")
             // pause the wireguard proxy, so that it won't be used for new connections
-            vpnAdapter?.pauseWireguard(id)
+            adapter?.pauseWireguard(id)
         }
     }
 
-    suspend fun pauseSsidEnabledWireGuardOnNoNw() {
+    suspend fun pauseSsidEnabledWireGuardOnNoNw(adapter: GoVpnAdapter? = vpnAdapter) {
         if (persistentState.wgTaskerAutomationEnabled) {
             // wg automation is owned by an external app (tasker et al), see VpnControlReceiver
             return
@@ -5093,7 +5838,27 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val id = ID_WG_BASE + config.getId()
             logd("pause wg from tunnel (ssid): $id")
             // pause the wireguard proxy, so that it won't be used for new connections
-            vpnAdapter?.pauseWireguard(id)
+            adapter?.pauseWireguard(id)
+        }
+    }
+
+    internal suspend fun pauseRestrictedProxiesOnDisconnect(expectedConnectEpoch: Long? = null) {
+        proxyPauseResumeMutex.withLock {
+            val (stillDisconnected, adapter) =
+                withContext(CoroutineName("pauseNoNwSnap") + serializer) {
+                    val nets = underlyingNetworks
+                    val empty = nets == null || (nets.ipv4Net.isEmpty() && nets.ipv6Net.isEmpty())
+                    val noNewerConnect =
+                        expectedConnectEpoch == null || expectedConnectEpoch == proxyConnectEpoch
+                    Pair(empty && noNewerConnect, vpnAdapter)
+                }
+            if (!stillDisconnected) {
+                Logger.d(LOG_TAG_VPN, "$TAG network recovered before disconnect pause, skipping")
+                return@withLock
+            }
+            pauseMobileOnlyWireGuardOnNoNw(adapter)
+            pauseSsidEnabledWireGuardOnNoNw(adapter)
+            adapter?.pauseMobileOrSsidRpnOnNoNw()
         }
     }
 
@@ -5107,19 +5872,57 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         vpnAdapter?.resumeWireguard(id)
     }
 
+    private fun snapshotProxyNetworkState(): Pair<ProxyNetworkState, GoVpnAdapter?> {
+        val active = activeNonVpnNetwork()
+        val activeCap =
+            if (active != null && ::cm.isInitialized) cm.safeGetNetworkCapabilities(active) else null
+        val state =
+            resolveProxyNetworkState(
+                networks = underlyingNetworks,
+                activeNetwork = active,
+                activeCapabilities = activeCap,
+                observedNetworks = observedNetworks.toList(),
+                useMultipleNetworks = persistentState.useMultipleNetworks
+            )
+        return Pair(state, vpnAdapter)
+    }
+
+    private suspend fun applyProxyPauseResume(adapter: GoVpnAdapter?, state: ProxyNetworkState) {
+        val wgConfigs: List<Config> = WireguardManager.getActiveConfigs()
+        val rpnConfigs: Set<CountryConfig> = RpnProxyManager.getEnabledConfigs()
+        if (wgConfigs.isEmpty() && rpnConfigs.isEmpty()) {
+            Logger.i(LOG_TAG_VPN, "$TAG no active wg/rpn configs found for pause/resume")
+            return
+        }
+        adapter?.pauseAndResumeProxies(
+            wgConfigs,
+            rpnConfigs,
+            state.isMobileActive,
+            state.isWifiActive,
+            state.ssid,
+            state.hasActiveNetwork
+        )
+    }
+
     suspend fun refreshOrPauseOrResumeOrReAddProxies() {
-        withContext(CoroutineName("ref-pro") + serializer) {
-            logd("refresh wg config")
-            // perform the active network mobile check
-            val newNet = underlyingNetworks
-            val v4first = newNet?.ipv4Net?.firstOrNull()
-            val v6first = newNet?.ipv6Net?.firstOrNull()
-            val v4Mobile = v4first?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
-            val v6Mobile = v6first?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
-            val isActiveMobile = v4Mobile || (v4first == null && v6Mobile)
-            val activeSsid = getUnderlyingSsid().orEmpty()
-            Logger.v(LOG_TAG_VPN, "refreshOrPauseOrResumeOrReAddProxies: canResumeMobileOnlyWg? $isActiveMobile, curr-ssid: $activeSsid")
-            io("refreshWg") { vpnAdapter?.refreshOrPauseOrResumeOrReAddProxies(isActiveMobile, activeSsid) }
+        logd("refresh wg config")
+        io("refreshWg") {
+            val refreshAdapter =
+                withContext(CoroutineName("ref-pro-adp") + serializer) { vpnAdapter }
+            // Keep slow Firestack proxy refreshes and missing-proxy re-adds outside
+            // proxyPauseResumeMutex so fast observer pause/resume transitions are never stalled.
+            refreshAdapter?.refreshAndReAddProxies()
+            proxyPauseResumeMutex.withLock {
+                val (state, adapter) =
+                    withContext(CoroutineName("ref-pro") + serializer) {
+                        snapshotProxyNetworkState()
+                    }
+                Logger.v(
+                    LOG_TAG_VPN,
+                    "refreshOrPauseOrResumeOrReAddProxies: mobile? ${state.isMobileActive}, wifi? ${state.isWifiActive}, curr-ssid: ${state.ssid}"
+                )
+                applyProxyPauseResume(adapter, state)
+            }
         }
     }
 
@@ -5127,40 +5930,51 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
      * variant of [refreshOrPauseOrResumeOrReAddProxies] driven entirely by network
      * lifecycle events delivered by [NetworkLifecycleObserver].
      */
-    private suspend fun refreshOrPauseOrResumeOrReAddProxiesFromObserver(
-        network: Network,
-        eventType: NetworkLifecycleObserver.EventType,
-        ssid: String?
-    ) {
-        logd("refresh wg config from observer; event: ${eventType.name}")
-        updateObservedNetworks(network, eventType, ssid)
-        observedNetworks = rearrangeObservedNetworks(observedNetworks)
-        // first element after rearrange is the active network if present, else the
-        // first non-metered network, else the first metered network.
-        val priority = observedNetworks.firstOrNull()
-        val isActiveMobile = priority?.capabilities
-            ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
-        val activeSsid = priority?.ssid.orEmpty()
-        Logger.v(
-            LOG_TAG_VPN,
-            "refreshOrPauseOrResumeOrReAddProxiesFromObserver: event: ${eventType.name}, observed: ${observedNetworks.size}, canResumeMobileOnlyWg? $isActiveMobile, curr-ssid: $activeSsid"
-        )
-        val wgConfigs: List<Config> = WireguardManager.getActiveConfigs()
-        val rpnConfigs: Set<CountryConfig> = RpnProxyManager.getEnabledConfigs()
-        if (wgConfigs.isEmpty() && rpnConfigs.isEmpty()) {
-            Logger.i(LOG_TAG_VPN, "$TAG no active wg-configs found")
-            return
+    private suspend fun refreshOrPauseOrResumeOrReAddProxiesFromObserver() {
+        proxyPauseResumeMutex.withLock {
+            val snap =
+                withContext(CoroutineName("nwLifecycleSnap") + serializer) {
+                    observerProxySyncPending.set(false)
+                    val active = activeNonVpnNetwork()
+                    val activeCap =
+                        if (active != null && ::cm.isInitialized) {
+                            cm.safeGetNetworkCapabilities(active)
+                        } else {
+                            null
+                        }
+                    val resolved =
+                        resolveObserverProxyNetworkState(
+                            observedNetworks = observedNetworks.toList(),
+                            recentlyLostHandles = recentlyLostObservedHandles.toSet(),
+                            underlyingNetworks = underlyingNetworks,
+                            activeNetwork = active,
+                            activeCapabilities = activeCap,
+                            useMultipleNetworks = persistentState.useMultipleNetworks,
+                            eventNetwork = lastObserverEventNetwork,
+                            eventType = lastObserverEventType
+                        )
+                    ObserverProxySnapshot(
+                        state = resolved,
+                        adapter = vpnAdapter,
+                        observedCount = observedNetworks.size,
+                        eventType = lastObserverEventType
+                    )
+                }
+            logd("refresh wg config from observer; event: ${snap.eventType.name}")
+            Logger.v(
+                LOG_TAG_VPN,
+                "refreshOrPauseOrResumeOrReAddProxiesFromObserver: event: ${snap.eventType.name}, observed: ${snap.observedCount}, mobile? ${snap.state.isMobileActive}, wifi? ${snap.state.isWifiActive}, curr-ssid: ${snap.state.ssid}"
+            )
+            applyProxyPauseResume(snap.adapter, snap.state)
         }
-        // pause or resume the proxies based on the mobile/ssid conditions
-        vpnAdapter?.pauseAndResumeProxies(wgConfigs, rpnConfigs, isActiveMobile, activeSsid)
     }
 
     /**
      * updates [observedNetworks] for a single observer event. NETWORK_LOST removes the
      * network; NETWORK_ADDED and CAPABILITY_CHANGE has its [ConnectionMonitor.NetworkProperties]
      * from the live capabilities looked up via the connectivity manager. The SSID resolved
-     * by the observer (can be non-null only for WiFi). Capabilities are required by
-     * [ConnectionMonitor.NetworkProperties].
+     * by the observer (can be non-null only for WiFi) is preserved across capability changes
+     * when null. Capabilities are required by [ConnectionMonitor.NetworkProperties].
      */
     private fun updateObservedNetworks(
         network: Network,
@@ -5170,18 +5984,34 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         when (eventType) {
             NetworkLifecycleObserver.EventType.NETWORK_LOST -> {
                 observedNetworks.removeIf { isNetworkSame(it.network, network) }
+                recentlyLostObservedHandles.remove(network.networkHandle)
+                while (recentlyLostObservedHandles.size >= 64) {
+                    val oldest = recentlyLostObservedHandles.firstOrNull() ?: break
+                    recentlyLostObservedHandles.remove(oldest)
+                }
+                recentlyLostObservedHandles.add(network.networkHandle)
             }
 
             NetworkLifecycleObserver.EventType.NETWORK_ADDED,
             NetworkLifecycleObserver.EventType.CAPABILITY_CHANGE -> {
+                recentlyLostObservedHandles.remove(network.networkHandle)
                 if (!::cm.isInitialized) return
+                val prevSsid =
+                    observedNetworks.firstOrNull { isNetworkSame(it.network, network) }?.ssid
                 observedNetworks.removeIf { isNetworkSame(it.network, network) }
-                val cap = cm.getNetworkCapabilities(network) ?: return
+                val cap = cm.safeGetNetworkCapabilities(network) ?: return
+                if (cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
                 val nwType = ConnectionMonitor.networkType(cap)
+                val resolvedSsid =
+                    if (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        ssid ?: prevSsid
+                    } else {
+                        null
+                    }
                 // linkProperties are unused by rearrange/refresh; pass null to keep the
                 // observer path lightweight (no extra cm.getLinkProperties call).
                 observedNetworks.add(
-                    ConnectionMonitor.NetworkProperties(network, cap, null, nwType, ssid)
+                    ConnectionMonitor.NetworkProperties(network, cap, null, nwType, resolvedSsid)
                 )
             }
 
@@ -5201,7 +6031,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     ): LinkedHashSet<ConnectionMonitor.NetworkProperties> {
         if (networks.isEmpty()) return networks
         val newNetworks: LinkedHashSet<ConnectionMonitor.NetworkProperties> = linkedSetOf()
-        val activeNetwork = if (::cm.isInitialized) cm.activeNetwork else null
+        val activeNetwork = activeNonVpnNetwork()
         // add active network first
         networks.firstOrNull { isNetworkSame(it.network, activeNetwork) }?.let {
             newNetworks.add(it)
@@ -5286,7 +6116,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         val pendingIntent =
             Utilities.getActivityPendingIntent(
                 this,
-                Intent(this, AppLockActivity::class.java),
+                Utilities.getMainActivityIntent(this),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 mutable = false
             )

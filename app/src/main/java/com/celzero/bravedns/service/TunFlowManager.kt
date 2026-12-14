@@ -22,6 +22,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Process
 import android.os.SystemClock.elapsedRealtime
 import androidx.annotation.VisibleForTesting
@@ -55,6 +56,8 @@ import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.isPlayStoreFlavour
 import com.celzero.bravedns.util.Utilities.isUnspecifiedIp
 import com.celzero.bravedns.util.notifySafely
+import com.celzero.bravedns.util.safeActiveNetwork
+import com.celzero.bravedns.util.safeGetNetworkCapabilities
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.intra.FlowSummary
 import com.celzero.firestack.intra.Mark
@@ -64,6 +67,7 @@ import com.google.common.cache.CacheBuilder
 import com.google.common.cache.RemovalCause
 import com.google.common.cache.RemovalNotification
 import inet.ipaddr.HostName
+import inet.ipaddr.IPAddressString
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1150,12 +1154,78 @@ object TunFlowManager : KoinComponent {
             return persistAndConstructFlowResponse(ctx, connTracker, baseOrAutoOrExit, connId, uid, forUpstreamAnswer)
         }
 
+        val curnet = ctx.underlyingNetworks
+        val useActive = curnet == null || curnet.useActive
+        val usesMobileNw =
+            if (!useActive || isLockdown(ctx)) {
+                ctx.isIfaceCellular(connTracker.destIP)
+            } else {
+                ctx.isActiveIfaceCellular()
+            }
+        val effectiveActiveNet =
+            ctx.connectivityManager.safeActiveNetwork()?.takeIf {
+                ctx.connectivityManager.safeGetNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
+            }
+        val activeCaps = effectiveActiveNet?.let { ctx.connectivityManager.safeGetNetworkCapabilities(it) }
+        val (isWifiActive, hasActiveNetwork) =
+            if (curnet != null) {
+                val nonEmpty = curnet.ipv4Net.isNotEmpty() || curnet.ipv6Net.isNotEmpty()
+                val wifi =
+                    if (!nonEmpty) {
+                        false
+                    } else if (!useActive || isLockdown(ctx)) {
+                        val dest = IPAddressString(connTracker.destIP)
+                        val primary =
+                            if (!dest.isEmpty && (dest.isZero || dest.isIPv6)) {
+                                curnet.ipv6Net.firstOrNull() ?: curnet.ipv4Net.firstOrNull()
+                            } else {
+                                curnet.ipv4Net.firstOrNull() ?: curnet.ipv6Net.firstOrNull()
+                            }
+                        primary?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    } else if (usesMobileNw) {
+                        false
+                    } else if (effectiveActiveNet != null) {
+                        val prop =
+                            (curnet.ipv4Net + curnet.ipv6Net).firstOrNull {
+                                Utilities.isNetworkSame(it.network, effectiveActiveNet)
+                            }
+                        (prop?.capabilities ?: activeCaps)
+                            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    } else {
+                        val primary = curnet.ipv4Net.firstOrNull() ?: curnet.ipv6Net.firstOrNull()
+                        primary?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    }
+                wifi to nonEmpty
+            } else if (
+                activeCaps != null &&
+                    (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                        activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            ) {
+                (!usesMobileNw && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) to true
+            } else {
+                (!usesMobileNw) to true
+            }
         val ssid =
-            ctx.underlyingNetworks?.activeSsid
-                ?: ctx.underlyingNetworks?.ipv4Net?.firstOrNull { it.ssid != null }?.ssid
-                ?: ctx.underlyingNetworks?.ipv6Net?.firstOrNull { it.ssid != null }?.ssid
-                ?: ""
-        val usesMobileNw = ctx.isIfaceCellular(connTracker.destIP)
+            when {
+                usesMobileNw -> ""
+                !isWifiActive -> ""
+                useActive -> curnet?.activeSsid.orEmpty()
+                else -> {
+                    val dest = IPAddressString(connTracker.destIP)
+                    val primary =
+                        if (!dest.isEmpty && (dest.isZero || dest.isIPv6)) {
+                            curnet?.ipv6Net?.firstOrNull() ?: curnet?.ipv4Net?.firstOrNull()
+                        } else {
+                            curnet?.ipv4Net?.firstOrNull() ?: curnet?.ipv6Net?.firstOrNull()
+                        }
+                    if (primary?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                        (primary.ssid ?: curnet?.activeSsid).orEmpty()
+                    } else {
+                        ""
+                    }
+                }
+            }
 
         val packageName = FirewallManager.getPackageNameByUid(uid)
         val appMappedPids = ProxyManager.getProxyIdsForApp(uid)
@@ -1199,7 +1269,9 @@ object TunFlowManager : KoinComponent {
                 connTracker.destPort,
                 connTracker.query.orEmpty(),
                 usesMobileNw,
-                ssid
+                ssid,
+                isWifiActive = isWifiActive,
+                hasActiveNetwork = hasActiveNetwork
             )
         } else {
             emptyList()
@@ -1215,7 +1287,9 @@ object TunFlowManager : KoinComponent {
                 connTracker.query.orEmpty(),
                 usesMobileNw,
                 ssid,
-                ""
+                "",
+                isWifiActive = isWifiActive,
+                hasActiveNetwork = hasActiveNetwork
             )
 
         // canRoute may fail for all configs. if that happens:
@@ -1437,7 +1511,7 @@ object TunFlowManager : KoinComponent {
             val pendingIntent =
                 Utilities.getActivityPendingIntent(
                     ctx.context,
-                    Intent(ctx.context, com.celzero.bravedns.ui.activity.AppLockActivity::class.java),
+                    Utilities.getMainActivityIntent(ctx.context),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     mutable = false
                 )

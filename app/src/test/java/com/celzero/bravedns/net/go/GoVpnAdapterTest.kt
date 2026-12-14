@@ -16,10 +16,15 @@ import com.celzero.bravedns.database.DoHEndpoint
 import com.celzero.bravedns.database.DoTEndpoint
 import com.celzero.bravedns.RethinkDnsApplication
 import com.celzero.bravedns.database.ConnectionTrackerRepository
+import com.celzero.bravedns.database.CountryConfig
+import com.celzero.bravedns.database.ProxyEndpoint
+import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.EventLogger
+import com.celzero.bravedns.service.GlobalProxyHandler
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.RethinkBlocklistManager
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.firestack.backend.Backend
@@ -29,6 +34,8 @@ import com.celzero.firestack.backend.Proxies
 import com.celzero.firestack.backend.Proxy
 import com.celzero.firestack.backend.RDNS
 import com.celzero.firestack.backend.Router
+import com.celzero.firestack.backend.RpnProxy
+import com.celzero.firestack.backend.RpnServer
 import com.celzero.firestack.backend.Server
 import com.celzero.firestack.backend.Services
 import com.celzero.firestack.intra.Bridge
@@ -36,6 +43,7 @@ import com.celzero.firestack.intra.Tunnel
 import io.mockk.Runs
 import io.mockk.clearAllMocks
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -177,6 +185,14 @@ class GoVpnAdapterTest : KoinTest {
         GoVpnAdapter::class.java.getDeclaredField("trackedRemoteServiceKeys").apply {
             isAccessible = true
             set(adapter, ConcurrentHashMap.newKeySet<GoVpnAdapter.RemoteServiceKey>())
+        }
+        GoVpnAdapter::class.java.getDeclaredField("trackedRemoteServiceSpecs").apply {
+            isAccessible = true
+            set(adapter, ConcurrentHashMap<Any, Any>())
+        }
+        GoVpnAdapter::class.java.getDeclaredField("customProxyMutex").apply {
+            isAccessible = true
+            set(adapter, kotlinx.coroutines.sync.Mutex())
         }
 
         return adapter
@@ -566,7 +582,11 @@ class GoVpnAdapterTest : KoinTest {
         assertNotNull(starting.await())
 
         adapter.refreshProxies()
-        adapter.refreshOrPauseOrResumeOrReAddProxies(isMobileActive = false, ssid = "")
+        adapter.refreshOrPauseOrResumeOrReAddProxies(
+            isMobileActive = false,
+            isWifiActive = false,
+            ssid = ""
+        )
         assertTrue(adapter.refreshRpnProxy(""))
 
         verify(exactly = 0) { services.refreshServers() }
@@ -1301,4 +1321,539 @@ class GoVpnAdapterTest : KoinTest {
 
         assertTrue(threw)
     }
+
+    @Test
+    fun `hasRpnProxy resolves main win id via win id() and child servers directly`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+        val win = mockk<RpnProxy>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.rpn() } returns rpn
+        every { rpn.win() } returns win
+        every { win.id() } returns Backend.RpnWin + "**"
+        every { win.has(Backend.RpnWin + "**") } returns true
+        every { win.has(Backend.RpnWin + "US-NYC") } returns true
+        every { win.has(Backend.RpnWin) } returns false
+
+        val adapter = newAdapter(tunnel)
+
+        assertTrue(adapter.hasRpnProxy(Backend.RpnWin))
+        assertTrue(adapter.hasRpnProxy(RpnProxyManager.AUTO_SERVER_ID))
+        assertTrue(adapter.hasRpnProxy(Backend.RpnWin + "US-NYC"))
+    }
+
+    @Test
+    fun `removeWinServer removeWgProxy and unregisterWin untrack keys even when disconnected`() = runTest {
+        GlobalProxyHandler.stop()
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        every { tunnel.isConnected } returns false
+        val adapter = newAdapter(tunnel)
+
+        GlobalProxyHandler.track(Backend.RpnWin)
+        GlobalProxyHandler.track(Backend.RpnWin + "us-nyc")
+        GlobalProxyHandler.track(ProxyManager.ID_WG_BASE + "7")
+
+        adapter.removeWinServer("us-nyc")
+        adapter.removeWgProxy(7)
+        assertFalse(GlobalProxyHandler.stats().contains("us-nyc"))
+        assertFalse(GlobalProxyHandler.stats().contains("wg7"))
+        assertTrue(GlobalProxyHandler.stats().contains(Backend.RpnWin))
+
+        adapter.unregisterWin()
+        assertFalse(GlobalProxyHandler.stats().contains(Backend.RpnWin))
+        GlobalProxyHandler.stop()
+    }
+
+    @Test
+    fun `reconnectRpnProxy treats Backend RpnWin as auto and tracks canonical Backend RpnWin`() = runTest {
+        GlobalProxyHandler.stop()
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+        val win = mockk<RpnProxy>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.rpn() } returns rpn
+        every { rpn.win() } returns win
+        every { win.id() } returns Backend.RpnWin + "**"
+        every { win.fork(Backend.RpnWin + "**") } returns win
+
+        val adapter = newAdapter(tunnel)
+        assertTrue(adapter.reconnectRpnProxy(Backend.RpnWin))
+
+        verify(exactly = 1) { win.fork(Backend.RpnWin + "**") }
+        assertTrue(GlobalProxyHandler.stats().contains("id: ${Backend.RpnWin},"))
+        assertFalse(GlobalProxyHandler.stats().contains(Backend.RpnWin + "**"))
+        GlobalProxyHandler.stop()
+    }
+
+    @Test
+    fun `addHttpEndpoint failure keeps proxy config in AppConfig and tracks for retry`() = runTest {
+        GlobalProxyHandler.stop()
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.addProxy(ProxyManager.ID_HTTP_BASE, "http://127.0.0.1:8080") } throws RuntimeException("boom")
+        every { appConfig.isCustomHttpProxyEnabled() } returns true
+        val endpoint = ProxyEndpoint(
+            id = 1,
+            proxyName = "LocalHttp",
+            proxyMode = 1,
+            proxyType = "HTTP",
+            proxyAppName = null,
+            proxyIP = "http://127.0.0.1:8080",
+            proxyPort = 8080,
+            userName = null,
+            password = null,
+            isSelected = true,
+            isCustom = true,
+            isUDP = false,
+            modifiedDataTime = 0L,
+            latency = 0
+        )
+        coEvery { appConfig.getHttpProxyDetails() } returns endpoint
+
+        val adapter = newAdapter(tunnel)
+        adapter.readdHttpProxy()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { appConfig.removeProxy(any(), any()) }
+        assertTrue(GlobalProxyHandler.stats().contains("id: ${ProxyManager.ID_HTTP_BASE},"))
+        GlobalProxyHandler.stop()
+    }
+
+    @Test
+    fun `refreshOrPauseOrResumeOrReAddProxies readds custom proxies when wg and rpn lists are empty`() = runTest {
+        GlobalProxyHandler.stop()
+        mockkObject(WireguardManager)
+        mockkObject(RpnProxyManager)
+        every { WireguardManager.getActiveConfigs() } returns emptyList()
+        coEvery { RpnProxyManager.getEnabledConfigs() } returns emptySet()
+        every { RpnProxyManager.isRpnActive() } returns false
+
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.refreshProxies() } returns ""
+        every { proxies.getProxy(ProxyManager.ID_S5_BASE) } throws RuntimeException("missing")
+        every { proxies.getProxy(ProxyManager.ID_HTTP_BASE) } throws RuntimeException("missing")
+        every { appConfig.isCustomSocks5Enabled() } returns true
+        every { appConfig.isCustomHttpProxyEnabled() } returns true
+        every { appConfig.isOrbotProxyEnabled() } returns false
+        coEvery { appConfig.getSocks5ProxyDetails() } returns ProxyEndpoint(
+            id = 1,
+            proxyName = "S5",
+            proxyMode = 0,
+            proxyType = "SOCKS5",
+            proxyAppName = null,
+            proxyIP = "127.0.0.1",
+            proxyPort = 1080,
+            userName = null,
+            password = null,
+            isSelected = true,
+            isCustom = true,
+            isUDP = false,
+            modifiedDataTime = 0L,
+            latency = 0
+        )
+        coEvery { appConfig.getHttpProxyDetails() } returns ProxyEndpoint(
+            id = 2,
+            proxyName = "HTTP",
+            proxyMode = 1,
+            proxyType = "HTTP",
+            proxyAppName = null,
+            proxyIP = "http://127.0.0.1:8118",
+            proxyPort = 8118,
+            userName = null,
+            password = null,
+            isSelected = true,
+            isCustom = true,
+            isUDP = false,
+            modifiedDataTime = 0L,
+            latency = 0
+        )
+
+        val adapter = newAdapter(tunnel)
+        adapter.refreshOrPauseOrResumeOrReAddProxies(
+            isMobileActive = false,
+            isWifiActive = false,
+            ssid = ""
+        )
+
+        verify(exactly = 1) { proxies.addProxy(ProxyManager.ID_S5_BASE, "socks5://127.0.0.1:1080") }
+        verify(exactly = 1) { proxies.addProxy(ProxyManager.ID_HTTP_BASE, "http://127.0.0.1:8118") }
+        GlobalProxyHandler.stop()
+    }
+
+    @Test
+    fun `pauseAndResumeProxies pauses ssid-based rpn proxy on mobile data`() = runTest {
+        mockkObject(RpnProxyManager)
+        every { RpnProxyManager.isRpnActive() } returns true
+        every { persistentState.wgTaskerAutomationEnabled } returns false
+
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+        val win = mockk<RpnProxy>(relaxed = true)
+        val childProxy = mockk<Proxy>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.rpn() } returns rpn
+        every { rpn.win() } returns win
+        every { win.get("us-nyc") } returns childProxy
+        every { childProxy.status() } returns Backend.TOK
+        every { childProxy.pause() } returns true
+
+        val ssidRpn = CountryConfig(
+            id = "US-NYC",
+            cc = "US",
+            key = "us-nyc",
+            isEnabled = true,
+            ssidBased = true,
+            ssids = ""
+        )
+
+        val adapter = newAdapter(tunnel)
+        adapter.pauseAndResumeProxies(
+            wgConfigs = emptyList(),
+            rpnConfigs = setOf(ssidRpn),
+            isMobileActive = true,
+            isWifiActive = false,
+            ssid = ""
+        )
+
+        verify(exactly = 1) { childProxy.pause() }
+        verify(exactly = 0) { childProxy.resume() }
+    }
+
+    @Test
+    fun `pauseAndResumeProxies pauses empty-ssid wg and rpn proxies when offline or ethernet and resumes on wifi`() =
+        runTest {
+            mockkObject(WireguardManager)
+            mockkObject(RpnProxyManager)
+            every { RpnProxyManager.isRpnActive() } returns true
+            every { persistentState.wgTaskerAutomationEnabled } returns false
+
+            val tunnel = mockk<Tunnel>(relaxed = true)
+            val proxies = mockk<Proxies>(relaxed = true)
+            val wgProxy = mockk<Proxy>(relaxed = true)
+            val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+            val win = mockk<RpnProxy>(relaxed = true)
+            val rpnProxy = mockk<Proxy>(relaxed = true)
+            every { tunnel.isConnected } returns true
+            every { tunnel.proxies } returns proxies
+            every { proxies.getProxy("wg1") } returns wgProxy
+            every { proxies.rpn() } returns rpn
+            every { rpn.win() } returns win
+            every { win.get("us-nyc") } returns rpnProxy
+
+            val wgCfg = mockk<com.celzero.bravedns.wireguard.Config>()
+            every { wgCfg.getId() } returns 1
+            val wgFiles = WgConfigFilesImmutable(
+                id = 1,
+                name = "wg-ssid",
+                configPath = "/test/wg1.conf",
+                serverResponse = "",
+                isActive = true,
+                isCatchAll = false,
+                isLockdown = false,
+                oneWireGuard = false,
+                useOnlyOnMetered = false,
+                isDeletable = true,
+                ssidEnabled = true,
+                ssids = "",
+                isSplitProxy = false
+            )
+            every { WireguardManager.getConfigFilesById(1) } returns wgFiles
+
+            val ssidRpn = CountryConfig(
+                id = "US-NYC",
+                cc = "US",
+                key = "us-nyc",
+                isEnabled = true,
+                ssidBased = true,
+                ssids = ""
+            )
+
+            // Offline / Ethernet: isMobileActive = false, isWifiActive = false -> pause both
+            every { wgProxy.status() } returns Backend.TOK
+            every { wgProxy.pause() } returns true
+            every { rpnProxy.status() } returns Backend.TOK
+            every { rpnProxy.pause() } returns true
+
+            val adapter = newAdapter(tunnel)
+            adapter.pauseAndResumeProxies(
+                wgConfigs = listOf(wgCfg),
+                rpnConfigs = setOf(ssidRpn),
+                isMobileActive = false,
+                isWifiActive = false,
+                ssid = ""
+            )
+
+            verify(exactly = 1) { wgProxy.pause() }
+            verify(exactly = 1) { rpnProxy.pause() }
+
+            // Connected to Wi-Fi (SSID blank without location permission): resume both
+            every { wgProxy.status() } returns Backend.TPU
+            every { wgProxy.resume() } returns true
+            every { rpnProxy.status() } returns Backend.TPU
+            every { rpnProxy.resume() } returns true
+
+            adapter.pauseAndResumeProxies(
+                wgConfigs = listOf(wgCfg),
+                rpnConfigs = setOf(ssidRpn),
+                isMobileActive = false,
+                isWifiActive = true,
+                ssid = ""
+            )
+
+            verify(exactly = 1) { wgProxy.resume() }
+            verify(exactly = 1) { rpnProxy.resume() }
+        }
+
+    @Test
+    fun `pauseAndResumeProxies handles split-family wifi and mobile simultaneously`() = runTest {
+        mockkObject(WireguardManager)
+        mockkObject(RpnProxyManager)
+        every { RpnProxyManager.isRpnActive() } returns false
+        every { persistentState.wgTaskerAutomationEnabled } returns false
+
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+
+        val mobileProxy = mockk<Proxy>(relaxed = true)
+        val homeWifiProxy = mockk<Proxy>(relaxed = true)
+        val officeWifiProxy = mockk<Proxy>(relaxed = true)
+        every { proxies.getProxy("wg1") } returns mobileProxy
+        every { proxies.getProxy("wg2") } returns homeWifiProxy
+        every { proxies.getProxy("wg3") } returns officeWifiProxy
+
+        every { mobileProxy.status() } returns Backend.TPU
+        every { mobileProxy.resume() } returns true
+        every { homeWifiProxy.status() } returns Backend.TPU
+        every { homeWifiProxy.resume() } returns true
+        every { officeWifiProxy.status() } returns Backend.TOK
+        every { officeWifiProxy.pause() } returns true
+
+        val cfg1 = mockk<com.celzero.bravedns.wireguard.Config>().apply { every { getId() } returns 1 }
+        val cfg2 = mockk<com.celzero.bravedns.wireguard.Config>().apply { every { getId() } returns 2 }
+        val cfg3 = mockk<com.celzero.bravedns.wireguard.Config>().apply { every { getId() } returns 3 }
+
+        every { WireguardManager.getConfigFilesById(1) } returns WgConfigFilesImmutable(
+            1, "mob", "/1.conf", "", isActive = true, isCatchAll = false, isLockdown = false,
+            oneWireGuard = false, useOnlyOnMetered = true, isDeletable = true, ssidEnabled = false,
+            ssids = "", isSplitProxy = false
+        )
+        every { WireguardManager.getConfigFilesById(2) } returns WgConfigFilesImmutable(
+            2, "home", "/2.conf", "", isActive = true, isCatchAll = false, isLockdown = false,
+            oneWireGuard = false, useOnlyOnMetered = false, isDeletable = true, ssidEnabled = true,
+            ssids = """[{"name":"HomeWiFi","type":"equal_exact"}]""", isSplitProxy = false
+        )
+        every { WireguardManager.getConfigFilesById(3) } returns WgConfigFilesImmutable(
+            3, "office", "/3.conf", "", isActive = true, isCatchAll = false, isLockdown = false,
+            oneWireGuard = false, useOnlyOnMetered = false, isDeletable = true, ssidEnabled = true,
+            ssids = """[{"name":"OfficeWiFi","type":"equal_exact"}]""", isSplitProxy = false
+        )
+
+        val adapter = newAdapter(tunnel)
+        adapter.pauseAndResumeProxies(
+            wgConfigs = listOf(cfg1, cfg2, cfg3),
+            rpnConfigs = emptySet(),
+            isMobileActive = true,
+            isWifiActive = true,
+            ssid = "HomeWiFi"
+        )
+
+        verify(exactly = 1) { mobileProxy.resume() }
+        verify(exactly = 1) { homeWifiProxy.resume() }
+        verify(exactly = 1) { officeWifiProxy.pause() }
+    }
+
+    @Test
+    fun `pauseAndResumeProxies skips redundant pause when restricted proxy is already TPU`() = runTest {
+        mockkObject(WireguardManager)
+        mockkObject(RpnProxyManager)
+        every { RpnProxyManager.isRpnActive() } returns false
+        every { persistentState.wgTaskerAutomationEnabled } returns false
+
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        val wgProxy = mockk<Proxy>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.getProxy("wg1") } returns wgProxy
+        every { wgProxy.status() } returns Backend.TPU
+
+        val cfg = mockk<com.celzero.bravedns.wireguard.Config>().apply { every { getId() } returns 1 }
+        every { WireguardManager.getConfigFilesById(1) } returns WgConfigFilesImmutable(
+            1, "mob", "/1.conf", "", isActive = true, isCatchAll = false, isLockdown = false,
+            oneWireGuard = false, useOnlyOnMetered = true, isDeletable = true, ssidEnabled = false,
+            ssids = "", isSplitProxy = false
+        )
+
+        val adapter = newAdapter(tunnel)
+        adapter.pauseAndResumeProxies(
+            wgConfigs = listOf(cfg),
+            rpnConfigs = emptySet(),
+            isMobileActive = false,
+            isWifiActive = true,
+            ssid = "HomeWiFi"
+        )
+
+        verify(exactly = 0) { wgProxy.pause() }
+        verify(exactly = 0) { wgProxy.resume() }
+    }
+
+    @Test
+    fun `pauseAndResumeProxies keeps not-equal only SSID rules active on mobile and ethernet while pausing on excluded or unknown wifi`() =
+        runTest {
+            mockkObject(WireguardManager)
+            mockkObject(RpnProxyManager)
+            every { RpnProxyManager.isRpnActive() } returns true
+            every { persistentState.wgTaskerAutomationEnabled } returns false
+
+            val tunnel = mockk<Tunnel>(relaxed = true)
+            val proxies = mockk<Proxies>(relaxed = true)
+            val wgProxy = mockk<Proxy>(relaxed = true)
+            val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+            val win = mockk<RpnProxy>(relaxed = true)
+            val rpnProxy = mockk<Proxy>(relaxed = true)
+            every { tunnel.isConnected } returns true
+            every { tunnel.proxies } returns proxies
+            every { proxies.getProxy("wg1") } returns wgProxy
+            every { proxies.rpn() } returns rpn
+            every { rpn.win() } returns win
+            every { win.get("us-nyc") } returns rpnProxy
+
+            val exclJson = """[{"name":"HomeWiFi","type":"notequal_exact"}]"""
+            val wgCfg = mockk<com.celzero.bravedns.wireguard.Config>().apply { every { getId() } returns 1 }
+            every { WireguardManager.getConfigFilesById(1) } returns WgConfigFilesImmutable(
+                1, "excl", "/1.conf", "", isActive = true, isCatchAll = false, isLockdown = false,
+                oneWireGuard = false, useOnlyOnMetered = false, isDeletable = true, ssidEnabled = true,
+                ssids = exclJson, isSplitProxy = false
+            )
+            val rpnCfg = CountryConfig(
+                id = "US-NYC", cc = "US", key = "us-nyc", isEnabled = true,
+                mobileOnly = false, ssidBased = true, ssids = exclJson
+            )
+
+            // Mobile data -> resumes both under Option A
+            every { wgProxy.status() } returns Backend.TPU
+            every { wgProxy.resume() } returns true
+            every { rpnProxy.status() } returns Backend.TPU
+            every { rpnProxy.resume() } returns true
+
+            val adapter = newAdapter(tunnel)
+            adapter.pauseAndResumeProxies(
+                wgConfigs = listOf(wgCfg),
+                rpnConfigs = setOf(rpnCfg),
+                isMobileActive = true,
+                isWifiActive = false,
+                ssid = "",
+                hasActiveNetwork = true
+            )
+            verify(exactly = 1) { wgProxy.resume() }
+            verify(exactly = 1) { rpnProxy.resume() }
+
+            // Ethernet -> stays resumed / resumes
+            adapter.pauseAndResumeProxies(
+                wgConfigs = listOf(wgCfg),
+                rpnConfigs = setOf(rpnCfg),
+                isMobileActive = false,
+                isWifiActive = false,
+                ssid = "",
+                hasActiveNetwork = true
+            )
+            verify(exactly = 2) { wgProxy.resume() }
+            verify(exactly = 2) { rpnProxy.resume() }
+
+            // Excluded Wi-Fi HomeWiFi -> pauses both
+            every { wgProxy.status() } returns Backend.TOK
+            every { wgProxy.pause() } returns true
+            every { rpnProxy.status() } returns Backend.TOK
+            every { rpnProxy.pause() } returns true
+
+            adapter.pauseAndResumeProxies(
+                wgConfigs = listOf(wgCfg),
+                rpnConfigs = setOf(rpnCfg),
+                isMobileActive = false,
+                isWifiActive = true,
+                ssid = "HomeWiFi",
+                hasActiveNetwork = true
+            )
+            verify(exactly = 1) { wgProxy.pause() }
+            verify(exactly = 1) { rpnProxy.pause() }
+
+            // Wi-Fi with unknown SSID -> fail closed (pauses)
+            adapter.pauseAndResumeProxies(
+                wgConfigs = listOf(wgCfg),
+                rpnConfigs = setOf(rpnCfg),
+                isMobileActive = false,
+                isWifiActive = true,
+                ssid = "",
+                hasActiveNetwork = true
+            )
+            verify(exactly = 2) { wgProxy.pause() }
+            verify(exactly = 2) { rpnProxy.pause() }
+        }
+
+    @Test
+    fun `startRemoteService restarts when bindHost changes and prefers localAddr port over configuredPort`() =
+        runTest {
+            val tunnel = mockk<Tunnel>(relaxed = true)
+            val (adapter, services, server) = listenerAdapter(tunnel)
+            every { server.localAddr } returns "192.168.1.10:49152"
+            every { persistentState.remoteSvcSocks5Port } returns 1080
+
+            val first = async {
+                adapter.startRemoteService(
+                    GoVpnAdapter.RemoteServiceType.SOCKS5,
+                    RemoteServiceConfig(port = 1080),
+                    bindHost = "192.168.1.10"
+                )
+            }
+            advanceUntilIdle()
+            val firstInfo = first.await()
+            assertNotNull(firstInfo)
+            assertEquals("49152", firstInfo?.port)
+            verify(exactly = 1) {
+                services.addServer(Backend.SVCSOCKS5, Backend.SVCSOCKS5, "socks5://192.168.1.10:1080")
+            }
+
+            // Re-calling with same bindHost and config rebridges without restarting
+            val sameSpec = async {
+                adapter.startRemoteService(
+                    GoVpnAdapter.RemoteServiceType.SOCKS5,
+                    RemoteServiceConfig(port = 1080),
+                    bindHost = "192.168.1.10"
+                )
+            }
+            advanceUntilIdle()
+            assertNotNull(sameSpec.await())
+            verify(exactly = 1) { services.addServer(any(), any(), any()) }
+
+            // Changing bindHost discards old listener and starts fresh bound to the new LAN IP
+            every { server.localAddr } returns "192.168.1.99:1080"
+            val rebound = async {
+                adapter.startRemoteService(
+                    GoVpnAdapter.RemoteServiceType.SOCKS5,
+                    RemoteServiceConfig(port = 1080),
+                    bindHost = "192.168.1.99"
+                )
+            }
+            advanceUntilIdle()
+            val reboundInfo = rebound.await()
+            assertNotNull(reboundInfo)
+            assertEquals("1080", reboundInfo?.port)
+            verify(atLeast = 1) { server.stop() }
+            verify(exactly = 1) {
+                services.addServer(Backend.SVCSOCKS5, Backend.SVCSOCKS5, "socks5://192.168.1.99:1080")
+            }
+        }
 }

@@ -19,6 +19,7 @@ import android.app.KeyguardManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Process
+import android.os.SystemClock
 import android.os.SystemClock.elapsedRealtime
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.ConnTrackerMetaData
@@ -34,6 +35,7 @@ import com.celzero.bravedns.util.OrbotHelper
 import com.celzero.bravedns.util.Protocol
 import com.celzero.bravedns.util.Utilities.isMissingOrInvalidUid
 import com.celzero.bravedns.util.Utilities.isUnspecifiedIp
+import com.celzero.bravedns.util.safeIsActiveNetworkMetered
 import inet.ipaddr.IPAddressString
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -566,7 +568,7 @@ object TunFirewallManager : KoinComponent {
         } else if (curnet == null) {
             // no underlying networks yet (e.g., VPN just started); fall back to
             // the active network's metered state instead of assuming unmetered
-            connectivityManager.isActiveNetworkMetered
+            connectivityManager.safeIsActiveNetworkMetered()
         } else {
             if (treatMobileAsMetered) {
                 curnet.isActiveNetworkCellular
@@ -656,12 +658,7 @@ object TunFirewallManager : KoinComponent {
         connectivityManager: ConnectivityManager
     ): Boolean {
         val curnet = underlyingNetworks ?: return false // assume unmetered
-        val now = elapsedRealtime()
-        val ts = curnet.lastUpdated
-        if (abs(now - ts) > ACTIVE_NETWORK_CHECK_THRESHOLD_MS) {
-            curnet.lastUpdated = now
-            curnet.isActiveNetworkMetered = connectivityManager.isActiveNetworkMetered
-        }
+        curnet.refreshActiveFlagsIfStale(connectivityManager)
         return curnet.isActiveNetworkMetered
     }
 
@@ -670,15 +667,7 @@ object TunFirewallManager : KoinComponent {
         connectivityManager: ConnectivityManager
     ): Boolean {
         val curnet = underlyingNetworks ?: return false // assume unmetered
-        val now = elapsedRealtime()
-        val ts = curnet.lastUpdated
-        if (abs(now - ts) > ACTIVE_NETWORK_CHECK_THRESHOLD_MS) {
-            curnet.lastUpdated = now
-            val activeNetwork = connectivityManager.activeNetwork
-            val cap = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-            val isCellular = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-            curnet.isActiveNetworkCellular = isCellular
-        }
+        curnet.refreshActiveFlagsIfStale(connectivityManager)
         return curnet.isActiveNetworkCellular
     }
 
