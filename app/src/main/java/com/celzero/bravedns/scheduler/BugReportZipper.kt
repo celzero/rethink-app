@@ -584,12 +584,35 @@ object BugReportZipper {
         }
     }
 
+    internal fun sanitizePrefEntryForBugReport(key: String, value: Any?): String {
+        val sensitiveMarkers = listOf(
+            "password",
+            "token",
+            "secret",
+            "keyset",
+            "master_key",
+            "androidx.security",
+            "remote_svc_socks5_user",
+            "remote_svc_http_user"
+        )
+        if (sensitiveMarkers.any { key.contains(it, ignoreCase = true) }) {
+            return "[REDACTED]"
+        }
+        val raw = value?.toString() ?: return "null"
+        if (key.equals("http_proxy_ipaddress", ignoreCase = true)) {
+            return raw.replace(Regex("^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#]*@"), "$1")
+        }
+        return raw
+    }
+
     suspend fun dumpPrefs(prefs: SharedPreferences, file: File) {
         val separator = "--------------------------------------------\n"
         try {
             val prefsMap = prefs.all
             val prefsDetails = StringBuilder()
-            prefsMap.forEach { (key, value) -> prefsDetails.append("\n$key=$value") }
+            prefsMap.forEach { (key, value) ->
+                prefsDetails.append("\n$key=${sanitizePrefEntryForBugReport(key, value)}")
+            }
             file.appendText(prefsDetails.toString())
             file.appendText(separator)
         } catch (e: Exception) {

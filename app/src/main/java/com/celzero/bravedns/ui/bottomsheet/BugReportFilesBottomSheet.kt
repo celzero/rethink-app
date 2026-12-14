@@ -534,6 +534,7 @@ class BugReportFilesBottomSheet : BaseBottomSheetDialogFragment() {
             fun bind(fileItem: BugReportFile) {
                 itemBinding.itemFileName.text = fileItem.name
                 itemBinding.itemFileDetails.text = "${formatFileSize(fileItem.file.length())} - ${formatDate(fileItem.file.lastModified())}"
+                itemBinding.itemFileCheckbox.setOnCheckedChangeListener(null)
                 itemBinding.itemFileCheckbox.isChecked = fileItem.isSelected
 
                 // file icon based on type

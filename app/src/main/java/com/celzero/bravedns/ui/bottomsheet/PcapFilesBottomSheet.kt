@@ -151,23 +151,27 @@ class PcapFilesBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun pcapDir(): File? {
-        val base = requireContext().getExternalFilesDir(null) ?: return null
+        val base = context?.applicationContext?.getExternalFilesDir(null) ?: return null
         return File(base, Constants.PCAP_FOLDER_NAME)
     }
 
     private fun loadPcapFiles() {
+        val base = context?.applicationContext?.getExternalFilesDir(null) ?: return
+        val dir = File(base, Constants.PCAP_FOLDER_NAME)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val files = withContext(Dispatchers.IO) {
-                    val dir = pcapDir()
-                    dir?.listFiles()?.filter { it.isFile }
+                    dir.listFiles()?.filter { it.isFile }
                         ?.sortedByDescending { it.lastModified() }
                 } ?: emptyList()
 
+                if (!isAdded || _binding == null) return@launch
                 pcapFiles.clear()
                 pcapFiles.addAll(files)
                 adapter.notifyDataSetChanged()
                 updateFilesHeader()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "err loading pcap files: ${e.message}", e)
             }
@@ -294,6 +298,7 @@ class PcapFilesBottomSheet : BaseBottomSheetDialogFragment() {
 
     private fun deletePcapFiles(files: List<File>) {
         if (files.isEmpty()) return
+        val appCtx = context?.applicationContext ?: return
         viewLifecycleOwner.lifecycleScope.launch {
             val (failed, activeDeleted) = withContext(Dispatchers.IO) {
                 val failures = mutableListOf<File>()
@@ -307,30 +312,24 @@ class PcapFilesBottomSheet : BaseBottomSheetDialogFragment() {
 
             if (activeDeleted && PcapMode.getPcapType(persistentState.pcapMode) == PcapMode.EXTERNAL_FILE) {
                 modeSelectListener?.onPcapModeSelected(PcapMode.NONE)
-                selectCurrentMode()
             }
 
-            if (files.size == 1) {
-                val file = files[0]
-                if (failed.isEmpty()) {
-                    showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.univ_ip_delete_individual_toast, file.name),
-                        Toast.LENGTH_SHORT
-                    )
-                } else {
-                    showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.pcap_file_delete_failed_toast, file.name),
-                        Toast.LENGTH_SHORT
-                    )
-                }
-            } else if (failed.isNotEmpty()) {
-                showToastUiCentered(
-                    requireContext(),
-                    getString(R.string.pcap_file_delete_failed_toast, failed[0].name),
-                    Toast.LENGTH_SHORT
-                )
+            val toastMsg = when {
+                files.size == 1 && failed.isEmpty() ->
+                    appCtx.getString(R.string.univ_ip_delete_individual_toast, files[0].name)
+                files.size == 1 ->
+                    appCtx.getString(R.string.pcap_file_delete_failed_toast, files[0].name)
+                failed.isNotEmpty() ->
+                    appCtx.getString(R.string.pcap_file_delete_failed_toast, failed[0].name)
+                else -> null
+            }
+            if (toastMsg != null) {
+                showToastUiCentered(appCtx, toastMsg, Toast.LENGTH_SHORT)
+            }
+
+            if (!isAdded || _binding == null) return@launch
+            if (activeDeleted) {
+                selectCurrentMode()
             }
             loadPcapFiles()
         }

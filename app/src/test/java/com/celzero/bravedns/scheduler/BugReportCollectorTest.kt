@@ -503,4 +503,30 @@ class BugReportCollectorTest {
             shadowOf(Looper.getMainLooper()).idle()
         }
     }
+
+    @Test
+    fun `dumpPrefs redacts credentials and strips proxy userinfo`() = runBlocking {
+        val prefs = appContext.getSharedPreferences("bugreport_redact_test", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("socks5_password", "super-secret")
+            .putString("auth_token", "tok-123")
+            .putString("remote_svc_socks5_user", "alice")
+            .putString("http_proxy_ipaddress", "http://bob:p@ss@192.168.1.50:8080")
+            .putString("safe_setting", "enabled")
+            .commit()
+
+        val outFile = File(appContext.filesDir, "prefs_dump.txt")
+        BugReportZipper.dumpPrefs(prefs, outFile)
+        val text = outFile.readText()
+
+        assertTrue(text.contains("socks5_password=[REDACTED]"))
+        assertTrue(text.contains("auth_token=[REDACTED]"))
+        assertTrue(text.contains("remote_svc_socks5_user=[REDACTED]"))
+        assertTrue(text.contains("http_proxy_ipaddress=http://192.168.1.50:8080"))
+        assertTrue(text.contains("safe_setting=enabled"))
+        assertFalse(text.contains("super-secret"))
+        assertFalse(text.contains("tok-123"))
+        assertFalse(text.contains("alice"))
+        assertFalse(text.contains("bob:p@ss"))
+    }
 }
