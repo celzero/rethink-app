@@ -21,7 +21,6 @@ import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
-import com.celzero.bravedns.rpnproxy.RpnProxyManager.RpnType
 import com.celzero.bravedns.service.ProxyManager.ID_HTTP_BASE
 import com.celzero.bravedns.service.ProxyManager.ID_ORBOT_BASE
 import com.celzero.bravedns.service.ProxyManager.ID_ORBOT_HTTP
@@ -87,16 +86,36 @@ object GlobalProxyHandler : KoinComponent {
 
     private val proxies = ConcurrentHashMap<String, ProxyEntry>()
 
+    // Tracks proxy IDs currently being re-added by checkAndReadd() so re-entrant
+    // GoVpnAdapter track() calls do not wipe attempts or backoff state.
+    private val readding = ConcurrentHashMap.newKeySet<String>()
+
     @Volatile private var job: Job? = null
 
     /**
      * Record an add of [id] to the tunnel (or refresh an existing record). Resets the
      * attempt budget and the grace period so that a freshly added proxy is not
-     * re-added until [GRACE_MS] has passed.
+     * re-added until [GRACE_MS] has passed. Ignored if [id] is currently in-flight
+     * via [checkAndReadd].
      */
     fun track(id: String) {
+        if (readding.contains(id)) {
+            Logger.vv(LOG_TAG_PROXY, "$TAG track ignored during self re-add: $id")
+            return
+        }
         proxies[id] = ProxyEntry(SystemClock.elapsedRealtime())
         Logger.vv(LOG_TAG_PROXY, "$TAG track $id, total: ${proxies.size}")
+    }
+
+    /**
+     * Record [id] only if it is not already tracked. Used by failure-fallback paths so
+     * initial startup failures are retried without wiping an existing retry budget.
+     */
+    fun trackIfAbsent(id: String) {
+        val inserted = proxies.putIfAbsent(id, ProxyEntry(SystemClock.elapsedRealtime())) == null
+        if (inserted) {
+            Logger.vv(LOG_TAG_PROXY, "$TAG trackIfAbsent $id, total: ${proxies.size}")
+        }
     }
 
     /**
@@ -144,6 +163,7 @@ object GlobalProxyHandler : KoinComponent {
         job?.cancel()
         job = null
         proxies.clear()
+        readding.clear()
         Logger.i(LOG_TAG_PROXY, "$TAG stopped")
     }
 
@@ -155,18 +175,34 @@ object GlobalProxyHandler : KoinComponent {
     suspend fun checkAndReadd() {
         if (!VpnController.hasTunnel()) return
         val now = SystemClock.elapsedRealtime()
+        var orbotReaddedThisPass = false
         for ((id, entry) in proxies) {
             try {
-                processProxy(id, entry, now)
+                if (processProxy(id, entry, now, orbotReaddedThisPass)) {
+                    orbotReaddedThisPass = true
+                }
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_PROXY, "$TAG err processing $id: ${e.message}")
             }
         }
     }
 
-    private suspend fun processProxy(id: String, entry: ProxyEntry, now: Long) {
+    private fun isOrbotId(id: String): Boolean {
+        return id == ID_ORBOT_BASE || id == ID_ORBOT_HTTP
+    }
+
+    private fun readdingTargetsFor(id: String): List<String> {
+        return if (isOrbotId(id)) listOf(ID_ORBOT_BASE, ID_ORBOT_HTTP) else listOf(id)
+    }
+
+    private suspend fun processProxy(
+        id: String,
+        entry: ProxyEntry,
+        now: Long,
+        orbotReaddedThisPass: Boolean
+    ): Boolean {
         // (1) freshly added proxy: wait for the next iteration
-        if (now - entry.addedAtElapsed < GRACE_MS) return
+        if (now - entry.addedAtElapsed < GRACE_MS) return false
 
         // healthy proxy: reset the attempt budget and carry on monitoring
         if (isProxyPresent(id)) {
@@ -174,7 +210,7 @@ object GlobalProxyHandler : KoinComponent {
                 entry.attempts = 0
                 Logger.v(LOG_TAG_PROXY, "$TAG proxy present again, attempts reset: $id")
             }
-            return
+            return false
         }
 
         // (2) attempt budget exhausted: give up on this proxy
@@ -189,24 +225,35 @@ object GlobalProxyHandler : KoinComponent {
                 userAction = false,
                 details = "gave up after $MAX_ATTEMPTS attempts"
             )
-            return
+            return false
         }
 
         // exponential backoff between attempts: 1, 2, 4, 8, 16 min
         val backoffMs = if (entry.attempts == 0) 0L else (BACKOFF_BASE_MS shl (entry.attempts - 1))
-        if (now - entry.lastAttemptAtElapsed < backoffMs) return
+        if (now - entry.lastAttemptAtElapsed < backoffMs) return false
 
         // the config may have been deleted/disabled meanwhile: drop instead of re-adding
         if (!isProxyStillWanted(id)) {
             proxies.remove(id)
             Logger.i(LOG_TAG_PROXY, "$TAG proxy no longer wanted, dropped: $id")
-            return
+            return false
         }
 
         entry.lastAttemptAtElapsed = now
         entry.attempts++
+        if (isOrbotId(id) && orbotReaddedThisPass) {
+            Logger.i(LOG_TAG_PROXY, "$TAG orbot already re-added this pass, skipping duplicate call for $id (attempt ${entry.attempts}/$MAX_ATTEMPTS)")
+            return false
+        }
         Logger.i(LOG_TAG_PROXY, "$TAG re-adding proxy $id, attempt ${entry.attempts}/$MAX_ATTEMPTS")
-        readdProxy(id)
+        val targets = readdingTargetsFor(id)
+        readding.addAll(targets)
+        try {
+            readdProxy(id)
+        } finally {
+            readding.removeAll(targets.toSet())
+        }
+        return isOrbotId(id)
     }
 
     private suspend fun isProxyPresent(id: String): Boolean {
@@ -228,7 +275,9 @@ object GlobalProxyHandler : KoinComponent {
             }
             id.startsWith(ID_WG_BASE) -> {
                 val proxyId = id.substring(ID_WG_BASE.length).toIntOrNull()
-                proxyId != null && WireguardManager.getConfigById(proxyId) != null
+                proxyId != null &&
+                    WireguardManager.getConfigById(proxyId) != null &&
+                    WireguardManager.isConfigActive(id)
             }
             id == ID_S5_BASE -> appConfig?.isCustomSocks5Enabled() ?: true
             id == ID_HTTP_BASE -> appConfig?.isCustomHttpProxyEnabled() ?: true
@@ -247,7 +296,7 @@ object GlobalProxyHandler : KoinComponent {
         when {
             id == Backend.RpnWin -> {
                 if (RpnProxyManager.isRpnActive()) {
-                    RpnProxyManager.registerProxy(RpnType.WIN)
+                    VpnController.handleRpnProxies()
                 } else {
                     proxies.remove(id)
                     Logger.w(LOG_TAG_PROXY, "$TAG rpn inactive, skip re-add: $id")

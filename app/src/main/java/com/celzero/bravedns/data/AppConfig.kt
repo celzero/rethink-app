@@ -730,26 +730,73 @@ internal constructor(
         return dnsCryptRelayEndpointRepository.getCount()
     }
 
-    suspend fun handleDoHChanges(doHEndpoint: DoHEndpoint) {
+    suspend fun getDoHEndpointById(id: Int): DoHEndpoint? {
+        return doHEndpointRepository.getById(id)
+    }
+
+    suspend fun getDoTEndpointById(id: Int): DoTEndpoint? {
+        return doTEndpointRepository.getById(id)
+    }
+
+    suspend fun getODoHEndpointById(id: Int): ODoHEndpoint? {
+        return oDoHEndpointRepository.getById(id)
+    }
+
+    suspend fun getDnsCryptEndpointById(id: Int): DnsCryptEndpoint? {
+        return dnsCryptEndpointRepository.getById(id)
+    }
+
+    suspend fun getDnsProxyEndpointById(id: Int): DnsProxyEndpoint? {
+        return dnsProxyEndpointRepository.getById(id)
+    }
+
+    suspend fun getSmartDnsEndpointById(id: Int): SmartDnsEndpoint? {
+        return smartDnsEndpointRepository.getById(id)
+    }
+
+    suspend fun getGlobalRethinkEndpoints(): List<RethinkDnsEndpoint> {
+        return rethinkDnsEndpointRepository.getGlobalRethinkEndpoints()
+    }
+
+    suspend fun handleDoHChanges(
+        doHEndpoint: DoHEndpoint,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         // if the prev connection was not doh, then remove the connection status from database
         if (getDnsType() != DnsType.DOH) {
             removeConnectionStatus()
         }
 
+        val prev = persistentState.connectedDnsName
         doHEndpointRepository.update(doHEndpoint)
         onDnsChange(DnsType.DOH)
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "DoH endpoint changed",
-            "DoH endpoint changed to ${doHEndpoint.dohName}, prev: ${persistentState.connectedDnsName}"
+            buildDnsChangeDetails("DoH endpoint changed to ${doHEndpoint.dohName}, prev: $prev", callerDetails),
+            source
         )
     }
 
-    private suspend fun logEvent(type: EventType, msg: String, details: String) {
-        eventLogger.log(type, Severity.LOW, msg, EventSource.UI, true, details)
+    private fun buildDnsChangeDetails(base: String, callerDetails: String?): String {
+        return if (callerDetails.isNullOrBlank()) base else "$base ($callerDetails)"
     }
 
-    suspend fun handleDoTChanges(doTEndpoint: DoTEndpoint) {
+    private suspend fun logEvent(
+        type: EventType,
+        msg: String,
+        details: String,
+        source: EventSource = EventSource.UI
+    ) {
+        eventLogger.log(type, Severity.LOW, msg, source, source == EventSource.UI, details)
+    }
+
+    suspend fun handleDoTChanges(
+        doTEndpoint: DoTEndpoint,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         // if the prev connection was not doh, then remove the connection status from database
         if (getDnsType() != DnsType.DOT) {
             removeConnectionStatus()
@@ -761,11 +808,16 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "DoT endpoint changed",
-            "DoT endpoint changed to ${doTEndpoint.name}, prev: $prev"
+            buildDnsChangeDetails("DoT endpoint changed to ${doTEndpoint.name}, prev: $prev", callerDetails),
+            source
         )
     }
 
-    suspend fun handleODoHChanges(oDoHEndpoint: ODoHEndpoint) {
+    suspend fun handleODoHChanges(
+        oDoHEndpoint: ODoHEndpoint,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         // if the prev connection was not doh, then remove the connection status from database
         if (getDnsType() != DnsType.ODOH) {
             removeConnectionStatus()
@@ -777,11 +829,16 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "ODoH endpoint changed",
-            "ODoH endpoint changed to ${oDoHEndpoint.name}, prev: $prev"
+            buildDnsChangeDetails("ODoH endpoint changed to ${oDoHEndpoint.name}, prev: $prev", callerDetails),
+            source
         )
     }
 
-    suspend fun handleRethinkChanges(rethinkDnsEndpoint: RethinkDnsEndpoint) {
+    suspend fun handleRethinkChanges(
+        rethinkDnsEndpoint: RethinkDnsEndpoint,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         // if previous connection was rethink, then remove the connection from database
         if (getDnsType() != DnsType.RETHINK_REMOTE) {
             removeConnectionStatus()
@@ -793,11 +850,16 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "RethinkDNS endpoint changed",
-            "RethinkDNS endpoint changed to ${rethinkDnsEndpoint.name}, prev: $prev"
+            buildDnsChangeDetails("RethinkDNS endpoint changed to ${rethinkDnsEndpoint.name}, prev: $prev", callerDetails),
+            source
         )
     }
 
-    suspend fun handleDnsProxyChanges(dnsProxyEndpoint: DnsProxyEndpoint) {
+    suspend fun handleDnsProxyChanges(
+        dnsProxyEndpoint: DnsProxyEndpoint,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         // if the prev connection was not dns proxy, then remove the connection status from database
         if (getDnsType() != DnsType.DNS_PROXY) {
             removeConnectionStatus()
@@ -809,7 +871,8 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "DNS Proxy endpoint changed",
-            "DNS Proxy endpoint changed to ${dnsProxyEndpoint.proxyName}, prev: $prev"
+            buildDnsChangeDetails("DNS Proxy endpoint changed to ${dnsProxyEndpoint.proxyName}, prev: $prev", callerDetails),
+            source
         )
     }
 
@@ -819,7 +882,11 @@ internal constructor(
         return dnsProxyEndpointRepository.getSelectedProxy()?.proxyName == ORBOT_DNS
     }
 
-    suspend fun handleDnscryptChanges(dnsCryptEndpoint: DnsCryptEndpoint) {
+    suspend fun handleDnscryptChanges(
+        dnsCryptEndpoint: DnsCryptEndpoint,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         // if the prev connection was not dnscrypt, then remove the connection status from database
         if (getDnsType() != DnsType.DNSCRYPT) {
             removeConnectionStatus()
@@ -831,7 +898,8 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "DNSCrypt endpoint changed",
-            "DNSCrypt endpoint changed to ${dnsCryptEndpoint.dnsCryptName}, prev: $prev"
+            buildDnsChangeDetails("DNSCrypt endpoint changed to ${dnsCryptEndpoint.dnsCryptName}, prev: $prev", callerDetails),
+            source
         )
     }
 
@@ -904,7 +972,10 @@ internal constructor(
         return isRethinkDnsConnected() && getRethinkPlusEndpoint()?.isActive == true
     }
 
-    suspend fun enableSystemDns() {
+    suspend fun enableSystemDns(
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         if (getDnsType() != DnsType.SYSTEM_DNS) {
             removeConnectionStatus()
         }
@@ -914,11 +985,16 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "System DNS enabled",
-            "System DNS enabled, prev: $prev"
+            buildDnsChangeDetails("System DNS enabled, prev: $prev", callerDetails),
+            source
         )
     }
 
-    suspend fun enableSmartDns(id: Int) {
+    suspend fun enableSmartDns(
+        id: Int,
+        source: EventSource = EventSource.UI,
+        callerDetails: String? = null
+    ) {
         if (getDnsType() != DnsType.SMART_DNS) {
             removeConnectionStatus()
         }
@@ -930,7 +1006,8 @@ internal constructor(
         logEvent(
             EventType.DNS_SERVER_CHANGE,
             "Smart DNS enabled",
-            "Smart DNS enabled, id: $id, prev: $prev"
+            buildDnsChangeDetails("Smart DNS enabled, id: $id, prev: $prev", callerDetails),
+            source
         )
     }
 
@@ -1167,7 +1244,10 @@ internal constructor(
                 provider.isProxyProviderCustom() ||
                 provider.isProxyProviderOrbot()
 
-        if (!needsSlotMigration) return
+        if (!needsSlotMigration) {
+            migrateCustomProxyAllAppsIfNeeded()
+            return
+        }
 
         when (provider) {
             ProxyProvider.WIREGUARD -> {
@@ -1334,12 +1414,18 @@ internal constructor(
     }
 
     fun isCustomSocks5Enabled(): Boolean {
-        return persistentState.customSocks5Enabled
+        if (persistentState.customSocks5Enabled) return true
+
+        val proxyProvider = ProxyProvider.getProxyProvider(persistentState.proxyProvider)
+        if (!proxyProvider.isProxyProviderCustom()) return false
+
+        val proxyType = ProxyType.of(persistentState.proxyType)
+        return proxyType.isSocks5Enabled()
     }
 
     // custom socks5 is on in all-apps mode, see PersistentState#customSocks5AllApps
     fun isCustomSocks5AllApps(): Boolean {
-        return persistentState.customSocks5Enabled && persistentState.customSocks5AllApps
+        return isCustomSocks5Enabled() && persistentState.customSocks5AllApps
     }
 
     fun isOrbotProxyEnabled(): Boolean {
@@ -1428,20 +1514,31 @@ internal constructor(
     suspend fun migrateCustomProxyAllAppsIfNeeded() {
         if (persistentState.customProxyAllAppsMigrated) return
         val ids = parseAllAppsProfileIds(persistentState.customProxyAllAppsIds).toMutableSet()
+        var dbReadOk = true
         if (persistentState.customSocks5AllApps) {
-            runCatching { getSocks5ProxyDetails()?.id }
-                .getOrNull()
-                ?.takeIf { it > 0 }
-                ?.let { ids.add(ProxyManager.s5ProxyId(it)) }
+            val s5Id = try {
+                getSocks5ProxyDetails()?.id
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "failed reading custom socks5 proxy during allApps migration: ${e.message}")
+                dbReadOk = false
+                null
+            }
+            s5Id?.takeIf { it > 0 }?.let { ids.add(ProxyManager.s5ProxyId(it)) }
         }
         if (persistentState.customHttpAllApps) {
-            runCatching { getHttpProxyDetails()?.id }
-                .getOrNull()
-                ?.takeIf { it > 0 }
-                ?.let { ids.add(ProxyManager.httpProxyId(it)) }
+            val httpId = try {
+                getHttpProxyDetails()?.id
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "failed reading custom http proxy during allApps migration: ${e.message}")
+                dbReadOk = false
+                null
+            }
+            httpId?.takeIf { it > 0 }?.let { ids.add(ProxyManager.httpProxyId(it)) }
         }
         persistentState.customProxyAllAppsIds = ids.joinToString(",")
-        persistentState.customProxyAllAppsMigrated = true
+        if (dbReadOk) {
+            persistentState.customProxyAllAppsMigrated = true
+        }
     }
 
     suspend fun setAllAppsForProxyProfile(mode: Int, endpointId: Int, allApps: Boolean) {

@@ -1215,7 +1215,7 @@ class WireguardManagerTest : KoinTest {
     // --- isEligibleForNetwork combined ---
 
     @Test
-    fun `eligibility combined - useOnlyOnMetered false ssidEnabled true on mobile IS eligible`() = runBlocking {
+    fun `eligibility combined - useOnlyOnMetered false ssidEnabled true on mobile is NOT eligible`() = runBlocking {
         val ssidsJson = """[{"name":"CafeWiFi","type":"equal_exact"}]"""
         val cfg = createMockWgConfigFilesImmutable(
             id = 1, isActive = true, isCatchAll = true,
@@ -1225,11 +1225,11 @@ class WireguardManagerTest : KoinTest {
         mockkObject(ProxyManager)
         every { ProxyManager.getProxyIdsForApp(any<Int>()) } returns emptySet()
 
-        // On mobile the SSID rule is bypassed (mobile has no SSID context).
+        // SSID-only config is restricted to Wi-Fi and excluded on mobile (aligned with RPN & pause/resume).
         val ids = WireguardManager.getAllPossibleConfigIdsForApp(
             100, "1.1.1.1", 80, "", true, "", ""
         )
-        assertTrue("On mobile, the SSID rule is bypassed (mobile has no SSID)",
+        assertFalse("SSID-only config must not be eligible on mobile data",
             ids.contains("${ID_WG_BASE}1"))
         unmockkObject(ProxyManager)
     }
@@ -1287,7 +1287,7 @@ class WireguardManagerTest : KoinTest {
         mockkObject(ProxyManager)
         every { ProxyManager.getProxyIdsForApp(any<Int>()) } returns emptySet()
 
-        // On mobile, both rules pass: mobileOnly on mobile, and ssidEnabled bypassed on mobile.
+        // On mobile, mobileOnly passes even though ssidEnabled does not match on cellular.
         val ids = WireguardManager.getAllPossibleConfigIdsForApp(
             100, "1.1.1.1", 80, "", true, "", ""
         )
@@ -1530,7 +1530,7 @@ class WireguardManagerTest : KoinTest {
         mockkObject(ProxyManager)
         every { ProxyManager.getProxyIdsForApp(100) } returns setOf("${ID_WG_BASE}1")
 
-        // On mobile, both rules pass: mobileOnly on mobile, and ssidEnabled bypassed on mobile.
+        // On mobile, mobileOnly passes so the combined mobileOnly || ssidEnabled config is eligible.
         val ids = WireguardManager.getAllPossibleConfigIdsForApp(
             100, "1.1.1.1", 80, "", true, "", ""
         )
@@ -1595,7 +1595,7 @@ class WireguardManagerTest : KoinTest {
             "deleteResidueWgs() - Database cleanup operations",
             "Eligibility - checkEligibilityBasedOnNw (mobile/WiFi × metered-only combinations)",
             "Eligibility - checkEligibilityBasedOnSsid (enabled, match types, empty list)",
-            "Eligibility - isEligibleForNetwork combined (mobile bypass, WiFi+SSID logic)",
+            "Eligibility - isEligibleForNetwork combined (mobile/WiFi+SSID logic)",
             "Eligibility - canUseConfig (lockdown block, active eligible, inactive skip)",
             "Eligibility - getAllPossibleConfigIdsForApp integration (lockdown+catch-all, fallthrough, default)",
             "Comprehensive state management - Complex multi-config scenarios",
@@ -2354,4 +2354,75 @@ class WireguardManagerTest : KoinTest {
                 swapDelegate("applicationContext\$delegate", prevCtxDelegate)
             }
         }
+
+    @Test
+    fun `option A - not-equal only SSID rule stays eligible on mobile and ethernet and fails closed when wifi SSID unknown`() = runBlocking {
+        val ssidsJson = """[{"name":"HomeWiFi","type":"notequal_exact"}]"""
+        val cfg = createMockWgConfigFilesImmutable(
+            id = 7, isActive = true, isCatchAll = true,
+            useOnlyOnMetered = false, ssidEnabled = true, ssids = ssidsJson
+        )
+        addConfigToManager(cfg, setupMockConfig(7))
+        mockkObject(ProxyManager)
+        every { ProxyManager.getProxyIdsForApp(any<Int>()) } returns emptySet()
+        try {
+            val mobileIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = true, ssid = "", default = "",
+                isWifiActive = false, hasActiveNetwork = true
+            )
+            assertTrue("NOT_EQUAL-only must stay eligible on mobile", mobileIds.contains("${ID_WG_BASE}7"))
+
+            val ethernetIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "", default = "",
+                isWifiActive = false, hasActiveNetwork = true
+            )
+            assertTrue("NOT_EQUAL-only must stay eligible on Ethernet", ethernetIds.contains("${ID_WG_BASE}7"))
+
+            val offlineIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "", default = "",
+                isWifiActive = false, hasActiveNetwork = false
+            )
+            assertFalse("NOT_EQUAL-only must be ineligible when offline", offlineIds.contains("${ID_WG_BASE}7"))
+
+            val unknownWifiIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "", default = "",
+                isWifiActive = true, hasActiveNetwork = true
+            )
+            assertFalse("NOT_EQUAL-only on Wi-Fi without SSID must fail closed", unknownWifiIds.contains("${ID_WG_BASE}7"))
+
+            val homeWifiIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "HomeWiFi", default = "",
+                isWifiActive = true, hasActiveNetwork = true
+            )
+            assertFalse("NOT_EQUAL-only must exclude matching Wi-Fi SSID", homeWifiIds.contains("${ID_WG_BASE}7"))
+
+            val cafeWifiIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "CafeWiFi", default = "",
+                isWifiActive = true, hasActiveNetwork = true
+            )
+            assertTrue("NOT_EQUAL-only must allow non-matching Wi-Fi SSID", cafeWifiIds.contains("${ID_WG_BASE}7"))
+        } finally {
+            unmockkObject(ProxyManager)
+        }
+    }
+
+    @Test
+    fun `option A - empty SSID list is ineligible on ethernet`() = runBlocking {
+        val cfg = createMockWgConfigFilesImmutable(
+            id = 8, isActive = true, isCatchAll = true,
+            useOnlyOnMetered = false, ssidEnabled = true, ssids = ""
+        )
+        addConfigToManager(cfg, setupMockConfig(8))
+        mockkObject(ProxyManager)
+        every { ProxyManager.getProxyIdsForApp(any<Int>()) } returns emptySet()
+        try {
+            val ethernetIds = WireguardManager.getAllPossibleConfigIdsForApp(
+                100, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "", default = "",
+                isWifiActive = false, hasActiveNetwork = true
+            )
+            assertFalse("Empty Wi-Fi-only SSID list must be ineligible on Ethernet", ethernetIds.contains("${ID_WG_BASE}8"))
+        } finally {
+            unmockkObject(ProxyManager)
+        }
+    }
 }

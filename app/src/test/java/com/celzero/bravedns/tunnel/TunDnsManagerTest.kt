@@ -1153,7 +1153,7 @@ class TunDnsManagerTest {
         every { persistentState.splitDns } returns true
         every { persistentState.wgGlobalLockdown } returns true
         every { persistentState.proxyDns } returns true
-        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
         every { appConfig.isCustomSocks5Enabled() } returns true
         every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaSocks5(10123) } returns true
 
@@ -1167,7 +1167,7 @@ class TunDnsManagerTest {
         stubDfModeDefaults()
         every { persistentState.splitDns } returns true
         every { persistentState.wgGlobalLockdown } returns true
-        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
 
         val decision = TunDnsManager.decideQuery(createQueryParams(isCaptivePortal = false))
 
@@ -1188,7 +1188,7 @@ class TunDnsManagerTest {
         every { WireguardManager.oneWireGuardEnabled() } returns false
         every { WireguardManager.isAnyProxyLockdown(any()) } returns false
         coEvery {
-            WireguardManager.getAllPossibleConfigIdsForApp(10123, any(), any(), any(), any(), any(), any())
+            WireguardManager.getAllPossibleConfigIdsForApp(10123, any(), any(), any(), any(), any(), any(), any(), any())
         } returns listOf("wg1", "wg2") // wg1 = app-specific, wg2 = catch-all
         every { appConfig.isCustomSocks5Enabled() } returns true
         every { appConfig.isCustomSocks5AllApps() } returns false

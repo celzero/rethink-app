@@ -130,7 +130,7 @@ class MultiProxyRoutingTest {
         every { WireguardManager.getOneWireGuardProxyId() } returns null
         every { WireguardManager.isAnyProxyLockdown(any()) } returns false
         coEvery {
-            WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any())
+            WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns emptyList()
 
         every { persistentState.autoProxyEnabled } returns false
@@ -208,7 +208,7 @@ class MultiProxyRoutingTest {
             ProxyManager.ID_ORBOT_BASE,
         )
         coEvery {
-            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any())
+            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any(), any(), any())
         } returns listOf("wg1", "wg2") // wg1 = per-app, wg2 = catch-all
 
         every { appConfig.isCustomSocks5Enabled() } returns true
@@ -233,7 +233,7 @@ class MultiProxyRoutingTest {
             ProxyManager.ID_HTTP_BASE,
         )
         coEvery {
-            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any())
+            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any(), any(), any())
         } returns listOf("wg1", "wg2") // wg1 = per-app lockdown, wg2 = catch-all
         every { WireguardManager.isAnyProxyLockdown(listOf("wg1")) } returns true
         every { WireguardManager.isAnyProxyLockdown(listOf("wg1", "wg2")) } returns true
@@ -256,7 +256,7 @@ class MultiProxyRoutingTest {
         every { WireguardManager.getOneWireGuardProxyId() } returns 3
         every { WireguardManager.isOneWgSplitProxy(3) } returns false
         coEvery {
-            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any())
+            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any(), any(), any())
         } returns listOf("wg3")
         every { appConfig.isCustomSocks5Enabled() } returns true
         every { appConfig.isCustomSocks5AllApps() } returns true
@@ -274,7 +274,7 @@ class MultiProxyRoutingTest {
         val fwdrPkg = "com.forwarder.socks"
         coEvery { FirewallManager.getPackageNameByUid(uid) } returns fwdrPkg
         coEvery {
-            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any())
+            WireguardManager.getAllPossibleConfigIdsForApp(uid, any(), any(), any(), any(), any(), any(), any(), any())
         } returns listOf("wg2") // catch-all WG
         every { appConfig.isCustomSocks5Enabled() } returns true
         every { appConfig.isCustomSocks5AllApps() } returns true
