@@ -1218,4 +1218,12 @@
     <string name="dc_global_heading" translatable="true">Global</string>
     <string name="dc_block_unknown_heading" translatable="true">Bilinmeyen kaynaklardan gelen DNS isteklerini blokla</string>
     <string name="dc_block_unknown_desc" translatable="true">Bilinmedik uygulamalardan gelen tüm DNS isteklerini bloklar.</string>
+    <string name="lbl_unknown" translatable="true">Bilinmiyor</string>
+    <string name="lbl_on" translatable="true">Açık</string>
+    <string name="lbl_off" translatable="true">Kapalı</string>
+    <string name="log_activity_conn_count" translatable="true">%1$d bağlantı</string>
+    <string name="log_activity_interval_empty" translatable="true">Bu aralıkta hiç aktivite kaydedilmedi</string>
+    <string name="logs_card_grid_desc" translatable="true">Aktivite tablosu, detayları görmek için dokun</string>
+    <string name="lbl_enable" translatable="true">Aktifleştir</string>
+    <string name="restore_defaults_dialog_title" translatable="true">Varsayılan ayarlara dönülsün mü?</string>
 </resources>
