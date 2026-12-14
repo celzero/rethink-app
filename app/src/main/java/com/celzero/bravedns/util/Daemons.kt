@@ -18,6 +18,7 @@ package com.celzero.bravedns.util
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -25,12 +26,14 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 object Daemons {
@@ -52,26 +55,39 @@ class CoFactory<T>(
 ) {
     data class Msg<T>(val m: suspend () -> T, val reply: Channel<Deferred<T>>)
 
+    private val closed = AtomicBoolean(false)
     private val taskChannel = Channel<Msg<T>>(Channel.UNLIMITED)
     private val d: CoroutineDispatcher = executor.asCoroutineDispatcher()
 
     init {
-        tasks()
-        monitorCancellation()
-    }
-
-    private fun monitorCancellation() = scope.launch(Dispatchers.Default) {
-        try {
-            awaitCancellation()
-        } finally {
-            withContext(NonCancellable) {
-                // close the task channel to stop accepting new tasks
-                taskChannel.close()
-                // release the executor's worker thread once ongoing tasks complete
-                executor.shutdown()
-            }
+        if (!scope.isActive) {
+            close()
+        } else {
+            tasks()
+            monitorCancellation()
         }
     }
+
+    /** Idempotently stops accepting tasks and shuts down the underlying executor. */
+    fun close() {
+        if (closed.compareAndSet(false, true)) {
+            taskChannel.close()
+            executor.shutdown()
+        }
+    }
+
+    internal fun isShutdown(): Boolean = executor.isShutdown
+
+    private fun monitorCancellation() =
+        scope.launch(Dispatchers.Default, start = CoroutineStart.ATOMIC) {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) {
+                    close()
+                }
+            }
+        }
 
     private fun <T> ioAsync(f: suspend () -> T): Deferred<T> {
         return scope.async(CoroutineName(tag) + d) { f() }
@@ -89,6 +105,7 @@ class CoFactory<T>(
     }
 
     suspend fun tryDispatch(f: suspend() -> T): T {
+        if (closed.get()) return default
         return try {
             dispatch(f).await()
         } catch (e: Exception) {

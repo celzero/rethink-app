@@ -122,28 +122,34 @@ class RetrofitManager {
                 .client(okHttpClient(isRinRActive))
         }
 
+        private val sharedBaseClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(CONNECT_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .readTimeout(READ_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .writeTimeout(WRITE_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+                .retryOnConnectionFailure(true)
+                // Never consult ProxySelector.getDefault(): when a device-wide HTTP proxy is set
+                // without a port (Settings.Global.HTTP_PROXY), the platform populates
+                // http(s).proxyPort with -1 and DefaultProxySelector.select() throws
+                // IllegalArgumentException("port out of range:-1") inside OkHttp's RouteSelector.
+                // Pinning NO_PROXY bypasses the selector entirely (see RethinkGlideModule).
+                .proxy(Proxy.NO_PROXY)
+                // Always active: captures cf-ray header; never logs
+                // request headers (cid / did / sessionToken stay out of logs).
+                .addInterceptor(rayIdInterceptor)
+                .build()
+        }
+
+        private val sharedClientWithCustomDns: OkHttpClient by lazy {
+            val b = sharedBaseClient.newBuilder()
+            // Share Dispatcher and ConnectionPool with sharedBaseClient while overriding DNS
+            // when RinR is inactive.
+            customDns(sharedBaseClient)?.let { b.dns(it) }
+            b.build()
+        }
+
         fun okHttpClient(isRinRActive: Boolean): OkHttpClient {
-            val b = OkHttpClient.Builder()
-            b.connectTimeout(CONNECT_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-            b.readTimeout(READ_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-            b.writeTimeout(WRITE_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-            b.retryOnConnectionFailure(true)
-            // Never consult ProxySelector.getDefault(): when a device-wide HTTP proxy is set
-            // without a port (Settings.Global.HTTP_PROXY), the platform populates
-            // http(s).proxyPort with -1 and DefaultProxySelector.select() throws
-            // IllegalArgumentException("port out of range:-1") inside OkHttp's RouteSelector.
-            // Pinning NO_PROXY bypasses the selector entirely (see RethinkGlideModule).
-            b.proxy(Proxy.NO_PROXY)
-            // Always active: captures cf-ray header; never logs
-            // request headers (cid / did / sessionToken stay out of logs).
-            b.addInterceptor(rayIdInterceptor)
-            // If unset, the system-wide default DNS will be used.
-            // no need to add custom dns if rinr is not active, as the connections will be routed
-            // through the default dns
-            if (!isRinRActive) {
-                customDns(b.build())?.let { b.dns(it) }
-            }
-            return b.build()
+            return if (isRinRActive) sharedBaseClient else sharedClientWithCustomDns
         }
 
         // Attempts DNS providers in priority order: Quad9 → Cloudflare → Google → System.
