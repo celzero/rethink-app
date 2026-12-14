@@ -49,6 +49,7 @@ import androidx.tv.material3.Text
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.wireguard.Config
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.canResolveNonStubActivity
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +142,14 @@ fun WgImportScreen(navController: NavController? = null) {
                         // standardised — letting the user pick any file
                         // and parsing the contents is more reliable on
                         // TV than filtering by extension.
+                        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        if (!canResolveNonStubActivity(context, openDocIntent)) {
+                            error = context.getString(R.string.brbs_no_file_picker_restore)
+                            return@SecondaryButton
+                        }
                         runCatching {
                             openDocLauncher.launch(arrayOf("*/*"))
                         }.onFailure {

@@ -117,9 +117,9 @@ internal fun buildHttpProxyUrl(
     val cleanHost = host.trim().removeSurrounding("[", "]")
     val hostPart = if (':' in cleanHost) "[$cleanHost]" else cleanHost
     val authPart = if (user.isNotBlank()) {
-        val encUser = URLEncoder.encode(user, "UTF-8")
+        val encUser = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
         if (pass.isNotEmpty()) {
-            "$encUser:${URLEncoder.encode(pass, "UTF-8")}@"
+            "$encUser:${URLEncoder.encode(pass, "UTF-8").replace("+", "%20")}@"
         } else {
             "$encUser@"
         }
@@ -220,8 +220,8 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                         if (parsed?.host != null) {
                             scheme =
                                 parsed.scheme?.lowercase()?.takeIf {
-                                    it == "https" && scheme == "https"
-                                } ?: "http"
+                                    it == "http" || it == "https"
+                                } ?: scheme
                             host = parsed.host.removeSurrounding("[", "]")
                             if (parsed.port > 0) port = parsed.port.toString()
                             return@OutlinedTextField
@@ -280,7 +280,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
             Spacer(Modifier.height(TvSpacing.GroupGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 TvButton(
-                    text = stringResource(if (enabled) R.string.lbl_save else R.string.tv_proxy_save_enable),
+                    text = stringResource(if (enabled) R.string.lbl_save else R.string.proxy_editor_save_activate),
                     onClick = {
                         val p = port.toIntOrNull() ?: 0
                         if (host.isBlank() || p <= 0 || p > 65535) {
@@ -332,12 +332,15 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                                 modifiedDataTime = System.currentTimeMillis(),
                                 latency = 0,
                             )
-                            when (kind) {
-                                ProxyEditorKind.SOCKS5 -> appConfig.updateCustomSocks5Proxy(ep)
-                                ProxyEditorKind.HTTP -> appConfig.updateCustomHttpProxy(ep)
+                            val mode = when (kind) {
+                                ProxyEditorKind.SOCKS5 -> ProxyManager.ProxyMode.SOCKS5.value
+                                ProxyEditorKind.HTTP -> ProxyManager.ProxyMode.HTTP.value
                             }
+                            val savedDraft = appConfig.saveCustomProxyEndpoint(ep, activate = false)
+                            appConfig.setAllAppsForProxyProfile(mode, savedDraft.id, true)
+                            val finalSaved = appConfig.activateCustomProxyEndpoint(savedDraft)
                             withContext(Dispatchers.Main) {
-                                existing = ep
+                                existing = finalSaved
                                 enabled = true
                                 Toast.makeText(
                                     context,
@@ -354,11 +357,11 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                         destructive = true,
                         onClick = {
                             scope.launch(Dispatchers.IO) {
-                                val type = when (kind) {
-                                    ProxyEditorKind.SOCKS5 -> AppConfig.ProxyType.SOCKS5
-                                    ProxyEditorKind.HTTP -> AppConfig.ProxyType.HTTP
+                                val mode = when (kind) {
+                                    ProxyEditorKind.SOCKS5 -> ProxyManager.ProxyMode.SOCKS5.value
+                                    ProxyEditorKind.HTTP -> ProxyManager.ProxyMode.HTTP.value
                                 }
-                                appConfig.removeProxy(type, AppConfig.ProxyProvider.CUSTOM)
+                                appConfig.deactivateCustomProxy(mode)
                                 withContext(Dispatchers.Main) {
                                     enabled = false
                                     Toast.makeText(

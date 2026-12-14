@@ -20,22 +20,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
@@ -256,7 +264,16 @@ internal fun TvMessageDialog(
     spinner: Boolean = false,
     destructive: Boolean = false,
 ) {
-    Dialog(onDismissRequest = { if (!spinner) onDismiss() }) {
+    val initialFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(onConfirm != null, dismissLabel != null) {
+        if (onConfirm != null || dismissLabel != null) {
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
+    Dialog(
+        onDismissRequest = { if (!spinner) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         androidx.tv.material3.Surface(
             shape = TvShapes.ExtraLarge,
             colors = androidx.tv.material3.SurfaceDefaults.colors(
@@ -266,10 +283,12 @@ internal fun TvMessageDialog(
             border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 48.dp),
+                .padding(horizontal = 48.dp, vertical = 24.dp),
         ) {
             Column(
-                modifier = Modifier.padding(28.dp),
+                modifier = Modifier
+                    .padding(28.dp)
+                    .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -293,11 +312,17 @@ internal fun TvMessageDialog(
                         style = MaterialTheme.typography.headlineSmall,
                     )
                 }
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (onConfirm != null || dismissLabel != null) {
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap)) {
@@ -306,6 +331,7 @@ internal fun TvMessageDialog(
                                 label = confirmLabel,
                                 onClick = onConfirm,
                                 destructive = destructive,
+                                modifier = Modifier.focusRequester(initialFocusRequester),
                             )
                         }
                         if (dismissLabel != null) {
@@ -313,6 +339,11 @@ internal fun TvMessageDialog(
                                 label = dismissLabel,
                                 onClick = onDismissButton ?: onDismiss,
                                 subtle = true,
+                                modifier = if (onConfirm == null) {
+                                    Modifier.focusRequester(initialFocusRequester)
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     }
@@ -329,6 +360,7 @@ private fun TvDialogButton(
     onClick: () -> Unit,
     destructive: Boolean = false,
     subtle: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
@@ -343,6 +375,7 @@ private fun TvDialogButton(
         } else {
             TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill)
         },
+        modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)) {
             Text(
@@ -366,10 +399,10 @@ internal fun AckFailureBanner(info: AckFailureInfo, onSupport: () -> Unit) {
         onClick = onSupport,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-            contentColor = MaterialTheme.colorScheme.onError,
-            focusedContainerColor = MaterialTheme.colorScheme.error,
-            focusedContentColor = MaterialTheme.colorScheme.onError,
+            containerColor = TvColors.ErrorContainer,
+            contentColor = TvColors.OnErrorContainer,
+            focusedContainerColor = TvColors.Error,
+            focusedContentColor = TvColors.OnError,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {

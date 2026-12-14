@@ -369,7 +369,10 @@ private fun BypassTile(bypassed: Boolean) {
     ) {
         Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
             Text(
-                text = if (bypassed) "Bypassed" else "Proxied",
+                text = stringResource(
+                    if (bypassed) R.string.fapps_firewall_filter_bypass_universal
+                    else R.string.firewall_rule_proxied
+                ),
                 color = if (bypassed) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,

@@ -653,7 +653,7 @@ internal fun ProtectionHero(
     LaunchedEffect(Unit) {
         if (initialFocusDone) return@LaunchedEffect
         repeat(FOCUS_REQUEST_ATTEMPTS) {
-            if (runCatching { focusRequester.requestFocus() }.isSuccess) {
+            if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
                 initialFocusDone = true
                 return@LaunchedEffect
             }
@@ -1293,7 +1293,7 @@ private fun headline(state: ProtectionState): androidx.compose.ui.text.Annotated
     val word = stringResource(
         when (state) {
             ProtectionState.PROTECTED -> R.string.tv_home_headline_protected_word
-            ProtectionState.PAUSED -> R.string.tv_home_headline_paused_word
+            ProtectionState.PAUSED -> R.string.pause_text
             ProtectionState.PARTIAL -> R.string.tv_home_headline_partial_word
             ProtectionState.ATTENTION -> R.string.tv_home_headline_attention_word
             ProtectionState.OFF -> R.string.tv_home_headline_unprotected_word

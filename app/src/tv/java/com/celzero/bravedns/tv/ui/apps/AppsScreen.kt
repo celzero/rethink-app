@@ -223,7 +223,8 @@ internal fun StatusPill(
     firewallStatus: FirewallManager.FirewallStatus,
     connectionStatus: FirewallManager.ConnectionStatus,
 ) {
-    val (label, container, content) = pillFor(firewallStatus, connectionStatus)
+    val context = LocalContext.current
+    val (label, container, content) = pillFor(firewallStatus, connectionStatus, context)
     Box(
         modifier = Modifier
             .background(container, TvShapes.Pill)
