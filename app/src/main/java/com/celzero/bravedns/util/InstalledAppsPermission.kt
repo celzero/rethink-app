@@ -66,8 +66,9 @@ object InstalledAppsPermission {
 
     /**
      * Returns `true` when [PERMISSION_GET_INSTALLED_APPS] maps to an AppOps entry whose mode is
-     * not [AppOpsManager.MODE_ALLOWED] (common on MIUI/HyperOS where `checkSelfPermission` can
-     * report granted while AppOps is `MODE_IGNORED` or `MODE_ASK`).
+     * actively denied (i.e. neither [AppOpsManager.MODE_ALLOWED] nor [AppOpsManager.MODE_DEFAULT];
+     * common on MIUI/HyperOS where `checkSelfPermission` can report granted while AppOps is
+     * `MODE_IGNORED` or `MODE_ASK`).
      */
     fun isAppOpsDenied(context: Context): Boolean {
         return try {
@@ -83,7 +84,7 @@ object InstalledAppsPermission {
                     @Suppress("DEPRECATION")
                     appOps.checkOpNoThrow(op, Process.myUid(), context.packageName)
                 }
-            mode != AppOpsManager.MODE_ALLOWED
+            mode != AppOpsManager.MODE_ALLOWED && mode != AppOpsManager.MODE_DEFAULT
         } catch (_: Exception) {
             false
         }

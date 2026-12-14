@@ -180,6 +180,32 @@ class InstalledAppsPermissionTest {
     }
 
     @Test
+    fun `isAppOpsDenied returns false when AppOps mode is MODE_DEFAULT`() {
+        every {
+            packageManager.getPermissionInfo(
+                InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS,
+                0
+            )
+        } returns dangerousPermissionInfo()
+        every {
+            context.checkPermission(
+                InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS,
+                any(),
+                any()
+            )
+        } returns PackageManager.PERMISSION_GRANTED
+        every {
+            AppOpsManager.permissionToOp(InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS)
+        } returns "android:get_installed_apps"
+        every {
+            appOpsManager.unsafeCheckOpNoThrow("android:get_installed_apps", any(), selfPkg)
+        } returns AppOpsManager.MODE_DEFAULT
+
+        assertFalse(InstalledAppsPermission.isAppOpsDenied(context))
+        assertTrue(InstalledAppsPermission.isPermissionGranted(context))
+    }
+
+    @Test
     fun `isPackageQueryRestricted returns true when OEM permission granted but only system and self apps returned`() {
         every {
             packageManager.getPermissionInfo(
