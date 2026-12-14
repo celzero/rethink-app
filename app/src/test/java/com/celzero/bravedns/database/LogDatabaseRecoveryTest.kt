@@ -16,13 +16,23 @@
 package com.celzero.bravedns.database
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.celzero.bravedns.service.EventLogger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -42,18 +52,66 @@ class LogDatabaseRecoveryTest {
 
     private lateinit var context: Context
     private val probeDbName = "test_log_restore_probe.db"
+    private lateinit var defaultEventLoggerProvider: () -> EventLogger?
+    private val createdEventLoggers = mutableListOf<EventLogger>()
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        defaultEventLoggerProvider = LogDatabase.eventLoggerProvider
+        createdEventLoggers.clear()
         context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
         context.deleteDatabase(probeDbName)
     }
 
     @After
     fun tearDown() {
+        LogDatabase.eventLoggerProvider = defaultEventLoggerProvider
+        shutdownEventLoggers()
         context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
         context.deleteDatabase(probeDbName)
+    }
+
+    private fun createEventLogger(db: LogDatabase): EventLogger =
+        EventLogger(db.eventDao()).also { createdEventLoggers.add(it) }
+
+    private fun shutdownEventLoggers() {
+        createdEventLoggers.forEach { logger ->
+            runCatching {
+                val scopeField = EventLogger::class.java.getDeclaredField("scope").apply {
+                    isAccessible = true
+                }
+                (scopeField.get(logger) as? CoroutineScope)?.cancel()
+            }
+            runCatching {
+                val dispField = EventLogger::class.java.getDeclaredField("dispatcher").apply {
+                    isAccessible = true
+                }
+                (dispField.get(logger) as? ExecutorCoroutineDispatcher)?.close()
+            }
+        }
+        createdEventLoggers.clear()
+    }
+
+    private fun extractLiveSupportDb(openHelper: SupportSQLiteOpenHelper): SupportSQLiteDatabase {
+        val field = openHelper.javaClass.getDeclaredField("currentDb")
+        field.isAccessible = true
+        return field.get(openHelper) as SupportSQLiteDatabase
+    }
+
+    private fun invokeOnCorruptionDetected(openHelper: SupportSQLiteOpenHelper, path: String?) {
+        val method = openHelper.javaClass.getDeclaredMethod("onCorruptionDetected", String::class.java)
+        method.isAccessible = true
+        method.invoke(openHelper, path)
+    }
+
+    private suspend fun awaitSystemEvents(db: LogDatabase): List<Event> {
+        repeat(40) {
+            val events = db.eventDao().getByType(EventType.SYSTEM_EVENT, 10)
+            if (events.isNotEmpty()) return events
+            delay(50)
+        }
+        return db.eventDao().getByType(EventType.SYSTEM_EVENT, 10)
     }
 
     private fun sampleBucket(startMs: Long = 1_700_000_000_000L): TrafficStatsBucket =
@@ -150,4 +208,151 @@ class LogDatabaseRecoveryTest {
             probeDb.close()
         }
     }
+
+    @Test
+    fun `recovers transparently after runtime database closure while Room connection is cached`() =
+        runBlocking(Dispatchers.IO) {
+            val db = LogDatabase.buildDatabase(context)
+            val eventLogger = createEventLogger(db)
+            LogDatabase.eventLoggerProvider = { eventLogger }
+            try {
+                db.trafficStatsDAO().upsert(sampleBucket(1_000L))
+                assertEquals(1, db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE).size)
+
+                // Simulate runtime onCorruption closing and deleting the active SQLite handle
+                // while Room's PassthroughConnectionPool still caches the SupportSQLiteConnection.
+                val liveDb = extractLiveSupportDb(db.openHelper)
+                val dbPath = liveDb.path
+                liveDb.close()
+                context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
+                invokeOnCorruptionDetected(db.openHelper, dbPath)
+
+                db.trafficStatsDAO().upsert(sampleBucket(2_000L))
+                db.withTransaction {
+                    db.trafficStatsDAO().upsert(sampleBucket(3_000L))
+                }
+                db.invalidationTracker.refreshAsync()
+
+                val rows = db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
+                assertEquals(listOf(2_000L, 3_000L), rows.map { it.bucketStartMs })
+                assertTrue(db.isOpen)
+
+                val events = awaitSystemEvents(db)
+                assertTrue("Expected SYSTEM_EVENT after runtime DB recovery", events.isNotEmpty())
+                val event = events.first()
+                assertEquals(Severity.HIGH, event.severity)
+                assertEquals(EventSource.SYSTEM, event.source)
+                assertEquals("Log database recovered", event.message)
+                assertTrue(event.details.orEmpty().contains("Runtime corruption"))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `recovers after unexpected raw database close without losing intact database`() =
+        runBlocking(Dispatchers.IO) {
+            val db = LogDatabase.buildDatabase(context)
+            val eventLogger = createEventLogger(db)
+            LogDatabase.eventLoggerProvider = { eventLogger }
+            try {
+                db.trafficStatsDAO().upsert(sampleBucket(1_000L))
+                assertEquals(1, db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE).size)
+                val liveDb = extractLiveSupportDb(db.openHelper)
+                liveDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+                liveDb.close()
+
+                db.trafficStatsDAO().upsert(sampleBucket(2_000L))
+                val rows = db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
+                assertEquals(listOf(1_000L, 2_000L), rows.map { it.bucketStartMs })
+                assertTrue(db.isOpen)
+
+                val events = awaitSystemEvents(db)
+                assertTrue("Expected SYSTEM_EVENT after raw DB close recovery", events.isNotEmpty())
+                val event = events.first()
+                assertEquals(Severity.HIGH, event.severity)
+                assertEquals(EventSource.SYSTEM, event.source)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `handles mid-transaction closure cleanly and recovers on next operation`() =
+        runBlocking(Dispatchers.IO) {
+            val db = LogDatabase.buildDatabase(context)
+            try {
+                db.trafficStatsDAO().upsert(sampleBucket(1_000L))
+
+                var caught: Throwable? = null
+                try {
+                    db.withTransaction {
+                        val liveDb = extractLiveSupportDb(db.openHelper)
+                        val dbPath = liveDb.path
+                        liveDb.close()
+                        context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
+                        invokeOnCorruptionDetected(db.openHelper, dbPath)
+                        db.trafficStatsDAO().upsert(sampleBucket(2_000L))
+                    }
+                    fail("Transaction whose DB closed mid-flight must abort instead of committing partial work")
+                } catch (t: Throwable) {
+                    caught = t
+                }
+
+                assertNotNull(caught)
+                assertTrue(
+                    "Mid-transaction failure should surface as SQLiteException, got: ${caught?.javaClass?.name}: ${caught?.message}",
+                    caught is SQLiteException
+                )
+
+                // The very next operation on the same LogDatabase singleton must succeed cleanly.
+                db.trafficStatsDAO().upsert(sampleBucket(3_000L))
+                val rows = db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
+                assertEquals(listOf(3_000L), rows.map { it.bucketStartMs })
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `explicit close stays closed and does not auto-reopen`() =
+        runBlocking(Dispatchers.IO) {
+            val db = LogDatabase.buildDatabase(context)
+            db.trafficStatsDAO().upsert(sampleBucket(1_000L))
+            db.close()
+
+            assertFalse(db.isOpen)
+            assertFalse(db.openHelper.writableDatabase.isOpen)
+            try {
+                db.openHelper.writableDatabase.query("SELECT 1").close()
+                fail("Explicitly closed LogDatabase must not auto-reopen on subsequent queries")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message.orEmpty().contains("already-closed"))
+            }
+        }
+
+    @Test
+    fun `logs schema mismatch recovery event to EventLogger without notification`() =
+        runBlocking(Dispatchers.IO) {
+            val seedDb = LogDatabase.buildDatabase(context)
+            seedDb.openHelper.writableDatabase.execSQL(
+                "UPDATE room_master_table SET identity_hash = 'mismatched_event_hash'"
+            )
+            seedDb.close()
+
+            val recoveredDb = LogDatabase.buildDatabase(context)
+            val eventLogger = createEventLogger(recoveredDb)
+            LogDatabase.eventLoggerProvider = { eventLogger }
+            try {
+                recoveredDb.trafficStatsDAO().upsert(sampleBucket(1_000L))
+                val events = awaitSystemEvents(recoveredDb)
+                assertTrue("Expected SYSTEM_EVENT after schema mismatch recovery", events.isNotEmpty())
+                val event = events.first()
+                assertEquals(Severity.HIGH, event.severity)
+                assertEquals(EventSource.SYSTEM, event.source)
+                assertTrue(event.details.orEmpty().contains("Schema mismatch"))
+            } finally {
+                recoveredDb.close()
+            }
+        }
 }
