@@ -236,6 +236,8 @@ class Constants {
         const val NOTIF_WG_PERMISSION_VALUE = "WG_PERMISSION_NOTIFY" // wireguard permission
         const val NOTIF_INTENT_EXTRA_REMOTE_SERVICE_NAME = "REMOTE_SERVICE" // remote service notification
         const val NOTIF_INTENT_EXTRA_REMOTE_SERVICE_VALUE = "REMOTE_SERVICE_NOTIFY" // remote service notification
+        const val NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_NAME = "BOOTSTRAP_DNS_UNREACHABLE"
+        const val NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_VALUE = "BOOTSTRAP_DNS_UNREACHABLE_NOTIFY"
 
         // IAB purchase conflict (HTTP 409) notification tapping opens PurchaseConflictBottomSheet
         const val NOTIF_INTENT_EXTRA_IAB_CONFLICT_NAME  = "IAB_CONFLICT"

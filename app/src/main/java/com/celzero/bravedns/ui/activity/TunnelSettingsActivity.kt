@@ -16,6 +16,7 @@
 package com.celzero.bravedns.ui.activity
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
@@ -73,6 +74,8 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
     private val eventLogger by inject<EventLogger>()
 
     companion object {
+        const val EXTRA_OPEN_BOOTSTRAP_DNS = "open_bootstrap_dns"
+
         // Time conversion constants
         private const val SECONDS_PER_MINUTE = 60
         private const val SECONDS_PER_HOUR = 3600
@@ -124,6 +127,24 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
 
         initView()
         setupClickListeners()
+        handleOpenBootstrapDnsIntentIfNeeded(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenBootstrapDnsIntentIfNeeded(intent)
+    }
+
+    private fun handleOpenBootstrapDnsIntentIfNeeded(launchIntent: Intent?) {
+        if (launchIntent?.getBooleanExtra(EXTRA_OPEN_BOOTSTRAP_DNS, false) == true) {
+            launchIntent.removeExtra(EXTRA_OPEN_BOOTSTRAP_DNS)
+            b.root.post {
+                if (!isFinishing && !isDestroyed) {
+                    showDefaultDnsDialog()
+                }
+            }
+        }
     }
 
     /** Returns true when the system is in dark mode. */

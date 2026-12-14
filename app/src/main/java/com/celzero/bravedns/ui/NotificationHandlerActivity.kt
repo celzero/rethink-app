@@ -42,6 +42,7 @@ import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.MiscSettingsActivity.BioMetricType
 import com.celzero.bravedns.ui.activity.PauseActivity
 import com.celzero.bravedns.ui.activity.RpnRemoteServiceActivity
+import com.celzero.bravedns.ui.activity.TunnelSettingsActivity
 import com.celzero.bravedns.ui.activity.WgMainActivity
 import com.celzero.bravedns.ui.fragment.RethinkPlusDashboardFragment
 import com.celzero.bravedns.util.Constants
@@ -93,6 +94,7 @@ class NotificationHandlerActivity: BaseActivity() {
         RPN_DEVICE_NOT_REGISTERED,
         DEVICE_AUTH_ERROR,
         REMOTE_SERVICE,
+        BOOTSTRAP_DNS_UNREACHABLE,
         NONE
     }
 
@@ -140,6 +142,7 @@ class NotificationHandlerActivity: BaseActivity() {
                 isDeviceNotRegisteredIntent(intent) -> TrampolineType.RPN_DEVICE_NOT_REGISTERED
                 isDeviceAuthErrorIntent(intent) -> TrampolineType.DEVICE_AUTH_ERROR
                 isRemoteServiceIntent(intent) -> TrampolineType.REMOTE_SERVICE
+                isBootstrapDnsUnreachableIntent(intent) -> TrampolineType.BOOTSTRAP_DNS_UNREACHABLE
                 else -> null
             }
         if (vpnOptionalType != null) {
@@ -201,6 +204,9 @@ class NotificationHandlerActivity: BaseActivity() {
             }
             TrampolineType.REMOTE_SERVICE -> {
                 launchRemoteServiceAndFinish()
+            }
+            TrampolineType.BOOTSTRAP_DNS_UNREACHABLE -> {
+                launchBootstrapDnsSettingsAndFinish()
             }
             TrampolineType.NONE -> {
                 launchHomeScreenAndFinish()
@@ -320,6 +326,19 @@ class NotificationHandlerActivity: BaseActivity() {
             }
             val intent = Intent(this, RpnRemoteServiceActivity::class.java)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            startActivity(intent)
+            finish()
+        }
+
+        private fun launchBootstrapDnsSettingsAndFinish() {
+            if (Utilities.isTvFlavour()) {
+                launchTvHomeAndFinish(TV_HOME_ROUTE)
+                return
+            }
+            val intent = Intent(this, TunnelSettingsActivity::class.java).apply {
+                putExtra(TunnelSettingsActivity.EXTRA_OPEN_BOOTSTRAP_DNS, true)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
             startActivity(intent)
             finish()
         }
@@ -494,5 +513,11 @@ class NotificationHandlerActivity: BaseActivity() {
         if (intent.extras == null) return false
         val what = intent.extras?.getString(Constants.NOTIF_INTENT_EXTRA_REMOTE_SERVICE_NAME)
         return Constants.NOTIF_INTENT_EXTRA_REMOTE_SERVICE_VALUE == what
+    }
+
+    private fun isBootstrapDnsUnreachableIntent(intent: Intent): Boolean {
+        if (intent.extras == null) return false
+        val what = intent.extras?.getString(Constants.NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_NAME)
+        return Constants.NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_VALUE == what
     }
 }
