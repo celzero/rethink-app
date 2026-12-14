@@ -173,6 +173,14 @@ object RethinkBlocklistManager : KoinComponent {
             localFileTagRepository.deleteAll()
             localFileTagRepository.insertAll(dbFileTagLocal.toList())
             localFileTagRepository.updateTags(selectedTags.toSet(), 1)
+            val restoredSelected = localFileTagRepository.getSelectedTags()
+            persistentState.numberOfLocalBlocklists = restoredSelected.size
+            if (restoredSelected.isNotEmpty()) {
+                val newStamp = getStamp(restoredSelected.toSet(), RethinkBlocklistType.LOCAL)
+                if (newStamp.isNotEmpty()) {
+                    persistentState.localBlocklistStamp = newStamp
+                }
+            }
             localBlocklistPacksMapRepository.deleteAll()
             // insert the packs and level mapping in the database
             localBlocklistPacksMapRepository.insertAll(
