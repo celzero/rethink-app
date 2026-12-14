@@ -33,6 +33,7 @@ import com.celzero.bravedns.iab.QueryEntitlementResult
 import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.EncryptionException
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.ProxyAutomationEvaluator
 import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
@@ -462,6 +463,14 @@ object RpnProxyManager : KoinComponent {
      * @param newPayload  Optional override payload (e.g. from a fresh server entitlement query).
      */
     suspend fun activateRpn(purchase: PurchaseDetail, newPayload: String? = null) {
+        activateRpn(purchase, newPayload, autoEnableRpn = true)
+    }
+
+    internal suspend fun activateRpn(
+        purchase: PurchaseDetail,
+        newPayload: String?,
+        autoEnableRpn: Boolean
+    ) {
         val alreadyEnabled = persistentState.rpnState == RpnState.ENABLED.id
 
         // Priority: explicit newPayload > purchase.payload > DB developerPayload
@@ -479,7 +488,10 @@ object RpnProxyManager : KoinComponent {
                 // Last resort: pull from DB developerPayload stored by the state machine
                 Logger.w(LOG_TAG_PROXY, "$TAG; activateRpn: purchase.payload is empty, trying DB developerPayload")
                 try {
-                    subscriptionStatusRepository.getCurrentSubscription()?.developerPayload.orEmpty()
+                    val tokenRow = if (purchase.purchaseToken.isNotBlank()) {
+                        subscriptionStatusRepository.getByPurchaseToken(purchase.purchaseToken)
+                    } else null
+                    (tokenRow ?: subscriptionStatusRepository.getCurrentSubscription())?.developerPayload.orEmpty()
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_PROXY, "$TAG; activateRpn: failed to read DB developerPayload: ${e.message}", e)
                     ""
@@ -504,6 +516,12 @@ object RpnProxyManager : KoinComponent {
         if (alreadyEnabled) {
             // RPN is already enabled; entitlement refresh was the only needed action.
             Logger.i(LOG_TAG_PROXY, "$TAG; activateRpn: rpn already activated, entitlement refreshed, skipping state change")
+            return
+        }
+
+        if (!autoEnableRpn) {
+            // Background reconcile/dedup must preserve an explicit manual stopProxy().
+            Logger.i(LOG_TAG_PROXY, "$TAG; activateRpn: autoEnableRpn=false, preserving stopped state after entitlement refresh")
             return
         }
 
@@ -706,7 +724,7 @@ object RpnProxyManager : KoinComponent {
             planTitle = sub.productTitle,
             state = sub.state,
             purchaseToken = purchaseToken,
-            productType = if (sub.productId.contains("onetime", ignoreCase = true))
+            productType = if (SubscriptionStateMachineV2.isInAppProduct(sub.productId))
                 BillingClient.ProductType.INAPP else BillingClient.ProductType.SUBS,
             purchaseTime = "",
             purchaseTimeMillis = sub.purchaseTime,
@@ -767,8 +785,12 @@ object RpnProxyManager : KoinComponent {
                 Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: machine+DB payload updated")
             } else {
                 try {
+                    val targetSub = if (purchaseToken.isNotBlank()) {
+                        subscriptionStatusRepository.getByPurchaseToken(purchaseToken)
+                    } else null
+                    val targetRow = targetSub ?: sub
                     subscriptionStatusRepository.updateDeveloperPayload(
-                        sub.id, updatedPurchase.payload, System.currentTimeMillis())
+                        targetRow.id, updatedPurchase.payload, System.currentTimeMillis())
                     Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: DB payload updated (machine not serving token)")
                 } catch (e: Exception) {
                     Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: DB payload update failed (non-fatal): ${e.message}")
@@ -856,13 +878,22 @@ object RpnProxyManager : KoinComponent {
      * @param newAccountExpiry  New account-access expiry epoch-millis (0 = no change).
      * @return `true` if all requested updates succeeded.
      */
-    suspend fun updateBillingAndAccountExpiry(newBillingExpiry: Long, newAccountExpiry: Long): Boolean {
+    suspend fun updateBillingAndAccountExpiry(
+        newBillingExpiry: Long,
+        newAccountExpiry: Long,
+        purchaseToken: String = ""
+    ): Boolean {
         if (newBillingExpiry <= 0L && newAccountExpiry <= 0L) {
             Logger.w(LOG_TAG_PROXY, "$TAG; updateBillingAndAccountExpiry: both values are 0, skipping")
             return false
         }
         return try {
-            val current = subscriptionStatusRepository.getCurrentSubscription()
+            val current = if (purchaseToken.isNotBlank()) {
+                subscriptionStatusRepository.getByPurchaseToken(purchaseToken)
+                    ?: subscriptionStatusRepository.getCurrentSubscription()
+            } else {
+                subscriptionStatusRepository.getCurrentSubscription()
+            }
             if (current == null) {
                 Logger.w(LOG_TAG_PROXY, "$TAG; updateBillingAndAccountExpiry: no active subscription found")
                 return false
@@ -1101,48 +1132,52 @@ object RpnProxyManager : KoinComponent {
                             return@forEach
                         }
                         val entitlementFile = File(it.serverResPath)
-                        val entitlement = if (entitlementFile.exists()) {
-                            try {
-                                EncryptedFileManager.readByteArray(applicationContext, entitlementFile)
-                            } catch (e: EncryptionException.DecryptionFailed) {
-                                // Keyset mismatch (signing-key change / keyset reset / cross-file
-                                // cascade). Delete the orphaned file so it is not re-read and
-                                // re-failed on every load; registerProxy will re-derive it from
-                                // the DB payload / server on the next registration cycle.
-                                Logger.w(LOG_TAG_PROXY, "$TAG; load, win entitlement file (key mismatch), deleting: ${entitlementFile.absolutePath}", e)
-                                if (!entitlementFile.delete()) {
-                                    Logger.w(LOG_TAG_PROXY, "$TAG; load, failed to delete win entitlement file (key mismatch): ${entitlementFile.absolutePath}")
+                        val entitlement = winFileMutex.withLock {
+                            if (entitlementFile.exists()) {
+                                try {
+                                    EncryptedFileManager.readByteArray(applicationContext, entitlementFile)
+                                } catch (e: EncryptionException.DecryptionFailed) {
+                                    // Keyset mismatch (signing-key change / keyset reset / cross-file
+                                    // cascade). Delete the orphaned file so it is not re-read and
+                                    // re-failed on every load; registerProxy will re-derive it from
+                                    // the DB payload / server on the next registration cycle.
+                                    Logger.w(LOG_TAG_PROXY, "$TAG; load, win entitlement file (key mismatch), deleting: ${entitlementFile.absolutePath}", e)
+                                    if (!entitlementFile.delete()) {
+                                        Logger.w(LOG_TAG_PROXY, "$TAG; load, failed to delete win entitlement file (key mismatch): ${entitlementFile.absolutePath}")
+                                    }
+                                    byteArrayOf()
+                                } catch (e: Exception) {
+                                    Logger.e(LOG_TAG_PROXY, "$TAG; load, error reading win entitlement file: ${e.message}")
+                                    byteArrayOf()
                                 }
-                                byteArrayOf()
-                            } catch (e: Exception) {
-                                Logger.e(LOG_TAG_PROXY, "$TAG; load, error reading win entitlement file: ${e.message}")
+                            } else {
+                                Logger.w(LOG_TAG_PROXY, "$TAG; load, win entitlement file not found: ${it.serverResPath}")
                                 byteArrayOf()
                             }
-                        } else {
-                            Logger.w(LOG_TAG_PROXY, "$TAG; load, win entitlement file not found: ${it.serverResPath}")
-                            byteArrayOf()
                         }
 
                         Logger.i(LOG_TAG_PROXY, "$TAG; load, win entitlement loaded, size: ${entitlement.size} bytes")
 
-                        val state = if (cfgFile.exists()) {
-                            try {
-                                EncryptedFileManager.readByteArray(applicationContext, cfgFile)
-                            } catch (e: EncryptionException.DecryptionFailed) {
-                                // Same keyset-mismatch handling as the entitlement file: delete
-                                // the orphaned state file so the next registration rewrites it.
-                                Logger.w(LOG_TAG_PROXY, "$TAG; load, win state file (key mismatch), deleting: ${cfgFile.absolutePath}", e)
-                                if (!cfgFile.delete()) {
-                                    Logger.w(LOG_TAG_PROXY, "$TAG; load, failed to delete win state file (key mismatch): ${cfgFile.absolutePath}")
+                        val state = winFileMutex.withLock {
+                            if (cfgFile.exists()) {
+                                try {
+                                    EncryptedFileManager.readByteArray(applicationContext, cfgFile)
+                                } catch (e: EncryptionException.DecryptionFailed) {
+                                    // Same keyset-mismatch handling as the entitlement file: delete
+                                    // the orphaned state file so the next registration rewrites it.
+                                    Logger.w(LOG_TAG_PROXY, "$TAG; load, win state file (key mismatch), deleting: ${cfgFile.absolutePath}", e)
+                                    if (!cfgFile.delete()) {
+                                        Logger.w(LOG_TAG_PROXY, "$TAG; load, failed to delete win state file (key mismatch): ${cfgFile.absolutePath}")
+                                    }
+                                    byteArrayOf()
+                                } catch (e: Exception) {
+                                    Logger.e(LOG_TAG_PROXY, "$TAG; load, error reading win state file (${cfgFile.absolutePath}): ${e.message}")
+                                    byteArrayOf()
                                 }
-                                byteArrayOf()
-                            } catch (e: Exception) {
-                                Logger.e(LOG_TAG_PROXY, "$TAG; load, error reading win state file (${cfgFile.absolutePath}): ${e.message}")
+                            } else {
+                                Logger.d(LOG_TAG_PROXY, "$TAG; load, win state file not found: ${it.configPath}")
                                 byteArrayOf()
                             }
-                        } else {
-                            Logger.d(LOG_TAG_PROXY, "$TAG; load, win state file not found: ${it.configPath}")
-                            byteArrayOf()
                         }
 
                         Logger.i(LOG_TAG_PROXY, "$TAG; load, win state loaded, size: ${state.size} bytes")
@@ -1216,11 +1251,11 @@ object RpnProxyManager : KoinComponent {
                                 planTitle = sub?.productTitle.orEmpty(),
                                 state = sub?.state ?: 0,
                                 purchaseToken = purchaseToken,
-                                productType = if ((sub?.productId.orEmpty()).contains(
-                                        "onetime",
-                                        ignoreCase = true
-                                    )
-                                ) BillingClient.ProductType.INAPP else BillingClient.ProductType.SUBS,
+                                productType = if (SubscriptionStateMachineV2.isInAppProduct(sub?.productId.orEmpty())) {
+                                    BillingClient.ProductType.INAPP
+                                } else {
+                                    BillingClient.ProductType.SUBS
+                                },
                                 purchaseTime = "",
                                 purchaseTimeMillis = sub?.purchaseTime ?: 0L,
                                 isAutoRenewing = false,
@@ -1578,7 +1613,10 @@ object RpnProxyManager : KoinComponent {
                             purchaseDetail.purchaseToken, verdict.purchase.payload, verdict.purchase
                         )
                         if (!refreshed) {
-                            subscriptionStatusRepository.getCurrentSubscription()?.let { sub ->
+                            val targetRow = if (purchaseDetail.purchaseToken.isNotBlank()) {
+                                subscriptionStatusRepository.getByPurchaseToken(purchaseDetail.purchaseToken)
+                            } else null
+                            (targetRow ?: subscriptionStatusRepository.getCurrentSubscription())?.let { sub ->
                                 subscriptionStatusRepository.updateDeveloperPayload(
                                     sub.id, verdict.purchase.payload, System.currentTimeMillis()
                                 )
@@ -1736,27 +1774,29 @@ object RpnProxyManager : KoinComponent {
     suspend fun getWinEntitlement(): ByteArray? {
         val proxy = db.getProxyById(WIN_ID) ?: return null
         val file = File(proxy.serverResPath)
-        if (!file.exists()) return null
-        return try {
-            val bytes = EncryptedFileManager.readByteArray(applicationContext, file)
-            if (bytes.isNotEmpty()) {
-                if (DEBUG) Logger.d(LOG_TAG_PROXY, "$TAG; getWinEntitlement: read entitlement bytes from file, bytes: $bytes, len: ${bytes.size}")
-                bytes
-            } else null
-        } catch (e: EncryptionException.DecryptionFailed) {
-            // entitlement file (key mismatch, see getWinExistingStateData). Delete so
-            // storeWinEntitlement() can write a fresh one; returning null makes the caller
-            // fall back to DB / server recovery.
-            Logger.w(LOG_TAG_PROXY, "$TAG; getWinEntitlement: entitlement file (key mismatch), deleting: ${file.absolutePath}", e)
-            if (!file.delete()) {
-                Logger.w(LOG_TAG_PROXY, "$TAG; getWinEntitlement: failed to delete file (key mismatch): ${file.absolutePath}")
+        return winFileMutex.withLock {
+            if (!file.exists()) return@withLock null
+            try {
+                val bytes = EncryptedFileManager.readByteArray(applicationContext, file)
+                if (bytes.isNotEmpty()) {
+                    if (DEBUG) Logger.d(LOG_TAG_PROXY, "$TAG; getWinEntitlement: read entitlement bytes from file, bytes: $bytes, len: ${bytes.size}")
+                    bytes
+                } else null
+            } catch (e: EncryptionException.DecryptionFailed) {
+                // entitlement file (key mismatch, see getWinExistingStateData). Delete so
+                // storeWinEntitlement() can write a fresh one; returning null makes the caller
+                // fall back to DB / server recovery.
+                Logger.w(LOG_TAG_PROXY, "$TAG; getWinEntitlement: entitlement file (key mismatch), deleting: ${file.absolutePath}", e)
+                if (!file.delete()) {
+                    Logger.w(LOG_TAG_PROXY, "$TAG; getWinEntitlement: failed to delete file (key mismatch): ${file.absolutePath}")
+                }
+                null
+            } catch (e: EncryptionException) {
+                // File is corrupted, encrypted with an invalidated key, or unreadable.
+                // Return null so the caller falls back to fetching fresh entitlement from the API.
+                Logger.w(LOG_TAG_PROXY, "$TAG; getWinEntitlement: encrypted file unreadable (${e::class.simpleName}), returning null", e)
+                null
             }
-            null
-        } catch (e: EncryptionException) {
-            // File is corrupted, encrypted with an invalidated key, or unreadable.
-            // Return null so the caller falls back to fetching fresh entitlement from the API.
-            Logger.w(LOG_TAG_PROXY, "$TAG; getWinEntitlement: encrypted file unreadable (${e::class.simpleName}), returning null", e)
-            null
         }
     }
 
@@ -2066,6 +2106,14 @@ object RpnProxyManager : KoinComponent {
      *  3. Always call [activateRpn] to persist the entitlement file and set rpnState.
      */
     suspend fun processRpnPurchase(purchase: PurchaseDetail?, existingSubs: SubscriptionStatus): Boolean {
+        return processRpnPurchase(purchase, existingSubs, autoEnableRpn = true)
+    }
+
+    suspend fun processRpnPurchase(
+        purchase: PurchaseDetail?,
+        existingSubs: SubscriptionStatus,
+        autoEnableRpn: Boolean
+    ): Boolean {
         if (purchase == null) {
             Logger.w(LOG_TAG_PROXY, "$TAG; processRpnPurchase: no purchase to process")
             try {
@@ -2155,7 +2203,8 @@ object RpnProxyManager : KoinComponent {
                             Logger.i(LOG_TAG_PROXY, "$TAG; processRpnPurchase: persisting server expiry=$serverExpiry (was accExpiry=$accExpiry)")
                             updateBillingAndAccountExpiry(
                                 newBillingExpiry = serverExpiry,
-                                newAccountExpiry = serverExpiry
+                                newAccountExpiry = serverExpiry,
+                                purchaseToken = purchase.purchaseToken
                             )
                         }
 
@@ -2226,11 +2275,18 @@ object RpnProxyManager : KoinComponent {
 
         // This is the single point that writes the entitlement file and sets rpnState.
         // Calling it even when already-enabled ensures the file is present after app restart.
-        activateRpn(effectivePurchase)
+        activateRpn(effectivePurchase, null, autoEnableRpn)
 
         // Activation alone doesn't touch the tunnel; register WIN now so UI variants
         // without a registration self-heal (e.g. TV) don't depend on a VPN restart.
-        ensureWinRegisteredInTunnel()
+        if (autoEnableRpn || isRpnEnabled()) {
+            ensureWinRegisteredInTunnel()
+        } else {
+            Logger.i(
+                LOG_TAG_PROXY,
+                "$TAG; processRpnPurchase: autoEnableRpn=false and RPN is stopped; skipping tunnel registration"
+            )
+        }
 
         val storedOk = effectivePurchase.payload.isNotEmpty()
         Logger.i(LOG_TAG_PROXY, "$TAG; processRpnPurchase: complete, payloadStored=$storedOk, product=${purchase.productId}")
@@ -2859,21 +2915,23 @@ object RpnProxyManager : KoinComponent {
         val cfg = proxy.configPath
         if (cfg.isEmpty()) return null
         val file = File(cfg)
-        if (!file.exists()) return null
-        return try {
-            val bytes = EncryptedFileManager.readByteArray(applicationContext, file)
-            if (bytes.isNotEmpty()) bytes else null
-        } catch (e: EncryptionException.DecryptionFailed) {
-            // The file is an entitlement file: encrypted with a keyset that no longer exists
-            // reconstruct from the entitlement file / play billing / server.
-            Logger.w(LOG_TAG_PROXY, "$TAG; getWinExistingStateData: win state file (key mismatch), deleting: ${file.absolutePath}", e)
-            if (!file.delete()) {
-                Logger.w(LOG_TAG_PROXY, "$TAG; getWinExistingStateData: failed to delete file(key mismatch): ${file.absolutePath}")
+        return winFileMutex.withLock {
+            if (!file.exists()) return@withLock null
+            try {
+                val bytes = EncryptedFileManager.readByteArray(applicationContext, file)
+                if (bytes.isNotEmpty()) bytes else null
+            } catch (e: EncryptionException.DecryptionFailed) {
+                // The file is an entitlement file: encrypted with a keyset that no longer exists
+                // reconstruct from the entitlement file / play billing / server.
+                Logger.w(LOG_TAG_PROXY, "$TAG; getWinExistingStateData: win state file (key mismatch), deleting: ${file.absolutePath}", e)
+                if (!file.delete()) {
+                    Logger.w(LOG_TAG_PROXY, "$TAG; getWinExistingStateData: failed to delete file(key mismatch): ${file.absolutePath}")
+                }
+                null
+            } catch (e: EncryptionException) {
+                Logger.w(LOG_TAG_PROXY, "$TAG; getWinExistingStateData: encrypted file unreadable (${e::class.simpleName}), returning null", e)
+                null
             }
-            null
-        } catch (e: EncryptionException) {
-            Logger.w(LOG_TAG_PROXY, "$TAG; getWinExistingStateData: encrypted file unreadable (${e::class.simpleName}), returning null", e)
-            null
         }
     }
 
@@ -3627,9 +3685,15 @@ object RpnProxyManager : KoinComponent {
     suspend fun isAnyProxyLockdown(proxies: List<String>): Boolean {
         var lockdown = false
         proxies.forEach { pid ->
+            val key = pid.removePrefix(Backend.RpnWin)
             val config = winCacheMutex.withLock {
-                if (pid == Backend.RpnWin || pid.equals(AUTO_SERVER_ID, true)) winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
-                else winServersCache.find { it.id == pid || it.key == pid }
+                if (pid == Backend.RpnWin || key.equals(AUTO_SERVER_ID, true)) {
+                    winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
+                } else {
+                    winServersCache.find {
+                        it.id == pid || it.key == pid || it.id == key || it.key == key
+                    }
+                }
             }
             lockdown = config?.lockdown ?: false
             if (lockdown) return true
@@ -3644,7 +3708,9 @@ object RpnProxyManager : KoinComponent {
         port: Int,
         domain: String,
         usesMobileNw: Boolean,
-        ssid: String
+        ssid: String,
+        isWifiActive: Boolean = !usesMobileNw,
+        hasActiveNetwork: Boolean = true
     ): List<String> {
         val proxyIds: MutableList<String> = mutableListOf()
 
@@ -3664,7 +3730,7 @@ object RpnProxyManager : KoinComponent {
         // app-specific configs may be empty if the app is not configured
         if (rpnProxyIdsForApp.isNotEmpty()) {
             for (pid in rpnProxyIdsForApp) {
-                val canUse = canUseConfig(pid, "app($uid)", usesMobileNw, ssid)
+                val canUse = canUseConfig(pid, "app($uid)", usesMobileNw, isWifiActive, hasActiveNetwork, ssid)
                 if (canUse) {
                     if (pid.contains(AUTO_SERVER_ID, true)) {
                         val id = VpnController.getWinByKey("")?.id()
@@ -3697,7 +3763,7 @@ object RpnProxyManager : KoinComponent {
         cac.forEach {
             try {
                 val configId = Backend.RpnWin + it.key
-                if (isEligibleForNetwork(it.key, usesMobileNw, ssid, it.mobileOnly, it.ssidBased) &&
+                if (isEligibleForNetwork(it.key, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, it.mobileOnly, it.ssidBased, it.ssids) &&
                     !proxyIds.contains(configId)
                 ) {
                     val id = if (configId.contains(AUTO_SERVER_ID, true)) {
@@ -3735,12 +3801,42 @@ object RpnProxyManager : KoinComponent {
         }
     }
 
-    private suspend fun isEligibleForNetwork(id: String, usesMobileNw: Boolean, ssid: String, mobileOnlySetting: Boolean, ssidEnabled: Boolean): Boolean {
+    private suspend fun isEligibleForNetwork(
+        id: String,
+        usesMobileNw: Boolean,
+        isWifiActive: Boolean,
+        hasActiveNetwork: Boolean,
+        ssid: String,
+        mobileOnlySetting: Boolean,
+        ssidEnabled: Boolean,
+        configuredSsids: String? = null
+    ): Boolean {
         if (!mobileOnlySetting && !ssidEnabled) return true
 
-        val passMobileOnly = mobileOnlySetting && usesMobileNw
-        val passSsid = ssidEnabled && !usesMobileNw && matchesSsidListForConfig(id, ssid)
-        return passMobileOnly || passSsid
+        val ssids =
+            configuredSsids
+                ?: winCacheMutex.withLock {
+                    if (id == Backend.RpnWin || id.equals(AUTO_SERVER_ID, true)) {
+                        winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }?.ssids
+                    } else {
+                        winServersCache.find { it.id == id || it.key == id }?.ssids
+                    }
+                }
+                ?: run {
+                    Logger.e(LOG_TAG_PROXY, "matchesSsidListForConfig: config is null for id: $id")
+                    return mobileOnlySetting && usesMobileNw
+                }
+
+        return ProxyAutomationEvaluator.evaluate(
+            mobileOnly = mobileOnlySetting,
+            isMobileActive = usesMobileNw,
+            ssidBased = ssidEnabled,
+            isWifiActive = isWifiActive,
+            hasActiveNetwork = hasActiveNetwork,
+            configuredSsids = ssids,
+            ssid = ssid,
+            matchesSsidList = ::matchesSsidList
+        ).canResume
     }
 
     // returns true if the current ssid is allowed by the SSID list configured for the wireguard.
@@ -3761,6 +3857,8 @@ object RpnProxyManager : KoinComponent {
         id: String,
         type: String,
         usesMobileNw: Boolean,
+        isWifiActive: Boolean,
+        hasActiveNetwork: Boolean,
         ssid: String
     ): Boolean {
         if (id.isEmpty()) {
@@ -3782,13 +3880,13 @@ object RpnProxyManager : KoinComponent {
 
         val lockdown = config.lockdown
 
-        if (lockdown && isEligibleForNetwork(actualId, usesMobileNw, ssid, config.mobileOnly, config.ssidBased)) {
+        if (lockdown && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.mobileOnly, config.ssidBased, config.ssids)) {
             Logger.d(LOG_TAG_PROXY, "$TAG; lockdown wg for $type => return $id")
             return true // no need to proceed further for lockdown
         }
 
         // check if the config is active and if it can be used on this network
-        if (config.isEnabled && isEligibleForNetwork(actualId, usesMobileNw, ssid, config.mobileOnly, config.ssidBased)) {
+        if (config.isEnabled && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.mobileOnly, config.ssidBased, config.ssids)) {
             Logger.d(LOG_TAG_PROXY, "$TAG active wg for $type => add $id")
             return true
         }

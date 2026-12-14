@@ -251,6 +251,7 @@ class RpnProxyManagerTest : KoinTest {
 
         every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
         every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken(any()) } returns null
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns SubscriptionStatus().apply {
             developerPayload = "{\"ws\":{\"sessiontoken\":\"db-token\"}}"
         }
@@ -1071,15 +1072,76 @@ class RpnProxyManagerTest : KoinTest {
 
         val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
 
-        // NOTE: the lockdown early-return in isAnyProxyLockdown currently does NOT match
-        // prefixed proxy ids ("wgyrpn<key>" vs cache key "<key>"), so catch-all configs
-        // are still appended. This asserts the CURRENT behavior; if isAnyProxyLockdown is
-        // fixed to strip the prefix (as canUseConfig does), tighten this to expect the
-        // app-specific id only.
+        // Lockdown early-return strips the Backend.RpnWin prefix so only the lockdown
+        // app-specific config id is returned without appending catch-all configs.
         assertEquals(
-            setOf(Backend.RpnWin + "lockdown-key", Backend.RpnWin + "catchall-key"),
+            setOf(Backend.RpnWin + "lockdown-key"),
             ids.toSet()
         )
+    }
+
+    @Test
+    fun `processRpnPurchase with autoEnableRpn false stores entitlement without re-enabling stopped RPN`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = "{\"ws\":{\"sessiontoken\":\"sess-manual-stop\"}}"
+        val purchase = makePurchaseDetail(
+            "standard.tier",
+            purchaseToken = "tok-manual-stop",
+            payload = validPayload
+        ).copy(expiryTime = futureExpiry)
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = futureExpiry
+            billingExpiry = futureExpiry
+            developerPayload = validPayload
+        }
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
+        every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns mockk {
+            coEvery { token() } returns "sess-manual-stop"
+        }
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub, autoEnableRpn = false)
+
+        assertTrue(result)
+        coVerify(exactly = 1) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
+        verify(exactly = 0) { mockPersistentState.rpnState = RpnProxyManager.RpnState.ENABLED.id }
+        coVerify(exactly = 0) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `option A - RPN not-equal only SSID rule stays eligible on mobile and ethernet and fails closed on unknown wifi`() = runTest {
+        val exclJson = """[{"name":"HomeWiFi","type":"notequal_exact"}]"""
+        val cfg = CountryConfig(
+            id = "US-NYC", cc = "US", key = "us-nyc", isEnabled = true, catchAll = true,
+            mobileOnly = false, ssidBased = true, ssids = exclJson
+        )
+        every { ProxyManager.getProxyIdsForApp(any()) } returns emptySet()
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").add(cfg)
+
+        val mobileIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = true, ssid = "",
+            isWifiActive = false, hasActiveNetwork = true
+        )
+        assertTrue(mobileIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val ethernetIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "",
+            isWifiActive = false, hasActiveNetwork = true
+        )
+        assertTrue(ethernetIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val unknownWifiIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "",
+            isWifiActive = true, hasActiveNetwork = true
+        )
+        assertFalse(unknownWifiIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val homeWifiIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "HomeWiFi",
+            isWifiActive = true, hasActiveNetwork = true
+        )
+        assertFalse(homeWifiIds.contains(Backend.RpnWin + "us-nyc"))
     }
 
     // =========================================================================

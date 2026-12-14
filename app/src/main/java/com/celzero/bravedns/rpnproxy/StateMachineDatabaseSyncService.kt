@@ -400,8 +400,8 @@ class StateMachineDatabaseSyncService : KoinComponent {
 
             // Fetch INAPP rows that are locally expired BEFORE the SQL update so we can
             // record history for each one.  markExpiredSubscriptions only touches INAPP rows
-            // (productId LIKE '%onetime%' / '%inapp%' / 'test_product') that have a real
-            // billingExpiry < now and are not already expired/revoked (status NOT IN (3,10)).
+            // (productId LIKE '%onetime%' / '%inapp%' / 'proxy-yearly-%' / 'test_product') that have a real
+            // billingExpiry < now and are not already expired/revoked (status NOT IN (3,7)).
             val activeStatuses = listOf(
                 SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
                 SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,

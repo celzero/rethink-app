@@ -127,6 +127,7 @@ class SubscriptionStateMachineV2Test : KoinTest {
         coEvery { RpnProxyManager.activateRpn(any(), any()) }        just Runs
         coEvery { RpnProxyManager.deactivateRpn(any()) }             just Runs
         coEvery { RpnProxyManager.processRpnPurchase(any(), any()) } returns true
+        coEvery { RpnProxyManager.processRpnPurchase(any(), any(), any()) } returns true
 
         startKoin {
             modules(module {
@@ -335,8 +336,9 @@ class SubscriptionStateMachineV2Test : KoinTest {
         machine.paymentSuccessful(pd)
         delay(100)
 
-        // All fields already current → no DB write
+        // All fields already current → no DB write, and dedup refresh preserves manual RPN stop
         coVerify(exactly = 0) { mockRepository.upsert(any()) }
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) { RpnProxyManager.processRpnPurchase(any(), any(), false) }
         assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
     }
 
