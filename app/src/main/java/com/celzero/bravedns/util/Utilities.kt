@@ -367,7 +367,12 @@ object Utilities {
                     showToastForApplication(context, message, toastLength, isMainThread)
                 }
                 else -> {
-                    handleUnsupportedContext(context, message, toastLength, isMainThread)
+                    val appCtx = context.applicationContext
+                    if (appCtx is android.app.Application) {
+                        showToastForApplication(appCtx, message, toastLength, isMainThread)
+                    } else {
+                        handleUnsupportedContext(context, message, toastLength, isMainThread)
+                    }
                 }
             }
         } catch (e: IllegalStateException) {
@@ -1058,8 +1063,8 @@ object Utilities {
     private fun getLinkProperties(context: Context): LinkProperties? {
         val connectivityManager =
             context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val activeNetwork = connectivityManager.activeNetwork ?: return null
-        return connectivityManager.getLinkProperties(activeNetwork)
+        val activeNetwork = connectivityManager.safeActiveNetwork() ?: return null
+        return connectivityManager.safeGetLinkProperties(activeNetwork)
     }
 
     fun removeBeginningTrailingCommas(value: String): String {
@@ -1227,6 +1232,23 @@ object Utilities {
                 buttonContainer.gravity = Gravity.END
             }
         }
+    }
+
+    /**
+     * Returns an [Intent] targeting the platform entry activity (`TvHomeActivity` on Android TV
+     * builds, [com.celzero.bravedns.ui.activity.AppLockActivity] on phone/tablet builds).
+     * Notification and `VpnService.Builder.setConfigureIntent` callers in shared `main` must use
+     * this rather than referencing `AppLockActivity` directly because `AppLockActivity` is not
+     * declared in the TV manifest.
+     */
+    fun getMainActivityIntent(context: Context): Intent {
+        if (isTvFlavour()) {
+            return Intent().setClassName(
+                context.packageName,
+                "com.celzero.bravedns.tv.ui.TvHomeActivity"
+            )
+        }
+        return Intent(context, com.celzero.bravedns.ui.activity.AppLockActivity::class.java)
     }
 
 }
