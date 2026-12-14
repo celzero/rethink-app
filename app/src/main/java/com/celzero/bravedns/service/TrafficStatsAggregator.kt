@@ -31,6 +31,10 @@ import com.celzero.bravedns.net.go.TrafficQuantiles
 import com.celzero.bravedns.util.Daemons
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
+import com.celzero.bravedns.util.safeActiveNetwork
+import com.celzero.bravedns.util.safeAllNetworks
+import com.celzero.bravedns.util.safeGetLinkProperties
+import com.celzero.bravedns.util.safeGetNetworkCapabilities
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +44,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -306,7 +311,9 @@ internal data class NotificationTrafficSummary(
  */
 data class TrafficPulseState(
     val windowEndMs: Long,
-    val slots: List<TrafficPulseSlot>
+    val slots: List<TrafficPulseSlot>,
+    val liveTxBytesPerSec: Long? = null,
+    val liveRxBytesPerSec: Long? = null
 ) {
     internal fun notificationSummary(
         nowMs: Long,
@@ -444,6 +451,10 @@ class TrafficStatsAggregator(
         internal const val MAX_RATE_WINDOW_MS = 2 * PUSH_INTERVAL_MS
 
         private const val VPN_IFACE_CACHE_TTL_MS = 30_000L
+
+        private const val NO_LIVE_RATE = -1L
+
+        internal const val MIN_LIVE_WAKE_INTERVAL_MS = 1_000L
 
         private const val TAG = "TrafficStatsAggregator;"
 
@@ -588,16 +599,15 @@ class TrafficStatsAggregator(
                     as? ConnectivityManager ?: return null
             fun vpnIfaceOrNull(net: android.net.Network?): String? {
                 if (net == null) return null
-                val caps = cm.getNetworkCapabilities(net)
+                val caps = cm.safeGetNetworkCapabilities(net)
                 return if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
-                    cm.getLinkProperties(net)?.interfaceName?.takeIf { it.isNotBlank() }
+                    cm.safeGetLinkProperties(net)?.interfaceName?.takeIf { it.isNotBlank() }
                 } else {
                     null
                 }
             }
-            @Suppress("DEPRECATION")
-            return vpnIfaceOrNull(cm.activeNetwork)
-                ?: cm.allNetworks.firstNotNullOfOrNull { vpnIfaceOrNull(it) }
+            return vpnIfaceOrNull(cm.safeActiveNetwork())
+                ?: cm.safeAllNetworks().firstNotNullOfOrNull { vpnIfaceOrNull(it) }
         }
     }
 
@@ -610,6 +620,11 @@ class TrafficStatsAggregator(
     private var vpnInterfaceCache: VpnInterfaceCache? = null
     private val ifaceStatsDenied = AtomicBoolean(false)
     private val screenInteractive = AtomicBoolean(true)
+    private val liveViewing = AtomicBoolean(false)
+    private val latestTxBytesPerSec = AtomicLong(NO_LIVE_RATE)
+    private val latestRxBytesPerSec = AtomicLong(NO_LIVE_RATE)
+    private val _liveTick = MutableStateFlow(0L)
+    val liveTick = _liveTick.asStateFlow()
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var lastRetentionCleanupMs = Long.MIN_VALUE
 
@@ -678,11 +693,26 @@ class TrafficStatsAggregator(
         }
     }
 
+    /**
+     * Updates whether the user is actively viewing the live traffic spline chart.
+     * While active (and the screen is interactive), sampling stays at [PUSH_INTERVAL_MS]
+     * instead of backing off, and transitioning to active wakes any backed-off sleep.
+     */
+    fun setLiveViewing(active: Boolean) {
+        val previous = liveViewing.getAndSet(active)
+        if (!previous && active) {
+            val jobActive = synchronized(lifecycleLock) { samplerJob?.isActive == true }
+            if (jobActive) wakeSignal.trySend(Unit)
+        }
+    }
+
     internal fun computePollIntervalMs(
         consecutiveZeroCycles: Int,
-        isScreenInteractive: Boolean = screenInteractive.get()
+        isScreenInteractive: Boolean = screenInteractive.get(),
+        isLiveViewing: Boolean = liveViewing.get()
     ): Long {
         if (!isScreenInteractive) return SCREEN_OFF_POLL_INTERVAL_MS
+        if (isLiveViewing) return PUSH_INTERVAL_MS
         return when {
             consecutiveZeroCycles >= 12 -> IDLE_POLL_INTERVAL_LONG_MS
             consecutiveZeroCycles >= 4 -> IDLE_POLL_INTERVAL_MEDIUM_MS
@@ -702,13 +732,11 @@ class TrafficStatsAggregator(
             vpnInterfaceCache = null
             current
         }
+        latestTxBytesPerSec.set(NO_LIVE_RATE)
+        latestRxBytesPerSec.set(NO_LIVE_RATE)
         withTimeoutOrNull(STOP_DRAIN_TIMEOUT_MS.milliseconds) {
             job?.cancelAndJoin()
-            val pct = quantiles.all() ?: return@withTimeoutOrNull
-            val belongsToCurrentBucket = mutex.withLock {
-                windowSamples > 0 && belongsToBucket(pct, currentBucketStart)
-            }
-            if (belongsToCurrentBucket) finalizeCurrentBucket(pct)
+            finalizeCurrentBucket(quantiles.all())
         }
         Logger.i(LOG_TAG_VPN, "$TAG sampler stopped")
     }
@@ -721,6 +749,8 @@ class TrafficStatsAggregator(
             vpnInterfaceCache = null
             current
         }
+        latestTxBytesPerSec.set(NO_LIVE_RATE)
+        latestRxBytesPerSec.set(NO_LIVE_RATE)
         if (job != null) {
             job.cancel()
             Logger.i(LOG_TAG_VPN, "$TAG sampler cancelled")
@@ -760,7 +790,16 @@ class TrafficStatsAggregator(
         }
         if (!restoreFromDatabase()) return
         resetStaleWindow()
-        var baseline: TxRxSample? = null
+        var baseline: TxRxSample? =
+            try {
+                readSample(SystemTrafficCounters, vpnInterfaceProvider, null)
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_VPN, "$TAG initial baseline read failed: ${e.message}", e)
+                null
+            }
+        if (baseline != null) {
+            advanceTo(bucketFloor(clock.millis()))
+        }
         var consecutiveZeroCycles = 0
         while (true) {
             val pollIntervalMs = computePollIntervalMs(consecutiveZeroCycles)
@@ -769,6 +808,13 @@ class TrafficStatsAggregator(
             } != null
             if (wokenEarly) {
                 consecutiveZeroCycles = 0
+                val currentBaseline = baseline
+                if (currentBaseline != null) {
+                    val sinceBaseline = SystemTrafficCounters.elapsedRealtime() - currentBaseline.at
+                    if (sinceBaseline in 0 until MIN_LIVE_WAKE_INTERVAL_MS) {
+                        kotlinx.coroutines.delay((MIN_LIVE_WAKE_INTERVAL_MS - sinceBaseline).milliseconds)
+                    }
+                }
             }
 
             try {
@@ -822,7 +868,12 @@ class TrafficStatsAggregator(
         val onTime = elapsedMs in 1..maxRateWindowMs
 
         if (elapsedMs > maxRateWindowMs) {
+            latestTxBytesPerSec.set(NO_LIVE_RATE)
+            latestRxBytesPerSec.set(NO_LIVE_RATE)
             attributeGap(deltaTx, deltaRx, nowMs - elapsedMs, nowMs)
+            if (liveViewing.get()) {
+                _liveTick.update { it + 1L }
+            }
             Logger.d(
                 LOG_TAG_VPN,
                 "$TAG gap tx=$deltaTx rx=$deltaRx ms=$elapsedMs spread, no rate sample"
@@ -835,6 +886,8 @@ class TrafficStatsAggregator(
         if (onTime) {
             val txRate = deltaTx * 1000L / elapsedMs
             val rxRate = deltaRx * 1000L / elapsedMs
+            latestTxBytesPerSec.set(txRate)
+            latestRxBytesPerSec.set(rxRate)
             quantiles.add(txRate, rxRate)
             recordSample(deltaTx, deltaRx)
             Logger.d(
@@ -843,6 +896,9 @@ class TrafficStatsAggregator(
             )
         } else {
             Logger.d(LOG_TAG_VPN, "$TAG tick skipped ms=$elapsedMs tx=$deltaTx rx=$deltaRx")
+        }
+        if (liveViewing.get()) {
+            _liveTick.update { it + 1L }
         }
         return deltas
     }
@@ -910,15 +966,36 @@ class TrafficStatsAggregator(
         }
     }
 
-    // splits a late tick's bytes over the buckets the gap overlaps; only
-    // completed buckets crossed by the gap are persisted immediately
+    // splits a late tick's bytes over the buckets the gap overlaps; clamps
+    // large wall-clock jumps to TOTAL_SLOTS so work stays O(TOTAL_SLOTS)
     private suspend fun attributeGap(deltaTx: Long, deltaRx: Long, startMs: Long, nowMs: Long) {
         mutex.withLock {
             val elapsed = (nowMs - startMs).coerceAtLeast(1L)
-            var bucket = maxOf(bucketFloor(startMs), currentBucketStart)
             val target = bucketFloor(nowMs)
+            val firstVisibleBucket = target - (TOTAL_SLOTS - 1) * BUCKET_MS
             var crossedBoundary = false
             var crossedBuckets = 0
+
+            if (target > currentBucketStart && firstVisibleBucket > currentBucketStart) {
+                crossedBoundary = true
+                val snapshot = quantiles.reset()
+                val pct = snapshot?.takeIf {
+                    windowSamples > 0 && belongsToBucket(it, currentBucketStart)
+                }
+                applyPercentilesLocked(TOTAL_SLOTS - 1, pct)
+                windowSamples = 0
+                persistSlotLocked(TOTAL_SLOTS - 1)
+                val skipBuckets =
+                    ((firstVisibleBucket - currentBucketStart) / BUCKET_MS)
+                        .coerceAtMost(TOTAL_SLOTS.toLong())
+                        .toInt()
+                crossedBuckets += skipBuckets
+                slideLocked(skipBuckets)
+                currentBucketStart = firstVisibleBucket
+            }
+
+            var bucket = maxOf(bucketFloor(startMs), currentBucketStart)
+            val last = TOTAL_SLOTS - 1
             while (bucket <= target) {
                 if (bucket > currentBucketStart) {
                     if (!crossedBoundary) {
@@ -928,16 +1005,15 @@ class TrafficStatsAggregator(
                             snapshot?.takeIf {
                                 windowSamples > 0 && belongsToBucket(it, currentBucketStart)
                             }
-                        applyPercentilesLocked(TOTAL_SLOTS - 1, pct)
+                        applyPercentilesLocked(last, pct)
                         windowSamples = 0
                     }
                     crossedBuckets++
-                    persistSlotLocked(TOTAL_SLOTS - 1)
+                    persistSlotLocked(last)
                     slideLocked(1)
                     currentBucketStart = bucket
                 }
-                val overlap = minOf(nowMs, bucket + BUCKET_MS) - maxOf(startMs, bucket)
-                val last = TOTAL_SLOTS - 1
+                val overlap = (minOf(nowMs, bucket + BUCKET_MS) - maxOf(startMs, bucket)).coerceAtLeast(0L)
                 val addTx = max(0L, deltaTx * overlap / elapsed)
                 val addRx = max(0L, deltaRx * overlap / elapsed)
                 txBytes[last] += addTx
@@ -979,12 +1055,15 @@ class TrafficStatsAggregator(
         }
     }
 
-    // stop-time drain: percentiles land on the current (partial) bucket
-    private suspend fun finalizeCurrentBucket(pct: TrafficPercentiles) {
+    // stop-time drain: persists rate percentiles and/or gap-only bytes in the partial bucket
+    private suspend fun finalizeCurrentBucket(pct: TrafficPercentiles?) {
         mutex.withLock {
-            if (!belongsToBucket(pct, currentBucketStart)) return@withLock
-            applyPercentilesLocked(TOTAL_SLOTS - 1, pct)
-            persistSlotLocked(TOTAL_SLOTS - 1)
+            val last = TOTAL_SLOTS - 1
+            val applicablePct = pct?.takeIf { windowSamples > 0 && belongsToBucket(it, currentBucketStart) }
+            val hasBytes = txBytes[last] > 0L || rxBytes[last] > 0L
+            if (applicablePct == null && !hasBytes) return@withLock
+            applyPercentilesLocked(last, applicablePct)
+            persistSlotLocked(last)
             publishLocked()
         }
     }
@@ -1147,7 +1226,12 @@ class TrafficStatsAggregator(
                 livePct?.takeIf {
                     windowSamples > 0 && belongsToBucket(it, currentBucketStart)
                 }
-            TrafficPulseState(currentBucketStart + BUCKET_MS, buildSlotsLocked(applicablePct))
+            TrafficPulseState(
+                windowEndMs = currentBucketStart + BUCKET_MS,
+                slots = buildSlotsLocked(applicablePct),
+                liveTxBytesPerSec = latestTxBytesPerSec.get().takeIf { it >= 0L },
+                liveRxBytesPerSec = latestRxBytesPerSec.get().takeIf { it >= 0L }
+            )
         }
     }
 

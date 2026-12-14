@@ -26,7 +26,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.icu.text.CompactDecimalFormat
 import android.net.ConnectivityManager
@@ -40,6 +42,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.ImageSpan
 import android.text.style.RelativeSizeSpan
 import android.transition.TransitionManager
 import android.util.TypedValue
@@ -48,13 +51,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -168,6 +174,7 @@ import org.koin.android.ext.android.inject
 import java.util.Locale
 import java.util.Locale.getDefault
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
@@ -249,6 +256,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private var lastTrafficPulseState: TrafficPulseState? = null
     private var trafficInspectRevertJob: Job? = null
     private var trafficLiveRefreshJob: Job? = null
+    private var trafficLiveRefreshForVpn = false
 
     // swipeable rules card: one page per universal rule type (firewall, IP,
     // domain); counts are pushed in by the rule-count LiveData observers
@@ -364,6 +372,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         // how long a tapped app's values stay in the header before reverting
         // to the window totals
         private const val TOP_APPS_HEADER_REVERT_MS = 5_000L
+        private const val LEGEND_ICON_SIZE_RATIO = 1.05f
         private const val TRAFFIC_BUCKET_TIME_TEMPLATE = "HH:mm"
 
         // in-memory logs-card view state: survives fragment/view recreation
@@ -428,6 +437,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun initializeValues() {
+        if (Utilities.isAlphaBuild()) {
+            b.fhsTitleRethink.setText(R.string.app_name_alpha)
+            b.fhsTitleRethink.isAllCaps = false
+        }
         themeNames =
             arrayOf(
                 getString(R.string.settings_theme_dialog_themes_1),
@@ -1763,6 +1776,13 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         trafficPage.fhsTrafficChart.onSlotSelected = { index ->
             showTrafficSlotInspection(index)
         }
+        trafficPage.fhsTrafficChart.onPlotStartInsetChanged = { insetPx ->
+            _trafficPage?.fhsTrafficHourAxis?.let { axis ->
+                if (axis.paddingLeft != insetPx) {
+                    axis.setPadding(insetPx, axis.paddingTop, axis.paddingRight, axis.paddingBottom)
+                }
+            }
+        }
 
         topAppsPage.fhsTopAppsToggleGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val blocked = checkedIds.contains(R.id.fhs_top_apps_blocked_chip)
@@ -2032,22 +2052,46 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         val downWifi = entry?.unmeteredDownloadBytes ?: topAppsEntries.sumOf { it.unmeteredDownloadBytes }
         val downMob = entry?.meteredDownloadBytes ?: topAppsEntries.sumOf { it.meteredDownloadBytes }
 
+        val upTotalFormatted = formatBytesCompact(upWifi + upMob)
         topAppsPage.fhsTopAppsUploadArrow.setTextColor(histogram.uploadTextAccentColor())
-        topAppsPage.fhsTopAppsUploadValue.text = formatBytesCompact(upWifi + upMob)
+        topAppsPage.fhsTopAppsUploadValue.text = upTotalFormatted
+        topAppsPage.fhsTopAppsUploadValue.contentDescription = getString(
+            R.string.two_argument_space,
+            getString(R.string.ada_insights_uploaded),
+            upTotalFormatted
+        )
         topAppsPage.fhsTopAppsUploadDetail.text = buildSplitBreakdownSpan(
+            topAppsPage.fhsTopAppsUploadDetail,
             upWifi,
             upMob,
             histogram.uploadUnmeteredColor(),
             histogram.uploadMeteredColor()
         )
+        topAppsPage.fhsTopAppsUploadDetail.contentDescription = getString(
+            R.string.logs_card_apps_totals,
+            formatBytesCompact(upWifi),
+            formatBytesCompact(upMob)
+        )
 
+        val downTotalFormatted = formatBytesCompact(downWifi + downMob)
         topAppsPage.fhsTopAppsDownloadArrow.setTextColor(histogram.downloadTextAccentColor())
-        topAppsPage.fhsTopAppsDownloadValue.text = formatBytesCompact(downWifi + downMob)
+        topAppsPage.fhsTopAppsDownloadValue.text = downTotalFormatted
+        topAppsPage.fhsTopAppsDownloadValue.contentDescription = getString(
+            R.string.two_argument_space,
+            getString(R.string.ada_insights_downloaded),
+            downTotalFormatted
+        )
         topAppsPage.fhsTopAppsDownloadDetail.text = buildSplitBreakdownSpan(
+            topAppsPage.fhsTopAppsDownloadDetail,
             downWifi,
             downMob,
             histogram.downloadUnmeteredColor(),
             histogram.downloadMeteredColor()
+        )
+        topAppsPage.fhsTopAppsDownloadDetail.contentDescription = getString(
+            R.string.logs_card_apps_totals,
+            formatBytesCompact(downWifi),
+            formatBytesCompact(downMob)
         )
 
         histogram.contentDescription =
@@ -2073,38 +2117,100 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun buildSplitBreakdownSpan(
+        textView: TextView,
         wifiBytes: Long,
         mobileBytes: Long,
         wifiColor: Int,
         mobileColor: Int
     ): CharSequence {
         val ssb = SpannableStringBuilder()
-        val wifiStart = ssb.length
-        ssb.append("●")
-        ssb.setSpan(
-            ForegroundColorSpan(wifiColor),
-            wifiStart,
-            ssb.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        appendLegendPart(
+            ssb = ssb,
+            textView = textView,
+            bytes = wifiBytes,
+            dotColor = wifiColor,
+            iconResId = R.drawable.ic_firewall_wifi_on,
+            fallbackLabelResId = R.string.logs_card_apps_legend_wifi
         )
-        ssb.append(" ")
-        ssb.append(formatBytesCompact(wifiBytes))
-        ssb.append(" ")
-        ssb.append(getString(R.string.logs_card_apps_legend_wifi))
         ssb.append("  ")
-        val mobStart = ssb.length
+        appendLegendPart(
+            ssb = ssb,
+            textView = textView,
+            bytes = mobileBytes,
+            dotColor = mobileColor,
+            iconResId = R.drawable.ic_firewall_data_on,
+            fallbackLabelResId = R.string.logs_card_apps_legend_mobile
+        )
+        return ssb
+    }
+
+    private fun appendLegendPart(
+        ssb: SpannableStringBuilder,
+        textView: TextView,
+        bytes: Long,
+        dotColor: Int,
+        @DrawableRes iconResId: Int,
+        fallbackLabelResId: Int
+    ) {
+        val dotStart = ssb.length
         ssb.append("●")
         ssb.setSpan(
-            ForegroundColorSpan(mobileColor),
-            mobStart,
+            ForegroundColorSpan(dotColor),
+            dotStart,
             ssb.length,
             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
         ssb.append(" ")
-        ssb.append(formatBytesCompact(mobileBytes))
+        val drawable = createInlineLegendDrawable(textView, iconResId)
+        if (drawable != null) {
+            val iconStart = ssb.length
+            ssb.append("\uFFFC")
+            ssb.setSpan(
+                CenteredImageSpan(drawable),
+                iconStart,
+                ssb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        } else {
+            ssb.append(getString(fallbackLabelResId))
+        }
         ssb.append(" ")
-        ssb.append(getString(R.string.logs_card_apps_legend_mobile))
-        return ssb
+        ssb.append(formatBytesCompact(bytes))
+    }
+
+    private fun createInlineLegendDrawable(
+        textView: TextView,
+        @DrawableRes resId: Int
+    ): Drawable? {
+        val raw = ContextCompat.getDrawable(textView.context, resId) ?: return null
+        val sizePx = (textView.textSize * LEGEND_ICON_SIZE_RATIO).roundToInt().coerceAtLeast(1)
+        val wrapped = DrawableCompat.wrap(raw.mutate())
+        DrawableCompat.setTint(wrapped, textView.currentTextColor)
+        wrapped.setBounds(0, 0, sizePx, sizePx)
+        return wrapped
+    }
+
+    private class CenteredImageSpan(drawable: Drawable) : ImageSpan(drawable) {
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) {
+            val d = drawable
+            val fm = paint.fontMetricsInt
+            val lineCenter = y + (fm.ascent + fm.descent) / 2
+            val transY = lineCenter - d.bounds.height() / 2
+            canvas.save()
+            canvas.translate(x, transY.toFloat())
+            d.draw(canvas)
+            canvas.restore()
+        }
     }
 
     /**
@@ -2277,16 +2383,34 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun startTrafficLiveRefresh() {
-        if (trafficLiveRefreshJob?.isActive == true) return
+        val vpnActive = isVpnActivated
+        if (trafficLiveRefreshJob?.isActive == true && trafficLiveRefreshForVpn == vpnActive) return
         if (!isTrafficPageVisible()) return
 
-        trafficLiveRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
-            while (isActive && isTrafficPageVisible()) {
+        trafficLiveRefreshJob?.cancel()
+        trafficLiveRefreshForVpn = vpnActive
+        if (!vpnActive) {
+            trafficStatsAggregator.setLiveViewing(false)
+            trafficLiveRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
                 val snapshot = trafficStatsAggregator.liveSnapshot()
-                if (!isTrafficPageVisible()) break
-                renderTrafficPulse(snapshot)
-                if (!isVpnActivated) break
-                kotlinx.coroutines.delay(TrafficStatsAggregator.PUSH_INTERVAL_MS.milliseconds)
+                if (isTrafficPageVisible()) {
+                    renderTrafficPulse(snapshot)
+                }
+            }
+            return
+        }
+
+        trafficStatsAggregator.setLiveViewing(true)
+        trafficLiveRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                trafficStatsAggregator.liveTick.collect {
+                    if (!isTrafficPageVisible()) return@collect
+                    val snapshot = trafficStatsAggregator.liveSnapshot()
+                    if (!isTrafficPageVisible()) return@collect
+                    renderTrafficPulse(snapshot)
+                }
+            } finally {
+                trafficStatsAggregator.setLiveViewing(false)
             }
         }
     }
@@ -2294,6 +2418,8 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private fun stopTrafficLiveRefresh() {
         trafficLiveRefreshJob?.cancel()
         trafficLiveRefreshJob = null
+        trafficLiveRefreshForVpn = false
+        trafficStatsAggregator.setLiveViewing(false)
     }
 
     private fun syncTrafficLiveRefresh() {
@@ -2435,14 +2561,16 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                 p25 = rxSummary.p25,
                 p50 = rxSummary.p50,
                 p75 = rxSummary.p75,
-                p99 = rxSummary.p99
+                p99 = rxSummary.p99,
+                liveRate = if (isVpnActivated) state.liveRxBytesPerSec else null
             )
             txHud = TrafficSplineView.LaneHud(
                 totalLabel = formatBytesCompact(txTotal),
                 p25 = txSummary.p25,
                 p50 = txSummary.p50,
                 p75 = txSummary.p75,
-                p99 = txSummary.p99
+                p99 = txSummary.p99,
+                liveRate = if (isVpnActivated) state.liveTxBytesPerSec else null
             )
         }
 
@@ -3320,7 +3448,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         b.fhsAssistFallbackIcon.visibility = View.VISIBLE
         b.fhsAssistFallbackIcon.setColorFilter(mutedColor)
         b.fhsAssistFallbackIcon.alpha = 0.85f
-        b.fhsAssistLabelTxt.text = getString(R.string.bubble_quick_fixes_title)
+        b.fhsAssistLabelTxt.text = getString(R.string.firewall_mode_info_title)
         b.fhsAssistLabelTxt.setTextColor(mutedColor)
         b.fhsAssistLabelTxt.alpha = 0.85f
         b.fhsCardAssistLl.contentDescription =
@@ -3336,15 +3464,16 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         previewIcons: List<Drawable?>
     ) {
         val ctx = context ?: return
-        val totalBlockedCount = snapshot.totalBlockedAppsCount
+        val totalBlockedApps = snapshot.totalBlockedAppsCount
+        val totalBlockedDomains = snapshot.totalBlockedDomainsCount
         val allowedCount = snapshot.allowedApps.size
 
-        if (totalBlockedCount == 0 && allowedCount == 0) {
+        if (totalBlockedApps == 0 && totalBlockedDomains == 0 && allowedCount == 0) {
             b.fhsAssistIconStack.visibility = View.GONE
             b.fhsAssistFallbackIcon.visibility = View.VISIBLE
             b.fhsAssistFallbackIcon.setColorFilter(UIUtils.fetchColor(ctx, R.attr.accentGood))
             b.fhsAssistFallbackIcon.alpha = 1f
-            b.fhsAssistLabelTxt.text = getString(R.string.bubble_quick_fixes_title)
+            b.fhsAssistLabelTxt.text = getString(R.string.firewall_mode_info_title)
             b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.primaryLightColorText))
             b.fhsAssistLabelTxt.alpha = 1f
             b.fhsCardAssistLl.contentDescription =
@@ -3352,6 +3481,41 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                     R.string.two_argument_comma,
                     getString(R.string.firewall_bubble_title),
                     getString(R.string.bubble_empty_state_title)
+                )
+            return
+        }
+
+        val descParts = mutableListOf<String>()
+        if (totalBlockedApps > 0) {
+            descParts.add(getString(R.string.assist_blocked_apps_count, totalBlockedApps))
+        }
+        if (totalBlockedDomains > 0) {
+            descParts.add(getString(R.string.assist_blocked_domains_count, totalBlockedDomains))
+        }
+        if (allowedCount > 0) {
+            descParts.add(
+                getString(
+                    R.string.two_argument_space,
+                    allowedCount.toString(),
+                    getString(R.string.lbl_allowed).lowercase(Locale.getDefault())
+                )
+            )
+        }
+        val summaryDesc = descParts.reduce { acc, item -> getString(R.string.two_argument_comma, acc, item) }
+
+        if (totalBlockedApps == 0 && totalBlockedDomains > 0) {
+            b.fhsAssistIconStack.visibility = View.GONE
+            b.fhsAssistFallbackIcon.visibility = View.VISIBLE
+            b.fhsAssistFallbackIcon.setColorFilter(UIUtils.fetchColor(ctx, R.attr.accentBad))
+            b.fhsAssistFallbackIcon.alpha = 1f
+            b.fhsAssistLabelTxt.text = getString(R.string.lbl_blocked)
+            b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.accentBad))
+            b.fhsAssistLabelTxt.alpha = 1f
+            b.fhsCardAssistLl.contentDescription =
+                getString(
+                    R.string.two_argument_comma,
+                    getString(R.string.firewall_bubble_title),
+                    summaryDesc
                 )
             return
         }
@@ -3369,7 +3533,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             }
         }
 
-        val stackTotal = if (totalBlockedCount > 0) totalBlockedCount else allowedCount
+        val stackTotal = if (totalBlockedApps > 0) totalBlockedApps else allowedCount
         val overflow = stackTotal - FIREWALL_ASSIST_HOME_ICON_LIMIT
         if (overflow > 0) {
             b.fhsAssistOverflowTxt.visibility = View.VISIBLE
@@ -3379,7 +3543,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             b.fhsAssistOverflowTxt.visibility = View.GONE
         }
 
-        if (totalBlockedCount > 0) {
+        if (totalBlockedApps > 0) {
             b.fhsAssistLabelTxt.text = getString(R.string.lbl_blocked)
             b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.accentBad))
         } else {
@@ -3387,18 +3551,11 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             b.fhsAssistLabelTxt.setTextColor(UIUtils.fetchColor(ctx, R.attr.accentGood))
         }
         b.fhsAssistLabelTxt.alpha = 1f
-        val blockedDesc = getString(R.string.bubble_blocked_count, totalBlockedCount)
-        val allowedDesc =
-            getString(
-                R.string.two_argument_space,
-                allowedCount.toString(),
-                getString(R.string.lbl_allowed).lowercase(Locale.getDefault())
-            )
         b.fhsCardAssistLl.contentDescription =
             getString(
                 R.string.two_argument_comma,
                 getString(R.string.firewall_bubble_title),
-                getString(R.string.two_argument_comma, blockedDesc, allowedDesc)
+                summaryDesc
             )
     }
 
@@ -3575,6 +3732,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         _trafficPage?.apply {
             root.setOnClickListener(null)
             fhsTrafficChart.onSlotSelected = null
+            fhsTrafficChart.onPlotStartInsetChanged = null
         }
         _logsPage = null
         _topAppsPage = null

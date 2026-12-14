@@ -64,7 +64,7 @@
                     android:maxLines="1"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="@dimen/small_font_subheading_text"
-                    tools:text="● 116MB Wi-Fi · ● 32MB Mobile" />
+                    tools:text="● 116MB  ● 32MB" />
             </LinearLayout>
 
             <LinearLayout
@@ -109,7 +109,7 @@
                     android:maxLines="1"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="@dimen/small_font_subheading_text"
-                    tools:text="● 890MB Wi-Fi · ● 310MB Mobile" />
+                    tools:text="● 890MB  ● 310MB" />
             </LinearLayout>
         </LinearLayout>
 

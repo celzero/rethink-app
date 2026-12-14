@@ -134,6 +134,26 @@ private fun medianOf(values: MutableList<Long>): Long {
 }
 
 /**
+ * Returns the index of the sampled slot with the highest positive value in
+ * [values], breaking ties in favor of the most recent slot. Returns `-1` when
+ * no sampled slot has a positive value.
+ */
+internal fun findPeakSlotIndex(values: FloatArray, valid: BooleanArray): Int {
+    require(values.size == valid.size)
+    var bestIndex = -1
+    var bestValue = 0f
+    for (i in values.indices) {
+        if (!valid[i]) continue
+        val v = values[i]
+        if (v > 0f && v >= bestValue) {
+            bestValue = v
+            bestIndex = i
+        }
+    }
+    return bestIndex
+}
+
+/**
  * Resolves a tap to the tapped slot when sampled, or snaps to the nearest
  * sampled slot within [searchRadius] slots so narrow spikes remain easy to
  * inspect on dense 144-slot charts. Falls back to [tappedIndex] inside wide
@@ -188,6 +208,43 @@ internal fun formatCompactRate(bytesPerSec: Long, includePerSec: Boolean = true)
     }
 }
 
+/**
+ * Snaps a raw Y-axis ceiling (bytes/sec) up to a clean, whole-number SI bit-rate
+ * step (e.g. 10.3 Mbps -> 12 Mbps, 103.23 Mbps -> 125 Mbps).
+ */
+internal fun niceAxisScaleBytesPerSec(requiredBytesPerSec: Float): Float {
+    if (!requiredBytesPerSec.isFinite() || requiredBytesPerSec <= 0f) return 1f
+    val bps = requiredBytesPerSec.toDouble() * BITS_PER_BYTE
+    if (bps < 1.0) return (1.0 / BITS_PER_BYTE).toFloat()
+
+    var unitBase = 1.0
+    while (bps / unitBase >= 1000.0) {
+        unitBase *= 1000.0
+    }
+    val unitVal = bps / unitBase
+    val niceStep = NICE_AXIS_STEPS.firstOrNull { unitVal <= it } ?: 1000.0
+    return ((niceStep * unitBase) / BITS_PER_BYTE).toFloat()
+}
+
+/**
+ * Formats a Y-axis scale bound as a clean whole-number SI bit-rate without
+ * decimal places (e.g. `0bps`, `10Kbps`, `12Mbps`, `125Mbps`, `1Gbps`).
+ */
+internal fun formatAxisRate(bytesPerSec: Long, includePerSec: Boolean = true): String {
+    val bps = bytesPerSec.coerceAtLeast(0L).toDouble() * BITS_PER_BYTE
+    val perSec = if (includePerSec) "ps" else ""
+    return when {
+        bps >= AXIS_GBPS_ROUND_THRESHOLD ->
+            String.format(Locale.US, "%dGb%s", Math.round(bps / GBPS), perSec)
+        bps >= AXIS_MBPS_ROUND_THRESHOLD ->
+            String.format(Locale.US, "%dMb%s", Math.round(bps / MBPS), perSec)
+        bps >= AXIS_KBPS_ROUND_THRESHOLD ->
+            String.format(Locale.US, "%dKb%s", Math.round(bps / KBPS), perSec)
+        else ->
+            String.format(Locale.US, "%db%s", Math.round(bps), perSec)
+    }
+}
+
 internal fun formatCompactRateRange(
     lowBytesPerSec: Long,
     highBytesPerSec: Long,
@@ -205,6 +262,58 @@ internal fun formatCompactRateRange(
     } else {
         "$lowBase–$highBase"
     }
+}
+
+internal enum class HudTextRunKind {
+    VALUE,
+    UNIT,
+    SEPARATOR
+}
+
+internal data class HudTextRun(
+    val text: String,
+    val kind: HudTextRunKind
+)
+
+/**
+ * Splits a compact byte/rate string (e.g. `"148MB"`, `"48Kb–180Kbps"`) into
+ * contiguous numeric, lowercase unit, and separator runs so the canvas HUD can
+ * render numeric values prominently and unit suffixes smaller and softer.
+ */
+internal fun splitValueAndUnitRuns(text: String): List<HudTextRun> {
+    if (text.isEmpty()) return emptyList()
+
+    val runs = ArrayList<HudTextRun>()
+    var currentKind: HudTextRunKind? = null
+    val buffer = StringBuilder()
+
+    fun flush() {
+        val kind = currentKind ?: return
+        if (buffer.isEmpty()) return
+        val chunk = buffer.toString()
+        runs.add(
+            HudTextRun(
+                text = if (kind == HudTextRunKind.UNIT) chunk.lowercase(Locale.US) else chunk,
+                kind = kind
+            )
+        )
+        buffer.setLength(0)
+    }
+
+    for (c in text) {
+        val kind = when {
+            c.isLetter() -> HudTextRunKind.UNIT
+            c.isDigit() || c == '.' || c == ',' -> HudTextRunKind.VALUE
+            else -> HudTextRunKind.SEPARATOR
+        }
+        if (kind != currentKind) {
+            flush()
+            currentKind = kind
+        }
+        buffer.append(c)
+    }
+    flush()
+    return runs
 }
 
 internal fun smoothThreeBucketSeries(values: FloatArray, valid: BooleanArray): FloatArray {
@@ -342,3 +451,13 @@ private const val MBPS = 1_000_000.0
 private const val GBPS = 1_000_000_000.0
 private const val MBPS_ROUND_THRESHOLD = 999_500.0
 private const val GBPS_ROUND_THRESHOLD = 999_950_000.0
+private const val AXIS_KBPS_ROUND_THRESHOLD = 999.5
+private const val AXIS_MBPS_ROUND_THRESHOLD = 999_500.0
+private const val AXIS_GBPS_ROUND_THRESHOLD = 999_500_000.0
+
+private val NICE_AXIS_STEPS = doubleArrayOf(
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0,
+    10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0, 80.0,
+    100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 800.0,
+    1000.0
+)

@@ -43,16 +43,19 @@ import kotlin.math.roundToInt
  * order (most recent activity first).
  *
  * Two render modes:
- * - Allowed: the circular app icon sits vertically centered between an upper
- *   Upload bar (TX, theme upload sky blue, growing upward from the icon) and a
- *   lower Download bar (RX, theme download violet/plum, growing downward from
- *   the icon). Both directions share a single window-wide square-root-compressed
- *   scale across all upload and download totals so directional spikes are
- *   directly comparable. Within each half, unmetered (Wi-Fi) sits at full
- *   strength nearest the icon and metered (mobile data) stacks outward at a
- *   softer shade.
- * - Blocked: the app icon stays above a single rounded bar in theme-aware
- *   rose/crimson encoding the blocked-attempt count.
+ * - Allowed: the circular app icon sits at the top of each slot (aligned with
+ *   blocked mode), above two stacked pill bars separated by a small midline gap:
+ *   an upper Upload bar (TX, theme upload sky blue, growing upward from the
+ *   midline gap) and a lower Download bar (RX, theme download violet/plum,
+ *   growing downward from the midline gap). Both directions share a single
+ *   window-wide square-root-compressed scale across all upload and download
+ *   totals so directional spikes are directly comparable. Within each half,
+ *   unmetered (Wi-Fi) sits at full strength nearest the midline gap and
+ *   metered (mobile data) stacks outward at a softer shade, with both ends of
+ *   each bar and track pill-rounded.
+ * - Blocked: the app icon stays at the top of each slot above a single
+ *   double-ended rounded bar in theme-aware rose/crimson encoding the
+ *   blocked-attempt count.
  *
  * The view is intentionally not scrollable: all slots share the available
  * width so the top apps are visible (and swipe-safe inside a ViewPager2)
@@ -135,8 +138,6 @@ class AppHistogramView @JvmOverloads constructor(
     private val trackPath = Path()
     private val trackRect = RectF()
     private val selectionRect = RectF()
-    private val topHalfRadii = FloatArray(8)
-    private val bottomHalfRadii = FloatArray(8)
     private val fullBarRadii = FloatArray(8)
 
     private val cornerRadiusPx
@@ -218,35 +219,28 @@ class AppHistogramView @JvmOverloads constructor(
         barWidth = minOf(BAR_WIDTH_DP * density, slotWidth - SLOT_GAP_DP * density)
             .coerceAtLeast(2f)
 
-        if (blockedMode) {
-            iconTop = 0f
-            val iconGap = ICON_GAP_DP * density
-            barTop = iconSizePx + iconGap
-            barHeight = max(1f, height - barTop)
-        } else {
-            val centerY = height / 2f
-            iconTop = centerY - iconSizePx / 2f
-            val iconBarGap = ICON_BAR_GAP_DP * density
-            uploadTop = 0f
-            uploadBottom = (iconTop - iconBarGap).coerceAtLeast(1f)
-            uploadHalfHeight = (uploadBottom - uploadTop).coerceAtLeast(1f)
-            downloadTop = (iconTop + iconSizePx + iconBarGap).coerceAtMost(height - 1f)
-            downloadBottom = height.toFloat()
-            downloadHalfHeight = (downloadBottom - downloadTop).coerceAtLeast(1f)
+        val iconGap = ICON_GAP_DP * density
+        iconTop = 0f
+        barTop = (iconSizePx + iconGap).coerceAtMost(height.toFloat())
+        barHeight = max(0f, height - barTop)
+
+        if (!blockedMode) {
+            val layout = computeAllowedBarLayout(
+                totalHeight = height.toFloat(),
+                iconSizePx = iconSizePx,
+                iconGapPx = iconGap,
+                halfGapPx = HALF_BAR_GAP_DP * density
+            )
+            iconTop = layout.iconTop
+            uploadTop = layout.uploadTop
+            uploadBottom = layout.uploadBottom
+            uploadHalfHeight = (uploadBottom - uploadTop).coerceAtLeast(0f)
+            downloadTop = layout.downloadTop
+            downloadBottom = layout.downloadBottom
+            downloadHalfHeight = (downloadBottom - downloadTop).coerceAtLeast(0f)
         }
 
         val outerR = barWidth / 2f
-        val innerR = minOf(INNER_CORNER_DP * density, outerR)
-        topHalfRadii[0] = outerR; topHalfRadii[1] = outerR
-        topHalfRadii[2] = outerR; topHalfRadii[3] = outerR
-        topHalfRadii[4] = innerR; topHalfRadii[5] = innerR
-        topHalfRadii[6] = innerR; topHalfRadii[7] = innerR
-
-        bottomHalfRadii[0] = innerR; bottomHalfRadii[1] = innerR
-        bottomHalfRadii[2] = innerR; bottomHalfRadii[3] = innerR
-        bottomHalfRadii[4] = outerR; bottomHalfRadii[5] = outerR
-        bottomHalfRadii[6] = outerR; bottomHalfRadii[7] = outerR
-
         fullBarRadii.fill(outerR)
 
         maxTrafficValue = computeSharedTrafficMax(
@@ -449,31 +443,20 @@ class AppHistogramView @JvmOverloads constructor(
                     minSegmentPx
                 )
                 if (segH > 0f) {
-                    barClipPath.reset()
-                    barClipPath.addRoundRect(
-                        barLeftF,
-                        barTop,
-                        barRightF,
-                        barBottom,
-                        fullBarRadii,
-                        Path.Direction.CW
-                    )
-                    canvas.save()
-                    canvas.clipPath(barClipPath)
-                    drawSegment(
-                        canvas,
-                        barLeftF,
-                        barRightF,
-                        barBottom - segH,
-                        barBottom,
-                        colorBlockedBar
-                    )
-                    canvas.restore()
+                    val fillTop = (barBottom - segH).coerceAtLeast(barTop)
+                    clipDoubleEndedBar(canvas, barLeftF, fillTop, barRightF, barBottom) {
+                        drawSegment(
+                            canvas,
+                            barLeftF,
+                            barRightF,
+                            fillTop,
+                            barBottom,
+                            colorBlockedBar
+                        )
+                    }
                 }
             } else {
-                drawTrack(canvas, barLeftF, uploadTop, barRightF, uploadBottom, topHalfRadii)
-                drawTrack(canvas, barLeftF, downloadTop, barRightF, downloadBottom, bottomHalfRadii)
-
+                drawTrack(canvas, barLeftF, uploadTop, barRightF, uploadBottom, fullBarRadii)
                 val upSegs = computeStackedSegmentHeights(
                     primaryBytes = entry.unmeteredUploadBytes,
                     secondaryBytes = entry.meteredUploadBytes,
@@ -481,43 +464,36 @@ class AppHistogramView @JvmOverloads constructor(
                     availablePx = uploadHalfHeight,
                     minSegmentPx = minSegmentPx
                 )
-                if (upSegs.primaryPx > 0f || upSegs.secondaryPx > 0f) {
-                    barClipPath.reset()
-                    barClipPath.addRoundRect(
-                        barLeftF,
-                        uploadTop,
-                        barRightF,
-                        uploadBottom,
-                        topHalfRadii,
-                        Path.Direction.CW
-                    )
-                    canvas.save()
-                    canvas.clipPath(barClipPath)
-                    var upCursor = uploadBottom
-                    if (upSegs.primaryPx > 0f) {
-                        drawSegment(
-                            canvas,
-                            barLeftF,
-                            barRightF,
-                            upCursor - upSegs.primaryPx,
-                            upCursor,
-                            colorUploadUnmetered
-                        )
-                        upCursor -= upSegs.primaryPx
+                val upTotal = upSegs.primaryPx + upSegs.secondaryPx
+                if (upTotal > 0f) {
+                    val fillTop = (uploadBottom - upTotal).coerceAtLeast(uploadTop)
+                    clipDoubleEndedBar(canvas, barLeftF, fillTop, barRightF, uploadBottom) {
+                        var upCursor = uploadBottom
+                        if (upSegs.primaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                upCursor - upSegs.primaryPx,
+                                upCursor,
+                                colorUploadUnmetered
+                            )
+                            upCursor -= upSegs.primaryPx
+                        }
+                        if (upSegs.secondaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                upCursor - upSegs.secondaryPx,
+                                upCursor,
+                                colorUploadMetered
+                            )
+                        }
                     }
-                    if (upSegs.secondaryPx > 0f) {
-                        drawSegment(
-                            canvas,
-                            barLeftF,
-                            barRightF,
-                            upCursor - upSegs.secondaryPx,
-                            upCursor,
-                            colorUploadMetered
-                        )
-                    }
-                    canvas.restore()
                 }
 
+                drawTrack(canvas, barLeftF, downloadTop, barRightF, downloadBottom, fullBarRadii)
                 val downSegs = computeStackedSegmentHeights(
                     primaryBytes = entry.unmeteredDownloadBytes,
                     secondaryBytes = entry.meteredDownloadBytes,
@@ -525,41 +501,33 @@ class AppHistogramView @JvmOverloads constructor(
                     availablePx = downloadHalfHeight,
                     minSegmentPx = minSegmentPx
                 )
-                if (downSegs.primaryPx > 0f || downSegs.secondaryPx > 0f) {
-                    barClipPath.reset()
-                    barClipPath.addRoundRect(
-                        barLeftF,
-                        downloadTop,
-                        barRightF,
-                        downloadBottom,
-                        bottomHalfRadii,
-                        Path.Direction.CW
-                    )
-                    canvas.save()
-                    canvas.clipPath(barClipPath)
-                    var downCursor = downloadTop
-                    if (downSegs.primaryPx > 0f) {
-                        drawSegment(
-                            canvas,
-                            barLeftF,
-                            barRightF,
-                            downCursor,
-                            downCursor + downSegs.primaryPx,
-                            colorDownloadUnmetered
-                        )
-                        downCursor += downSegs.primaryPx
+                val downTotal = downSegs.primaryPx + downSegs.secondaryPx
+                if (downTotal > 0f) {
+                    val fillBottom = (downloadTop + downTotal).coerceAtMost(downloadBottom)
+                    clipDoubleEndedBar(canvas, barLeftF, downloadTop, barRightF, fillBottom) {
+                        var downCursor = downloadTop
+                        if (downSegs.primaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                downCursor,
+                                downCursor + downSegs.primaryPx,
+                                colorDownloadUnmetered
+                            )
+                            downCursor += downSegs.primaryPx
+                        }
+                        if (downSegs.secondaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                downCursor,
+                                downCursor + downSegs.secondaryPx,
+                                colorDownloadMetered
+                            )
+                        }
                     }
-                    if (downSegs.secondaryPx > 0f) {
-                        drawSegment(
-                            canvas,
-                            barLeftF,
-                            barRightF,
-                            downCursor,
-                            downCursor + downSegs.secondaryPx,
-                            colorDownloadMetered
-                        )
-                    }
-                    canvas.restore()
                 }
             }
 
@@ -573,6 +541,25 @@ class AppHistogramView @JvmOverloads constructor(
                 canvas.restore()
             }
         }
+    }
+
+    private inline fun clipDoubleEndedBar(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        drawSegments: () -> Unit
+    ) {
+        if (bottom <= top || right <= left) return
+        val radius = minOf((right - left) / 2f, (bottom - top) / 2f)
+        canvas.save()
+        canvas.clipPath(trackPath)
+        barClipPath.reset()
+        barClipPath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW)
+        canvas.clipPath(barClipPath)
+        drawSegments()
+        canvas.restore()
     }
 
     private fun drawTrack(
@@ -647,8 +634,7 @@ class AppHistogramView @JvmOverloads constructor(
         private const val SLOT_GAP_DP = 3f
         private const val ICON_SIZE_DP = 14f
         private const val ICON_GAP_DP = 5f
-        private const val ICON_BAR_GAP_DP = 3.5f
-        private const val INNER_CORNER_DP = 1.5f
+        private const val HALF_BAR_GAP_DP = 3f
         private const val MIN_SEGMENT_DP = 2f
 
         private const val MIN_TEXT_CONTRAST = 4.5
