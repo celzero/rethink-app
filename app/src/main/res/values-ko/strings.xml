@@ -121,7 +121,7 @@
     <string name="dns_explanation_firewall_connected" translatable="true">방화벽에 연결됨</string>
     <string name="status_protected_with_wg_private_dns" translatable="true">WireGuard 및 개인 DNS로 보호됨</string>
     <string name="status_dns_server_down" translatable="true">DNS 서버 다운</string>
-    <string name="status_no_internet" translatable="true">인터넷 연결 없음</string>
+    <string name="status_no_internet" translatable="true">인터넷 없음</string>
     <string name="lbl_listen_port" translatable="true">열린 포트</string>
     <string name="brave_dns_connect_mode_change_firewall" translatable="true">모드를 선택합니다.</string>
     <string name="slide_2_title" translatable="true">환영합니다</string>
@@ -201,7 +201,7 @@
     <string name="cd_custom_dns_proxy_name" translatable="true">프록시 %1$s</string>
     <string name="bsct_block" translatable="true">&lt;u&gt;이 앱을&lt;/u&gt; 차단, 무시, 제외, 격리하기</string>
     <string name="bsct_conn_block_desc_device" translatable="true">%1$s이 장치에서 차단됨</string>
-    <string name="bsct_conn_block_desc" translatable="true">%2$s에 의해 %1$s이 차단됨</string>
+    <string name="bsct_conn_block_desc" translatable="true">%2$s에 의해 %1$s 차단됨</string>
     <string name="always_on_dialog_heading" translatable="true">VPN 항상 켜기 비활성화</string>
     <string name="always_on_dialog_positive_btn" translatable="true">설정으로 가기</string>
     <string name="private_dns_dialog_positive" translatable="true">설정으로 이동</string>
@@ -253,7 +253,7 @@
     <string name="settings_custom_downloader_heading" translatable="true">인앱 다운로더 사용</string>
     <string name="settings_import_export_desc" translatable="true">수동으로 앱의 데이터와 설정을 백업하거나 복원합니다.</string>
     <string name="settings_app_notification_a13_heading" translatable="true">앱 알림</string>
-    <string name="settings_custom_downloader_desc" translatable="true">비활성화 된다면, Android에 내재된 <i>다운로드 관리자</i>가 사용됩니다</string>
+    <string name="settings_custom_downloader_desc" translatable="true">비활성화하면 Android의 내장 <i>다운로드 관리자</i>가 사용됩니다.</string>
     <string name="settings_import_export_heading" translatable="true">백업 &amp; 복원</string>
     <string name="about_web" translatable="true">링크</string>
     <string name="about_settings" translatable="true">시스템</string>
@@ -269,7 +269,7 @@
     <string name="settings_ip_network_desc" translatable="true">인터넷 프로토콜 버전을 선택하세요.</string>
     <string name="relative_time_yesterday" translatable="true">어제</string>
     <string name="settings_ip_network_heading" translatable="true">IP 버전 선택</string>
-    <string name="settings_allow_lan_desc" translatable="true">LAN, 루프백, 멀티캐스트, 링크 로컬 라우팅을 Rethink\'s VPN 터널에서 제외합니다.</string>
+    <string name="settings_allow_lan_desc" translatable="true">Rethink의 VPN 터널에서 LAN, 루프백, 브로드캐스트, 링크 로컬 라우팅을 제외합니다.</string>
     <string name="settings_ptrans_heading" translatable="true">IPv4 출구 강제</string>
     <string name="settings_https_heading" translatable="true">HTTP(S) 연결 프록시 설정</string>
     <string name="settings_lock_down_proxy_desc" translatable="true">VPN이 DNS 전용 모드에서 작동 중일때는 프록시를 설정할 수 없습니다.</string>
@@ -470,9 +470,9 @@
     <string name="dc_custom_block_heading" translatable="true">도메인 규칙</string>
     <string name="dc_local_block_heading" translatable="true">기기 내 차단 목록</string>
     <string name="dc_dns_website_heading" translatable="true">DNS 로그에 웹사이트 아이콘 표시</string>
-    <string name="dc_dns_website_desc" translatable="true"><i>nextdns.io</i> 및 <i>duckduckgo.com</i>에서 웹사이트 아이콘을 가져옵니다. 최대 350MB의 디스크 공간을 사용합니다</string>
+    <string name="dc_dns_website_desc" translatable="true"><i>nextdns.io</i> 및 <i>duckduckgo.com</i>에서 웹사이트 아이콘을 가져옵니다. 최대 350MB의 디스크 공간을 사용합니다.</string>
     <string name="dc_dns_leaks_heading" translatable="true">DNS 유출 방지</string>
-    <string name="dc_dns_leaks_desc" translatable="true">활성화되면, Rethink는 포트 53에서 모든 패킷을 캡처하고 사용자가 설정한 DNS 엔드포인트로 전달합니다</string>
+    <string name="dc_dns_leaks_desc" translatable="true">활성화되면, Rethink는 포트 53에서 모든 패킷을 캡처하고 사용자가 설정한 DNS 엔드포인트로 전달합니다.</string>
     <string name="cd_dns_proxy_error_text_3" translatable="true">잘못된 포트</string>
     <string name="cd_dns_crypt_dialog_title" translatable="true">DNSCrypt 리졸버 또는 중계 추가</string>
     <string name="dc_entries" translatable="true">%1$s 항목 »</string>
@@ -499,7 +499,7 @@
     <string name="dc_other_dns_heading" translatable="true">유형</string>
     <string name="dc_custom_dns_radio" translatable="true">기타 DNS</string>
     <string name="dc_check_update_heading" translatable="true">차단 목록 업데이트에 대한 프롬프트</string>
-    <string name="dc_check_update_desc" translatable="true"><i>3</i>일마다 차단 목록 업데이트 확인</string>
+    <string name="dc_check_update_desc" translatable="true"><i>3</i>일마다 차단 목록 업데이트를 확인합니다.</string>
     <string name="about_bravedns_explantion" translatable="true">Rethink는 안드로이드 기기에서 앱 활동을 모니터링하고 인터넷 검열을 우회하며 방화벽 앱을 운영하는 가장 쉬운 방법입니다.</string>
     <string name="about_bravedns_whoarewe" translatable="true">Rethink는 Amazon, IBM 및 Scientific Games의 전직 엔지니어가 이끄는 무료 오픈 소스 프로젝트입니다.</string>
     <string name="about_bug_report_desc" translatable="true">이메일 충돌 로그</string>
@@ -594,7 +594,7 @@
     <string name="fapps_unblock_dialog_message" translatable="true"><i>나열된</i> 앱에 대한 연결을 허용하시겠습니까?</string>
     <string name="settings_local_blocklist_version" translatable="true">버전: %1$s</string>
     <string name="dns_btm_resolved_doh_no_server" translatable="true">해결됨 %1$s</string>
-    <string name="hs_download_positive_play_store" translatable="true">업데이트 완료</string>
+    <string name="hs_download_positive_play_store" translatable="true">Play Store 열기</string>
     <string name="univ_ip_delete_dialog_positive" translatable="true">모두 삭제</string>
     <string name="univ_ip_delete_toast_success" translatable="true">모든 IP 규칙을 삭제했습니다.</string>
     <string name="fapps_info_bypass_msg" translatable="true">전역 방화벽 규칙을 우회합니다.</string>
@@ -642,7 +642,7 @@
     <string name="system_dns_connection_failure" translatable="true">현재 DNS 서버를 확인할 수 없습니다</string>
     <string name="copy_clipboard_label" translatable="true">URL</string>
     <string name="settings_local_blocklist_in_use" translatable="true">%1$s 사용 중인 차단 목록</string>
-    <string name="pause_desc" translatable="true">참고: %1$s 차단된 앱은 계속해서 방화벽으로 보호됩니다.</string>
+    <string name="pause_desc" translatable="true">참고: 차단된 앱 %1$s개는 계속해서 방화벽으로 보호됩니다.</string>
     <string name="other_dns_list_tab1" translatable="true">DoH</string>
     <string name="other_dns_list_tab2" translatable="true">Dnscrypt</string>
     <string name="firewall_rule_no_rule" translatable="true">규칙 없음</string>
@@ -743,7 +743,7 @@
     <string name="rt_filter_parent_selected" translatable="true">선택함</string>
     <string name="bsrf_clear_filter" translatable="true">지우기</string>
     <string name="dc_setting_dns_cache_heading" translatable="true">DNS 부스터</string>
-    <string name="dc_setting_dns_cache_desc" translatable="true">요청을 병합하고, 응답을 캐싱하고, 탄력적으로 오류 처리</string>
+    <string name="dc_setting_dns_cache_desc" translatable="true">요청을 병합하고, 응답을 캐싱하고, 탄력적으로 오류를 처리합니다.</string>
     <string name="dc_refresh_toast" translatable="true">새로고침 완료</string>
     <string name="lbbs_configure" translatable="true">구성</string>
     <string name="lbbs_copy" translatable="true">RDNS+ URL로 복사</string>
@@ -918,7 +918,7 @@
     <string name="ac_retry_options_after_split_desc" translatable="true">항상 검열 저항 기술을 적용합니다.</string>
     <string name="ac_toast_retry_disabled" translatable="true">아무 검열 저항 옵션을 골라 전략을 선택하세요.</string>
     <string name="console_log_title" translatable="true">앱 로그</string>
-    <string name="console_log_desc" translatable="true">로그에는 민감정보가 포함될 수 있습니다.</string>
+    <string name="console_log_desc" translatable="true">로그에는 민감정보가 포함될 수 있습니다. 로깅은 최대 3시간 동안 활성 상태로 유지되며, 그 이후에는 로그 수준을 오류 레벨로 되돌립니다. 단, 더 자세한 로그 수준으로 설정했다면 되돌리지 않습니다.</string>
     <string name="do_not_randomize_listen_port_title" translatable="true">WireGuard 수신 포트 고정</string>
     <string name="do_not_randomize_listen_port_desc" translatable="true">고급 모드에서 WireGuard 수신 포트를 고정한(무작위로 섞지 않은) 채로 유지합니다.</string>
     <string name="tcp_keep_alive_title" translatable="true">TCP 활성 시간 단축</string>
@@ -1021,7 +1021,7 @@
     <string name="ada_app_status_bypass_dns_firewall" translatable="true">전역 DNS 및 방화벽 규칙을 우회하는</string>
     <string name="ada_app_status_unknown" translatable="true">알 수 없는</string>
     <string name="ada_firewall_title" translatable="true">이 앱의 방화벽 규칙</string>
-    <string name="ada_network_log_title" translatable="true">이 앱의 네트워크 로그</string>
+    <string name="ada_network_log_title" translatable="true">이 앱의 네트워크 상태</string>
     <string name="ada_app_bypass_dns_firewall" translatable="true">DNS 및 방화벽 우회</string>
     <string name="bsdl_blocked_desc" translatable="true">%2$s에 의해 %1$s 차단됨</string>
     <string name="add_remove_apps" translatable="true">추가 / 제거 (앱 %1$s개)</string>
@@ -1103,7 +1103,7 @@
     <string name="adv_set_dial_timeout_title" translatable="true">유휴 제한시간</string>
     <string name="lbl_ultra_secure" translatable="true">강력한 보안</string>
     <string name="top_active_conns" translatable="true">상위 활성 연결</string>
-    <string name="adv_tasker_dialog_instructions" translatable="true">지침:\n 방송 메시지에 추가 정보 필요:\n • key: sender\n • value: 호출하는 앱의 패키지 이름\n\n 예: key:sender value:com.termux\n\n 지원하는 동작:\n • VPN 시작 – com.celzero.bravedns.intent.action.VPN_START\n • VPN 중단 – com.celzero.bravedns.intent.action.VPN_STOP</string>
+    <string name="adv_tasker_dialog_instructions" translatable="true">지침:\n 방송 메시지에 추가 정보 필요:\n • key: sender\n • value: 호출하는 앱의 패키지 이름\n\n 예: key:sender value:com.termux\n\n 지원하는 동작:\n • VPN 시작 – com.celzero.bravedns.intent.action.VPN_START\n • VPN 중단 – com.celzero.bravedns.intent.action.VPN_STOP\n\n WireGuard 동작 (상단의 WireGuard 자동화 기능을 켜야 함;\n 부가 키: wg_ids – 쉼표로 구분한 WireGuard 설정 ID, 예: 1,3):\n • WireGuard 시작 – com.celzero.bravedns.intent.action.WG_START\n • WireGuard 중단 – com.celzero.bravedns.intent.action.WG_STOP\n • WireGuard 일시중지 – com.celzero.bravedns.intent.action.WG_PAUSE\n • WireGuard 재개 – com.celzero.bravedns.intent.action.WG_RESUME</string>
     <string name="firewall_rule_exempt_dns_proxied_desc" translatable="true"><![CDATA[이 DNS 연결은 프록시를 통해 사용자 선호 DNS 엔드포인트로 포워딩되었습니다.<br/><br/> 변경하려면 DNS <i>설정</i> 화면에서 <i>DNS 유출 방지</i>를 끄세요.]]></string>
     <string name="firewall_rule_block_http_desc" translatable="true"><![CDATA[이 연결은 <i>안전하지 않은 HTTP</i> 연결을 사용한 것으로 보여 차단되었습니다.<br/><br/> 변경하려면 <i>전역</i> 탭으로 이동하세요.]]></string>
     <string name="firewall_rule_block_domain_desc" translatable="true"><![CDATA[사용자가 설정한 방화벽 규칙이 이 <i>도메인</i>을 차단했습니다.<br/><br/> 변경하려면 <i>앱별 방화벽</i> 화면으로 이동하세요.]]></string>
@@ -1257,10 +1257,150 @@
     <string name="lbl_off" translatable="true">끔</string>
     <string name="hsf_proxy_off_indicator" translatable="true">프록시 비활성</string>
     <string name="lbl_unknown" translatable="true">알 수 없음</string>
-    <string name="qs_relay_automation_dialog_title" translatable="true">자동화 켜짐</string>
-    <string name="qs_relay_automation_dialog_message" translatable="true">자동 위치 지정 기능이 켜져 있으며, 이 위치에도 영향을 끼칩니다. 진행하시겠습니까?</string>
+    <string name="qs_relay_automation_dialog_title" translatable="true">자동화 주의</string>
+    <string name="qs_relay_automation_dialog_message" translatable="true">다른 모든 활성 위치가 \'자동\' 위치를 통해 중계되므로, 자동화가 다른 모든 위치에도 적용됩니다. 진행하시겠습니까?</string>
     <string name="download_err_storage" translatable="true">공간이 충분하지 않거나 저장소에 오류가 있습니다. 기기 저장소를 확인하세요.</string>
     <string name="download_err_validation" translatable="true">차단 목록을 확인하거나 처리할 수 없습니다. 손상되었을 수 있습니다.</string>
     <string name="ci_dialog_error_invalid_cidr" translatable="true">올바른 CIDR이 아닙니다. IP 범위(예: 1.1.1.1-55)와 비트에 꼭 맞지 않는 와일드카드는 지원되지 않습니다. 1.1.1.0/24와 같이 CIDR 표기를 사용하세요.</string>
     <string name="hsf_vpn_lockdown_prepare_failure" translatable="true">다른 앱이 \"VPN 항상 켜기\" 및 \"연결 차단(VPN 제외)\"으로 설정되어 있으면 Rethink를 시작할 수 없습니다. 계속하려면 VPN 설정을 바꾸세요.</string>
+    <string name="lbl_enable" translatable="true">활성화</string>
+    <string name="lbl_app_rules" translatable="true">앱 규칙</string>
+    <string name="bsct_meta_destination" translatable="true">대상</string>
+    <string name="bsct_meta_activity" translatable="true">활동</string>
+    <string name="bsct_meta_info" translatable="true">정보</string>
+    <string name="hsf_rules_univ_label" translatable="true">전역 방화벽 규칙</string>
+    <string name="hsf_rules_ip_label" translatable="true">전역 IP 규칙</string>
+    <string name="hsf_rules_dom_label" translatable="true">전역 도메인 규칙</string>
+    <string name="hsf_rules_pager_desc" translatable="true">밀어서 전역 방화벽, IP, 도메인 규칙 보기</string>
+    <string name="logs_card_apps_count_label_allowed" translatable="true">데이터 사용</string>
+    <string name="logs_card_apps_count_label_blocked" translatable="true">차단</string>
+    <string name="logs_card_apps_totals" translatable="true">%1$s Wi-Fi · %2$s 모바일</string>
+    <string name="logs_card_apps_empty" translatable="true">아직 표시할 항목 없음</string>
+    <string name="logs_card_apps_legend_wifi" translatable="true">Wi-Fi</string>
+    <string name="logs_card_apps_legend_mobile" translatable="true">모바일</string>
+    <string name="logs_card_disabled_logs_hint" translatable="true">최근 활동을 보려면 로그 켜기</string>
+    <string name="bsdl_meta_resolver" translatable="true">리졸버</string>
+    <string name="bsdl_meta_query_type" translatable="true">쿼리 유형</string>
+    <string name="bsdl_open_domain_connections" translatable="true">열린 도메인 연결</string>
+    <string name="bsdl_meta_app" translatable="true">앱</string>
+    <string name="bsdl_meta_response" translatable="true">응답</string>
+    <string name="bsdl_meta_alias" translatable="true">별칭</string>
+    <string name="bsdl_meta_region" translatable="true">지역</string>
+    <string name="bsdl_rule_scope_app_title" translatable="true">이 앱에</string>
+    <string name="bsdl_rule_scope_app_title_fmt" translatable="true">%1$s에</string>
+    <string name="bsdl_rule_scope_global_title" translatable="true">모든 앱에</string>
+    <string name="bsdl_rule_status_none" translatable="true">규칙 없음</string>
+    <string name="bsdl_rule_status_blocked" translatable="true">차단함</string>
+    <string name="bsdl_rule_status_trusted" translatable="true">신뢰함</string>
+    <string name="download_update_dialog_message_play" translatable="true">Google Play에 앱의 새 버전이 있습니다. 업데이트하시겠습니까?</string>
+    <string name="pcap_delete_file_confirmation" translatable="true">%1$s 파일을 삭제하시겠습니까?</string>
+    <string name="pcap_mode_section_title" translatable="true">캡처 모드</string>
+    <string name="pcap_files_section_title" translatable="true">캡처한 파일</string>
+    <string name="pcap_empty_state" translatable="true">아직 pcap 파일이 없습니다. 패킷 캡처 시 쓴 파일이 여기에 나타납니다.</string>
+    <string name="pcap_delete_all_confirmation" translatable="true">캡처한 pcap 파일을 모두 삭제하시겠습니까? 만약 활성 캡처가 있다면 모두 중지됩니다.</string>
+    <string name="pcap_file_delete_failed_toast" translatable="true">%1$s 파일을 삭제하지 못했습니다</string>
+    <string name="pcap_active_file_label" translatable="true">활성 캡처</string>
+    <string name="pcap_view_file_desc" translatable="true">pcap 파일 보기</string>
+    <string name="pcap_open_failed_toast" translatable="true">열지 못했습니다</string>
+    <string name="pcap_open_folder" translatable="true">폴더 열기</string>
+    <string name="tasker_wg_automation_title" translatable="true">WireGuard 자동화</string>
+    <string name="tasker_allowed_apps_title" translatable="true">허용한 앱</string>
+    <string name="tasker_intent_reference_title" translatable="true">인텐트 참조</string>
+    <string name="notif_channel_wg_automation" translatable="true">WireGuard 자동화</string>
+    <string name="notif_channel_desc_wg_automation" translatable="true">외부 자동화 앱이 WireGuard를 시작, 중단, 일시중지, 재개하는 데 실패하면 알립니다</string>
+    <string name="wg_automation_notif_title" translatable="true">WireGuard 자동화</string>
+    <string name="wg_automation_notif_item" translatable="true">설정 #%1$d: %2$s</string>
+    <string name="wg_automation_notif_more" translatable="true">…외 %1$d개</string>
+    <string name="wg_automation_action_start" translatable="true">시작</string>
+    <string name="wg_automation_action_stop" translatable="true">중단</string>
+    <string name="wg_automation_action_pause" translatable="true">일시중지</string>
+    <string name="wg_automation_action_resume" translatable="true">재개</string>
+    <string name="wg_automation_action_failed" translatable="true">동작 실패, 다시 시도하세요</string>
+    <string name="recent_routed_apps_title" translatable="true">최근 라우팅한 앱</string>
+    <string name="recent_routed_apps_empty" translatable="true">아직 이 서버를 통해 라우팅한 앱이 없습니다.</string>
+    <string name="recent_routed_conn_count" translatable="true">연결 %1$s건</string>
+    <string name="recent_routed_view_logs" translatable="true">로그 모두 보기</string>
+    <string name="tv_open_action" translatable="true">열기 ›</string>
+    <string name="tv_rpn_stats_window_fmt" translatable="true">%1$d시간</string>
+    <string name="tv_rpn_stats_top_apps_fmt" translatable="true">상위 앱 · 최근 %1$d시간</string>
+    <string name="tv_rpn_stats_empty_fmt" translatable="true">최근 %1$d시간 동안 선택한 서버를 거친 연결이 없습니다.</string>
+    <string name="tv_rpn_stats_title" translatable="true">RPN 통계</string>
+    <string name="tv_rpn_stats_subtitle_fmt" translatable="true">최근 %1$d시간 동안 RPN 라우팅한 트래픽입니다.</string>
+    <string name="tv_rpn_stats_logs_subtitle" translatable="true">RPN 라우팅한 연결 각각을 확인합니다.</string>
+    <string name="bsdl_open_app_info" translatable="true">앱 정보 열기</string>
+    <string name="brbs_no_file_picker_backup" translatable="true">파일 선택기와 앱 폴더를 이용할 수 없습니다. 백업이 저장되지 않았습니다.</string>
+    <string name="brbs_backup_saved_app_folder_warning" translatable="true">백업이 %1$s에 저장됩니다. 이곳의 파일은 앱을 제거할 때 삭제됩니다.</string>
+    <string name="brbs_no_file_picker_restore" translatable="true">이 기기에 이용할 수 있는 파일 선택기가 없습니다.</string>
+    <string name="brbs_restore_folder_empty" translatable="true">%2$s에서 %1$s 백업을 찾지 못했습니다. 해당 위치에 백업 파일을 복사하고 다시 시도하세요.</string>
+    <string name="brbs_restore_pick_file_title" translatable="true">백업 파일 선택</string>
+    <string name="brbs_restore_pick_source_title" translatable="true">백업 복원</string>
+    <string name="brbs_restore_pick_source_browse" translatable="true">파일 탐색</string>
+    <string name="brbs_restore_pick_source_app_folder" translatable="true">앱 폴더에서</string>
+    <string name="brbs_backup_restore_in_progress" translatable="true">백업이나 복원이 이미 진행 중입니다</string>
+    <plurals name="wg_automation_notif_summary">
+        <item quantity="one">Couldn\'t %1$s %2$d of %3$d WireGuard config</item>
+        <item quantity="other">%2$d / %3$d WireGuard 구성을 %1$s할 수 없습니다</item>
+    </plurals>
+    <string name="ssv_filter_countries" description="Filter chip label on the stats screen to show or hide the country sections." translatable="true">국가</string>
+    <string name="ssv_filter_domains" description="Filter chip label on the stats screen to show or hide the domain sections." translatable="true">도메인</string>
+    <string name="ssv_filter_blocklist" description="Filter chip label on the stats screen to show or hide the blocklist section." translatable="true">차단 목록</string>
+    <string name="ssv_filter_ips" description="Filter chip label on the stats screen to show or hide the IP sections." translatable="true">IP</string>
+    <string name="wireguard_duplicate_keys_warning_title" translatable="true">WireGuard 키 중복</string>
+    <string name="wireguard_duplicate_keys_warning" translatable="true">이 WireGuard 키를 다른 활성 WireGuard에서 이미 사용하고 있습니다. 진행하면 양쪽 구성에서 연결 문제가 발생할 수 있습니다.</string>
+    <string name="conn_id_logs_empty" translatable="true">이 연결의 로그가 없습니다</string>
+    <string name="wg_automation_tasker_managed" translatable="true">외부 앱(Tasker 등)에서 관리됩니다. 이 구성의 앱 내 자동화는 비활성화되었습니다.</string>
+    <string name="lbl_wireguard_socks5" translatable="true">WireGuard 및 SOCKS5</string>
+    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
+    <string name="settings_socks5_apps_btn" translatable="true">앱 (%1$s)</string>
+    <string name="socks5_enable_cd" translatable="true">SOCKS5 프록시 사용</string>
+    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 프록시 켜짐</string>
+    <plurals name="settings_wireguard_heading_on">
+        <item quantity="one">%1$d WireGuard config is on</item>
+        <item quantity="other">WireGuard 구성 %1$d개 켜짐</item>
+    </plurals>
+    <string name="socks5_server_title" translatable="true">서버</string>
+    <string name="socks5_auth_title" translatable="true">인증 (선택)</string>
+    <string name="socks5_auth_none" translatable="true">인증 없음</string>
+    <string name="socks5_auth_user" translatable="true">사용자 이름: %1$s</string>
+    <string name="socks5_options_title" translatable="true">설정</string>
+    <string name="socks5_apps_desc" translatable="true">선택한 앱만 SOCKS5를 사용합니다. 이미 WireGuard 구성으로 라우팅한 앱은 회색으로 표시합니다.</string>
+    <string name="socks5_discard_title" translatable="true">저장하지 않은 변경 사항을 버리시겠습니까?</string>
+    <string name="socks5_discard" translatable="true">버리기</string>
+    <string name="socks5_all_apps_label" translatable="true">모든 앱</string>
+    <string name="socks5_simple_desc" translatable="true">WireGuard 구성으로 라우팅한 앱을 제외하고, 모든 앱이 SOCKS5를 사용합니다.</string>
+    <string name="ada_insights_uploaded" description="Label for the total upload volume of a single app in the app info insights view." translatable="true">업로드</string>
+    <string name="ada_insights_downloaded" description="Label for the total download volume of a single app in the app info insights view." translatable="true">다운로드</string>
+    <string name="settings_socks5_no_apps_hint" translatable="true">앱을 선택하지 않았습니다. SOCKS5는 사용자가 선택한 앱만 라우팅합니다.</string>
+    <string name="socks5_forwarder_title" translatable="true">포워더 앱</string>
+    <string name="socks5_unsaved" translatable="true">저장하지 않은 변경 사항</string>
+    <string name="socks5_revert" translatable="true">되돌리기</string>
+    <string name="socks5_saved_toast" translatable="true">SOCKS5 설정을 저장했습니다</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5가 모든 앱을 라우팅합니다. 먼저 SOCKS5를 고급 모드로 전환하세요.</string>
+    <string name="socks5_forwarder_value" translatable="true">포워더 앱: %1$s</string>
+    <string name="socks5_forwarder_desc" translatable="true">이 기기에서 SOCKS5 서버를 구동하는 앱입니다. 해당 앱의 자체 트래픽은 다시 SOCKS5로 돌아가지 않습니다.</string>
+    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard가 모든 앱을 라우팅합니다(간단 모드 또는 구성에서 모든 앱으로 설정됨). 모든 앱 트래픽을 SOCKS5로 전송하려면 먼저 해당 설정을 끄세요.</string>
+    <string name="dc_use_sys_dns_captive_heading" translatable="true">캡티브 포털에서 시스템 DNS 사용</string>
+    <string name="dc_use_sys_dns_captive_desc" translatable="true">캡티브 포털 로그인이 끝나기 전까지는 도메인 리졸빙에 시스템 DNS를 사용합니다.</string>
+    <string name="bsac_universal_rule_hint" translatable="true">이 도메인이나 IP에 전역 규칙이 존재합니다.</string>
+    <string name="ssv_filter_heading" description="Accessibility label for the stats filter chip row that toggles which sections are shown." translatable="true"></string>
+    <string name="ssv_filter_providers" description="Filter chip label on the stats screen to show or hide the ASN/provider sections." translatable="true">제공자</string>
+    <string name="recent_routed_app_included" translatable="true">%1$s 앱을 프록시로 다시 라우팅함</string>
+    <string name="recent_routed_app_excluded" translatable="true">%1$s 앱을 모든 프록시에서 제외함</string>
+    <string name="recent_routed_apps_hint" translatable="true">제외한 앱은 모든 프록시를 우회합니다</string>
+    <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s 앱은 이미 %2$s에서 라우팅합니다. 우선 그곳에서 제거하세요.</string>
+    <string name="proxy_app_routed_via" translatable="true">%1$s 경유 라우팅</string>
+    <string name="socks5_uptime" translatable="true">%1$s · 업타임 %2$s</string>
+    <string name="tasker_wg_automation_desc" translatable="true">신뢰하는 앱이 ID로 WireGuard 구성을 시작, 일시정지, 중단할 수 있도록 허용합니다. 켜면 WireGuard 자동화(모바일 데이터 전용 / SSID)를 앱 내부 대신 외장 앱에서 제어합니다.</string>
+    <string name="ssv_filter_heading" description="Accessibility label for the stats filter chip row that toggles which sections are shown." translatable="true">필터 섹션</string>
+    <string name="pcap_files_desc" translatable="true">패킷 캡처는 3시간 동안 활성 상태로 유지되며, 이후에는 중단되고 꺼짐 상태로 돌아갑니다.</string>
+    <string name="logs_card_apps_hint_allowed" translatable="true">데이터를 가장 많이 사용한 앱 · 최근 24시간</string>
+    <string name="logs_card_apps_hint_blocked" translatable="true">시도가 가장 많이 차단된 앱 · 최근 24시간</string>
+    <string name="ssv_blocklist_summary" description="Shows a blocklist name with the number of its tag sets that blocked domains, e.g. 'ads.example · 3 lists'." translatable="true">%1$s · 목록 %2$d개</string>
+    <string name="ssv_blocklists_heading" description="This label will appear on the stats screen as a header for the domains blocked per blocklist." translatable="true">차단 목록에서 가장 많이 차단됨</string>
+    <string name="logs_card_pager_desc" translatable="true">밀어서 활동과 상위 앱 사이를 전환합니다</string>
+    <string name="socks5_lockdown_loopback" translatable="true">Android의 \"연결 차단(VPN 제외)\" 설정이 켜진 경우 항상 켜짐: Android에서 VPN 외의 앱 연결을 차단하므로, 포워더 앱의 트래픽이 Rethink를 거치게 됩니다. <u>VPN 설정을 확인하세요</u>.</string>
+    <string name="dns_btm_info_via" translatable="true">%1$s, %2$s 경유</string>
+    <string name="dns_btm_info_on_device" translatable="true">기기에서</string>
+    <string name="dns_btm_resolved_anonymously" translatable="true">익명 리졸빙 시간 %1$s</string>
+    <string name="dns_btm_blocked" translatable="true">차단 시간 %1$s</string>
 </resources>
