@@ -145,6 +145,7 @@ class OneTimePurchaseProcessorTest {
             windowDays = 0
         )
         val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        coEvery { machine.paymentSuccessful(any()) } returns true
         val mintedFor = mutableListOf<String>()
         val acknowledgements = mutableListOf<Triple<String, String, String>>()
         val processor = processor(
@@ -192,6 +193,7 @@ class OneTimePurchaseProcessorTest {
             purchaseTime = now
         )
         val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        coEvery { machine.paymentSuccessful(any()) } returns true
         val orderHistoryCids = mutableListOf<String>()
         val processor = processor(
             cachedPlanId = "proxy-yearly-2",
@@ -249,6 +251,7 @@ class OneTimePurchaseProcessorTest {
         val calls = mutableListOf<String>()
         coEvery { machine.paymentSuccessful(any()) } answers {
             calls += "paymentSuccessful"
+            true
         }
 
         val acked = mockPurchase("token-acked", "cid-1", now - 60_000L).also {
@@ -358,6 +361,39 @@ class OneTimePurchaseProcessorTest {
         assertEquals(0, pendingCount)
         coVerify(exactly = 1) { machine.serverAckFailed(any()) }
         coVerify(exactly = 0) { machine.paymentSuccessful(any()) }
+    }
+
+    @Test
+    fun `PENDING purchase state invokes onPurchasePending and suppresses onPurchaseSucceeded when paymentSuccessful returns false`() = runTest {
+        val now = System.currentTimeMillis()
+        val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
+        coEvery { machine.paymentSuccessful(any()) } returns false
+        var pendingCount = 0
+        var succeededCount = 0
+        val validatedPayloads = mutableListOf<String>()
+        val proc = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            machine = machine,
+            acknowledgePurchase = { _, _, _, _ -> true to "server-ack-payload" },
+            validatePayload = { detail ->
+                validatedPayloads += detail.payload
+                detail
+            },
+            onPurchaseSucceeded = { succeededCount++ },
+            onPurchasePending = { pendingCount++ }
+        )
+
+        val pendingPurchase = mockPurchase("token-play-pending", "cid-1", now - 60_000L).also {
+            every { it.purchaseState } returns Purchase.PurchaseState.PENDING
+        }
+        proc.process(pendingPurchase, shouldEscalateToServer = false)
+        assertEquals(1, pendingCount)
+
+        val ackPurchase = mockPurchase("token-ack-blocked", "cid-1", now - 60_000L)
+        proc.process(ackPurchase, shouldEscalateToServer = true)
+        assertEquals(listOf("", "server-ack-payload"), validatedPayloads)
+        assertEquals(0, succeededCount)
     }
 
     private fun processor(

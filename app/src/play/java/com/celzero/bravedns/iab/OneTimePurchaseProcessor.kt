@@ -74,17 +74,17 @@ internal class OneTimePurchaseProcessor(
         private const val TAG = "InAppPurchaseProcessor"
 
         /**
-         * Backoff delays (ms) between server-ack retries for transient 5xx errors.
+         * Backoff delay (ms) between server-ack retries for transient 5xx errors.
          *
          * Attempt 0 fires immediately (no delay).
          * Attempt 1 waits ACK_RETRY_DELAYS_MS[0] before firing.
-         * Attempt 2 waits ACK_RETRY_DELAYS_MS[1] before firing.
          * Total attempts = ACK_RETRY_DELAYS_MS.size + 1.
          *
-         * After all retries are exhausted the purchase stays in PurchasePending
+         * Kept compact so outer × inner HTTP retries remain safely under the 60s UI timeout.
+         * After retries are exhausted the purchase stays in PurchasePending
          * so the next fetchPurchases cycle can retry automatically.
          */
-        private val ACK_RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L)
+        private val ACK_RETRY_DELAYS_MS = longArrayOf(3_000L)
 
         /** Min interval between order-history retries for a token after a failed fetch. */
         private const val ORDER_HISTORY_RETRY_MS = 10 * 60_000L
@@ -123,7 +123,8 @@ internal class OneTimePurchaseProcessor(
 
     private suspend fun buildPurchaseDetail(
         purchase: Purchase,
-        identity: PurchaseCidResolution?
+        identity: PurchaseCidResolution?,
+        serverAckPayload: String = ""
     ): PurchaseDetail? {
         val mname = "buildPurchaseDetail"
 
@@ -175,7 +176,7 @@ internal class OneTimePurchaseProcessor(
             accountId = accountId,
             // Never store the real device ID in PurchaseDetail; use sentinel only.
             deviceId = if (getDeviceId(accountId).isNotBlank()) SubscriptionStatus.DEVICE_ID_INDICATOR else "",
-            payload = purchase.developerPayload,
+            payload = serverAckPayload.ifEmpty { purchase.developerPayload },
             expiryTime = expiryTime,
             status = purchase.purchaseState.toSubscriptionStatusId(),
             // windowDays resolves via the plan first (a resolved 5-year option must not
@@ -358,6 +359,7 @@ internal class OneTimePurchaseProcessor(
                     val pd = buildPurchaseDetail(purchase)
                     if (pd != null) {
                         subscriptionStateMachine.completePurchase(pd)
+                        onPurchasePending?.invoke(purchase)
                     } else {
                         logd(mname, "INAPP pending purchase already past expiry; ignoring")
                     }
@@ -392,8 +394,11 @@ internal class OneTimePurchaseProcessor(
                 }
                 // paymentSuccessful -> handlePaymentSuccessful handles DB upsert
                 // and RPN activation (including its dedup guard).
-                subscriptionStateMachine.paymentSuccessful(pd)
-                onPurchaseSucceeded?.invoke(purchase)
+                if (subscriptionStateMachine.paymentSuccessful(pd)) {
+                    onPurchaseSucceeded?.invoke(purchase)
+                } else {
+                    loge(mname, "paymentSuccessful returned false for acknowledged INAPP token=${purchase.purchaseToken.take(8)}")
+                }
             } catch (e: Exception) {
                 loge(mname, "error processing acknowledged INAPP: ${e.message}", e)
                 safeNotifyFailed("Error processing acknowledged INAPP: ${e.message}", null)
@@ -449,7 +454,8 @@ internal class OneTimePurchaseProcessor(
             }
         val pd = buildPurchaseDetail(
             purchase,
-            purchaseCid.copy(storedDetail = currentStoredDetail)
+            purchaseCid.copy(storedDetail = currentStoredDetail),
+            serverAckPayload = (ackResult as? AckResult.Success)?.developerPayload.orEmpty()
         )
         if (pd == null) {
             logd(mname, "INAPP purchase access window expired during ack; marking expired")
@@ -466,10 +472,13 @@ internal class OneTimePurchaseProcessor(
                 // upsert, state-machine transition to Active, and RPN activation.
                 // Skip completePurchase to prevent a redundant DB write + the
                 // transient PurchasePending state between the two calls.
-                subscriptionStateMachine.paymentSuccessful(pdWithPayload)
-                onPurchaseSucceeded?.invoke(purchase)
-                try { onAckSuccess?.invoke(purchase) } catch (e: Exception) {
-                    loge(mname, "onAckSuccess callback failed (non-fatal): ${e.message}", e)
+                if (subscriptionStateMachine.paymentSuccessful(pdWithPayload)) {
+                    onPurchaseSucceeded?.invoke(purchase)
+                    try { onAckSuccess?.invoke(purchase) } catch (e: Exception) {
+                        loge(mname, "onAckSuccess callback failed (non-fatal): ${e.message}", e)
+                    }
+                } else {
+                    loge(mname, "paymentSuccessful returned false after server ack for token=${purchase.purchaseToken.take(8)}")
                 }
             }
 

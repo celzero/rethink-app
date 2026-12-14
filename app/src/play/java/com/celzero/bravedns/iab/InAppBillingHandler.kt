@@ -961,7 +961,11 @@ object InAppBillingHandler : KoinComponent {
 
                 val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
                 val candidateRowVersions = activeInAppRows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-                val validation = validateInAppRowsMissingFromPlay(activeInAppRows, candidateRowVersions)
+                val validation = validateInAppRowsMissingFromPlay(
+                    activeInAppRows,
+                    candidateRowVersions,
+                    requireConfirmedExpiry = true
+                )
                 val preservedRowIds = validation.preservedRowIds
                 val preservedTokens = activeInAppRows
                     .filter { it.id in preservedRowIds && it.purchaseToken.isNotBlank() }

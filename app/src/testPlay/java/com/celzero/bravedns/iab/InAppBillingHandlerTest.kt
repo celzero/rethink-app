@@ -1459,7 +1459,7 @@ class InAppBillingHandlerTest : KoinTest {
             BillingClient.ProductType.INAPP
         )
 
-        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(emptySet(), setOf(52), mapOf(missingRow.id to SubscriptionStateMachineV2.InAppRowVersion(missingRow)), setOf(52)) }
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(setOf("tok-missing"), setOf(51, 52), mapOf(missingRow.id to SubscriptionStateMachineV2.InAppRowVersion(missingRow)), setOf(52)) }
     }
 
     @Test
@@ -2664,6 +2664,56 @@ class InAppBillingHandlerTest : KoinTest {
                 setOf(consumedMasterRow.id),
                 mapOf(consumedMasterRow.id to snapshotVersion),
                 setOf(consumedMasterRow.id)
+            )
+        }
+    }
+
+    @Test
+    fun `empty INAPP snapshot requires server expiry confirmation for locally expired rows`() = runTest {
+        val pastExpiry = System.currentTimeMillis() - 60_000L
+        val row = SubscriptionStatus().apply {
+            id = 93
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-past-local"
+            accountId = "cid-local"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = pastExpiry
+            developerPayload = "payload"
+        }
+        val snapshotVersion = SubscriptionStateMachineV2.InAppRowVersion(row)
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-local") } returns "did-local"
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-local", "did-local", any(), row.purchaseToken)
+        } answers { QueryEntitlementResult.Transient(thirdArg()) }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf(row.purchaseToken),
+                setOf(row.id),
+                mapOf(row.id to snapshotVersion),
+                emptySet()
+            )
+        }
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-local", "did-local", any(), row.purchaseToken)
+        } answers { QueryEntitlementResult.Expired(thirdArg()) }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                emptySet(),
+                emptySet(),
+                mapOf(row.id to snapshotVersion),
+                emptySet()
             )
         }
     }

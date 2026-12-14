@@ -142,4 +142,24 @@ class RpnPurchaseAckServerResponseTest {
         ) as RpnPurchaseAckServerResponse.Err
         assertFalse(linkedErr.payload.isEntitlementExpired)
     }
+
+    @Test
+    fun `json null fields become null strings and linkedPurchaseId clears isSubscriptionExpired`() {
+        val body = """
+            {"error":"subscription expired","state":"SUBSCRIPTION_STATE_EXPIRED",
+             "linkedPurchaseId":"tok-older","sku":null,"ray":null}
+        """.trimIndent()
+        val result = RpnPurchaseAckServerResponse.from(body, 400) as RpnPurchaseAckServerResponse.Err
+
+        assertNull(result.payload.sku)
+        assertNull(result.payload.ray)
+        assertFalse(result.payload.isSubscriptionExpired)
+
+        val nullLinkedBody = """
+            {"error":"subscription expired","state":"SUBSCRIPTION_STATE_EXPIRED","linkedPurchaseId":null}
+        """.trimIndent()
+        val nullLinked = RpnPurchaseAckServerResponse.from(nullLinkedBody, 400) as RpnPurchaseAckServerResponse.Err
+        assertNull(nullLinked.payload.linkedPurchaseId)
+        assertTrue(nullLinked.payload.isSubscriptionExpired)
+    }
 }
