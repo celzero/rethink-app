@@ -34,10 +34,10 @@
     <color name="accentDownloadBlackPlus">#A595D8</color>
     <color name="accentUploadFrost">#82B6E6</color>
     <color name="accentDownloadFrost">#BBA8E8</color>
-    <color name="accentUploadLight">#2478D6</color>
-    <color name="accentDownloadLight">#8B4FD1</color>
-    <color name="accentUploadLightPlus">#2279C9</color>
-    <color name="accentDownloadLightPlus">#894EC9</color>
+    <color name="accentUploadLight">#1B66BD</color>
+    <color name="accentDownloadLight">#783EC0</color>
+    <color name="accentUploadLightPlus">#1964AD</color>
+    <color name="accentDownloadLightPlus">#783EC0</color>
 
     <color name="colorOnPrimaryDark">#061F24</color>
     <color name="colorOnPrimaryBlack">#071E2B</color>
@@ -46,12 +46,13 @@
     <color name="colorOnErrorBlackPlus">#2A090B</color>
     <color name="colorOnTertiaryDark">#241904</color>
 
-    <color name="border">#4B515C</color>
+    <color name="border">#646C7A</color>
     <color name="textViewBackground">#1A000000</color>
-    <color name="buttonBackground">#166875</color>
+    <color name="buttonBackground">#42C8DA</color>
     <color name="chipBackgroundColor">#166875</color>
     <color name="btmSheetBgColor">#1F2227</color>
     <color name="btmSheetCardBgColor">#292D34</color>
+    <color name="btmSheetBorder">#727B8A</color>
 
     <color name="tabIndicator">#42C8DA</color>
     <color name="colorControlActivated">#42C8DA</color>
@@ -184,7 +185,7 @@
     <color name="accentWarningBlack">#E0AD46</color>
 
     <color name="chipBackgroundColorBlack">#132E3B</color>
-    <color name="borderBlack">#4A4F57</color>
+    <color name="borderBlack">#5E6470</color>
     <color name="homeScreenBtnBackgroundBlack">#202328</color>
     <color name="buttonBackgroundBlack">#58B9EC</color>
     <color name="textViewBackgroundBlack">#0B0C0E</color>
@@ -312,12 +313,13 @@
     <color name="accentWarningBlackPlus">#E0AD46</color>
 
     <color name="chipBackgroundColorBlackPlus">#143426</color>
-    <color name="borderBlackPlus">#465C6B</color>
+    <color name="borderBlackPlus">#556F80</color>
     <color name="buttonBackgroundBlackPlus">#44C987</color>
     <color name="textViewBackgroundBlackPlus">#13222B</color>
     <color name="tabIndicatorBlackPlus">#44C987</color>
     <color name="btmSheetBgColorBlackPlus">#13222B</color>
     <color name="btmSheetCardBgColorBlackPlus">#1D303B</color>
+    <color name="btmSheetBorderBlackPlus">#647F91</color>
 
     <color name="colorControlActivatedBlackPlus">#44C987</color>
     <color name="colorControlActivatedBadBlackPlus">#F37E82</color>
@@ -371,7 +373,7 @@
     <color name="accentWarningBG">#E9BA56</color>
 
     <color name="cardBackgroundBG">#B3121419</color>
-    <color name="borderBG">#525864</color>
+    <color name="borderBG">#606774</color>
     <color name="btmSheetBgColorBG">#15171A</color>
 
     <color name="colorControlActivatedBG">#66C5F5</color>

@@ -19,11 +19,11 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
+                android:gravity="top"
                 android:orientation="horizontal"
-                android:paddingStart="20dp"
-                android:paddingTop="20dp"
-                android:paddingEnd="20dp"
+                android:paddingStart="16dp"
+                android:paddingTop="16dp"
+                android:paddingEnd="16dp"
                 android:paddingBottom="8dp">
 
                 <LinearLayout
@@ -37,11 +37,10 @@
                         style="@style/TextAppearance.Heading.HomeScreen"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:alpha="0.5"
-                        android:text="@string/app_name_small_case"
-                        app:autoSizeTextType="uniform"
-                        app:autoSizeMinTextSize="14sp"
-                        app:autoSizeMaxTextSize="@dimen/rethink_header_text" />
+                        android:alpha="0.55"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/app_name_small_case" />
 
                     <androidx.appcompat.widget.AppCompatTextView
                         style="@style/TextAppearance.SubHeading.HomeScreen"
@@ -73,7 +72,7 @@
                         android:insetBottom="4dp"
                         android:minWidth="0dp"
                         android:textAllCaps="false"
-                        app:cornerRadius="2dp"
+                        app:cornerRadius="12dp"
                         app:icon="@drawable/ic_view_list"
                         app:iconGravity="textStart"
                         app:iconPadding="0dp"
@@ -90,7 +89,7 @@
                         android:insetBottom="4dp"
                         android:minWidth="0dp"
                         android:textAllCaps="false"
-                        app:cornerRadius="2dp"
+                        app:cornerRadius="12dp"
                         app:icon="@drawable/ic_view_chart"
                         app:iconGravity="textStart"
                         app:iconPadding="0dp"
@@ -208,6 +207,8 @@
                 android:layout_marginTop="12dp"
                 android:layout_marginEnd="16dp"
                 app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:cardUseCompatPadding="false"
                 app:strokeColor="?attr/secondaryTextColor"
                 app:strokeWidth="1dp">
 
@@ -871,6 +872,8 @@
                     android:layout_marginTop="12dp"
                     android:layout_marginEnd="16dp"
                     app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:cardUseCompatPadding="false"
                     app:strokeColor="?attr/secondaryTextColor"
                     app:strokeWidth="1dp">
 
