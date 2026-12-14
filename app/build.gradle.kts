@@ -389,14 +389,13 @@ android {
     }
 
     if (hasTvReleaseSigningConfig) {
-        val tvRelease = signingConfigs.create("tvRelease") {
+        signingConfigs.create("tvRelease") {
             keyAlias = tvKsAlias
             keyPassword = tvKsPassphrase
             storeFile = file(requireNotNull(tvKsFile))
             storePassword = tvKsStorePassphrase
         }
-        buildTypes.getByName("release").signingConfig = tvRelease
-        logger.warn("rethink-tv: TV_RELEASE_KS_* env vars detected; 'release' build type will be signed with signingConfigs.tvRelease")
+        logger.warn("rethink-tv: TV_RELEASE_KS_* env vars detected; TV release variants will be signed with signingConfigs.tvRelease")
     } else {
         logger.warn("rethink-tv: TV_RELEASE_KS_* env vars NOT set; using the configured release signing config")
     }
@@ -425,6 +424,8 @@ tasks.withType<Test>().configureEach {
 }
 
 androidComponents {
+    val tvReleaseSigningConfig =
+        if (hasTvReleaseSigningConfig) android.signingConfigs.findByName("tvRelease") else null
     onVariants(selector().all()) { variant ->
         // Billing-capable TV RPN screens shared by play/website TV (fdroidTv stays unbilled).
         if (variant.flavorName == "playTv" || variant.flavorName == "websiteTv") {
@@ -432,6 +433,9 @@ androidComponents {
             variant.sources.kotlin?.addStaticSourceDirectory("src/tvBilling/java")
         }
         val isTvVariant = variant.productFlavors.any { it.second == "tv" }
+        if (isTvVariant && variant.buildType == "release" && tvReleaseSigningConfig != null) {
+            variant.signingConfig.setConfig(tvReleaseSigningConfig)
+        }
         val tvVersionOffset = if (isTvVariant) 100_000_000 else 0
         variant.outputs.forEach { output ->
             val abi =
