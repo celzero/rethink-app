@@ -812,7 +812,7 @@
     <string name="brbs_backup_restore_desc" translatable="true">无法跨版本使用</string>
     <string name="lbl_maybe_blocked" translatable="true">或被拦截</string>
     <string name="lbl_network" translatable="true">网络</string>
-    <string name="settings_allow_lan_desc" translatable="true">将局域网、环回、多播与本地链路路由排除于 Rethink 的 VPN 隧道外。</string>
+    <string name="settings_allow_lan_desc" translatable="true">将局域网、环回、广播与本地链路路由排除于 Rethink 的 VPN 隧道外。</string>
     <string name="settings_allow_lan_heading" translatable="true">勿路由私有 IP</string>
     <string name="lbl_delete" translatable="true">删除</string>
     <string name="lbl_private_key" translatable="true">私钥</string>
@@ -1401,4 +1401,36 @@
     <string name="tv_rpn_stats_empty_fmt" translatable="true">过去 %1$d 小时中还没有连接经过所选的服务器。</string>
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">检视单独的 RPN 路由的连接。</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$d 小时</string>
+    <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
+    <string name="proxy_app_routed_via" translatable="true">经 %1$s 路由</string>
+    <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s 已通过 %2$s 路由。先从那里删除它。</string>
+    <string name="settings_socks5_apps_btn" translatable="true">应用 (%1$s)</string>
+    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
+    <string name="settings_socks5_no_apps_hint" translatable="true">未选中应用。 SOCKS5 只路由你选择的应用。</string>
+    <string name="socks5_enable_cd" translatable="true">使用 SOCKS5 代理</string>
+    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 代理开启</string>
+    <plurals name="settings_wireguard_heading_on">
+        <item quantity="one">%1$d WireGuard-Konfig ist aktiv</item>
+        <item quantity="other">%1$d 个 WireGuard 配置处于开启状态</item>
+    </plurals>
+    <string name="socks5_server_title" translatable="true">服务器</string>
+    <string name="socks5_auth_title" translatable="true">身份认证（可选）</string>
+    <string name="socks5_auth_none" translatable="true">无身份认证</string>
+    <string name="socks5_auth_user" translatable="true">用户名：%1$s</string>
+    <string name="socks5_options_title" translatable="true">选项</string>
+    <string name="socks5_apps_desc" translatable="true">只有你选择的应用使用 SOCKS5。已通过 WireGuard 配置路由流量的应用会变灰。</string>
+    <string name="socks5_forwarder_title" translatable="true">转发器应用</string>
+    <string name="socks5_forwarder_desc" translatable="true">在这台设备上运行 SOCKS5 的应用。这个应用自己的流量永远不会被发送回 SOCKS5.</string>
+    <string name="socks5_forwarder_value" translatable="true">转发器应用：%1$s</string>
+    <string name="socks5_unsaved" translatable="true">未保存的更改</string>
+    <string name="socks5_revert" translatable="true">撤销</string>
+    <string name="socks5_saved_toast" translatable="true">已保存 SOCKS5 设置</string>
+    <string name="socks5_discard_title" translatable="true">丢弃未保存的更改？</string>
+    <string name="socks5_discard" translatable="true">丢弃</string>
+    <string name="socks5_simple_desc" translatable="true">所有应用均使用 SOCKS5，除了经 WireGuard 配置路由流量的应用。</string>
+    <string name="socks5_all_apps_label" translatable="true">所有应用</string>
+    <string name="socks5_all_apps_wg_conflict" translatable="true">Wireguard 正在路由所有应用的流量（简单模式或一个适用所有应用程序的配置）。要通过 SOCKS5 发送所有应用的流量请先关闭它。</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 正在路由所有应用的流量。先将 SOCKS5 切换到“高级”。</string>
+    <string name="socks5_uptime" translatable="true">%1$s · 已运行 %2$s</string>
+    <string name="socks5_lockdown_loopback" translatable="true">安卓系统的“拦截不使用 VPN 的连接”选项开启时始终启用：系统会拦截 VPN 外面的应用，因此转发器应用的流量流经 Rethink。<u>见 VPN 设置</u>。</string>
 </resources>
