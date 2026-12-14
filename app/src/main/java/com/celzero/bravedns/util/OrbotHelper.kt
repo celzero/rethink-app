@@ -37,7 +37,6 @@ import com.celzero.bravedns.receiver.NotificationActionReceiver
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.Constants.Companion.HTTP_PROXY_PORT
 import com.celzero.bravedns.util.Constants.Companion.SOCKS_DEFAULT_IP
 import com.celzero.bravedns.util.Constants.Companion.SOCKS_DEFAULT_PORT
@@ -160,6 +159,38 @@ class OrbotHelper(
     init {
         if (appConfig.isOrbotProxyEnabled()) {
             selectedProxyType = appConfig.getOrbotProxyType()
+            syncCompanionOrbotEndpoints(selectedProxyType)
+        }
+    }
+
+    private fun syncCompanionOrbotEndpoints(type: String) {
+        val needsSocks5 =
+            type == AppConfig.ProxyType.SOCKS5.name ||
+                type == AppConfig.ProxyType.HTTP_SOCKS5.name
+        val needsHttp =
+            type == AppConfig.ProxyType.HTTP.name ||
+                type == AppConfig.ProxyType.HTTP_SOCKS5.name
+        if (needsSocks5) {
+            socks5Ip = SOCKS_DEFAULT_IP
+            socks5Port = SOCKS_DEFAULT_PORT
+            orbotSocks5Ip = SOCKS_DEFAULT_IP
+            orbotSocks5Port = SOCKS_DEFAULT_PORT
+        } else {
+            socks5Ip = null
+            socks5Port = null
+            orbotSocks5Ip = null
+            orbotSocks5Port = null
+        }
+        if (needsHttp) {
+            httpsIp = SOCKS_DEFAULT_IP
+            httpsPort = HTTP_PROXY_PORT
+            orbotHttpIp = SOCKS_DEFAULT_IP
+            orbotHttpPort = HTTP_PROXY_PORT
+        } else {
+            httpsIp = null
+            httpsPort = null
+            orbotHttpIp = null
+            orbotHttpPort = null
         }
     }
 
@@ -232,13 +263,12 @@ class OrbotHelper(
      */
     suspend fun startOrbot(type: String) {
         selectedProxyType = type
-        socks5Ip = SOCKS_DEFAULT_IP
-        socks5Port = SOCKS_DEFAULT_PORT
-        httpsIp = SOCKS_DEFAULT_IP
-        httpsPort = HTTP_PROXY_PORT
-        setOrbotMode()
-        context.sendBroadcast(getOrbotStartIntent())
-        Logger.d(LOG_TAG_VPN, "request orbot start by broadcast")
+        syncCompanionOrbotEndpoints(type)
+        val ok = setOrbotMode()
+        if (ok) {
+            context.sendBroadcast(getOrbotStartIntent())
+            Logger.d(LOG_TAG_VPN, "request orbot start by broadcast")
+        }
     }
 
     /**
@@ -256,10 +286,7 @@ class OrbotHelper(
             )
         }
         selectedProxyType = AppConfig.ProxyType.NONE.name
-        orbotSocks5Ip = null
-        orbotSocks5Port = null
-        orbotHttpIp = null
-        orbotHttpPort = null
+        syncCompanionOrbotEndpoints(selectedProxyType)
         appConfig.removeProxy(AppConfig.ProxyType.NONE, AppConfig.ProxyProvider.ORBOT)
         persistentState.orbotConnectionStatus.postValue(false)
         context.sendBroadcast(getOrbotStopIntent())
@@ -275,7 +302,7 @@ class OrbotHelper(
         val pendingIntent =
             getActivityPendingIntent(
                 context,
-                Intent(context, AppLockActivity::class.java),
+                Utilities.getMainActivityIntent(context),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 mutable = false
             )
@@ -334,10 +361,11 @@ class OrbotHelper(
         )
     }
 
-    private fun setOrbotMode() {
-        io {
+    private suspend fun setOrbotMode(): Boolean {
+        return withContext(Dispatchers.IO) {
             Logger.i(LOG_TAG_VPN, "Initiate orbot start with type: $selectedProxyType")
 
+            var ok = true
             if (isTypeSocks5() && handleOrbotSocks5Update()) {
                 appConfig.addProxy(AppConfig.ProxyType.SOCKS5, AppConfig.ProxyProvider.ORBOT)
             } else if (isTypeHttp() && handleOrbotHttpUpdate()) {
@@ -345,9 +373,11 @@ class OrbotHelper(
             } else if (isTypeHttpSocks5() && handleOrbotSocks5Update() && handleOrbotHttpUpdate()) {
                 appConfig.addProxy(AppConfig.ProxyType.HTTP_SOCKS5, AppConfig.ProxyProvider.ORBOT)
             } else {
+                ok = false
                 uiCtx { stopOrbot(isInteractive = true) }
             }
             persistentState.orbotConnectionStatus.postValue(false)
+            ok
         }
     }
 
