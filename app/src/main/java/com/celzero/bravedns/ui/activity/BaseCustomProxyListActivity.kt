@@ -53,6 +53,7 @@ import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.restoreFrost
 import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
@@ -67,6 +68,7 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
     private lateinit var adapter: CustomProxyListAdapter
     private var latestEndpoints: List<ProxyEndpoint> = emptyList()
     private var toggleInProgress = false
+    private var refreshJob: Job? = null
 
     protected abstract val proxyMode: ProxyManager.ProxyMode
 
@@ -108,6 +110,12 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
     override fun onPause() {
         super.onPause()
         adapter.stopPolling()
+    }
+
+    override fun onDestroy() {
+        refreshJob?.cancel()
+        refreshJob = null
+        super.onDestroy()
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -197,22 +205,24 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
 
     private fun refreshUiItems() {
         val snapshot = latestEndpoints
-        lifecycleScope.launch(Dispatchers.IO) {
-            appConfig.migrateCustomProxyAllAppsIfNeeded()
-            ProxyManager.ensureLoaded()
+        val defaultFwdrApp = getString(R.string.settings_app_list_default_app)
+        refreshJob?.cancel()
+        refreshJob = lifecycleScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                appConfig.migrateCustomProxyAllAppsIfNeeded()
+                ProxyManager.ensureLoaded()
 
-            val protocolEnabled =
-                if (isHttp) {
-                    appConfig.isCustomHttpProxyEnabled()
-                } else {
-                    appConfig.isCustomSocks5Enabled()
-                }
+                val protocolEnabled =
+                    if (isHttp) {
+                        appConfig.isCustomHttpProxyEnabled()
+                    } else {
+                        appConfig.isCustomSocks5Enabled()
+                    }
 
-            val hasSelected = snapshot.any { it.isSelected }
-            val fallbackActiveId =
-                if (protocolEnabled && !hasSelected) snapshot.firstOrNull()?.id else null
+                val hasSelected = snapshot.any { it.isSelected }
+                val fallbackActiveId =
+                    if (protocolEnabled && !hasSelected) snapshot.firstOrNull()?.id else null
 
-            val items =
                 snapshot.map { ep ->
                     val profilePid = ProxyManager.customProxyId(ep.proxyMode, ep.id)
                     val isActive =
@@ -222,8 +232,7 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
                     val fwdrName =
                         ep.proxyAppName
                             ?.takeUnless {
-                                it.isBlank() ||
-                                    it == getString(R.string.settings_app_list_default_app)
+                                it.isBlank() || it == defaultFwdrApp
                             }
                             ?.let { FirewallManager.getAppInfoByPackage(it)?.appName ?: it }
                     CustomProxyUiItem(
@@ -234,15 +243,14 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
                         forwarderAppName = fwdrName,
                     )
                 }
-
-            withContext(Dispatchers.Main) {
-                if (isFinishing || isDestroyed) return@withContext
-                adapter.submitList(items)
-                val empty = items.isEmpty()
-                b.proxyListEmptyState.isVisible = empty
-                b.proxyListRecycler.isVisible = !empty
-                b.proxyListAddFab.isVisible = !empty
             }
+
+            if (isFinishing || isDestroyed) return@launch
+            adapter.submitList(items)
+            val empty = items.isEmpty()
+            b.proxyListEmptyState.isVisible = empty
+            b.proxyListRecycler.isVisible = !empty
+            b.proxyListAddFab.isVisible = !empty
         }
     }
 

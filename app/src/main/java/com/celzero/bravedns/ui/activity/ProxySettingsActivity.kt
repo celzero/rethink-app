@@ -499,7 +499,8 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
                 getString(R.string.settings_socks_forwarding_default_desc)
             return
         }
-        b.settingsActivitySocks5Heading.text = getString(R.string.settings_socks5_heading_on)
+        b.settingsActivitySocks5Heading.text =
+            getString(R.string.settings_proxy_heading_on, getString(R.string.lbl_socks5))
 
         io {
             val endpoint: ProxyEndpoint =
@@ -521,9 +522,8 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
                     name != hostPort
             val base =
                 getString(
-                    R.string.settings_socks5_status,
-                    endpoint.proxyIP,
-                    endpoint.proxyPort.toString(),
+                    R.string.two_argument_dot,
+                    hostPort,
                     statusText,
                 )
             val desc = if (showName) getString(R.string.two_argument_dot, name, base) else base
@@ -551,7 +551,8 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
             b.settingsActivityHttpProxyDesc.text = getString(R.string.settings_https_desc)
             return
         }
-        b.settingsActivityHttpProxyHeading.text = getString(R.string.settings_http_proxy_heading_on)
+        b.settingsActivityHttpProxyHeading.text =
+            getString(R.string.settings_proxy_heading_on, getString(R.string.lbl_http))
 
         io {
             val endpoint: ProxyEndpoint =
@@ -576,7 +577,7 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
                     name != displayEndpoint
             val base =
                 getString(
-                    R.string.settings_http_proxy_status,
+                    R.string.two_argument_dot,
                     displayEndpoint,
                     statusText,
                 )

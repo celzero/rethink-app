@@ -908,9 +908,11 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
         val ready = hasTunnel && isRpnActive && !anyTransitioning
         if (!anyRunning && totalCount > 1) {
             val allSelected = servers.all { serverKeyOf(it) in selectedKeys }
-            b.rmtServersAction.text = getString(
-                if (allSelected) R.string.rpn_remote_service_auto_only else R.string.rpn_remote_service_select_all
-            )
+            b.rmtServersAction.text = if (allSelected) {
+                getString(R.string.rpn_remote_service_auto_only)
+            } else {
+                getString(R.string.lbl_select_all).replaceFirstChar(Char::titlecase)
+            }
             b.rmtServersAction.setTextColor(resolveAttrColor(R.attr.accentGood))
             b.rmtServersAction.isClickable = ready
             b.rmtServersAction.isEnabled = ready
@@ -1130,7 +1132,7 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
                     isBusy && isStopping -> getString(R.string.rpn_remote_service_hero_stopping)
                     isBusy -> getString(R.string.rpn_remote_service_hero_starting)
                     isRunning -> getString(R.string.rpn_remote_service_hero_listening)
-                    isSelected -> getString(R.string.rpn_remote_service_selected_state)
+                    isSelected -> getString(R.string.rt_filter_parent_selected)
                     else -> getString(R.string.lbl_stopped)
                 }
                 vb.rmtSrvSubtitle.text = getString(R.string.two_argument_dot, cityOrAuto, statusLabel)

@@ -136,6 +136,10 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
     companion object {
         private const val EXTRA_PROXY_MODE = "extra_proxy_mode"
         private const val EXTRA_ENDPOINT_ID = "extra_endpoint_id"
+        private const val STATE_HTTP_SCHEME = "state_http_scheme"
+        private const val STATE_FWDR_PKG = "state_fwdr_pkg"
+        private const val STATE_ALL_APPS = "state_all_apps"
+        private const val STATE_AUTH_EXPANDED = "state_auth_expanded"
         private const val STATS_POLL_MS = 2_000L
 
         fun newCreateIntent(context: Context, proxyMode: Int): Intent {
@@ -176,6 +180,14 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
             intent.getIntExtra(EXTRA_PROXY_MODE, ProxyManager.ProxyMode.SOCKS5.value)
         endpointId = intent.getIntExtra(EXTRA_ENDPOINT_ID, 0)
 
+        if (savedInstanceState != null) {
+            preservedHttpScheme =
+                savedInstanceState.getString(STATE_HTTP_SCHEME, CustomProxyHelper.SCHEME_HTTP)
+            currentFwdrPkg = savedInstanceState.getString(STATE_FWDR_PKG).orEmpty()
+            currentAllApps = savedInstanceState.getBoolean(STATE_ALL_APPS, false)
+            authExpanded = savedInstanceState.getBoolean(STATE_AUTH_EXPANDED, false)
+        }
+
         onBackPressedDispatcher.addCallback(this, discardCallback)
         setupStaticUi()
         setupListeners()
@@ -193,6 +205,14 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
         super.onPause()
         statsJob?.cancel()
         statsJob = null
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_HTTP_SCHEME, preservedHttpScheme)
+        outState.putString(STATE_FWDR_PKG, currentFwdrPkg)
+        outState.putBoolean(STATE_ALL_APPS, currentAllApps)
+        outState.putBoolean(STATE_AUTH_EXPANDED, authExpanded)
     }
 
     private fun applyEdgeToEdgeAndImeInsets() {
@@ -231,14 +251,8 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
             )
         b.portLayout.placeholderText =
             if (isHttp) CustomProxyHelper.DEFAULT_HTTP_PORT.toString() else "9050"
-        b.allAppsDesc.text =
-            getString(
-                if (isHttp) R.string.http_route_all_apps_desc else R.string.socks5_route_all_apps_desc
-            )
-        b.forwarderDesc.text =
-            getString(
-                if (isHttp) R.string.http_proxy_forwarder_desc else R.string.socks5_forwarder_desc
-            )
+        b.allAppsDesc.text = getString(R.string.proxy_route_all_apps_desc)
+        b.forwarderDesc.text = getString(R.string.proxy_forwarder_desc)
         updateTitleAndButtons()
     }
 
@@ -327,6 +341,7 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
     }
 
     private fun loadInitialState(fillForm: Boolean) {
+        val fwdrPkgOverride = if (fillForm) null else currentFwdrPkg
         lifecycleScope.launch(Dispatchers.IO) {
             appConfig.migrateCustomProxyAllAppsIfNeeded()
             ProxyManager.ensureLoaded()
@@ -395,12 +410,11 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
             val appCount =
                 if (profilePid.isNotEmpty()) ProxyManager.getAppCountForProxy(profilePid) else 0
             val fwdrPkg = ep?.proxyAppName.orEmpty()
-            val fwdrDisplay = resolveForwarderAppName(fwdrPkg)
+            val fwdrDisplay = resolveForwarderAppName(fwdrPkgOverride ?: fwdrPkg)
 
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed) return@withContext
                 loadedEndpoint = ep
-                preservedHttpScheme = scheme
                 isCurrentlyActive = active
                 baselineName = parsedName
                 baselineHost = parsedHost
@@ -409,14 +423,17 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
                 baselinePass = parsedPass
                 baselineFwdrPkg = fwdrPkg
                 baselineAllApps = allApps
-                currentFwdrPkg = fwdrPkg
-                currentAllApps = allApps
                 currentAppCount = appCount
 
                 if (fillForm) {
+                    preservedHttpScheme = scheme
+                    currentFwdrPkg = fwdrPkg
+                    currentAllApps = allApps
                     applyBaselineToForm()
+                    setAuthExpanded(parsedUser.isNotEmpty() || parsedPass.isNotEmpty())
+                } else {
+                    setAuthExpanded(authExpanded)
                 }
-                setAuthExpanded(parsedUser.isNotEmpty() || parsedPass.isNotEmpty())
                 updateAuthPill()
                 updateForwarderUi(fwdrDisplay)
                 updateRoutingUi()
@@ -888,10 +905,7 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
                     } else {
                         showToastUiCentered(
                             this@CustomProxyEditorActivity,
-                            getString(
-                                if (isHttp) R.string.http_proxy_saved_toast
-                                else R.string.socks5_saved_toast
-                            ),
+                            getString(R.string.proxy_saved_toast),
                             Toast.LENGTH_SHORT,
                         )
                         finish()
@@ -1040,7 +1054,7 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
         val dialog =
             MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
                 .setTitle(R.string.socks5_discard_title)
-                .setPositiveButton(R.string.socks5_discard) { _, _ ->
+                .setPositiveButton(R.string.notif_dialog_pause_dialog_negative) { _, _ ->
                     discardCallback.isEnabled = false
                     finish()
                 }

@@ -753,7 +753,7 @@
         android:id="@+id/editor_bottom_bar"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="?attr/background"
+        android:background="?attr/cardBackgroundColor"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
