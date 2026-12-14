@@ -72,10 +72,22 @@ object VpnController : KoinComponent {
         vpnStartElapsedTime = SystemClock.elapsedRealtime()
     }
 
+    private fun serviceAppContext(): Context? {
+        return try {
+            rvpn?.applicationContext
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun onVpnDestroyed() {
+        val ctx = serviceAppContext()
         rvpn = null
+        vpnState = null
         states = null
         vpnStartElapsedTime = SystemClock.elapsedRealtime()
+        connectionStatus.postValue(null)
+        ctx?.let { QuickSettingsTileHelper.requestTileUpdate(it) }
     }
 
     fun uptimeMs(): Long {
@@ -108,8 +120,12 @@ object VpnController : KoinComponent {
     }
 
     private fun updateState(state: BraveVPNService.State?) {
+        val prevState = vpnState
         vpnState = state
         connectionStatus.postValue(state)
+        if (prevState != state) {
+            serviceAppContext()?.let { QuickSettingsTileHelper.requestTileUpdate(it) }
+        }
     }
 
     fun start(context: Context, autoAttempt: Boolean = false) {
@@ -147,29 +163,29 @@ object VpnController : KoinComponent {
         }
     }
 
-    fun stop(reason: String, context: Context, userInitiated: Boolean = true) {
-        Logger.i(LOG_TAG_VPN, "VPN Controller stop with context: $context")
-        vpnState = null
+    private fun prepareStop(context: Context): BraveVPNService? {
+        val prevState = vpnState
         onConnectionStateChanged(null)
         val b = rvpn
         if (b == null) {
             persistentState.setVpnEnabled(false)
-            return
+            return null
         }
-        b.signalStopService(reason, userInitiated)
+        if (prevState == null || serviceAppContext() == null) {
+            QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
+        }
+        return b
+    }
+
+    fun stop(reason: String, context: Context, userInitiated: Boolean = true) {
+        Logger.i(LOG_TAG_VPN, "VPN Controller stop with context: $context")
+        prepareStop(context)?.signalStopService(reason, userInitiated)
     }
 
     // stop that suspends until the vpn adapter teardown completes
     suspend fun stopAwait(reason: String, context: Context, userInitiated: Boolean = true) {
         Logger.i(LOG_TAG_VPN, "VPN Controller stop-await with context: $context")
-        vpnState = null
-        onConnectionStateChanged(null)
-        val b = rvpn
-        if (b == null) {
-            persistentState.setVpnEnabled(false)
-            return
-        }
-        b.signalStopServiceAwait(reason, userInitiated)
+        prepareStop(context)?.signalStopServiceAwait(reason, userInitiated)
     }
 
     @Suppress("DEPRECATION")

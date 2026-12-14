@@ -27,6 +27,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.QuickSettingsTileHelper
 import com.celzero.bravedns.service.VpnController
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -47,29 +48,40 @@ class BootStartWorker(context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         val eventType = inputData.getString(KEY_EVENT_TYPE) ?: BOOT_COMPLETE_EVENT
 
+        if (!canAutoStartVpn(eventType)) {
+            QuickSettingsTileHelper.requestTileUpdate(applicationContext)
+            return Result.success()
+        }
+
+        Logger.i(LOG_TAG_VPN, "attempting to auto-start VPN, event $eventType")
+        VpnController.start(applicationContext, autoAttempt = true)
+        return Result.success()
+    }
+
+    private fun canAutoStartVpn(eventType: String): Boolean {
         // MY_PACKAGE_REPLACED is intentionally exempt from this check so an app update
         // can restore a previously-running VPN.
         if (eventType != PACKAGE_REPLACED_EVENT && !persistentState.prefAutoStartBootUp) {
             Logger.i(LOG_TAG_VPN, "auto-start not enabled, skipping boot start, event $eventType")
-            return Result.success()
+            return false
         }
 
         if (!VpnController.state().activationRequested) {
             Logger.i(LOG_TAG_VPN, "vpn not active before shutdown, skipping boot start, event $eventType")
-            return Result.success()
+            return false
         }
 
         // If always-on is enabled the OS is expected to bring the VPN up on its own.
         if (VpnController.isAlwaysOn(applicationContext)) {
             Logger.i(LOG_TAG_VPN, "always-on vpn enabled, OS should take care, $eventType")
-            return Result.success()
+            return false
         }
 
         // The app UI (e.g. HomeScreenFragment) may also auto-start the VPN around the same
         // time (app update / process restart). Skip if the VPN is already active.
         if (VpnController.hasTunnel()) {
             Logger.i(LOG_TAG_VPN, "vpn already active, skipping boot start, event $eventType")
-            return Result.success()
+            return false
         }
 
         val prepareVpnIntent =
@@ -78,23 +90,21 @@ class BootStartWorker(context: Context, params: WorkerParameters) :
                 VpnService.prepare(applicationContext)
             } catch (_: NullPointerException) {
                 Logger.w(LOG_TAG_VPN, "device does not support system-wide VPN mode")
-                return Result.success()
+                return false
             } catch (e: IllegalStateException) {
                 // VpnService.prepare() throws IllegalStateException("Unavailable in lockdown
                 // mode") when another VPN app is set as Always-on VPN with "Block connections
                 // without VPN" enabled. Skip auto-start in that case.
                 Logger.w(LOG_TAG_VPN, "vpn unavailable: in lockdown mode, skipping boot start", e)
-                return Result.success()
+                return false
             }
 
         if (prepareVpnIntent != null) {
             Logger.i(LOG_TAG_VPN, "vpn not prepared, skipping boot start, event $eventType")
-            return Result.success()
+            return false
         }
 
-        Logger.i(LOG_TAG_VPN, "attempting to auto-start VPN, event $eventType")
-        VpnController.start(applicationContext, autoAttempt = true)
-        return Result.success()
+        return true
     }
 
     companion object {

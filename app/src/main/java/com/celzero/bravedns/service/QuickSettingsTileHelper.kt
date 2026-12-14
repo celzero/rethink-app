@@ -16,8 +16,10 @@ limitations under the License.
 
 package com.celzero.bravedns.service
 
+import android.app.UiModeManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.service.quicksettings.TileService
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Utilities
@@ -29,12 +31,24 @@ import com.celzero.bravedns.util.Utilities
  */
 object QuickSettingsTileHelper {
 
+    private fun isTvDevice(context: Context): Boolean {
+        if (Utilities.isTvFlavour()) return true
+        return try {
+            val uiModeManager =
+                context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // rebind the tile so onStartListening() can get its current state. tile
     // updates pushed while the tile is not listening are silently dropped by
     // SystemUI; without this push, the tile keeps showing its last state.
     fun requestTileUpdate(context: Context) {
         // TileService.requestListeningState() is API 24+; minSdk is 23.
         if (!Utilities.isAtleastN()) return
+        if (isTvDevice(context)) return
         try {
             TileService.requestListeningState(
                 context,

@@ -23,6 +23,7 @@ import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.AppUpdater
 import com.celzero.bravedns.service.InAppMessageProvider
 import com.celzero.bravedns.service.PlayInAppMessageProvider
+import com.celzero.bravedns.service.QuickSettingsTileHelper
 import com.celzero.bravedns.util.FirebaseErrorReporting
 import com.celzero.bravedns.util.GoReportingHandler
 import com.celzero.bravedns.util.Logger
@@ -72,6 +73,7 @@ class RethinkDnsApplicationPlay : Application(), Configuration.Provider {
         }
 
         RethinkDnsApplication.maybeForceTvDebugTestMode(this)
+        QuickSettingsTileHelper.requestTileUpdate(this)
 
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
