@@ -773,7 +773,7 @@ object FirewallManager : KoinComponent {
         } catch (e: Exception) {
             Logger.w(LOG_TAG_FIREWALL, "updateUid failed for ($oldUid, $pkg) -> $newUid; attempting delete+insert fallback", e)
             try {
-                val ai = getAppInfoByUid(newUid)
+                val ai = mutatedAi ?: getAppInfoByUidAndPackage(newUid, pkg)
                 if (ai != null) {
                     db.deletePackage(oldUid, pkg)
                     db.insert(ai)

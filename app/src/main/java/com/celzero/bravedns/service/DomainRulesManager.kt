@@ -67,6 +67,8 @@ object DomainRulesManager : KoinComponent {
 
     private const val KV_SEP = ":"
     private const val BULK_CHUNK_SIZE = 2_500
+    private const val TEMP_REMAP_UID_BASE = -100_000_000
+    @Volatile private var loaded = false
 
     enum class Status(val id: Int) {
         NONE(0),
@@ -156,10 +158,17 @@ object DomainRulesManager : KoinComponent {
         return ("${status}$KV_SEP${proxyId}$KV_SEP${proxyCC}")
     }
 
+    suspend fun ensureLoaded() {
+        if (!loaded) {
+            load()
+        }
+    }
+
     suspend fun load(): Long {
         trie.clear()
         trustedTrie.clear()
         trustedMap.clear()
+        selectedCCs.clear()
         db.getAllCustomDomains().forEach { cd ->
             // adding as part of defensive programming, even adding these rules to cache will
             // not cause any issues, but to avoid unnecessary entries in the trie, skipping these
@@ -174,6 +183,7 @@ object DomainRulesManager : KoinComponent {
             maybeAddToTrustedMap(cd)
             if (cd.proxyCC.isNotEmpty()) selectedCCs.add(cd.proxyCC)
         }
+        loaded = true
         val trieLen = trie.len()
         Logger.i(LOG_TAG_DNS, "DomainRulesManager: loaded $trieLen rules from db")
         return trieLen
@@ -493,9 +503,12 @@ object DomainRulesManager : KoinComponent {
     }
 
     suspend fun deleteRulesByUid(uid: Int) {
+        val existing = db.getDomainsByUID(uid)
+        existing.forEach { cd ->
+            removeFromTrie(cd)
+        }
         db.deleteRulesByUid(uid)
-        val rulesDeleted = trie.delAll(uid.toString())
-        Logger.i(LOG_TAG_DNS, "rules deleted from trie for $uid: $rulesDeleted")
+        Logger.i(LOG_TAG_DNS, "rules deleted from trie for $uid: ${existing.size}")
         clearTrustedMap(uid)
     }
 
@@ -619,15 +632,32 @@ object DomainRulesManager : KoinComponent {
     }
 
     suspend fun updateUids(uids: List<Int>, newUids: List<Int>) {
+        val pairs =
+            uids.zip(newUids)
+                .filter { (oldUid, newUid) ->
+                    oldUid != newUid &&
+                        oldUid != Constants.UID_EVERYBODY &&
+                        newUid != Constants.UID_EVERYBODY
+                }
+                .distinct()
+        if (pairs.isEmpty()) return
+
         val dms = db.getAllCustomDomains()
-        for (i in uids.indices) {
-            val uid = uids[i]
-            val newUid = newUids[i]
-            if (dms.any { it.uid == uid }) {
-                updateUid(uid, newUid)
-            }
+        val activePairs = pairs.filter { (oldUid, _) -> dms.any { it.uid == oldUid } }
+        if (activePairs.isEmpty()) return
+
+        // Two-phase remapping prevents rule clobbering when two apps swap or chain UIDs
+        // (e.g. 10100 -> 10101 and 10101 -> 10100) across backup/restore.
+        activePairs.forEachIndexed { index, (oldUid, _) ->
+            val tempUid = TEMP_REMAP_UID_BASE - index
+            db.updateUid(oldUid, tempUid)
         }
-        Logger.i(LOG_TAG_FIREWALL, "domain rules updated")
+        activePairs.forEachIndexed { index, (_, newUid) ->
+            val tempUid = TEMP_REMAP_UID_BASE - index
+            db.updateUid(tempUid, newUid)
+        }
+        load()
+        Logger.i(LOG_TAG_FIREWALL, "domain rules updated (${activePairs.size} uid mappings)")
     }
 
     suspend fun updateUid(uid: Int, newUid: Int) {
@@ -656,8 +686,10 @@ object DomainRulesManager : KoinComponent {
         }
     }
 
-    private fun clearTrie(uid: Int) {
-        trie.delAll(uid.toString())
+    private suspend fun clearTrie(uid: Int) {
+        db.getDomainsByUID(uid).forEach { cd ->
+            removeFromTrie(cd)
+        }
     }
 
     suspend fun setCC(cd: CustomDomain, cc: String) {

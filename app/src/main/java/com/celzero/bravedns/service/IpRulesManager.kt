@@ -61,6 +61,7 @@ object IpRulesManager : KoinComponent {
 
     private const val KV_SEP = ":"
     private const val BULK_CHUNK_SIZE = 2_500
+    private const val TEMP_REMAP_UID_BASE = -100_000_000
 
     enum class IpRuleStatus(val id: Int) {
         NONE(0),
@@ -109,6 +110,8 @@ object IpRulesManager : KoinComponent {
         } catch (e: Exception) {
             Logger.e(LOG_TAG_FIREWALL, "err iptree.clear()", e)
         }
+        selectedCCs.clear()
+        resultsCache.invalidateAll()
         db.getIpRules().forEach {
             // adding as part of defensive programming, even adding these rules to cache will
             // not cause any issues, but to avoid unnecessary entries in the trie, skipping these
@@ -834,17 +837,33 @@ object IpRulesManager : KoinComponent {
     }
 
     suspend fun updateUids(uids: List<Int>, newUids: List<Int>) {
+        val pairs =
+            uids.zip(newUids)
+                .filter { (oldUid, newUid) ->
+                    oldUid != newUid &&
+                        oldUid != Constants.UID_EVERYBODY &&
+                        newUid != Constants.UID_EVERYBODY
+                }
+                .distinct()
+        if (pairs.isEmpty()) return
+
         val ips = db.getIpRules()
-        for (i in uids.indices) {
-            val u = uids[i]
-            val n = newUids[i]
-            if (ips.any { it.uid == u }) {
-                db.updateUid(u, n)
-            }
+        val activePairs = pairs.filter { (oldUid, _) -> ips.any { it.uid == oldUid } }
+        if (activePairs.isEmpty()) return
+
+        // Two-phase remapping prevents rule clobbering when two apps swap or chain UIDs
+        // (e.g. 10100 -> 10101 and 10101 -> 10100) across backup/restore.
+        activePairs.forEachIndexed { index, (oldUid, _) ->
+            val tempUid = TEMP_REMAP_UID_BASE - index
+            db.updateUid(oldUid, tempUid)
+        }
+        activePairs.forEachIndexed { index, (_, newUid) ->
+            val tempUid = TEMP_REMAP_UID_BASE - index
+            db.updateUid(tempUid, newUid)
         }
         resultsCache.invalidateAll()
         load()
-        Logger.i(LOG_TAG_FIREWALL, "ip rules updated")
+        Logger.i(LOG_TAG_FIREWALL, "ip rules updated (${activePairs.size} uid mappings)")
     }
 
     suspend fun updateUid(oldUid: Int, newUid: Int) {

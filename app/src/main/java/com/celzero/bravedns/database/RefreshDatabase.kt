@@ -49,7 +49,6 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.ui.NotificationHandlerActivity
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
@@ -263,10 +262,16 @@ internal constructor(
                 LOG_TAG_APP_DB,
                 "sizes: rmv: ${packagesToDelete.size}; add: ${packagesToAdd.size}; update: ${packagesToUpdate.size}, tombstone: ${packagesToTombstone.size}, action: $action, tombstoneEnabled? $canTombstone"
             )
+            val keptUids =
+                trackedApps
+                    .asSequence()
+                    .filter { it !in packagesToDelete }
+                    .map { it.uid }
+                    .toSet()
             tombstonePackages(packagesToTombstone, action == ACTION_REFRESH_RESTORE || !canTombstone)
-            deletePackages(packagesToDelete, action == ACTION_REFRESH_RESTORE)
+            deletePackages(packagesToDelete, action == ACTION_REFRESH_RESTORE, keptUids)
+            updateExistingPackagesIfNeeded(packagesToUpdate) // updated before addMissingPackages so vacated UIDs are freed
             addMissingPackages(packagesToAdd)
-            updateExistingPackagesIfNeeded(packagesToUpdate) // updated only for restore
             refreshNonApps(trackedApps, installedApps)
             // must be called after updateExistingPackagesIfNeeded
             // packages to add and delete are calculated based on proxy mapping
@@ -382,7 +387,11 @@ internal constructor(
         }
     }
 
-    private suspend fun deletePackages(packagesToDelete: Set<FirewallManager.AppInfoTuple>, restore: Boolean) {
+    private suspend fun deletePackages(
+        packagesToDelete: Set<FirewallManager.AppInfoTuple>,
+        restore: Boolean,
+        keptUids: Set<Int> = emptySet()
+    ) {
         // decide whether the app need to be deleted or just need to be tombstoned
         // if tombstone then just update the tombstoneTs to current time and return
         // in case if the app is already tombstoned and the tombstoneTs is expired then delete it
@@ -396,9 +405,12 @@ internal constructor(
                 // or if restore is true or tombstone is disabled
                 val canDelete = !persistentState.tombstoneApps || restore || (appInfo.tombstoneTs > 0L && currentTime - appInfo.tombstoneTs > TOMBSTONE_EXPIRY_TIME_MS)
                 if (canDelete && it.uid != Constants.UID_EVERYBODY) {
-                    // remove all the rules related to the packages
-                    IpRulesManager.deleteRulesByUid(it.uid)
-                    DomainRulesManager.deleteRulesByUid(it.uid)
+                    // Only remove per-UID IP/domain rules when no remaining tracked package
+                    // shares this UID (protects sharedUserId packages on restore/uninstall).
+                    if (it.uid !in keptUids) {
+                        IpRulesManager.deleteRulesByUid(it.uid)
+                        DomainRulesManager.deleteRulesByUid(it.uid)
+                    }
                     ProxyManager.deleteApp(it.uid, it.packageName)
                     deletePackage(it.uid, it.packageName)
                     Logger.i(
@@ -950,7 +962,7 @@ internal constructor(
             return
         }
 
-        val intent = Intent(ctx, AppLockActivity::class.java)
+        val intent = Utilities.getMainActivityIntent(ctx)
         val nm = ctx.getSystemService(VpnService.NOTIFICATION_SERVICE) as NotificationManager
         val pendingIntent =
             getActivityPendingIntent(

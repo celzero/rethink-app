@@ -66,6 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "bravedns.db"
+        const val SCHEMA_VERSION = 36
         // Pre-packaged asset at the current schema version (31). Because the asset's
         // user_version matches @Database.version and its room_master_table identity_hash
         // matches the hash Room 2.8.1 computes for v31, Room opens it with NO migration
@@ -138,18 +139,25 @@ abstract class AppDatabase : RoomDatabase() {
 
         // RestoreAgent checks if backup file is usable by opening a throwaway
         // copy of it through the app's real migration chain before the live database
-        // is touched. Same builder as production; the only difference is the database
-        // name, which points at the probe copy
+        // is touched. Same builder as production except createFromAsset is omitted so
+        // Room always validates/migrates the copied probe file directly.
         internal fun restoreProbeBuilder(context: Context, name: String): AppDatabase =
-            newBuilder(context, name)
+            newBuilder(context, name, includeAsset = false)
 
-        private fun newBuilder(context: Context, name: String = DATABASE_NAME): AppDatabase =
-            Room.databaseBuilder(
+        private fun newBuilder(
+            context: Context,
+            name: String = DATABASE_NAME,
+            includeAsset: Boolean = true
+        ): AppDatabase {
+            val builder = Room.databaseBuilder(
                 context,
                 AppDatabase::class.java,
                 name
             )
-                .createFromAsset(DATABASE_PATH)
+            if (includeAsset) {
+                builder.createFromAsset(DATABASE_PATH)
+            }
+            return builder
                 .addCallback(roomCallback)
                 .setJournalMode(JournalMode.AUTOMATIC)
                 .addMigrations(MIGRATION_1_2)
@@ -188,6 +196,7 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_34_35)
                 .addMigrations(MIGRATION_35_36)
                 .build()
+        }
 
         private val roomCallback: Callback =
             object : Callback() {
@@ -1122,16 +1131,24 @@ abstract class AppDatabase : RoomDatabase() {
 
                     try {
                         db.execSQL("ALTER TABLE CustomDomain ADD COLUMN proxyId TEXT NOT NULL DEFAULT ''")
+                    } catch (_: Exception) {
+                        Logger.i(LOG_TAG_APP_DB, "CustomDomain.proxyId already exists, ignore")
+                    }
+                    try {
                         db.execSQL("ALTER TABLE CustomDomain ADD COLUMN proxyCC TEXT NOT NULL DEFAULT ''")
                     } catch (_: Exception) {
-                        Logger.i(LOG_TAG_APP_DB, "proxyId, proxyCC; columns already exist, ignore")
+                        Logger.i(LOG_TAG_APP_DB, "CustomDomain.proxyCC already exists, ignore")
                     }
 
                     try {
                         db.execSQL("ALTER TABLE CustomIp ADD COLUMN proxyId TEXT NOT NULL DEFAULT ''")
+                    } catch (_: Exception) {
+                        Logger.i(LOG_TAG_APP_DB, "CustomIp.proxyId already exists, ignore")
+                    }
+                    try {
                         db.execSQL("ALTER TABLE CustomIp ADD COLUMN proxyCC TEXT NOT NULL DEFAULT ''")
                     } catch (_: Exception) {
-                        Logger.i(LOG_TAG_APP_DB, "proxyId, proxyCC; columns already exist, ignore")
+                        Logger.i(LOG_TAG_APP_DB, "CustomIp.proxyCC already exists, ignore")
                     }
 
                     try {
@@ -1333,18 +1350,30 @@ abstract class AppDatabase : RoomDatabase() {
                         db.execSQL(
                             "ALTER TABLE CountryConfig ADD COLUMN selectionCount INTEGER NOT NULL DEFAULT 0"
                         )
+                    } catch (e: Exception) {
+                        Logger.e(LOG_TAG_APP_DB, "MIGRATION_29_30: selectionCount already exists, ignore", e)
+                    }
+                    try {
                         db.execSQL(
                             "ALTER TABLE CountryConfig ADD COLUMN isFavourite INTEGER NOT NULL DEFAULT 0"
                         )
+                    } catch (e: Exception) {
+                        Logger.e(LOG_TAG_APP_DB, "MIGRATION_29_30: isFavourite already exists, ignore", e)
+                    }
+                    try {
                         db.execSQL(
                             "CREATE INDEX IF NOT EXISTS index_CountryConfig_isFavourite ON CountryConfig(isFavourite)"
                         )
+                    } catch (e: Exception) {
+                        Logger.e(LOG_TAG_APP_DB, "MIGRATION_29_30: index_CountryConfig_isFavourite err, ignore", e)
+                    }
+                    try {
                         db.execSQL(
                             "ALTER TABLE CountryConfig ADD COLUMN hopEnabled INTEGER NOT NULL DEFAULT 0"
                         )
                         Logger.i(LOG_TAG_APP_DB, "MIGRATION_29_30: added selectionCount, isFavourite, hopEnabled to CountryConfig")
                     } catch (e: Exception) {
-                        Logger.e(LOG_TAG_APP_DB, "MIGRATION_29_30: columns already exist, ignore", e)
+                        Logger.e(LOG_TAG_APP_DB, "MIGRATION_29_30: hopEnabled already exists, ignore", e)
                     }
                 }
             }

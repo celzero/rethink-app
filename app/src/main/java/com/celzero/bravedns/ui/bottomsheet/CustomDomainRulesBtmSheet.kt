@@ -135,13 +135,18 @@ class CustomDomainRulesBtmSheet :
             }
         }
         Logger.v(LOG_TAG_UI, "$TAG, init for ${cd.domain}, uid: $uid")
-        val rules = DomainRulesManager.getDomainRule(cd.domain, uid)
         b.customDomainTv.text = cd.domain
-        updateStatusUi(
-            DomainRulesManager.Status.getStatus(cd.status),
-            cd.modifiedTs
-        )
-        updateToggleGroup(rules.id)
+        val dbStatus = DomainRulesManager.Status.getStatus(cd.status)
+        updateStatusUi(dbStatus, cd.modifiedTs)
+        updateToggleGroup(dbStatus.id)
+        io {
+            DomainRulesManager.ensureLoaded()
+            val trieRule = DomainRulesManager.getDomainRule(cd.domain, uid)
+            // Keep the persisted DB status if trie disagrees, and heal the trie silently
+            if (trieRule != dbStatus) {
+                DomainRulesManager.updateTrie(cd)
+            }
+        }
     }
 
     private fun getAppName(uid: Int, appNames: List<String>): String {
@@ -225,7 +230,8 @@ class CustomDomainRulesBtmSheet :
     }
 
     private fun handleDomainRuleClick(status: DomainRulesManager.Status) {
-        if (cd.status == status.id) return // no change
+        val trieStatus = DomainRulesManager.getDomainRule(cd.domain, cd.uid)
+        if (cd.status == status.id && trieStatus == status) return // no change
         changeDomainStatus(status, cd)
     }
 
