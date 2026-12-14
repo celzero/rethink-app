@@ -571,6 +571,15 @@ interface ConnectionTrackerDAO {
     suspend fun getAllRecentlyBlockedApps(time: Long): List<BlockedAppResult>
 
     @Query(
+        "SELECT uid, dnsQuery AS domain, MAX(timeStamp) AS lastBlocked, COUNT(*) AS count " +
+            "FROM ConnectionTracker " +
+            "WHERE isBlocked = 1 AND timeStamp > :time AND dnsQuery IS NOT NULL AND dnsQuery != '' " +
+            "GROUP BY uid, dnsQuery " +
+            "ORDER BY lastBlocked DESC"
+    )
+    suspend fun getAllRecentlyBlockedDomains(time: Long): List<BlockedDomainResult>
+
+    @Query(
         "SELECT uid, MAX(timeStamp) AS lastBlocked, COUNT(*) AS count FROM ConnectionTracker WHERE isBlocked = 1 and timeStamp > :time GROUP BY uid ORDER BY lastBlocked DESC"
     )
     fun getRecentlyBlockedAppsPaged(time: Long): PagingSource<Int, BlockedAppResult>
@@ -588,6 +597,13 @@ interface ConnectionTrackerDAO {
 
 data class BlockedAppResult(
     val uid: Int,
+    val lastBlocked: Long,
+    val count: Int
+)
+
+data class BlockedDomainResult(
+    val uid: Int,
+    val domain: String,
     val lastBlocked: Long,
     val count: Int
 )

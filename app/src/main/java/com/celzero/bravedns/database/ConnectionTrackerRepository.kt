@@ -243,4 +243,8 @@ class ConnectionTrackerRepository(private val connectionTrackerDAO: ConnectionTr
     suspend fun getAllRecentlyBlockedApps(sinceTime: Long): List<BlockedAppResult> {
         return connectionTrackerDAO.getAllRecentlyBlockedApps(sinceTime)
     }
+
+    suspend fun getAllRecentlyBlockedDomains(sinceTime: Long): List<BlockedDomainResult> {
+        return connectionTrackerDAO.getAllRecentlyBlockedDomains(sinceTime)
+    }
 }

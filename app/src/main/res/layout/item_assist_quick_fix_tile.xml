@@ -2,15 +2,17 @@
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    style="@style/RethinkPlus.ContentCard"
     android:layout_width="0dp"
     android:layout_height="match_parent"
     android:layout_weight="1"
     android:clickable="true"
     android:focusable="true"
-    android:minHeight="56dp"
+    android:minHeight="60dp"
+    app:cardBackgroundColor="?attr/colorSurfaceContainer"
     app:cardCornerRadius="14dp"
     app:cardElevation="0dp"
+    app:cardUseCompatPadding="false"
+    app:strokeColor="?attr/colorSurfaceVariant"
     app:strokeWidth="1dp">
 
     <LinearLayout
@@ -21,12 +23,20 @@
         android:paddingHorizontal="12dp"
         android:paddingVertical="10dp">
 
-        <androidx.appcompat.widget.AppCompatImageView
-            android:id="@+id/assist_fix_icon"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:importantForAccessibility="no"
-            tools:src="@drawable/ic_global_lockdown" />
+        <FrameLayout
+            android:id="@+id/assist_fix_icon_bg"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/bg_assist_icon_tile">
+
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/assist_fix_icon"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                tools:src="@drawable/ic_global_lockdown" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -43,14 +53,14 @@
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="2"
                 android:textColor="?attr/primaryTextColor"
-                android:textSize="12sp"
+                android:textSize="12.5sp"
                 tools:text="Universal Lockdown" />
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/assist_fix_state"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
+                android:layout_marginTop="2dp"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:textSize="11sp"

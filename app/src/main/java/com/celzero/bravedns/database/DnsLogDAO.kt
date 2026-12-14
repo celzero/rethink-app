@@ -129,6 +129,15 @@ interface DnsLogDAO {
     suspend fun getAllRecentlyBlockedDnsApps(time: Long): List<BlockedDnsAppResult>
 
     @Query(
+        "SELECT uid AS uid, queryStr AS domain, MAX(time) AS lastBlocked, COUNT(*) AS count " +
+            "FROM DNSLogs " +
+            "WHERE isBlocked = 1 AND time > :time AND queryStr != '' " +
+            "GROUP BY uid, queryStr " +
+            "ORDER BY lastBlocked DESC"
+    )
+    suspend fun getAllRecentlyBlockedDnsDomains(time: Long): List<BlockedDnsDomainResult>
+
+    @Query(
         "SELECT uid AS uid, MAX(time) AS lastBlocked, COUNT(*) AS count FROM DNSLogs WHERE isBlocked = 1 AND time > :time GROUP BY uid ORDER BY lastBlocked DESC"
     )
     fun getRecentlyBlockedDnsAppsPaged(time: Long): PagingSource<Int, BlockedDnsAppResult>
@@ -200,6 +209,13 @@ interface DnsLogDAO {
 
 data class BlockedDnsAppResult(
     val uid: Int,
+    val lastBlocked: Long,
+    val count: Int
+)
+
+data class BlockedDnsDomainResult(
+    val uid: Int,
+    val domain: String,
     val lastBlocked: Long,
     val count: Int
 )
