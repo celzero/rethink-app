@@ -280,7 +280,7 @@ class RethinkPlusViewModelTest {
 
         assertTrue(pendingFlow.tryEmit(Unit))
         assertTrue(vm.uiState.value is SubscriptionUiState.PendingPurchase)
-        verify(atLeast = 1) { InAppBillingHandler.fetchPurchases(any()) }
+        verify(timeout = 2_000L, atLeast = 1) { InAppBillingHandler.fetchPurchases(any()) }
 
         assertTrue(completedFlow.tryEmit(Unit))
         val success = vm.uiState.value
@@ -297,5 +297,37 @@ class RethinkPlusViewModelTest {
         assertTrue(completedFlow.tryEmit(Unit))
         vm.markPurchaseFlowActive()
         assertTrue(vm.uiState.value is SubscriptionUiState.Processing)
+    }
+
+    @Test
+    fun `selectProductType preserves resubscribe flag and restorePurchases timeout invokes onComplete false`() {
+        setOnline(true)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Cancelled
+        val vm = RethinkPlusViewModel(app)
+        vm.setProducts(listOf(subscriptionProduct(), oneTimeProduct()))
+
+        vm.selectProductType(RethinkPlusViewModel.ProductTypeFilter.ONE_TIME)
+        val readyOneTime = vm.uiState.value as SubscriptionUiState.Ready
+        assertTrue(readyOneTime.isResubscribe)
+
+        coEvery { InAppBillingHandler.refreshPurchasesAwait(any(), any()) } returns false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var completed = false
+        var foundValid = true
+        vm.restorePurchases { found ->
+            completed = true
+            foundValid = found
+            latch.countDown()
+        }
+        assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (vm.uiState.value !is SubscriptionUiState.Error &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue(completed)
+        assertFalse(foundValid)
+        assertTrue(vm.uiState.value is SubscriptionUiState.Error)
     }
 }

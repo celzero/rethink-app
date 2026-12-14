@@ -91,15 +91,20 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
          *   purchase can buy an additional access window before their current one expires.
          */
         const val ARG_EXTEND_MODE = "arg_extend_mode"
+        const val ARG_RESUBSCRIBE_MODE = "arg_resubscribe_mode"
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        // Read extend mode argument before any other setup so the ViewModel and UI are
+        // Read mode arguments before any other setup so the ViewModel and UI are
         // configured correctly from the start.
         val extendMode = arguments?.getBoolean(ARG_EXTEND_MODE, false) ?: false
         if (extendMode) {
             viewModel.extendMode = true
+        }
+        val resubscribeMode = arguments?.getBoolean(ARG_RESUBSCRIBE_MODE, false) ?: false
+        if (resubscribeMode) {
+            viewModel.resubscribeMode = true
         }
         setupUI()
         setupObservers()

@@ -409,7 +409,14 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
 
         // Update UI state with filtered products
         if (_filteredProducts.value.isNotEmpty()) {
-            setUi(SubscriptionUiState.Ready(_filteredProducts.value, false, PipKeyManager.getAvailabilityData()))
+            val subState = InAppBillingHandler.getSubscriptionState()
+            setUi(
+                SubscriptionUiState.Ready(
+                    products = _filteredProducts.value,
+                    isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled,
+                    availabilityData = PipKeyManager.getAvailabilityData()
+                )
+            )
         } else {
             setUi(SubscriptionUiState.Error(
                 title = "No Products",
@@ -604,6 +611,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
             withContext(Dispatchers.Main) {
                 if (_uiState.value !is SubscriptionUiState.PendingPurchase) return@withContext
                 if (!queried) {
+                    onComplete(false)
                     setUi(
                         if (isOffline()) {
                             SubscriptionUiState.NoInternet()

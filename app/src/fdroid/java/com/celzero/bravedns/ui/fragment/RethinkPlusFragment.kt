@@ -33,6 +33,10 @@ import dev.androidbroadcast.vbpd.viewBinding
 class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus) {
     private val b by viewBinding(FragmentRethinkPlusBinding::bind)
 
+    companion object {
+        const val ARG_RESUBSCRIBE_MODE = "arg_resubscribe_mode"
+    }
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         showComingSoon()
