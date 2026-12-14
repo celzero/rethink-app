@@ -12,8 +12,7 @@ import com.celzero.bravedns.service.ConnectionMonitor.ProbeResult
 import com.celzero.bravedns.service.ProbeController
 import com.celzero.bravedns.service.VpnController
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
@@ -128,16 +127,15 @@ object ConnectivityCheckHelper {
     }
 
     /**
-     * Generic probe execution wrapper with async handling
+     * Generic probe execution wrapper on IO dispatcher
      */
     private suspend fun executeProbe(
         operation: String,
         config: ProbeConfig,
         probeFunction: suspend () -> Boolean,
         fallbackTarget: String? = null
-    ): Boolean = coroutineScope {
-        val deferred = async(Dispatchers.IO) { probeFunction() }
-        var result = deferred.await()
+    ): Boolean = withContext(Dispatchers.IO) {
+        var result = probeFunction()
 
         if (!result && config.useKotlinChecks && fallbackTarget != null) {
             result = performFallbackCheck(config, fallbackTarget)
@@ -190,7 +188,7 @@ object ConnectivityCheckHelper {
             probeFunction = {
                 probeConnectivity(ipOrUrls, config)
             },
-            fallbackTarget = ipOrUrls.firstOrNull()
+            fallbackTarget = null
         ).also { result ->
             logProbeResult("probeConnectivityInManualMode", id, ipOrUrls.toString(), result, nw)
         }
@@ -208,8 +206,7 @@ object ConnectivityCheckHelper {
         val config = ProbeConfig(null, useKotlinChecks)
 
         if (nws.isEmpty()) {
-            val success = probeConnectivity(listOf(ipOrUrl), config) ||
-                    performFallbackCheck(config, ipOrUrl)
+            val success = probeConnectivity(listOf(ipOrUrl), config)
 
             Logger.i(LOG_TAG_CONNECTION, "$TAG probeIpOrUrl: $ipOrUrl, ok? $success, cap: $activeNwCapabilities")
             return ProbeResult(ipOrUrl, success, activeNwCapabilities)
@@ -217,8 +214,7 @@ object ConnectivityCheckHelper {
 
         return nws.firstNotNullOfOrNull { nw ->
             val networkConfig = ProbeConfig(nw.network, useKotlinChecks)
-            val success = probeConnectivity(listOf(ipOrUrl), networkConfig) ||
-                    performFallbackCheck(networkConfig, ipOrUrl)
+            val success = probeConnectivity(listOf(ipOrUrl), networkConfig)
 
             if (success) {
                 Logger.i(
