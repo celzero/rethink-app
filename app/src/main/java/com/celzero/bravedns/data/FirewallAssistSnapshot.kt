@@ -22,6 +22,7 @@ import com.celzero.bravedns.database.BlockedDnsAppResult
 import com.celzero.bravedns.database.BlockedDnsDomainResult
 import com.celzero.bravedns.database.BlockedDomainResult
 import com.celzero.bravedns.database.ConnectionTrackerRepository
+import com.celzero.bravedns.database.CustomDomain
 import com.celzero.bravedns.database.DnsLogRepository
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.FirewallManager
@@ -36,7 +37,8 @@ import kotlin.math.ceil
 
 const val FIREWALL_ASSIST_WINDOW_MS = 15 * 60 * 1000L
 const val FIREWALL_ASSIST_MAX_BLOCKED_APPS = 10
-const val FIREWALL_ASSIST_MAX_BLOCKED_DOMAINS = 10
+const val FIREWALL_ASSIST_MAX_BLOCKED_DOMAINS = 25
+const val FIREWALL_ASSIST_INITIAL_VISIBLE_DOMAINS = 10
 const val FIREWALL_ASSIST_HOME_ICON_LIMIT = 3
 const val FIREWALL_ASSIST_PRIMARY_QUICK_FIX_COUNT = 4
 
@@ -89,6 +91,34 @@ data class FirewallAssistSnapshot(
     val blockedDomains: List<FirewallAssistBlockedDomain> = emptyList(),
     val totalBlockedDomainsCount: Int = blockedDomains.size
 )
+
+/** Computed display slice and footer metadata for the blocked domains tab. */
+data class FirewallAssistDomainListState(
+    val visibleDomains: List<FirewallAssistBlockedDomain>,
+    val matchedCount: Int,
+    val remainingLoadedCount: Int,
+    val overflowBeyondCapCount: Int,
+    val showSearchBar: Boolean,
+    val isFiltered: Boolean
+)
+
+/** Snapshot of how a domain trust action can be undone cleanly without leaving stale `NONE` rows. */
+sealed class DomainRuleUndoTarget {
+    data object Delete : DomainRuleUndoTarget()
+
+    data class Restore(
+        val domain: String,
+        val uid: Int,
+        val ips: String,
+        val type: Int,
+        val status: Int,
+        val proxyId: String,
+        val proxyCC: String,
+        val modifiedTs: Long,
+        val deletedTs: Long,
+        val version: Long
+    ) : DomainRuleUndoTarget()
+}
 
 private data class MergedBlockedUid(
     val uid: Int,
@@ -318,6 +348,168 @@ fun buildFirewallAssistSnapshot(
         blockedDomains = blockedDomains,
         totalBlockedDomainsCount = filteredDomains.size
     )
+}
+
+/**
+ * Computes the visible blocked-domain slice, inline search availability, and footer counters
+ * for [loadedDomains] (capped at [FIREWALL_ASSIST_MAX_BLOCKED_DOMAINS]) given the current [query]
+ * and [isExpanded] state.
+ */
+fun computeVisibleBlockedDomains(
+    loadedDomains: List<FirewallAssistBlockedDomain>,
+    totalBlockedDomainsCount: Int,
+    query: String,
+    isExpanded: Boolean,
+    initialVisibleLimit: Int = FIREWALL_ASSIST_INITIAL_VISIBLE_DOMAINS
+): FirewallAssistDomainListState {
+    val safeLimit = initialVisibleLimit.coerceAtLeast(1)
+    val trimmed = query.trim()
+    val showSearchBar =
+        loadedDomains.size > safeLimit || totalBlockedDomainsCount > safeLimit
+    val overflowBeyondCapCount = (totalBlockedDomainsCount - loadedDomains.size).coerceAtLeast(0)
+
+    if (trimmed.isNotEmpty()) {
+        val matches =
+            loadedDomains.filter {
+                it.domain.contains(trimmed, ignoreCase = true) ||
+                    it.appName.contains(trimmed, ignoreCase = true)
+            }
+        return FirewallAssistDomainListState(
+            visibleDomains = matches,
+            matchedCount = matches.size,
+            remainingLoadedCount = 0,
+            overflowBeyondCapCount = overflowBeyondCapCount,
+            showSearchBar = showSearchBar,
+            isFiltered = true
+        )
+    }
+
+    if (isExpanded || loadedDomains.size <= safeLimit) {
+        return FirewallAssistDomainListState(
+            visibleDomains = loadedDomains,
+            matchedCount = loadedDomains.size,
+            remainingLoadedCount = 0,
+            overflowBeyondCapCount = overflowBeyondCapCount,
+            showSearchBar = showSearchBar,
+            isFiltered = false
+        )
+    }
+
+    val visible = loadedDomains.take(safeLimit)
+    return FirewallAssistDomainListState(
+        visibleDomains = visible,
+        matchedCount = loadedDomains.size,
+        remainingLoadedCount = loadedDomains.size - visible.size,
+        overflowBeyondCapCount = overflowBeyondCapCount,
+        showSearchBar = showSearchBar,
+        isFiltered = false
+    )
+}
+
+/**
+ * Captures the undo strategy for a [CustomDomain] row **before** `DomainRulesManager.trust()`
+ * mutates it. New rows or bare `NONE` rows without proxy settings delete cleanly on Undo;
+ * pre-existing `BLOCK` or proxy-carrying rules restore their original state.
+ */
+fun classifyDomainUndoTarget(existing: CustomDomain?): DomainRuleUndoTarget {
+    if (
+        existing == null ||
+            (existing.status == DomainRulesManager.Status.NONE.id &&
+                existing.proxyId.isBlank() &&
+                existing.proxyCC.isBlank())
+    ) {
+        return DomainRuleUndoTarget.Delete
+    }
+    return DomainRuleUndoTarget.Restore(
+        domain = existing.domain,
+        uid = existing.uid,
+        ips = existing.ips,
+        type = existing.type,
+        status = existing.status,
+        proxyId = existing.proxyId,
+        proxyCC = existing.proxyCC,
+        modifiedTs = existing.modifiedTs,
+        deletedTs = existing.deletedTs,
+        version = existing.version
+    )
+}
+
+/**
+ * Undoes a domain trust action by either deleting the created rule from Room and Firestack
+ * tries or restoring the previous rule state captured by [classifyDomainUndoTarget].
+ */
+suspend fun executeDomainTrustUndo(
+    targetRuleUid: Int,
+    domain: String,
+    undoTarget: DomainRuleUndoTarget,
+    getObj: suspend (Int, String) -> CustomDomain? = DomainRulesManager::getObj,
+    deleteDomain: suspend (CustomDomain) -> Unit = DomainRulesManager::deleteDomain,
+    updateDomainRule: suspend (
+        String,
+        DomainRulesManager.Status,
+        DomainRulesManager.DomainType,
+        CustomDomain
+    ) -> Unit = DomainRulesManager::updateDomainRule,
+    bulkUpsertDomains: suspend (List<CustomDomain>) -> Unit = {
+        DomainRulesManager.bulkUpsertDomains(it)
+    }
+) {
+    when (undoTarget) {
+        is DomainRuleUndoTarget.Delete -> {
+            val current = getObj(targetRuleUid, domain) ?: return
+            deleteDomain(current)
+        }
+        is DomainRuleUndoTarget.Restore -> {
+            val current = getObj(targetRuleUid, domain)
+            if (current != null) {
+                updateDomainRule(
+                    undoTarget.domain,
+                    DomainRulesManager.Status.getStatus(undoTarget.status),
+                    DomainRulesManager.DomainType.getType(undoTarget.type),
+                    current
+                )
+            } else {
+                val restored =
+                    CustomDomain(
+                        domain = undoTarget.domain,
+                        uid = undoTarget.uid,
+                        ips = undoTarget.ips,
+                        type = undoTarget.type,
+                        status = undoTarget.status,
+                        proxyId = undoTarget.proxyId,
+                        proxyCC = undoTarget.proxyCC,
+                        modifiedTs = undoTarget.modifiedTs,
+                        deletedTs = undoTarget.deletedTs,
+                        version = undoTarget.version
+                    )
+                bulkUpsertDomains(listOf(restored))
+            }
+        }
+    }
+}
+
+/**
+ * Merges blocked domains from the latest snapshot with domains trusted during the current
+ * Firewall Assist session so trusted rows stay in-place with an Undo button across refreshes.
+ */
+fun mergeSessionTrustedDomains(
+    snapshotDomains: List<FirewallAssistBlockedDomain>,
+    sessionTrusted: Collection<FirewallAssistBlockedDomain>
+): List<FirewallAssistBlockedDomain> {
+    if (sessionTrusted.isEmpty()) return snapshotDomains
+    val merged = ArrayList<FirewallAssistBlockedDomain>(snapshotDomains.size + sessionTrusted.size)
+    val seenKeys = HashSet<Pair<Int, String>>(snapshotDomains.size + sessionTrusted.size)
+    for (entry in snapshotDomains) {
+        if (seenKeys.add(entry.targetRuleUid to entry.domain)) {
+            merged.add(entry)
+        }
+    }
+    for (entry in sessionTrusted) {
+        if (seenKeys.add(entry.targetRuleUid to entry.domain)) {
+            merged.add(entry)
+        }
+    }
+    return merged.sortedByDescending { it.lastBlockedMs }
 }
 
 /** Returns remaining temporary-allow minutes rounded up, or `0` once expired. */

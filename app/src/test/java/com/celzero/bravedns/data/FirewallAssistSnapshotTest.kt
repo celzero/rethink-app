@@ -15,20 +15,39 @@
  */
 package com.celzero.bravedns.data
 
+import android.os.SystemClock
 import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.database.BlockedAppResult
 import com.celzero.bravedns.database.BlockedDnsAppResult
 import com.celzero.bravedns.database.BlockedDnsDomainResult
 import com.celzero.bravedns.database.BlockedDomainResult
+import com.celzero.bravedns.database.CustomDomain
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.InternetProtocol
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class FirewallAssistSnapshotTest {
+
+    @Before
+    fun setUp() {
+        mockkStatic(SystemClock::class)
+        every { SystemClock.elapsedRealtime() } returns 1_000L
+    }
+
+    @After
+    fun tearDown() {
+        unmockkStatic(SystemClock::class)
+    }
 
     private fun appInfoRow(uid: Int, pkg: String, name: String, expiryMs: Long): AppInfo {
         return AppInfo(
@@ -405,10 +424,10 @@ class FirewallAssistSnapshotTest {
     }
 
     @Test
-    fun `filters already trusted domains before capping to 10 while preserving total count`() {
+    fun `filters already trusted domains before capping to 25 while preserving total count`() {
         val now = 9_000_000L
         val dnsDomains =
-            (1..14).map { idx ->
+            (1..30).map { idx ->
                 BlockedDnsDomainResult(
                     uid = 9001,
                     domain = "host$idx.example.com",
@@ -431,10 +450,77 @@ class FirewallAssistSnapshotTest {
                 isDomainTrusted = { domain, targetUid -> trusted.contains(domain to targetUid) }
             )
 
+        assertEquals(25, FIREWALL_ASSIST_MAX_BLOCKED_DOMAINS)
         assertEquals(FIREWALL_ASSIST_MAX_BLOCKED_DOMAINS, snapshot.blockedDomains.size)
-        assertEquals(12, snapshot.totalBlockedDomainsCount)
+        assertEquals(28, snapshot.totalBlockedDomainsCount)
         assertEquals(
-            (3..12).map { "host$it.example.com" },
+            (3..27).map { "host$it.example.com" },
+            snapshot.blockedDomains.map { it.domain }
+        )
+    }
+
+    @Test
+    fun `retains all 17 blocked domains without truncating at 10`() {
+        val now = 9_500_000L
+        val dnsDomains =
+            (1..17).map { idx ->
+                BlockedDnsDomainResult(
+                    uid = 9501,
+                    domain = "d$idx.example.com",
+                    lastBlocked = now - idx * 1_000L,
+                    count = 1
+                )
+            }
+
+        val snapshot =
+            buildFirewallAssistSnapshot(
+                nowMs = now,
+                connBlocked = emptyList(),
+                dnsBlocked = emptyList(),
+                tempAllowedRows = emptyList(),
+                packageNamesForUid = { uid -> listOf("pkg.$uid") },
+                appNamesForUid = { uid -> listOf("App $uid") },
+                unknownAppLabel = "Unknown",
+                dnsBlockedDomains = dnsDomains
+            )
+
+        assertEquals(17, snapshot.blockedDomains.size)
+        assertEquals(17, snapshot.totalBlockedDomainsCount)
+        assertEquals(
+            (1..17).map { "d$it.example.com" },
+            snapshot.blockedDomains.map { it.domain }
+        )
+    }
+
+    @Test
+    fun `caps 100 blocked domains to 25 while preserving totalBlockedDomainsCount of 100`() {
+        val now = 9_800_000L
+        val dnsDomains =
+            (1..100).map { idx ->
+                BlockedDnsDomainResult(
+                    uid = 9801,
+                    domain = "tracker$idx.example.com",
+                    lastBlocked = now - idx * 1_000L,
+                    count = 1
+                )
+            }
+
+        val snapshot =
+            buildFirewallAssistSnapshot(
+                nowMs = now,
+                connBlocked = emptyList(),
+                dnsBlocked = emptyList(),
+                tempAllowedRows = emptyList(),
+                packageNamesForUid = { uid -> listOf("pkg.$uid") },
+                appNamesForUid = { uid -> listOf("App $uid") },
+                unknownAppLabel = "Unknown",
+                dnsBlockedDomains = dnsDomains
+            )
+
+        assertEquals(25, snapshot.blockedDomains.size)
+        assertEquals(100, snapshot.totalBlockedDomainsCount)
+        assertEquals(
+            (1..25).map { "tracker$it.example.com" },
             snapshot.blockedDomains.map { it.domain }
         )
     }
@@ -485,5 +571,294 @@ class FirewallAssistSnapshotTest {
 
         assertEquals(listOf("valid.example.com"), snapshot.blockedDomains.map { it.domain })
         assertEquals(1, snapshot.totalBlockedDomainsCount)
+    }
+
+    private fun blockedDomainEntry(
+        idx: Int,
+        domain: String = "domain$idx.example.com",
+        appName: String = "App $idx"
+    ): FirewallAssistBlockedDomain {
+        return FirewallAssistBlockedDomain(
+            domain = domain,
+            targetRuleUid = 11000 + idx,
+            isUniversalScope = false,
+            packageName = "com.example.app$idx",
+            appName = appName,
+            otherAppsCount = 0,
+            blockCount = idx,
+            lastBlockedMs = 20_000_000L - idx * 1_000L,
+            source = BlockSource.DNS
+        )
+    }
+
+    @Test
+    fun `computeVisibleBlockedDomains shows all without search bar when count is 10 or less`() {
+        val domains = (1..8).map { blockedDomainEntry(it) }
+
+        val state =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 8,
+                query = "",
+                isExpanded = false
+            )
+
+        assertFalse(state.showSearchBar)
+        assertFalse(state.isFiltered)
+        assertEquals(domains, state.visibleDomains)
+        assertEquals(8, state.matchedCount)
+        assertEquals(0, state.remainingLoadedCount)
+        assertEquals(0, state.overflowBeyondCapCount)
+    }
+
+    @Test
+    fun `computeVisibleBlockedDomains handles 17 domains collapsed and expanded`() {
+        val domains = (1..17).map { blockedDomainEntry(it) }
+
+        val collapsed =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 17,
+                query = "",
+                isExpanded = false
+            )
+        assertTrue(collapsed.showSearchBar)
+        assertFalse(collapsed.isFiltered)
+        assertEquals(10, collapsed.visibleDomains.size)
+        assertEquals(7, collapsed.remainingLoadedCount)
+        assertEquals(0, collapsed.overflowBeyondCapCount)
+
+        val expanded =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 17,
+                query = "",
+                isExpanded = true
+            )
+        assertTrue(expanded.showSearchBar)
+        assertFalse(expanded.isFiltered)
+        assertEquals(17, expanded.visibleDomains.size)
+        assertEquals(0, expanded.remainingLoadedCount)
+        assertEquals(0, expanded.overflowBeyondCapCount)
+    }
+
+    @Test
+    fun `computeVisibleBlockedDomains handles 100 total domains with 25 loaded collapsed and expanded`() {
+        val domains = (1..25).map { blockedDomainEntry(it) }
+
+        val collapsed =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 100,
+                query = "",
+                isExpanded = false
+            )
+        assertTrue(collapsed.showSearchBar)
+        assertFalse(collapsed.isFiltered)
+        assertEquals(10, collapsed.visibleDomains.size)
+        assertEquals(15, collapsed.remainingLoadedCount)
+        assertEquals(75, collapsed.overflowBeyondCapCount)
+
+        val expanded =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 100,
+                query = "",
+                isExpanded = true
+            )
+        assertTrue(expanded.showSearchBar)
+        assertFalse(expanded.isFiltered)
+        assertEquals(25, expanded.visibleDomains.size)
+        assertEquals(0, expanded.remainingLoadedCount)
+        assertEquals(75, expanded.overflowBeyondCapCount)
+    }
+
+    @Test
+    fun `computeVisibleBlockedDomains filters across all 25 loaded domains by domain and app name`() {
+        val domains =
+            (1..25).map { idx ->
+                when (idx) {
+                    20 -> blockedDomainEntry(idx, domain = "cdn.signal.org", appName = "Signal")
+                    23 -> blockedDomainEntry(idx, domain = "api.mozilla.org", appName = "Firefox")
+                    else -> blockedDomainEntry(idx)
+                }
+            }
+
+        val byDomain =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 100,
+                query = "  SIGNAL  ",
+                isExpanded = false
+            )
+        assertTrue(byDomain.isFiltered)
+        assertTrue(byDomain.showSearchBar)
+        assertEquals(listOf("cdn.signal.org"), byDomain.visibleDomains.map { it.domain })
+        assertEquals(1, byDomain.matchedCount)
+        assertEquals(0, byDomain.remainingLoadedCount)
+        assertEquals(75, byDomain.overflowBeyondCapCount)
+
+        val byApp =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 100,
+                query = "firefox",
+                isExpanded = false
+            )
+        assertTrue(byApp.isFiltered)
+        assertEquals(listOf("api.mozilla.org"), byApp.visibleDomains.map { it.domain })
+
+        val noMatch =
+            computeVisibleBlockedDomains(
+                loadedDomains = domains,
+                totalBlockedDomainsCount = 100,
+                query = "nonexistent-tracker",
+                isExpanded = false
+            )
+        assertTrue(noMatch.isFiltered)
+        assertTrue(noMatch.visibleDomains.isEmpty())
+        assertEquals(0, noMatch.matchedCount)
+        assertEquals(75, noMatch.overflowBeyondCapCount)
+    }
+
+    private fun customDomainRow(
+        domain: String = "tracker.example.com",
+        uid: Int = 12001,
+        status: DomainRulesManager.Status = DomainRulesManager.Status.NONE,
+        type: DomainRulesManager.DomainType = DomainRulesManager.DomainType.DOMAIN,
+        proxyId: String = "",
+        proxyCC: String = ""
+    ): CustomDomain {
+        return CustomDomain(
+            domain = domain,
+            uid = uid,
+            ips = "1.2.3.4",
+            type = type.id,
+            status = status.id,
+            proxyId = proxyId,
+            proxyCC = proxyCC,
+            modifiedTs = 12_345L,
+            deletedTs = 0L,
+            version = CustomDomain.getCurrentVersion()
+        )
+    }
+
+    @Test
+    fun `classifyDomainUndoTarget deletes new or bare NONE rules and restores BLOCK or proxy rules`() {
+        assertEquals(DomainRuleUndoTarget.Delete, classifyDomainUndoTarget(null))
+        assertEquals(
+            DomainRuleUndoTarget.Delete,
+            classifyDomainUndoTarget(customDomainRow(status = DomainRulesManager.Status.NONE))
+        )
+
+        val blocked =
+            customDomainRow(
+                status = DomainRulesManager.Status.BLOCK,
+                proxyId = "wg1",
+                proxyCC = "US"
+            )
+        val restoreBlocked = classifyDomainUndoTarget(blocked) as DomainRuleUndoTarget.Restore
+        assertEquals(DomainRulesManager.Status.BLOCK.id, restoreBlocked.status)
+        assertEquals("wg1", restoreBlocked.proxyId)
+        assertEquals("US", restoreBlocked.proxyCC)
+
+        val proxyOnly = customDomainRow(status = DomainRulesManager.Status.NONE, proxyId = "wg2")
+        val restoreProxy = classifyDomainUndoTarget(proxyOnly) as DomainRuleUndoTarget.Restore
+        assertEquals(DomainRulesManager.Status.NONE.id, restoreProxy.status)
+        assertEquals("wg2", restoreProxy.proxyId)
+    }
+
+    @Test
+    fun `executeDomainTrustUndo deletes created rule from DB when target is Delete`() = runBlocking {
+        val current = customDomainRow(domain = "ads.example.com", uid = 12002, status = DomainRulesManager.Status.TRUST)
+        val deleted = mutableListOf<CustomDomain>()
+        var updateCalled = false
+        var upsertCalled = false
+
+        executeDomainTrustUndo(
+            targetRuleUid = 12002,
+            domain = "ads.example.com",
+            undoTarget = DomainRuleUndoTarget.Delete,
+            getObj = { _, _ -> current },
+            deleteDomain = { deleted.add(it) },
+            updateDomainRule = { _, _, _, _ -> updateCalled = true },
+            bulkUpsertDomains = { upsertCalled = true }
+        )
+
+        assertEquals(listOf(current), deleted)
+        assertFalse(updateCalled)
+        assertFalse(upsertCalled)
+    }
+
+    @Test
+    fun `executeDomainTrustUndo Delete is a safe no-op when rule already removed`() = runBlocking {
+        var deleteCalled = false
+
+        executeDomainTrustUndo(
+            targetRuleUid = 12003,
+            domain = "gone.example.com",
+            undoTarget = DomainRuleUndoTarget.Delete,
+            getObj = { _, _ -> null },
+            deleteDomain = { deleteCalled = true },
+            updateDomainRule = { _, _, _, _ -> },
+            bulkUpsertDomains = { }
+        )
+
+        assertFalse(deleteCalled)
+    }
+
+    @Test
+    fun `executeDomainTrustUndo restores pre-existing BLOCK rule on update or missing row`() = runBlocking {
+        val original = customDomainRow(domain = "blk.example.com", uid = 12004, status = DomainRulesManager.Status.BLOCK)
+        val undoTarget = classifyDomainUndoTarget(original)
+        val currentTrusted = customDomainRow(domain = "blk.example.com", uid = 12004, status = DomainRulesManager.Status.TRUST)
+        var restoredStatus: DomainRulesManager.Status? = null
+        var restoredPrev: CustomDomain? = null
+
+        executeDomainTrustUndo(
+            targetRuleUid = 12004,
+            domain = "blk.example.com",
+            undoTarget = undoTarget,
+            getObj = { _, _ -> currentTrusted },
+            deleteDomain = { },
+            updateDomainRule = { _, status, _, prev ->
+                restoredStatus = status
+                restoredPrev = prev
+            },
+            bulkUpsertDomains = { }
+        )
+
+        assertEquals(DomainRulesManager.Status.BLOCK, restoredStatus)
+        assertEquals(currentTrusted, restoredPrev)
+
+        val reInserted = mutableListOf<CustomDomain>()
+        executeDomainTrustUndo(
+            targetRuleUid = 12004,
+            domain = "blk.example.com",
+            undoTarget = undoTarget,
+            getObj = { _, _ -> null },
+            deleteDomain = { },
+            updateDomainRule = { _, _, _, _ -> },
+            bulkUpsertDomains = { reInserted.addAll(it) }
+        )
+
+        assertEquals(1, reInserted.size)
+        assertEquals("blk.example.com", reInserted.single().domain)
+        assertEquals(DomainRulesManager.Status.BLOCK.id, reInserted.single().status)
+    }
+
+    @Test
+    fun `mergeSessionTrustedDomains keeps trusted items in place without duplicates`() {
+        val item1 = blockedDomainEntry(1, domain = "one.example.com")
+        val item2 = blockedDomainEntry(2, domain = "two.example.com")
+        val item3 = blockedDomainEntry(3, domain = "three.example.com")
+
+        val merged =
+            mergeSessionTrustedDomains(
+                snapshotDomains = listOf(item1, item3),
+                sessionTrusted = listOf(item2, item1)
+            )
+
+        assertEquals(listOf(item1, item2, item3), merged)
     }
 }
