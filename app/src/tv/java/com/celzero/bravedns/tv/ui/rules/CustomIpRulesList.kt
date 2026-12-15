@@ -184,12 +184,12 @@ internal fun IpRuleCard(
             ) {
                 Surface(
                     onClick = onSelect,
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                     colors = TvSurfaceStyles.rowColors(
                         container = TvColors.SurfaceContainerHigh,
                         content = TvColors.OnSurface,
                     ),
-                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
                 ) {
                     Text(
                         text = stringResource(
@@ -233,8 +233,8 @@ private fun IpStatusPill(status: IpRulesManager.IpRuleStatus) {
     }
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.ExtraSmall)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(

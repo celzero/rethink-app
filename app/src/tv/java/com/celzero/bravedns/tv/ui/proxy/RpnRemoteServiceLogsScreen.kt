@@ -187,7 +187,7 @@ fun RpnRemoteServiceLogsScreen() {
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    shape = TvShapes.Pill,
+                    shape = TvShapes.Small,
                     colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     modifier = Modifier.weight(1f),
                 )

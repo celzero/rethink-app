@@ -736,9 +736,9 @@ private fun HeaderPillAction(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.secondaryButtonColors(),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
     ) {
         Text(
             text = label,
@@ -767,8 +767,8 @@ private fun InlineEmptyNote(text: String) {
 private fun RulesSegmentedTabs(active: RulesTab, onSelect: (RulesTab) -> Unit) {
     Row(
         modifier = Modifier
-            .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
-            .border(1.dp, TvColors.BorderVariant, TvShapes.Pill)
+            .background(TvColors.SurfaceContainerLow, TvShapes.Medium)
+            .border(1.dp, TvColors.BorderVariant, TvShapes.Medium)
             .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -788,8 +788,8 @@ private fun RulesSegmentedTabs(active: RulesTab, onSelect: (RulesTab) -> Unit) {
 private fun RulesScopeSegmentedTabs(active: RulesScope, onSelect: (RulesScope) -> Unit) {
     Row(
         modifier = Modifier
-            .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
-            .border(1.dp, TvColors.BorderVariant, TvShapes.Pill)
+            .background(TvColors.SurfaceContainerLow, TvShapes.Medium)
+            .border(1.dp, TvColors.BorderVariant, TvShapes.Medium)
             .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -815,7 +815,7 @@ private fun RulesSearchField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
-        shape = TvShapes.Pill,
+        shape = TvShapes.Small,
         leadingIcon = {
             M3Icon(
                 imageVector = Icons.Filled.Search,

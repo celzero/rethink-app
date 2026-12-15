@@ -75,7 +75,6 @@ import com.celzero.bravedns.tv.ui.common.TvSheetDialog
 import com.celzero.bravedns.tv.ui.common.TvStatusPill
 import com.celzero.bravedns.tv.ui.common.collectAsImmutableState
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -843,22 +842,16 @@ private fun TvAutoSpotlightHero(
     androidx.tv.material3.Surface(
         shape = TvShapes.Hero,
         colors = SurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = TvColors.SurfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
         border = TvSurfaceStyles.cardBorder(TvShapes.Hero),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(TvGradients.hero())
-                .background(TvGradients.heroAccent()),
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -990,7 +983,6 @@ private fun TvAutoSpotlightHero(
                         )
                     }
                 }
-            }
         }
     }
 }

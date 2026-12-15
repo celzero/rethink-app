@@ -565,16 +565,9 @@ private fun HeaderUtilityPill(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = if (highlighted) {
-            TvSurfaceStyles.railItemColors(selected = true)
-        } else {
-            TvSurfaceStyles.rowColors(
-                container = TvColors.SurfaceContainerHigh,
-                content = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.chipColors(selected = highlighted),
+        border = TvSurfaceStyles.chipBorder(selected = highlighted, shape = TvShapes.Small),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -608,12 +601,12 @@ private fun DnsProtocolTrack(
     onSelect: (DnsTab) -> Unit,
 ) {
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.Medium,
         colors = SurfaceDefaults.colors(
             containerColor = TvColors.SurfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -671,7 +664,7 @@ internal fun RdnsProfileCard(
             colors = TvSurfaceStyles.selectableRowColors(selected = row.isSelected),
             border = TvSurfaceStyles.interactiveBorder(
                 shape = TvShapes.Large,
-                restingColor = if (row.isSelected) TvColors.Primary else TvColors.BorderVariant,
+                restingColor = if (row.isSelected) TvColors.Primary.copy(alpha = 0.50f) else TvColors.BorderVariant,
             ),
             interactionSource = interactionSource,
             modifier = Modifier
@@ -964,19 +957,12 @@ private fun CurrentResolverBanner(name: String, type: AppConfig.DnsType) {
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(TvColors.PrimaryContainer, TvShapes.Small),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.tv_rail_dns),
-                    contentDescription = null,
-                    tint = TvColors.OnPrimaryContainer,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Icon(
+                painter = painterResource(R.drawable.tv_rail_dns),
+                contentDescription = null,
+                tint = TvColors.OnSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
             Spacer(Modifier.width(12.dp))
             TvStatusDot(
                 color = if (name == "—") TvColors.Warning else TvColors.Success,
@@ -1027,13 +1013,13 @@ private fun TypePill(type: AppConfig.DnsType) {
     )
     Box(
         modifier = Modifier
-            .background(TvColors.PrimaryContainer, TvShapes.Pill)
-            .border(1.dp, TvColors.OnPrimaryContainer.copy(alpha = 0.24f), TvShapes.Pill)
-            .padding(horizontal = 14.dp, vertical = 5.dp),
+            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall)
+            .border(1.dp, TvColors.Border, TvShapes.ExtraSmall)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = label,
-            color = TvColors.OnPrimaryContainer,
+            color = TvColors.OnSurface,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -1068,7 +1054,7 @@ internal fun DnsRowItem(
             colors = TvSurfaceStyles.selectableRowColors(selected = row.isSelected),
             border = TvSurfaceStyles.interactiveBorder(
                 shape = TvShapes.Medium,
-                restingColor = if (row.isSelected) TvColors.Primary else TvColors.BorderVariant,
+                restingColor = if (row.isSelected) TvColors.Primary.copy(alpha = 0.50f) else TvColors.BorderVariant,
             ),
             interactionSource = interactionSource,
             modifier = Modifier
@@ -1148,16 +1134,16 @@ private fun RowActionPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = if (destructive) {
             TvSurfaceStyles.destructiveButtonColors()
         } else {
             TvSurfaceStyles.secondaryButtonColors()
         },
         border = if (destructive) {
-            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill)
+            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small)
         } else {
-            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill)
+            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small)
         },
     ) {
         Text(
@@ -1194,26 +1180,24 @@ private fun DnsSelectionIndicator(
 ) {
     val size = 22.dp
     if (selected) {
-        val circleFill = if (focused) TvColors.OnPrimary else TvColors.Success
-        val checkTint = if (focused) TvColors.Primary else TvColors.OnSuccess
         Box(
             modifier = Modifier
                 .size(size)
-                .background(circleFill, CircleShape),
+                .background(TvColors.Success, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = null,
-                tint = checkTint,
+                tint = TvColors.OnSuccess,
                 modifier = Modifier.size(14.dp),
             )
         }
     } else {
         val ringColor = if (focused) {
-            TvColors.PrimaryBright
+            TvColors.OnSurface
         } else {
-            TvColors.OnSurfaceVariant.copy(alpha = 0.72f)
+            TvColors.OnSurfaceVariant.copy(alpha = 0.65f)
         }
         Box(
             modifier = Modifier
@@ -1224,24 +1208,16 @@ private fun DnsSelectionIndicator(
 }
 
 @Composable
-private fun ActivePill(focused: Boolean = false) {
-    val bg = if (focused) TvColors.OnPrimary.copy(alpha = 0.16f) else TvColors.SuccessContainer
-    val fg = if (focused) TvColors.OnPrimary else TvColors.Success
+private fun ActivePill(@Suppress("UNUSED_PARAMETER") focused: Boolean = false) {
     Box(
         modifier = Modifier
-            .background(bg, TvShapes.Pill)
-            .then(
-                if (focused) {
-                    Modifier.border(1.dp, TvColors.OnPrimary.copy(alpha = 0.3f), TvShapes.Pill)
-                } else {
-                    Modifier
-                },
-            )
+            .background(TvColors.SuccessContainer, TvShapes.ExtraSmall)
+            .border(1.dp, TvColors.Success.copy(alpha = 0.28f), TvShapes.ExtraSmall)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
             stringResource(R.string.lbl_active),
-            color = fg,
+            color = TvColors.OnSuccessContainer,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -1254,8 +1230,8 @@ private fun ActivePill(focused: Boolean = false) {
 private fun SelectPromptPill() {
     Box(
         modifier = Modifier
-            .background(TvColors.PrimaryContainer, TvShapes.Pill)
-            .border(1.dp, TvColors.Primary.copy(alpha = 0.45f), TvShapes.Pill)
+            .background(TvColors.PrimaryContainer, TvShapes.ExtraSmall)
+            .border(1.dp, TvColors.Primary.copy(alpha = 0.45f), TvShapes.ExtraSmall)
             .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
         Text(
@@ -1274,12 +1250,12 @@ private fun SelectPromptPill() {
 private fun TagPill(label: String) {
     Box(
         modifier = Modifier
-            .background(MaterialTheme.colorScheme.secondaryContainer, TvShapes.Pill)
+            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
             label,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = TvColors.OnSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             softWrap = false,

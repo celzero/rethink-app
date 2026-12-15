@@ -895,7 +895,7 @@ private fun ActiveTile(active: Boolean) {
     val content = if (active) TvColors.Success else MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
+            .background(container, TvShapes.ExtraSmall)
             .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Text(

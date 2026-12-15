@@ -238,8 +238,8 @@ private fun ActiveTile(active: Boolean) {
     val text = stringResource(if (active) R.string.lbl_on else R.string.lbl_off).uppercase()
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .background(container, TvShapes.ExtraSmall)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
         Text(
             text = text,
@@ -254,12 +254,12 @@ private fun ActiveTile(active: Boolean) {
 private fun TagPill(label: String) {
     Box(
         modifier = Modifier
-            .background(TvColors.PrimaryContainer, TvShapes.Pill)
-            .padding(horizontal = 10.dp, vertical = 2.dp),
+            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
             label,
-            color = TvColors.OnPrimaryContainer,
+            color = TvColors.OnSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,
         )
     }

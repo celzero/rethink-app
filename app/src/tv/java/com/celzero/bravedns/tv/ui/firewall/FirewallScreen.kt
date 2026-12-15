@@ -10,7 +10,6 @@
 package com.celzero.bravedns.tv.ui.firewall
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -140,8 +138,7 @@ fun FirewallScreen(navController: NavController? = null) {
                         icon = Icons.Filled.Apps,
                         title = stringResource(R.string.apps_info_title),
                         description = stringResource(R.string.tv_firewall_apps_desc),
-                        accent = TvColors.OnSuccessContainer,
-                        accentContainer = TvColors.SuccessContainer,
+                        accent = TvColors.OnSurfaceVariant,
                         onClick = { navController.navigate(TvDestination.Apps.route) },
                         modifier = Modifier.weight(1f),
                     )
@@ -149,8 +146,7 @@ fun FirewallScreen(navController: NavController? = null) {
                         icon = Icons.Filled.Gavel,
                         title = stringResource(R.string.dc_block_heading),
                         description = stringResource(R.string.tv_firewall_rules_desc),
-                        accent = TvColors.OnTertiaryContainer,
-                        accentContainer = TvColors.TertiaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
                         onClick = { navController.navigate(TvDestination.Rules.route) },
                         modifier = Modifier.weight(1f),
                     )
@@ -260,18 +256,17 @@ private fun FirewallNavCard(
     title: String,
     description: String,
     accent: Color,
-    accentContainer: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Panel),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
         colors = TvSurfaceStyles.rowColors(
             container = TvColors.SurfaceContainer,
             content = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Panel),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
         modifier = modifier,
     ) {
         Row(
@@ -280,19 +275,12 @@ private fun FirewallNavCard(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(accentContainer, TvShapes.Medium),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(22.dp),
+            )
             Spacer(Modifier.width(TvSpacing.CardGap))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

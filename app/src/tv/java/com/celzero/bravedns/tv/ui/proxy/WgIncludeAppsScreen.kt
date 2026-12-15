@@ -56,6 +56,7 @@ import com.celzero.bravedns.tv.ui.apps.AppIcon
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -339,23 +340,23 @@ private fun BulkChip(label: String, enabled: Boolean, armed: Boolean, onClick: (
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (armed) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.surfaceVariant,
             contentColor = if (armed) MaterialTheme.colorScheme.onError
             else MaterialTheme.colorScheme.onSurfaceVariant,
             focusedContainerColor = if (armed) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
+            else TvColors.SurfaceFocused,
             focusedContentColor = if (armed) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
+            else TvColors.OnSurface,
             pressedContainerColor = if (armed) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
+            else TvColors.SurfacePressed,
             pressedContentColor = if (armed) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            else TvColors.OnSurface,
+            disabledContainerColor = TvColors.DisabledContainer,
+            disabledContentColor = TvColors.DisabledContent,
         ),
     ) {
         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -418,18 +419,18 @@ private fun AppToggleRow(row: WgAppRow, onToggle: (Boolean) -> Unit) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun IncludedTile(included: Boolean) {
-    val container = if (included) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.surface
+    val container = if (included) TvColors.PrimaryContainer
+    else TvColors.SurfaceContainerHigh
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.ExtraSmall,
         colors = SurfaceDefaults.colors(containerColor = container),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
             Text(
                 text = stringResource(
                     if (included) R.string.tv_wg_inc_filter_included else R.string.fapps_firewall_filter_excluded,
                 ),
-                color = if (included) MaterialTheme.colorScheme.onPrimary
+                color = if (included) TvColors.OnPrimaryContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )

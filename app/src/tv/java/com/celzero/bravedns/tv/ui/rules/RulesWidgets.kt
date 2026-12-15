@@ -84,7 +84,7 @@ internal fun RuleFormField(
             singleLine = true,
             keyboardOptions = keyboardOptions,
             colors = TvSurfaceStyles.outlinedTextFieldColors(),
-            shape = TvShapes.Medium,
+            shape = TvShapes.Small,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
@@ -111,9 +111,9 @@ internal fun RuleSegmentedChoice(
                 val isSelected = index == selectedIndex
                 Surface(
                     onClick = { onSelect(index) },
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                    colors = TvSurfaceStyles.railItemColors(selected = isSelected),
-                    border = TvSurfaceStyles.railItemBorder(selected = isSelected),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+                    colors = TvSurfaceStyles.chipColors(selected = isSelected),
+                    border = TvSurfaceStyles.chipBorder(selected = isSelected, shape = TvShapes.Small),
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text(
@@ -139,13 +139,13 @@ internal fun RulePrimaryButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = if (destructive) {
             TvSurfaceStyles.destructiveButtonColors()
         } else {
             TvSurfaceStyles.primaryButtonColors()
         },
-        border = TvSurfaceStyles.primaryButtonBorder(),
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
         modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
@@ -163,9 +163,9 @@ internal fun RuleSecondaryButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.secondaryButtonColors(),
-        border = TvSurfaceStyles.interactiveBorder(),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
         modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {

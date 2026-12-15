@@ -176,12 +176,12 @@ internal fun DomainRuleCard(
             ) {
                 Surface(
                     onClick = onSelect,
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                     colors = TvSurfaceStyles.rowColors(
                         container = TvColors.SurfaceContainerHigh,
                         content = TvColors.OnSurface,
                     ),
-                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
                 ) {
                     Text(
                         text = stringResource(
@@ -204,9 +204,9 @@ internal fun DomainRuleCard(
 internal fun DeleteRuleButton(onDelete: () -> Unit) {
     Surface(
         onClick = onDelete,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.destructiveButtonColors(),
-        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
     ) {
         Text(
             text = stringResource(R.string.lbl_delete),
@@ -254,8 +254,8 @@ private fun DomainStatusPill(status: DomainRulesManager.Status) {
     }
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.ExtraSmall)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(
@@ -270,13 +270,13 @@ private fun DomainStatusPill(status: DomainRulesManager.Status) {
 internal fun RuleTag(label: String) {
     Box(
         modifier = Modifier
-            .background(TvColors.TertiaryContainer, TvShapes.Pill)
-            .border(1.dp, TvColors.OnTertiaryContainer.copy(alpha = 0.22f), TvShapes.Pill)
+            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall)
+            .border(1.dp, TvColors.BorderVariant, TvShapes.ExtraSmall)
             .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
         Text(
             text = label,
-            color = TvColors.OnTertiaryContainer,
+            color = TvColors.OnSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
         )

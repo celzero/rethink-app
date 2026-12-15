@@ -11,7 +11,6 @@ package com.celzero.bravedns.tv.ui.proxy
 
 import android.content.Context
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -171,8 +170,8 @@ fun ProxyScreen(navController: NavController) {
                     SettingSectionHeader(stringResource(R.string.rpn_title))
                     ProxyStatusCard(
                         icon = painterResource(R.drawable.tv_rail_rpn),
-                        accent = TvColors.OnPrimaryContainer,
-                        accentContainer = TvColors.PrimaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         label = stringResource(R.string.rpn_title),
                         value = rpnStatus.label,
                         isActive = rpnStatus.isActive,
@@ -183,8 +182,8 @@ fun ProxyScreen(navController: NavController) {
                 SettingSectionHeader(stringResource(R.string.lbl_wireguard))
                 ProxyStatusCard(
                     icon = Icons.Filled.VpnKey,
-                    accent = TvColors.OnSecondaryContainer,
-                    accentContainer = TvColors.SecondaryContainer,
+                    accent = TvColors.OnSurfaceVariant,
+                    accentContainer = Color.Transparent,
                     label = stringResource(R.string.lbl_wireguard),
                     value = proxyDetails.wgSummary,
                     isActive = proxyDetails.wgActive,
@@ -194,8 +193,8 @@ fun ProxyScreen(navController: NavController) {
                 SettingSectionHeader(stringResource(R.string.tv_proxy_section_other))
                 ProxyStatusCard(
                     icon = Icons.Filled.Lan,
-                    accent = TvColors.OnTertiaryContainer,
-                    accentContainer = TvColors.TertiaryContainer,
+                    accent = TvColors.OnSurfaceVariant,
+                    accentContainer = Color.Transparent,
                     label = stringResource(R.string.lbl_socks5),
                     value = proxyDetails.socks5,
                     isActive = proxyDetails.socks5Active,
@@ -203,8 +202,8 @@ fun ProxyScreen(navController: NavController) {
                 )
                 ProxyStatusCard(
                     icon = Icons.Filled.Http,
-                    accent = TvColors.OnTertiaryContainer,
-                    accentContainer = TvColors.TertiaryContainer,
+                    accent = TvColors.OnSurfaceVariant,
+                    accentContainer = Color.Transparent,
                     label = stringResource(R.string.lbl_http),
                     value = proxyDetails.http,
                     isActive = proxyDetails.httpActive,
@@ -212,8 +211,8 @@ fun ProxyScreen(navController: NavController) {
                 )
                 ProxyStatusCard(
                     icon = Icons.Filled.VpnLock,
-                    accent = MaterialTheme.colorScheme.onSurfaceVariant,
-                    accentContainer = TvColors.SurfaceContainerHighest,
+                    accent = TvColors.OnSurfaceVariant,
+                    accentContainer = Color.Transparent,
                     label = stringResource(R.string.orbot),
                     value = if (proxyDetails.orbot) stringResource(R.string.lbl_active) else null,
                     isActive = proxyDetails.orbot,
@@ -355,7 +354,7 @@ private fun ProxyStatusCard(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ProxyStatusCardBody(
-    accentContainer: Color,
+    @Suppress("UNUSED_PARAMETER") accentContainer: Color,
     label: String,
     value: String?,
     isActive: Boolean,
@@ -375,14 +374,7 @@ private fun ProxyStatusCardBody(
                 .padding(horizontal = TvSpacing.ContentHorizontal, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(TvSizes.LeadingIconBadge)
-                    .background(accentContainer, TvShapes.Medium),
-                contentAlignment = Alignment.Center,
-            ) {
-                iconContent()
-            }
+            iconContent()
             Spacer(Modifier.width(TvSpacing.IconTextGap))
             Text(
                 text = label,
@@ -411,7 +403,7 @@ private fun ProxyStatusCardBody(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (focused) TvColors.OnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(20.dp)
                         .offset { IntOffset(chevronOffset.roundToPx(), 0) },

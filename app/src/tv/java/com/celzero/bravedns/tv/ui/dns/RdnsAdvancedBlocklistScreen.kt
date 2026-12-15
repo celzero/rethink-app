@@ -936,7 +936,7 @@ private fun BlocklistRow(
             }
             Spacer(Modifier.width(TvSpacing.IconTextGap))
             androidx.tv.material3.Surface(
-                shape = TvShapes.Pill,
+                shape = TvShapes.ExtraSmall,
                 colors = SurfaceDefaults.colors(
                     containerColor = if (selected) TvColors.SuccessContainer
                     else TvColors.SurfaceContainerHighest,

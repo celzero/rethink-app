@@ -573,7 +573,7 @@ internal fun RdnsBlocklistModeToolbar(
             // Segmented Simple | Advanced switch
             Row(
                 modifier = Modifier
-                    .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
+                    .background(TvColors.SurfaceContainerLow, TvShapes.Small)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -593,7 +593,7 @@ internal fun RdnsBlocklistModeToolbar(
             if (version != null) {
                 Box(
                     modifier = Modifier
-                        .background(TvColors.SurfaceContainer, TvShapes.Pill)
+                        .background(TvColors.SurfaceContainer, TvShapes.ExtraSmall)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
@@ -807,7 +807,7 @@ private fun StatePill(selected: Boolean) {
     val container: Color = if (selected) TvColors.SuccessContainer else TvColors.SurfaceContainerHighest
     val content: Color = if (selected) TvColors.Success else MaterialTheme.colorScheme.onSurfaceVariant
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.ExtraSmall,
         colors = SurfaceDefaults.colors(containerColor = container),
     ) {
         Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
