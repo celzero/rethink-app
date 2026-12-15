@@ -1,0 +1,31 @@
+Poznaj bezpieczniejszy, transparentny i bezpieczny system Android.
+
+VPN: Łączy się z wieloma wybranymi przez Ciebie sieciami VPN WireGuard.
+
+Bezpieczeństwo: Ujawnia aktywność sieciową zainstalowanych aplikacji i pozwala je wyłączyć, odinstalować lub zablokować za pomocą zapory sieciowej.
+
+Ochrona: Pierwsza linia obrony przed oprogramowaniem szpiegującym, oprogramowaniem ransomware i złośliwym oprogramowaniem które kradną dane osobowe i przejmują kontrolę nad kontami. Chroni przed manipulacją DNS stosowaną zazwyczaj do cenzurowania stron internetowych, mediów społecznościowych i komunikatorów.
+
+Szybki: Serwery DNS rozmieszczone w ponad 300 lokalizacjach na całym świecie aby zapewnić maksymalną szybkość i dostępność internetu.
+
+Otwarty: Oprogramowanie open source, wolne od trackerów.
+
+***Funkcje***
+
+Zapora sieciowa: Zapobiegaj łączeniu się aplikacji z internetem. Blokuj oprogramowanie szpiegujące, złośliwe oprogramowanie, ransomware i inne.
+
+Zapora sieciowa blokuje wszystkie aplikacje łączące się z internetem przez Wi-Fi lub dane mobilne. Ponieważ większość form nadzoru wymaga przesyłania danych z sieci na serwer, zapora sieciowa skutecznie ogranicza to zagrożenie (Menedżery plików, Budzik, Kalkulator to tylko kilka przykładów aplikacji które nie wymagają dostępu do internetu). Funkcja zapory sieciowej wykorzystuje usługę dostępności do wykrywania aplikacji działających w tle.
+
+Monitorowanie: Monitoruj przychodzący i wychodzący ruch internetowy.
+
+Po włączeniu, logi połączeń są gromadzone i analizowane. Automatyczne raporty oznaczają nieznane lub podejrzane połączenia i ujawniają skalę prób kradzieży danych przez sieci szpiegujące. W naszych testach około 60% ruchu jest oznaczane i zgłaszane jako inicjowane przez znane oprogramowanie szpiegujące. Wygenerowane logi są udostępniane użytkownikowi w czasie niemal rzeczywistym do własnej analizy.
+
+WireGuard: Bezpieczny wychodzący ruch internetowy.
+
+Aplikacja wykorzystuje szybki, nowoczesny, lekki i bezpieczny protokół WireGuard do szyfrowania połączeń wychodzących z dowolnym, wybranym przez użytkownika kompatybilnym dostawcą VPN.
+
+Antycenzura:
+
+Aplikacja szyfruje połączenie internetowe z serwerem DNS (Domain Name System) obsługiwanym przez Rethink, działającym w ponad 300 lokalizacjach na całym świecie. Serwery DNS to książka adresowa internetu: serwer DNS dostarcza dokładne adresy potrzebne do odwiedzenia strony internetowej lub uruchomienia aplikacji.
+
+Monitor danych: Monitoruj zużycie danych mobilnych lub Wi-Fi dla każdej aplikacji i połączenia.
