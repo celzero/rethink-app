@@ -701,6 +701,9 @@
     <string name="settings_app_notification_persistent_heading" translatable="true">Persistent Notification</string>
     <string name="settings_app_notification_persistent_desc" translatable="true">Make the notification persistent</string>
 
+    <string name="settings_notification_activity_summary_heading" translatable="true">Activity summary</string>
+    <string name="settings_notification_activity_summary_desc" translatable="true">Show recent data usage and blocked counts in the VPN notification</string>
+
     <string name="settings_theme_heading" translatable="true">Appearance</string>
     <string name="settings_theme_desc" translatable="true">Dark/light theme</string>
 
@@ -919,6 +922,10 @@
     <string name="logs_card_traffic_stat_max" translatable="true">max</string>
     <string name="logs_card_traffic_chart_desc" translatable="true">Device-wide upload on top and download on bottom over the last 24 hours, showing minimum, average, and peak traffic. Tap a point to inspect a 10-minute window.</string>
     <string name="logs_card_traffic_chart_summary_desc" translatable="true">Upload %1$s: minimum %2$s, average %3$s, max %4$s. Download %5$s: minimum %6$s, average %7$s, max %8$s.</string>
+    <string name="notif_traffic_last_window" translatable="true">Last %1$s: %2$s</string>
+    <string name="notif_traffic_trend_quiet" translatable="true">Quiet</string>
+    <string name="notif_traffic_trend_normal" translatable="true">Normal</string>
+    <string name="notif_traffic_blocked_10m_delta" translatable="true">%1$s in last 10m</string>
 
     <string name="hsf_vpn_dialog_header" translatable="true">Local VPN Permission</string>
     <string name="hsf_vpn_dialog_message" translatable="true">Rethink uses a local on-device VPN tunnel to encrypt DNS, monitor connections, and enforce firewall rules. Your traffic is not sent to a remote VPN server unless you enable RPN or configure a proxy.</string>
@@ -2351,6 +2358,14 @@
     <string name="assist_domain_trusted_universal_toast" translatable="true">Trusted %1$s for all apps</string>
     <string name="assist_blocked_domains_count" translatable="true">%d domains</string>
     <string name="assist_blocked_apps_count" translatable="true">%d apps</string>
+    <string name="assist_search_domains_hint" translatable="true">Filter domains or apps</string>
+    <string name="assist_search_domains_empty" translatable="true">No matching domains</string>
+    <string name="assist_show_more_count" translatable="true">Show %d more</string>
+    <string name="assist_show_less" translatable="true">Show fewer</string>
+    <string name="assist_view_all_in_logs" translatable="true">View all %d in Logs</string>
+    <string name="assist_rules_active_count" translatable="true">%d active</string>
+    <string name="assist_undo_btn" translatable="true">Undo</string>
+    <string name="assist_domain_trust_undone_toast" translatable="true">Removed trust for %1$s</string>
     <string name="settings_locale_dialog_default" translatable="true">System default</string>
 
     <string name="settings_allow_incoming_wg_packets" translatable="true">WireGuard P2P</string>
@@ -3040,7 +3055,9 @@
     <string name="rpn_tour_settings_desc" translatable="false">Tap the gear to add Privacy, Security, or Family blocklists to your RPN exit point, enable identity protection, or choose a custom connection port.</string>
 
 
-    <!-- Configure fragment card subtitles -->
+    <string name="fs_configure_category_protection" translatable="true">Protection &amp; Routing</string>
+    <string name="fs_configure_category_apps_activity" translatable="true">Apps &amp; Activity</string>
+    <string name="fs_configure_category_system" translatable="true">System</string>
     <string name="fs_configure_apps_desc" translatable="true">Per-app firewall rules and network policy</string>
     <string name="fs_configure_network_desc" translatable="true">VPN tunnel mode and network preferences</string>
     <string name="fs_configure_proxy_desc" translatable="true">WireGuard, SOCKS5, and HTTP proxy routing</string>
