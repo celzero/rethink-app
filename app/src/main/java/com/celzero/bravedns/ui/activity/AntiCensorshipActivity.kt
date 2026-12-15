@@ -451,6 +451,6 @@ class AntiCensorshipActivity : BaseActivity(R.layout.activity_anti_censorship) {
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Anti-censorship UI", EventSource.UI, false, details)
+        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Anti-censorship UI", EventSource.UI, true, details)
     }
 }

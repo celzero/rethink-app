@@ -652,7 +652,7 @@ class CustomDomainAdapter(
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Custom Domain", EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Custom Domain", EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) {
