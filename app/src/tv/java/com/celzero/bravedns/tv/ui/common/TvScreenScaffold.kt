@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.celzero.bravedns.tv.ui.theme.TvGradients
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 
 /**
@@ -65,9 +65,7 @@ fun TvScreenScaffold(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            // Subtle tonal wash behind the header block — material
-            // depth, not decoration.
-            .background(brush = TvGradients.header())
+            .background(TvColors.Background)
             .padding(horizontal = TvSpacing.ScreenHorizontal, vertical = verticalPadding),
         verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.Start,

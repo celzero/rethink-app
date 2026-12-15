@@ -9,9 +9,7 @@
  */
 package com.celzero.bravedns.tv.ui.nav
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +42,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -63,6 +61,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.celzero.bravedns.R
@@ -109,7 +108,6 @@ import com.celzero.bravedns.tv.ui.stats.StatsDetailScreen
 import com.celzero.bravedns.tv.ui.stats.StatsScreen
 import com.celzero.bravedns.tv.ui.theme.RethinkTvTheme
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSizes
@@ -678,7 +676,7 @@ internal fun NavRailContent(
                 .padding(start = 24.dp, top = 24.dp, bottom = 24.dp, end = 12.dp),
         ) {
             NavRailBrandHeader(tunnelOn = tunnelOn, isPaused = isPaused)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             destinations.forEach { dest ->
                 val perItemFocus = railFocusRequesters[dest]
                 val itemModifier = Modifier
@@ -705,7 +703,7 @@ internal fun NavRailContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(brush = TvGradients.header()),
+                .background(TvColors.Background),
         ) {
             content()
         }
@@ -717,61 +715,50 @@ internal fun NavRailContent(
 private fun NavRailBrandHeader(tunnelOn: Boolean, isPaused: Boolean = false) {
     val activeRunning = tunnelOn && !isPaused
     val pausedActive = tunnelOn && isPaused
-    val pillBg by animateColorAsState(
-        targetValue = when {
-            pausedActive -> TvColors.WarningContainer.copy(alpha = 0.55f)
-            activeRunning -> TvColors.SuccessContainer.copy(alpha = 0.55f)
-            else -> TvColors.SurfaceContainer
-        },
-        animationSpec = TvMotion.quick(),
-        label = "railBrandBg",
-    )
-    val borderColor = when {
-        pausedActive -> TvColors.Warning.copy(alpha = 0.36f)
-        activeRunning -> TvColors.Success.copy(alpha = 0.36f)
-        else -> TvColors.BorderVariant
+    val shieldTint = when {
+        pausedActive -> TvColors.Warning
+        activeRunning -> TvColors.Primary
+        else -> TvColors.OnSurfaceVariant
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val statusColor = when {
+        pausedActive -> TvColors.Warning
+        activeRunning -> TvColors.Success
+        else -> TvColors.DisabledContent
+    }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(pillBg, TvShapes.Large)
-            .border(
-                width = 1.dp,
-                color = borderColor,
-                shape = TvShapes.Large,
-            )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .background(TvColors.PrimaryContainer, TvShapes.Small),
-            contentAlignment = Alignment.Center,
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = Icons.Filled.Shield,
+                painter = painterResource(R.drawable.tv_rethink_logo),
                 contentDescription = null,
-                tint = TvColors.PrimaryBright,
-                modifier = Modifier.size(18.dp),
+                tint = shieldTint,
+                modifier = Modifier.size(24.dp),
             )
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = TvColors.OnSurface,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(2.dp))
+            TvStatusDot(color = statusColor, size = 6.dp)
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = when {
                     pausedActive -> stringResource(R.string.lbl_paused)
                     activeRunning -> stringResource(R.string.lbl_active)
                     else -> stringResource(R.string.tv_state_standby)
                 },
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = when {
                     pausedActive -> TvColors.Warning
                     activeRunning -> TvColors.Success
@@ -780,12 +767,12 @@ private fun NavRailBrandHeader(tunnelOn: Boolean, isPaused: Boolean = false) {
                 maxLines = 1,
             )
         }
-        TvStatusDot(
-            color = when {
-                pausedActive -> TvColors.Warning
-                activeRunning -> TvColors.Success
-                else -> TvColors.DisabledContent
-            },
+        Spacer(Modifier.height(14.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(TvColors.BorderVariant),
         )
     }
 }
@@ -801,10 +788,11 @@ private fun NavRailItem(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.railItemColors(selected),
         border = TvSurfaceStyles.railItemBorder(selected),
-        scale = TvSurfaceStyles.expressiveScale(),
+        scale = TvSurfaceStyles.railItemScale(),
+        glow = TvSurfaceStyles.expressiveGlow(),
         modifier = modifier
             .fillMaxWidth()
             .height(TvSizes.RailItem)
@@ -814,17 +802,28 @@ private fun NavRailItem(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxSize(),
         ) {
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(20.dp)
+                    .background(
+                        color = if (selected) TvColors.Primary else Color.Transparent,
+                        shape = RoundedCornerShape(2.dp),
+                    ),
+            )
+            Spacer(Modifier.width(10.dp))
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = stringResource(labelRes),
+                tint = if (selected) TvColors.Primary else LocalContentColor.current,
                 modifier = Modifier.size(TvSizes.RailIcon),
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = stringResource(labelRes),
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

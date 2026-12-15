@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -43,6 +42,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -88,7 +88,7 @@ fun TvQrDialog(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(200.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(TvShapes.Medium)
                     .background(Color.White)
                     .padding(12.dp),
             ) {
@@ -143,7 +143,7 @@ private fun generateQrImageBitmap(payload: String, sizePx: Int): ImageBitmap? {
         val width = matrix.width
         val height = matrix.height
         val pixels = IntArray(width * height)
-        val fg = 0xFF080C14.toInt()
+        val fg = 0xFF101113.toInt()
         val bg = 0xFFFFFFFF.toInt()
         for (y in 0 until height) {
             val rowOffset = y * width

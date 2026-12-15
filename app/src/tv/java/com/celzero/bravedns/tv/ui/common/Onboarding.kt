@@ -16,8 +16,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
@@ -93,14 +90,14 @@ fun WelcomeBanner(state: OnboardingState) {
         exit = shrinkVertically(animationSpec = TvMotion.spatial()) + fadeOut(animationSpec = TvMotion.quick()),
     ) {
         Surface(
-            shape = TvShapes.Large,
+            shape = TvShapes.Medium,
             colors = SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                containerColor = TvColors.SurfaceContainerHigh,
+                contentColor = TvColors.OnSurface,
             ),
             border = Border(
-                border = BorderStroke(1.dp, TvColors.Primary.copy(alpha = 0.42f)),
-                shape = TvShapes.Large,
+                border = BorderStroke(1.dp, TvColors.Border),
+                shape = TvShapes.Medium,
             ),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -111,30 +108,24 @@ fun WelcomeBanner(state: OnboardingState) {
                     vertical = TvSpacing.ContentVertical + 4.dp,
                 ),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(TvColors.Primary.copy(alpha = 0.18f), TvShapes.Medium),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = null,
-                        tint = TvColors.PrimaryBright,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Filled.Shield,
+                    contentDescription = null,
+                    tint = TvColors.Primary,
+                    modifier = Modifier.size(24.dp),
+                )
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.tv_onboarding_welcome),
                         style = MaterialTheme.typography.titleMedium,
+                        color = TvColors.OnSurface,
                     )
                     Spacer(Modifier.height(TvSpacing.HeaderGap / 2))
                     Text(
                         text = stringResource(R.string.tv_onboarding_body),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = LocalContentColor.current.copy(alpha = 0.88f),
+                        color = TvColors.OnSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.padding(start = TvSpacing.IconTextGap))

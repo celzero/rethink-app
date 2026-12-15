@@ -58,7 +58,6 @@ import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvStatusPill
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
@@ -166,9 +165,9 @@ private fun PausePicker(
             val selected = mins == preferredMinutes
             Surface(
                 onClick = { onSelectMinutes(mins) },
-                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Large),
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
                 colors = TvSurfaceStyles.selectableRowColors(selected = selected),
-                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Large),
+                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
             ) {
                 Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp)) {
                     Text(
@@ -198,63 +197,56 @@ private fun PausedCountdown(remainingMs: Long) {
         border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(brush = TvGradients.hero(), shape = TvShapes.ExtraLarge)
-                .background(brush = TvGradients.heroAccent(), shape = TvShapes.ExtraLarge),
+                .padding(horizontal = 32.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                TvStatusPill(
-                    text = stringResource(R.string.tv_pause_pill),
-                    active = true,
-                    severity = PillSeverity.WARNING,
+            TvStatusPill(
+                text = stringResource(R.string.tv_pause_pill),
+                active = true,
+                severity = PillSeverity.WARNING,
+            )
+            Spacer(Modifier.height(TvSpacing.GroupGap))
+            AnimatedContent(
+                targetState = formatted,
+                transitionSpec = { fadeIn(TvMotion.quick()) togetherWith fadeOut(TvMotion.quick()) },
+                label = "pauseCountdown",
+            ) { timeText ->
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.displayLarge,
                 )
-                Spacer(Modifier.height(TvSpacing.GroupGap))
-                AnimatedContent(
-                    targetState = formatted,
-                    transitionSpec = { fadeIn(TvMotion.quick()) togetherWith fadeOut(TvMotion.quick()) },
-                    label = "pauseCountdown",
-                ) { timeText ->
-                    Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.displayLarge,
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
-                    verticalAlignment = Alignment.CenterVertically,
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AdjustButton(
+                    label = stringResource(R.string.tv_pause_minus_1m),
+                    enabled = remainingMs > PauseTimer.PAUSE_VPN_EXTRA_MILLIS,
                 ) {
-                    AdjustButton(
-                        label = stringResource(R.string.tv_pause_minus_1m),
-                        enabled = remainingMs > PauseTimer.PAUSE_VPN_EXTRA_MILLIS,
-                    ) {
-                        PauseTimer.subtractDuration(PauseTimer.PAUSE_VPN_EXTRA_MILLIS)
-                    }
-                    AdjustButton(
-                        label = stringResource(R.string.tv_pause_plus_1m),
-                        enabled = true,
-                    ) {
-                        PauseTimer.addDuration(PauseTimer.PAUSE_VPN_EXTRA_MILLIS)
-                    }
-                    Spacer(Modifier.width(TvSpacing.RowGap))
-                    TvButton(
-                        text = stringResource(R.string.tv_pause_resume_now),
-                        leadingIcon = Icons.Filled.PlayCircleOutline,
-                        destructive = false,
-                        onClick = {
-                            PauseTimer.stop()
-                            VpnController.resumeApp()
-                        },
-                    )
+                    PauseTimer.subtractDuration(PauseTimer.PAUSE_VPN_EXTRA_MILLIS)
                 }
+                AdjustButton(
+                    label = stringResource(R.string.tv_pause_plus_1m),
+                    enabled = true,
+                ) {
+                    PauseTimer.addDuration(PauseTimer.PAUSE_VPN_EXTRA_MILLIS)
+                }
+                Spacer(Modifier.width(TvSpacing.RowGap))
+                TvButton(
+                    text = stringResource(R.string.tv_pause_resume_now),
+                    leadingIcon = Icons.Filled.PlayCircleOutline,
+                    destructive = false,
+                    onClick = {
+                        PauseTimer.stop()
+                        VpnController.resumeApp()
+                    },
+                )
             }
         }
     }
@@ -266,12 +258,12 @@ private fun AdjustButton(label: String, enabled: Boolean = true, onClick: () -> 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.rowColors(
             container = TvColors.SurfaceContainer,
             content = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
     ) {
         Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             Text(

@@ -24,8 +24,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +57,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -76,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -89,8 +87,6 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvElevation
-import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvMotion
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSizes
@@ -100,21 +96,18 @@ import com.celzero.bravedns.tv.ui.theme.rememberReducedMotion
 import kotlin.math.sin
 
 /**
- * Shared Material You / M3 Expressive widgets for the TV flavor
- * ("Abyssal Sapphire & Aurora Sky").
+ * Shared Obsidian Graphite widgets for the TV flavor.
  *
  * Screens prefer these primitives over raw tv-material components so
- * surface hierarchy, corner morphing, ice-sky / pure-white focus rings,
- * non-dimming CTAs, physics motion, and semantic telemetry stay consistent.
+ * neutral surface hierarchy, crisp focus borders, restrained semantic colors,
+ * and ten-foot legibility stay consistent across every destination.
  */
 
 /**
- * Filled primary/secondary/destructive action button with M3 Expressive
- * corner morphing and aurora focus glow.
+ * Filled primary/secondary/destructive action button.
  *
- * Primary buttons step UP in luminance on focus (`#6CD2FF` → `#9FE4FF`)
- * and acquire a crisp `2.dp` `#FFFFFF` focus ring so D-pad focus never dims
- * the primary CTA.
+ * Primary buttons step upward in luminance on focus (`#4CC3D4` → `#72D4E2`)
+ * with a crisp `2.dp` `#F4F6F8` focus ring.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -147,43 +140,34 @@ fun TvButton(
         TvColors.PrimaryFocusRing
     }
 
-    val glowColor = if (destructive) TvColors.Error.copy(alpha = 0.34f) else TvColors.FocusGlowScrim
-    val focusGlow = remember(glowColor) {
-        Glow(elevationColor = glowColor, elevation = TvElevation.FocusGlow)
-    }
-
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = ClickableSurfaceDefaults.shape(
-            shape = TvShapes.Medium,
-            focusedShape = TvShapes.MediumFocused,
-            pressedShape = TvShapes.MediumPressed,
-            disabledShape = TvShapes.Medium,
+            shape = TvShapes.Small,
+            focusedShape = TvShapes.Small,
+            pressedShape = TvShapes.Small,
+            disabledShape = TvShapes.Small,
         ),
-        scale = ClickableSurfaceDefaults.scale(
-            scale = TvSizes.FocusScaleDown,
-            focusedScale = TvSizes.FocusScaleUp,
-            pressedScale = TvSizes.PressedScale,
-        ),
+        scale = TvSurfaceStyles.expressiveScale(),
         glow = ClickableSurfaceDefaults.glow(
             glow = Glow.None,
-            focusedGlow = focusGlow,
-            pressedGlow = focusGlow,
+            focusedGlow = Glow.None,
+            pressedGlow = Glow.None,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = if (isCustomNeutralSurface) {
-                Border(BorderStroke(1.dp, TvColors.BorderVariant), shape = TvShapes.Medium)
-            } else {
-                Border.None
+            border = when {
+                destructive -> Border(BorderStroke(1.dp, TvColors.Error.copy(alpha = 0.35f)), shape = TvShapes.Small)
+                isCustomNeutralSurface -> Border(BorderStroke(1.dp, TvColors.Border), shape = TvShapes.Small)
+                else -> Border.None
             },
             focusedBorder = Border(
                 border = BorderStroke(2.dp, focusRingColor),
-                shape = TvShapes.MediumFocused,
+                shape = TvShapes.Small,
             ),
             pressedBorder = Border(
                 border = BorderStroke(2.dp, focusRingColor),
-                shape = TvShapes.MediumPressed,
+                shape = TvShapes.Small,
             ),
         ),
         colors = if (destructive) {
@@ -223,7 +207,7 @@ fun TvButton(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    modifier = Modifier.size(TvSizes.LeadingIcon - 4.dp),
+                    modifier = Modifier.size(TvSizes.LeadingIcon - 2.dp),
                 )
                 Spacer(Modifier.width(10.dp))
             }
@@ -239,11 +223,10 @@ fun TvButton(
 }
 
 /**
- * Material You Filter/Selection pill chip for tabs, filters, and segmented pickers.
+ * Filter/selection chip for tabs, filters, and segmented pickers.
  *
- * Selected chips rest on `PrimaryContainer` with a tonal outline and smoothly
- * animate a leading `Check` icon via [TvMotion.quick]; D-pad focus lifts to full
- * `Primary` with a `2.dp` ice-sky ring.
+ * Selected chips hold subtle teal containment (`PrimaryContainer` `#183036`);
+ * focus lifts with a `2.dp` crisp neutral border.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -256,27 +239,18 @@ fun TvSelectableChip(
     enabled: Boolean = true,
     statusDotColor: Color? = null,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = if (selected) {
-            TvSurfaceStyles.railItemColors(selected = true)
-        } else {
-            TvSurfaceStyles.rowColors(
-                container = TvColors.SurfaceContainer,
-                content = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        border = TvSurfaceStyles.railItemBorder(selected = selected),
-        interactionSource = interactionSource,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.chipColors(selected = selected),
+        border = TvSurfaceStyles.chipBorder(selected = selected, shape = TvShapes.Small),
+        scale = TvSurfaceStyles.railItemScale(),
         modifier = modifier,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
         ) {
             AnimatedVisibility(
                 visible = selected,
@@ -297,7 +271,7 @@ fun TvSelectableChip(
             Text(
                 text = label,
                 style = style.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 maxLines = 1,
                 softWrap = false,
@@ -309,7 +283,7 @@ fun TvSelectableChip(
                     modifier = Modifier
                         .size(7.dp)
                         .background(
-                            color = if (focused && selected) TvColors.OnPrimary else statusDotColor,
+                            color = statusDotColor,
                             shape = CircleShape,
                         ),
                 )
@@ -404,11 +378,19 @@ fun TvStatusPill(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .background(container, TvShapes.Pill)
-            .border(1.dp, dotColor.copy(alpha = 0.42f), TvShapes.Pill)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .background(container, TvShapes.ExtraSmall)
+            .border(
+                width = 1.dp,
+                color = if (!active || severity == PillSeverity.NEUTRAL) {
+                    TvColors.BorderVariant
+                } else {
+                    dotColor.copy(alpha = 0.28f)
+                },
+                shape = TvShapes.ExtraSmall,
+            )
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        TvStatusDot(color = dotColor)
+        TvStatusDot(color = dotColor, size = 7.dp)
         Spacer(Modifier.width(8.dp))
         Text(
             text = text,
@@ -419,7 +401,7 @@ fun TvStatusPill(
 }
 
 /**
- * Layered Material You stat tile for dashboards (non-focusable display).
+ * Layered stat tile for dashboards (non-focusable display).
  */
 @Composable
 fun TvStatTile(
@@ -431,12 +413,12 @@ fun TvStatTile(
     valueColor: Color? = null,
 ) {
     Surface(
-        shape = TvShapes.Large,
+        shape = TvShapes.Medium,
         colors = SurfaceDefaults.colors(
-            containerColor = TvColors.SurfaceContainerHigh,
+            containerColor = TvColors.SurfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Large),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = modifier,
     ) {
         Column(
@@ -449,23 +431,13 @@ fun TvStatTile(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(
-                                TvColors.PrimaryContainer.copy(alpha = if (dimmed) 0.45f else 0.85f),
-                                TvShapes.Small,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = TvColors.Primary.copy(alpha = if (dimmed) 0.5f else 1f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = TvColors.OnSurfaceVariant.copy(alpha = if (dimmed) 0.5f else 1f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                 }
                 Text(
                     text = label,
@@ -495,43 +467,34 @@ fun TvStatTile(
 }
 
 /**
- * Hero panel with atmospheric sapphire-to-abyssal gradient wash and hairline border.
+ * Elevated neutral hero panel with hairline border.
  */
 @Composable
 fun TvHeroCard(
     modifier: Modifier = Modifier,
-    brush: Brush = TvGradients.hero(),
     content: @Composable () -> Unit,
 ) {
     Surface(
         shape = TvShapes.ExtraLarge,
         colors = SurfaceDefaults.colors(
-            containerColor = TvColors.SurfaceCard,
+            containerColor = TvColors.SurfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
         border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
         modifier = modifier,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(brush, TvShapes.ExtraLarge),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(TvSpacing.SectionGap),
-            ) {
-                content()
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(TvSpacing.SectionGap),
+        ) {
+            content()
         }
     }
 }
 
 /**
- * Material You uppercase section header with a leading aurora-sky accent bar
- * and optional trailing action slot.
+ * Calm section header with optional trailing action slot.
  */
 @Composable
 fun TvSectionHeader(
@@ -545,17 +508,11 @@ fun TvSectionHeader(
             .fillMaxWidth()
             .padding(top = TvSpacing.GroupGap, bottom = TvSpacing.HeaderGap, start = 2.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(16.dp)
-                .background(MaterialTheme.colorScheme.primary, TvShapes.Pill),
-        )
-        Spacer(Modifier.width(10.dp))
         Text(
-            text = text.uppercase(),
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge,
+            text = text,
+            color = TvColors.OnSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
         if (trailing != null) {
@@ -609,29 +566,23 @@ internal fun TvCheckBadge(
     }
 }
 
-/** Circular semantic-status indicator with subtle outer tonal halo. */
+/** Crisp solid semantic-status dot without artificial halo. */
 @Composable
 fun TvStatusDot(
     color: Color,
     modifier: Modifier = Modifier,
+    size: Dp = 8.dp,
 ) {
     val animatedColor by animateColorAsState(color, TvMotion.quick(), label = "statusDot")
     Box(
         modifier = modifier
-            .size(12.dp)
-            .background(animatedColor.copy(alpha = 0.24f), TvShapes.Pill),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(animatedColor, TvShapes.Pill),
-        )
-    }
+            .size(size)
+            .background(animatedColor, CircleShape),
+    )
 }
 
 /**
- * Material You tonal telemetry capsule inside the Home Hero's right-hand
+ * Opaque neutral telemetry card inside the Home Hero's right-hand
  * status stack (DNS / Firewall / Proxy).
  */
 @Composable
@@ -646,8 +597,8 @@ fun TvStatusModule(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(TvColors.SurfaceContainerLowest.copy(alpha = 0.56f), TvShapes.Small)
-            .border(1.dp, TvColors.BorderVariant.copy(alpha = 0.72f), TvShapes.Small)
+            .background(TvColors.SurfaceContainer, TvShapes.Small)
+            .border(1.dp, TvColors.BorderVariant, TvShapes.Small)
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         TvStatusDot(color = dotColor)
@@ -752,7 +703,7 @@ private fun TvQuickActionCardBody(
     accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentContainer: Color = TvColors.SurfaceContainerHighest,
+    @Suppress("UNUSED_PARAMETER") accentContainer: Color = Color.Transparent,
     enabled: Boolean = true,
     iconContent: @Composable (tint: Color) -> Unit,
 ) {
@@ -762,17 +713,21 @@ private fun TvQuickActionCardBody(
         animationSpec = TvMotion.expressive(),
         label = "quickActionChevron",
     )
-    val iconTint = if (enabled) accent else TvColors.DisabledContent
+    val iconTint = when {
+        !enabled -> TvColors.DisabledContent
+        focused -> TvColors.OnSurface
+        else -> accent
+    }
 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Panel),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
         colors = TvSurfaceStyles.rowColors(
             container = TvColors.SurfaceContainer,
             content = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Panel),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
         modifier = modifier.onFocusChanged { focused = it.isFocused },
     ) {
         Row(
@@ -781,17 +736,7 @@ private fun TvQuickActionCardBody(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(
-                        if (enabled) accentContainer else TvColors.DisabledContainer,
-                        TvShapes.Medium,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                iconContent(iconTint)
-            }
+            iconContent(iconTint)
             Spacer(Modifier.width(TvSpacing.CardGap))
             Text(
                 text = title,
@@ -809,7 +754,7 @@ private fun TvQuickActionCardBody(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (focused) TvColors.OnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(18.dp)
                     .offset { IntOffset(chevronOffset.roundToPx(), 0) },
@@ -819,7 +764,7 @@ private fun TvQuickActionCardBody(
 }
 
 /**
- * Compact straight-line shortcut button sharing [TvQuickActionCard]'s Material You
+ * Compact straight-line shortcut button sharing [TvQuickActionCard]'s restrained
  * visual grammar, sized for single-row utility strips above dense TV screens.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -830,23 +775,23 @@ fun TvCompactShortcutCard(
     accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentContainer: Color = TvColors.SurfaceContainerHighest,
+    @Suppress("UNUSED_PARAMETER") accentContainer: Color = Color.Transparent,
     badge: String? = null,
     active: Boolean = false,
     enabled: Boolean = true,
 ) {
-    val restingContainer = if (active) TvColors.PrimaryContainer else TvColors.SurfaceContainer
-    val restingContent = if (active) TvColors.OnPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val restingContainer = if (active) TvColors.SurfaceSelected else TvColors.SurfaceContainer
+    val restingContent = MaterialTheme.colorScheme.onSurface
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Panel),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.rowColors(
             container = restingContainer,
             content = restingContent,
         ),
         border = TvSurfaceStyles.interactiveBorder(
-            shape = TvShapes.Panel,
+            shape = TvShapes.Small,
             restingColor = if (active) TvColors.Border else TvColors.BorderVariant,
         ),
         modifier = modifier,
@@ -855,22 +800,12 @@ fun TvCompactShortcutCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .background(
-                        if (enabled) accentContainer else TvColors.DisabledContainer,
-                        TvShapes.Small,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (enabled) accent else TvColors.DisabledContent,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) accent else TvColors.DisabledContent,
+                modifier = Modifier.size(18.dp),
+            )
             Spacer(Modifier.width(10.dp))
             Text(
                 text = title,
@@ -886,7 +821,7 @@ fun TvCompactShortcutCard(
                     modifier = Modifier
                         .background(
                             if (active) TvColors.SuccessContainer else TvColors.SurfaceContainerHigh,
-                            TvShapes.Pill,
+                            TvShapes.ExtraSmall,
                         )
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
@@ -922,7 +857,7 @@ fun formatLinkSpeedMbps(linkMbps: Int): String {
 }
 
 /**
- * One recent-activity event row (display-only) with Material You tonal pill badge.
+ * One recent-activity event row (display-only) with crisp semantic tag.
  */
 @Composable
 fun TvEventRow(
@@ -938,28 +873,21 @@ fun TvEventRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .background(TvColors.SurfaceContainerLowest.copy(alpha = 0.42f), TvShapes.Small)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(TvColors.SurfaceContainerLow, TvShapes.Small)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .background(kindColor.copy(alpha = 0.16f), TvShapes.Small),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = kindIcon,
-                contentDescription = kind,
-                tint = kindColor,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = kindIcon,
+            contentDescription = kind,
+            tint = kindColor,
+            modifier = Modifier.size(18.dp),
+        )
         Spacer(Modifier.width(TvSpacing.CardGap))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .background(kindColor.copy(alpha = 0.15f), TvShapes.Pill)
+                        .background(kindColor.copy(alpha = 0.14f), TvShapes.ExtraSmall)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -1108,28 +1036,15 @@ fun TvActivityWave(
                 val (allowedLine, allowedFill, allowedEnd) = buildSeriesPaths(allowed, 0.78f, 1.4f)
                 val (blockedLine, blockedFill, blockedEnd) = buildSeriesPaths(blocked, 0.62f, 2.8f)
 
-                val totalBrush = Brush.verticalGradient(
-                    colors = listOf(totalColor.copy(alpha = 0.26f), Color.Transparent),
-                    startY = topPad,
-                    endY = bottomY,
-                )
-                val allowedBrush = Brush.verticalGradient(
-                    colors = listOf(allowedColor.copy(alpha = 0.18f), Color.Transparent),
-                    startY = topPad,
-                    endY = bottomY,
-                )
-                val blockedBrush = Brush.verticalGradient(
-                    colors = listOf(blockedColor.copy(alpha = 0.20f), Color.Transparent),
-                    startY = topPad,
-                    endY = bottomY,
-                )
+                val totalFillColor = totalColor.copy(alpha = 0.08f)
+                val allowedFillColor = allowedColor.copy(alpha = 0.06f)
+                val blockedFillColor = blockedColor.copy(alpha = 0.07f)
                 val lineStroke = Stroke(
                     width = strokePx,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                 )
-                val dotRadius = strokePx * 1.35f
-                val haloRadius = strokePx * 2.8f
+                val dotRadius = strokePx * 1.25f
 
                 onDrawBehind {
                     for (step in 0..2) {
@@ -1142,17 +1057,13 @@ fun TvActivityWave(
                         )
                     }
 
-                    drawPath(path = totalFill, brush = totalBrush)
-                    drawPath(path = allowedFill, brush = allowedBrush)
-                    drawPath(path = blockedFill, brush = blockedBrush)
+                    drawPath(path = totalFill, color = totalFillColor)
+                    drawPath(path = allowedFill, color = allowedFillColor)
+                    drawPath(path = blockedFill, color = blockedFillColor)
 
                     drawPath(path = totalLine, color = totalColor, style = lineStroke)
                     drawPath(path = allowedLine, color = allowedColor, style = lineStroke)
                     drawPath(path = blockedLine, color = blockedColor, style = lineStroke)
-
-                    drawCircle(color = totalColor.copy(alpha = 0.28f), radius = haloRadius, center = totalEnd)
-                    drawCircle(color = allowedColor.copy(alpha = 0.28f), radius = haloRadius, center = allowedEnd)
-                    drawCircle(color = blockedColor.copy(alpha = 0.28f), radius = haloRadius, center = blockedEnd)
 
                     drawCircle(color = totalColor, radius = dotRadius, center = totalEnd)
                     drawCircle(color = allowedColor, radius = dotRadius, center = allowedEnd)
