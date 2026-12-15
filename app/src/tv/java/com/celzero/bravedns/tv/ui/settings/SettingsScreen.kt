@@ -884,30 +884,25 @@ private fun SettingNavRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null || leadingIconRes != null) {
-                Box(
-                    modifier = Modifier
-                        .size(TvSizes.LeadingIconBadge)
-                        .background(
-                            if (enabled) TvColors.SurfaceContainerHighest else TvColors.DisabledContainer,
-                            TvShapes.Medium,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (leadingIcon != null) {
-                        Icon(
-                            imageVector = leadingIcon,
-                            contentDescription = null,
-                            tint = if (enabled) MaterialTheme.colorScheme.primary else TvColors.DisabledContent,
-                            modifier = Modifier.size(TvSizes.LeadingIcon),
-                        )
-                    } else if (leadingIconRes != null) {
-                        Icon(
-                            painter = painterResource(leadingIconRes),
-                            contentDescription = null,
-                            tint = if (enabled) MaterialTheme.colorScheme.primary else TvColors.DisabledContent,
-                            modifier = Modifier.size(TvSizes.LeadingIcon),
-                        )
-                    }
+                val iconTint = when {
+                    !enabled -> TvColors.DisabledContent
+                    focused -> TvColors.OnSurface
+                    else -> TvColors.OnSurfaceVariant
+                }
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(TvSizes.LeadingIcon),
+                    )
+                } else if (leadingIconRes != null) {
+                    Icon(
+                        painter = painterResource(leadingIconRes),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(TvSizes.LeadingIcon),
+                    )
                 }
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
             }
@@ -928,7 +923,7 @@ private fun SettingNavRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (focused) TvColors.OnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(20.dp)
                     .offset { IntOffset(chevronOffset.roundToPx(), 0) },
@@ -1389,6 +1384,7 @@ private fun OptionPickerRow(
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
                     contentDescription = null,
+                    tint = TvColors.Primary,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -1589,7 +1585,7 @@ private fun LockdownCompatibilityDialog(
                     modifier = Modifier
                         .background(
                             if (check.hasConflict) TvColors.ErrorContainer else TvColors.SuccessContainer,
-                            TvShapes.Pill,
+                            TvShapes.ExtraSmall,
                         )
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {

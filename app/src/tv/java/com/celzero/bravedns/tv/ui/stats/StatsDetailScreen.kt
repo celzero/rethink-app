@@ -172,12 +172,12 @@ private val ConnTimeFmt = object : ThreadLocal<SimpleDateFormat>() {
 @Composable
 private fun BackHintBanner() {
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.Small,
         colors = SurfaceDefaults.colors(
             containerColor = TvColors.SurfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Small),
         modifier = Modifier.padding(bottom = TvSpacing.RowGap),
     ) {
         Text(
@@ -220,7 +220,7 @@ private fun ConnRow(c: ConnectionTracker) {
                     modifier = Modifier
                         .background(
                             if (blocked) TvColors.ErrorContainer else TvColors.SuccessContainer,
-                            TvShapes.Pill,
+                            TvShapes.ExtraSmall,
                         )
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 ) {

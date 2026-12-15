@@ -121,7 +121,7 @@ fun DnsBypassScreen() {
                                 Severity.LOW,
                                 "block free dns mode? $mode",
                                 EventSource.UI,
-                                false,
+                                true,
                                 "User changed block free dns mode to $mode"
                             )
                         }

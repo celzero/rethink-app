@@ -376,8 +376,8 @@ private fun AppCustomRulesHeader(
         ) {
             Row(
                 modifier = Modifier
-                    .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
-                    .border(1.dp, TvColors.BorderVariant, TvShapes.Pill)
+                    .background(TvColors.SurfaceContainerLow, TvShapes.Medium)
+                    .border(1.dp, TvColors.BorderVariant, TvShapes.Medium)
                     .padding(5.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -544,7 +544,7 @@ internal fun firewallRuleOptions(): List<Pair<FirewallManager.FirewallStatus, St
 private fun SectionLabel(text: String) {
     Text(
         text = text.uppercase(),
-        color = MaterialTheme.colorScheme.primary,
+        color = TvColors.OnSurfaceVariant,
         style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp, start = 2.dp),
     )

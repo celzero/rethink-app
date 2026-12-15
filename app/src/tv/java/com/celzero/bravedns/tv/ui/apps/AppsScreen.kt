@@ -227,8 +227,8 @@ internal fun StatusPill(
     val (label, container, content) = pillFor(firewallStatus, connectionStatus, context)
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.ExtraSmall)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(

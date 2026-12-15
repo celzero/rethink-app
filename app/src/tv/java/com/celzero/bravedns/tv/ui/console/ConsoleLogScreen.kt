@@ -164,9 +164,9 @@ private enum class LogLevelFilter(@androidx.annotation.StringRes val labelRes: I
 private fun ClearButton(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.destructiveButtonColors(),
-        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
     ) {
         Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Text(

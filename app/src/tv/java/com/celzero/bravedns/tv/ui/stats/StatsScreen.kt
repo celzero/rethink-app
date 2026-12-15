@@ -164,12 +164,12 @@ private fun pagerFlowFor(
 @Composable
 internal fun StatsWindowTrack(current: StatsWindow, onSelect: (StatsWindow) -> Unit) {
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.Medium,
         colors = SurfaceDefaults.colors(
             containerColor = TvColors.SurfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
@@ -198,12 +198,12 @@ internal fun StatsCategoryTrack(
     selectedFocusRequester: FocusRequester?,
 ) {
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.Medium,
         colors = SurfaceDefaults.colors(
             containerColor = TvColors.SurfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = TvSurfaceStyles.cardBorder(TvShapes.Pill),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -332,8 +332,8 @@ internal fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () 
             Text(
                 text = trailing(LocalContext.current, tab, row),
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                color = TvColors.OnSurface,
             )
         }
     }
@@ -343,16 +343,14 @@ internal fun StatsRow(tab: StatsTab, row: AppConnection, rank: Int, onClick: () 
 @Composable
 private fun RankTile(rank: Int) {
     val (container, content) = when (rank) {
-        1 -> TvColors.PrimaryContainer to TvColors.OnPrimaryContainer
-        2 -> TvColors.SecondaryContainer to TvColors.OnSecondaryContainer
-        3 -> TvColors.TertiaryContainer to TvColors.OnTertiaryContainer
-        else -> TvColors.SurfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
+        1 -> TvColors.SurfaceContainerHighest to TvColors.Primary
+        else -> TvColors.SurfaceContainerHigh to TvColors.OnSurfaceVariant
     }
     Box(
         modifier = Modifier
             .width(44.dp)
-            .background(container, TvShapes.Small)
-            .border(1.dp, content.copy(alpha = 0.22f), TvShapes.Small)
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, TvColors.BorderVariant, TvShapes.ExtraSmall)
             .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -360,7 +358,7 @@ private fun RankTile(rank: Int) {
             text = "#$rank",
             color = content,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }

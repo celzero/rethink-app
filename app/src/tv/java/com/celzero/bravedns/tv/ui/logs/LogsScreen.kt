@@ -400,9 +400,9 @@ private fun SearchField(
     )
     Box(
         modifier = modifier
-            .clip(TvShapes.Pill)
-            .background(containerColor, TvShapes.Pill)
-            .border(if (hasFocus) 2.dp else 1.dp, borderColor, TvShapes.Pill),
+            .clip(TvShapes.Small)
+            .background(containerColor, TvShapes.Small)
+            .border(if (hasFocus) 2.dp else 1.dp, borderColor, TvShapes.Small),
     ) {
         BasicTextField(
             value = query,
@@ -562,9 +562,9 @@ private fun AppFilterPicker(
             Spacer(Modifier.width(12.dp))
             Surface(
                 onClick = onDismiss,
-                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                 colors = TvSurfaceStyles.rowColors(),
-                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
                 modifier = Modifier.focusRequester(closeFocusRequester),
             ) {
                 Text(
@@ -894,8 +894,8 @@ private fun BlockChip(blocked: Boolean) {
     val label = if (blocked) "BLK" else "OK"
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .border(1.dp, onColor.copy(alpha = 0.25f), TvShapes.Pill)
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, onColor.copy(alpha = 0.25f), TvShapes.ExtraSmall)
             .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
         Text(
@@ -950,8 +950,9 @@ private fun LogRuleSheet(
             Spacer(Modifier.width(12.dp))
             Surface(
                 onClick = onDismiss,
-                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                 colors = TvSurfaceStyles.rowColors(),
+                border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
                 modifier = Modifier.focusRequester(closeFocusRequester),
             ) {
                 Text(
@@ -999,9 +1000,10 @@ private fun LogRuleSheet(
 @Composable
 private fun SheetSectionLabel(text: String) {
     Text(
-        text = text.uppercase(),
-        color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.labelLarge,
+        text = text,
+        color = TvColors.OnSurfaceVariant,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(bottom = TvSpacing.HeaderGap),
     )
 }
@@ -1040,7 +1042,7 @@ private fun DomainRuleRow(
                     Severity.LOW,
                     "Domain rule changed",
                     EventSource.UI,
-                    false,
+                    true,
                     "Domain: $domain, UID: $scopeUid, DomainRuleStatus: ${next.name}",
                 )
                 val current = DomainRulesManager.getDomainRule(domain, scopeUid)
@@ -1121,7 +1123,7 @@ private fun IpRuleRow(
                     Severity.LOW,
                     "IP rule changed",
                     EventSource.UI,
-                    false,
+                    true,
                     "UID: $uid, IP: $net, Port: $port, IpRuleStatus: ${next.name}",
                 )
                 val current = IpRulesManager.hasRule(uid, ip, port)
@@ -1227,8 +1229,8 @@ internal fun RuleActionRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
-                        .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
-                        .border(1.dp, TvColors.BorderVariant, TvShapes.Pill)
+                        .background(TvColors.SurfaceContainerLow, TvShapes.Small)
+                        .border(1.dp, TvColors.BorderVariant, TvShapes.Small)
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1276,8 +1278,8 @@ private fun RuleStateBadge(
     }
     Box(
         modifier = Modifier
-            .background(bg, TvShapes.Pill)
-            .border(1.dp, fg.copy(alpha = 0.25f), TvShapes.Pill)
+            .background(bg, TvShapes.ExtraSmall)
+            .border(1.dp, fg.copy(alpha = 0.25f), TvShapes.ExtraSmall)
             .padding(horizontal = 9.dp, vertical = 2.dp),
     ) {
         Text(
@@ -1331,10 +1333,10 @@ private fun RuleChoiceChip(
     }
 
     val border = if (selected) {
-        TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill)
+        TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small)
     } else {
         TvSurfaceStyles.interactiveBorder(
-            shape = TvShapes.Pill,
+            shape = TvShapes.Small,
             restingColor = TvColors.BorderVariant,
         )
     }
@@ -1342,7 +1344,7 @@ private fun RuleChoiceChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = colors,
         border = border,
         modifier = modifier
@@ -1387,13 +1389,13 @@ private fun RuleClearButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = TvSurfaceStyles.rowColors(
             container = TvColors.SurfaceContainerLow,
             content = TvColors.OnSurfaceVariant,
         ),
         border = TvSurfaceStyles.interactiveBorder(
-            shape = TvShapes.Pill,
+            shape = TvShapes.Small,
             restingColor = TvColors.BorderVariant,
         ),
         modifier = Modifier.height(38.dp),
