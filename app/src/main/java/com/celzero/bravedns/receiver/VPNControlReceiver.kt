@@ -425,7 +425,7 @@ class VpnControlReceiver: BroadcastReceiver(), KoinComponent {
 
         Logger.i(LOG_TAG_VPN, "$TAG VPN stopping")
         try {
-            VpnController.stop(STOP_REASON, context)
+            VpnController.stop("$STOP_REASON: caller=$callerPkg", context)
             logAutomationEvent(
                 EventType.VPN_STOP,
                 Severity.LOW,

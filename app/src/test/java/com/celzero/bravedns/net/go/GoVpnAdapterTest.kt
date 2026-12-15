@@ -17,7 +17,10 @@ import com.celzero.bravedns.database.DoTEndpoint
 import com.celzero.bravedns.RethinkDnsApplication
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.CountryConfig
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.ProxyEndpoint
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.BraveVPNService
@@ -1856,4 +1859,154 @@ class GoVpnAdapterTest : KoinTest {
                 services.addServer(Backend.SVCSOCKS5, Backend.SVCSOCKS5, "socks5://192.168.1.99:1080")
             }
         }
+
+    @Test
+    fun `tunnel lifecycle methods log structured EventType and cause details`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        val resolver = mockk<DNSResolver>(relaxed = true)
+        every { tunnel.resolver } returns resolver
+        val transport = mockk<DNSTransport>(relaxed = true)
+        every { resolver.get(Backend.Preferred) } returns transport
+        every { transport.id() } returns Backend.Preferred
+        every { transport.status() } returns 0
+        every { appConfig.getBraveMode() } returns AppConfig.BraveMode.DNS_FIREWALL
+        every { persistentState.enableDnsAlg } returns true
+        every { persistentState.splitDns } returns false
+
+        val adapter = spyk(newAdapter(tunnel), recordPrivateCalls = true)
+        coEvery { adapter.initResolverProxiesPcap(any(), any(), any()) } just Runs
+        every { adapter.setTunMode(any(), any(), any()) } just Runs
+
+        assertTrue(adapter.updateLinkAndRoutes(11L, 1500, 1400, 3L, cause = "nwConnect"))
+        assertTrue(adapter.restartTunnel(12L, 1500, 1400, 3L, cause = "lockdown"))
+        adapter.unlink(cause = "restartVpn:lockdown")
+        assertTrue(adapter.updateTun(tunnelOptions(), cause = "onStartCommand"))
+        adapter.refreshResolvers(cause = "uiRefresh")
+        adapter.setDnsAlg(cause = "pref:DNS_ALG")
+        adapter.closeTun(cause = "stopVpn:home")
+
+        coVerify(exactly = 1) {
+            adapter.initResolverProxiesPcap(any(), "updateTun:onStartCommand", false)
+        }
+        verify(exactly = 1) {
+            adapter.setTunMode(any(), "updateTun:onStartCommand", false)
+        }
+        verify(exactly = 0) {
+            eventLogger.log(
+                any(),
+                any(),
+                "update link (nwConnect)",
+                any(),
+                any(),
+                any()
+            )
+            eventLogger.log(
+                any(),
+                any(),
+                "restart tunnel (lockdown)",
+                any(),
+                any(),
+                any()
+            )
+            eventLogger.log(
+                any(),
+                any(),
+                "update tun (onStartCommand)",
+                any(),
+                any(),
+                any()
+            )
+        }
+        verify {
+            eventLogger.log(
+                EventType.TUN_UPDATE,
+                Severity.MEDIUM,
+                "tunnel unlinked (restartVpn:lockdown)",
+                EventSource.VPN,
+                false,
+                "cause=restartVpn:lockdown"
+            )
+            eventLogger.log(
+                EventType.DNS_SERVER_CHANGE,
+                Severity.LOW,
+                "refresh resolvers (uiRefresh)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=uiRefresh") && it.contains("mainDnsOK=true") }
+            )
+            eventLogger.log(
+                EventType.DNS_SERVER_CHANGE,
+                Severity.LOW,
+                "set dns alg (pref:DNS_ALG)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=pref:DNS_ALG") && it.contains("enableDnsAlg=true") }
+            )
+            eventLogger.log(
+                EventType.TUN_CLOSED,
+                Severity.MEDIUM,
+                "tunnel disconnected (stopVpn:home)",
+                EventSource.VPN,
+                false,
+                "cause=stopVpn:home"
+            )
+        }
+    }
+
+    @Test
+    fun `tunnel failure paths record lastTunnelError and log TUN_ERROR or DNS_FAIL`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.setLinkAndRoutes2(any(), any(), any(), any()) } throws IllegalStateException("bad link")
+        every { tunnel.restart(any(), any(), any(), any()) } throws IllegalStateException("bad restart")
+        every { tunnel.unlink() } throws IllegalStateException("bad unlink")
+
+        val adapter = newAdapter(tunnel)
+        assertFalse(adapter.updateLinkAndRoutes(11L, 1500, 1400, 3L, cause = "nwChg"))
+        assertTrue(adapter.lastTunnelError?.contains("IllegalStateException: bad link") == true)
+
+        assertFalse(adapter.restartTunnel(12L, 1500, 1400, 3L, cause = "lockdown"))
+        assertTrue(adapter.lastTunnelError?.contains("IllegalStateException: bad restart") == true)
+
+        adapter.unlink(cause = "preEstablish")
+
+        every { tunnel.isConnected } returns false
+        assertFalse(adapter.setSystemDns(listOf("1.1.1.1"), cause = "sysDns:nwConnect"))
+
+        verify {
+            eventLogger.log(
+                EventType.TUN_ERROR,
+                Severity.HIGH,
+                "update link failed (nwChg)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=nwChg") && it.contains("bad link") }
+            )
+            eventLogger.log(
+                EventType.TUN_ERROR,
+                Severity.HIGH,
+                "restart tunnel failed (lockdown)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=lockdown") && it.contains("bad restart") }
+            )
+            eventLogger.log(
+                EventType.TUN_ERROR,
+                Severity.HIGH,
+                "tunnel unlink error (preEstablish)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=preEstablish") && it.contains("bad unlink") }
+            )
+            eventLogger.log(
+                EventType.DNS_FAIL,
+                Severity.CRITICAL,
+                "set system dns failed (sysDns:nwConnect)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=sysDns:nwConnect") && it.contains("Tunnel is not connected") }
+            )
+        }
+    }
 }

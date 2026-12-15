@@ -115,6 +115,10 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     @Volatile
     private var started: Boolean = false
 
+    @Volatile
+    var lastRegistrationFailureReason: String? = null
+        private set
+
     private var reachabilityRetryJob: Job? = null
 
     /** Returns true when the active non-VPN network's captive portal state changes. */
@@ -742,7 +746,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 networkSet.clear()
                 lastConnectivityCheckState = null
                 lastCaptiveState = null
-                registerCallbackBasedOnPolicy()
+                registerCallbackBasedOnPolicy("onPolicyChanged")
             }
 
             if (!success) {
@@ -771,7 +775,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         Logger.i(LOG_TAG_CONNECTION, "new vpn is created force update the network, policy: $networkBehaviour")
         val success = synchronized(callbackLock) {
             if (started) return@synchronized false
-            val ok = registerCallbackBasedOnPolicy()
+            val ok = registerCallbackBasedOnPolicy("onVpnStart")
             if (ok) {
                 started = true
             }
@@ -858,25 +862,44 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         }
     }
 
-    private fun registerCallbackBasedOnPolicy(): Boolean {
+    private fun registerCallbackBasedOnPolicy(phase: String): Boolean {
+        lastRegistrationFailureReason = null
         val behaviour = getConnectionMonitorBehaviour()
         Logger.i(LOG_TAG_CONNECTION, "register nw callback/s, policy: ${behaviour.name}")
         return when (behaviour) {
             VpnBuilderPolicy.ConnectionMonitorBehaviour.TRANSPORTS -> {
-                registerNetworkCallback(networkRequestWithTransports, transportCallback())
+                registerNetworkCallback(
+                    networkRequestWithTransports,
+                    transportCallback(),
+                    "$phase/${behaviour.name}/transports"
+                )
             }
 
             VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS -> {
-                registerNetworkCallback(networkRequest, internetValidatedCallback())
+                registerNetworkCallback(
+                    networkRequest,
+                    internetValidatedCallback(),
+                    "$phase/${behaviour.name}/validated"
+                )
             }
 
             VpnBuilderPolicy.ConnectionMonitorBehaviour.VALIDATED_NETWORKS_AND_TRANSPORTS -> {
                 val transCb = transportCallback()
-                if (!registerNetworkCallback(networkRequestWithTransports, transCb)) {
+                if (!registerNetworkCallback(
+                        networkRequestWithTransports,
+                        transCb,
+                        "$phase/${behaviour.name}/transports"
+                    )
+                ) {
                     return false
                 }
                 val valCb = internetValidatedCallback()
-                if (!registerNetworkCallback(networkRequest, valCb)) {
+                if (!registerNetworkCallback(
+                        networkRequest,
+                        valCb,
+                        "$phase/${behaviour.name}/validated"
+                    )
+                ) {
                     try {
                         cm.unregisterNetworkCallback(transCb)
                     } catch (_: Exception) { }
@@ -888,13 +911,18 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         }
     }
 
-    private fun registerNetworkCallback(req: NetworkRequest, callback: ConnectivityManager.NetworkCallback): Boolean {
+    private fun registerNetworkCallback(
+        req: NetworkRequest,
+        callback: ConnectivityManager.NetworkCallback,
+        label: String
+    ): Boolean {
         return try {
             // TODO: use a custom Looper(HandlerThread) to avoid blocking the main thread
             cm.registerNetworkCallback(req, callback)
             true
         } catch (e: Exception) {
-            Logger.w(LOG_TAG_CONNECTION, "err registering network callback", e)
+            Logger.w(LOG_TAG_CONNECTION, "err registering network callback ($label)", e)
+            lastRegistrationFailureReason = "$label: ${e::class.java.simpleName}: ${e.message}"
             if (callback === validatedCallback) validatedCallback = null
             if (callback === transportNetworkCallback) transportNetworkCallback = null
             false

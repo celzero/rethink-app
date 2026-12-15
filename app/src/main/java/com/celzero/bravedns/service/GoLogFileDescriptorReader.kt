@@ -27,6 +27,9 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.service.BraveVPNService.Companion.NW_ENGINE_NOTIFICATION_ID
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils.getAccentColor
@@ -55,6 +58,7 @@ import java.io.InputStreamReader
 class GoLogFileDescriptorReader(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val eventLogger: EventLogger? = null,
 ) {
     private var appContext: Context? = null
 
@@ -139,8 +143,17 @@ class GoLogFileDescriptorReader(
                 return
             }
             showNwEngineNotification(ctx, line)
+            val detail = payload.ifBlank { line }.replace('\n', ' ').trim().take(200)
+            eventLogger?.log(
+                EventType.VPN_ERROR,
+                Severity.CRITICAL,
+                "firestack user alert (logFd)",
+                EventSource.VPN,
+                userAction = false,
+                details = "msg: $detail"
+            )
             // consider all the notifications from go as failure and stop the service
-            VpnController.stop("goNotif", ctx, userInitiated = false)
+            VpnController.stop("goNotif(logFd): $detail", ctx, userInitiated = false)
         } else {
             Logger.goLog2(payload, level)
         }

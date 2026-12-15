@@ -56,7 +56,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import java.util.concurrent.Executor
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -102,6 +103,15 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         coEvery { trafficStatsAggregator.reanchor() } just Runs
         every { trafficStatsAggregator.pulse } returns
             MutableStateFlow(TrafficPulseState(0L, emptyList())).asStateFlow()
+        every { logActivityAggregator.activity } returns
+            MutableStateFlow(LogActivityState.empty(0L)).asStateFlow()
+        every { logActivityAggregator.blockedCount24h() } returns 0L
+        every { logActivityAggregator.blockedCount24h(any()) } returns 0L
+        every { logActivityAggregator.notificationSummary() } returns
+            NotificationBlockedSummary(0L, 0L, 0L, 0L, 0L)
+        every { logActivityAggregator.notificationSummary(any()) } returns
+            NotificationBlockedSummary(0L, 0L, 0L, 0L, 0L)
+        every { persistentState.showNotificationTrafficStats } returns true
         mockkObject(IpRulesManager)
         mockkObject(VpnController)
         every { persistentState.advSettingForcePTModeId } returns -1
@@ -134,7 +144,18 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
             (field.get(service) as? ExecutorCoroutineDispatcher)?.close()
         } catch (_: Exception) {
         }
-        testSerializer = Executor { it.run() }.asCoroutineDispatcher()
+        testSerializer = object : AbstractExecutorService() {
+            @Volatile private var shutdown = false
+            override fun shutdown() { shutdown = true }
+            override fun shutdownNow(): MutableList<Runnable> {
+                shutdown = true
+                return mutableListOf()
+            }
+            override fun isShutdown(): Boolean = shutdown
+            override fun isTerminated(): Boolean = shutdown
+            override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = shutdown
+            override fun execute(command: Runnable) = command.run()
+        }.asCoroutineDispatcher()
         setField(service, "serializer", testSerializer)
         preResolveEventLogger(service)
         setField(service, "vpnAdapter", vpnAdapter)
@@ -232,7 +253,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
 
             assertEquals("ipProto: ${proto.id}", service.vpnRestartChannel.tryReceive().getOrNull()?.reason)
             verify(exactly = idx + 1) { mockMonitor.onUserPreferenceChanged() }
-            verify(exactly = idx + 1) { vpnAdapter.setTunMode(any()) }
+            verify(exactly = idx + 1) { vpnAdapter.setTunMode(any(), any(), any()) }
         }
     }
 
@@ -256,7 +277,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         val tunOptionsSlot = slot<AppConfig.TunnelOptions>()
         coVerify(exactly = 1) { vpnAdapter.setLinkMtu(1500) }
         verify(exactly = 1) {
-            vpnAdapter.setTunMode(capture(tunOptionsSlot))
+            vpnAdapter.setTunMode(capture(tunOptionsSlot), any(), any())
         }
         assertEquals(AppConfig.ProtoTranslationMode.PTMODEFORCE, tunOptionsSlot.captured.ptMode)
         assertNull(service.vpnRestartChannel.tryReceive().getOrNull())
@@ -280,7 +301,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         service.onNetworkConnected(dualStack2, forceRestart = false)
 
         coVerify(exactly = 1) { vpnAdapter.setLinkMtu(1500) }
-        verify(exactly = 0) { vpnAdapter.setTunMode(any()) }
+        verify(exactly = 0) { vpnAdapter.setTunMode(any(), any(), any()) }
         assertNull(service.vpnRestartChannel.tryReceive().getOrNull())
     }
 

@@ -31,8 +31,11 @@ import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.ConsoleLogRepository
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.database.RpnLogRepository
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.service.BraveVPNService.Companion.NW_ENGINE_NOTIFICATION_ID
 import com.celzero.bravedns.util.Daemons
 import com.celzero.bravedns.util.Themes
@@ -47,6 +50,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileDescriptor
 import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.koin.core.component.inject
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -138,9 +142,6 @@ class GoMemLogConsumer(private val appContext: Context, private val scope: Corou
             scope.launch(processor, start = CoroutineStart.ATOMIC) { consumeDrains() }
         }
     }
-
-    internal fun isProcessorShutdown(): Boolean =
-        (processor.executor as? java.util.concurrent.ExecutorService)?.isShutdown == true
 
     private suspend fun consumeDrains() {
         try {
@@ -306,7 +307,16 @@ class GoMemLogConsumer(private val appContext: Context, private val scope: Corou
                     String(buffer, payloadStart, payloadLength, Charsets.UTF_8)
                 else ""
                 showNwEngineNotification(msg)
-                VpnController.stop("goNotif", appContext, userInitiated = false)
+                val detail = msg.replace('\n', ' ').trim().take(200)
+                runCatching { get<EventLogger>() }.getOrNull()?.log(
+                    EventType.VPN_ERROR,
+                    Severity.CRITICAL,
+                    "firestack user alert (memLog)",
+                    EventSource.VPN,
+                    userAction = false,
+                    details = "msg: $detail"
+                )
+                VpnController.stop("goNotif(memLog): $detail", appContext, userInitiated = false)
                 return
             }
             else -> {

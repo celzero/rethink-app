@@ -258,7 +258,20 @@ class ConnectionMonitorTest {
         val started = monitor.onVpnStart(context)
 
         assertFalse(started)
+        val reason = monitor.lastRegistrationFailureReason
+        assertNotNull(reason)
+        assertTrue("Expected onVpnStart in failure reason, got: $reason", reason!!.contains("onVpnStart"))
+        assertTrue("Expected RuntimeException in failure reason, got: $reason", reason.contains("RuntimeException: register failed"))
         coVerify(exactly = 1) { networkListener.onNetworkRegistrationFailed() }
+
+        // A subsequent successful start clears the previous failure reason.
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>())
+        } just Runs
+        val recovered = monitor.onVpnStart(context)
+        assertTrue(recovered)
+        assertNull(monitor.lastRegistrationFailureReason)
+        monitor.onVpnStop()
     }
 
     @Test

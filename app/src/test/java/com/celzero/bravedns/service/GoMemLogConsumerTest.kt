@@ -19,6 +19,7 @@ import com.celzero.bravedns.shadows.ShadowBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,25 +28,33 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.ExecutorService
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], shadows = [ShadowBackend::class])
 class GoMemLogConsumerTest {
+
+    private fun isProcessorShutdown(consumer: GoMemLogConsumer): Boolean {
+        val field = GoMemLogConsumer::class.java.getDeclaredField("processor")
+        field.isAccessible = true
+        val dispatcher = field.get(consumer) as ExecutorCoroutineDispatcher
+        return (dispatcher.executor as? ExecutorService)?.isShutdown == true
+    }
 
     @Test
     fun `onClose shuts down processor executor`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val consumer = GoMemLogConsumer(RuntimeEnvironment.getApplication(), scope, 800)
         try {
-            assertFalse(consumer.isProcessorShutdown())
+            assertFalse(isProcessorShutdown(consumer))
 
             consumer.onClose()
 
             val deadline = System.currentTimeMillis() + 2_000L
-            while (!consumer.isProcessorShutdown() && System.currentTimeMillis() < deadline) {
+            while (!isProcessorShutdown(consumer) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(10L)
             }
-            assertTrue("Expected processor executor to shut down on onClose()", consumer.isProcessorShutdown())
+            assertTrue("Expected processor executor to shut down on onClose()", isProcessorShutdown(consumer))
         } finally {
             scope.cancel()
         }
@@ -55,15 +64,15 @@ class GoMemLogConsumerTest {
     fun `cancelling parent scope shuts down processor executor`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val consumer = GoMemLogConsumer(RuntimeEnvironment.getApplication(), scope, 800)
-        assertFalse(consumer.isProcessorShutdown())
+        assertFalse(isProcessorShutdown(consumer))
 
         scope.cancel()
 
         val deadline = System.currentTimeMillis() + 2_000L
-        while (!consumer.isProcessorShutdown() && System.currentTimeMillis() < deadline) {
+        while (!isProcessorShutdown(consumer) && System.currentTimeMillis() < deadline) {
             Thread.sleep(10L)
         }
-        assertTrue("Expected processor executor to shut down on scope cancellation", consumer.isProcessorShutdown())
+        assertTrue("Expected processor executor to shut down on scope cancellation", isProcessorShutdown(consumer))
     }
 
     @Test
@@ -73,6 +82,6 @@ class GoMemLogConsumerTest {
 
         val consumer = GoMemLogConsumer(RuntimeEnvironment.getApplication(), scope, 800)
 
-        assertTrue(consumer.isProcessorShutdown())
+        assertTrue(isProcessorShutdown(consumer))
     }
 }

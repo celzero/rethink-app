@@ -8,10 +8,15 @@ import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ConnectionTrackerRepository
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.net.go.GoVpnAdapter
@@ -20,10 +25,18 @@ import com.celzero.bravedns.net.go.RemoteServiceStartResult
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.shadows.LenientResourcesShadow
 import com.celzero.bravedns.shadows.ShadowBackend
+import com.celzero.bravedns.shadows.ShadowDNSSummary
+import com.celzero.bravedns.shadows.ShadowGoSeq
 import com.celzero.bravedns.util.CoFactory
+import com.celzero.bravedns.util.Constants
+import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.OrbotHelper
 import com.celzero.bravedns.wireguard.Config as WgConfig
 import com.celzero.firestack.backend.Backend
+import com.celzero.firestack.backend.DNSSummary
+import com.celzero.firestack.intra.Intra
+import com.celzero.firestack.intra.Tunnel
+import com.celzero.firestack.settings.Settings
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -31,8 +44,10 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -70,7 +85,12 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadows.ShadowSystemClock
 import java.net.InetAddress
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
@@ -104,6 +124,15 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         coEvery { trafficStatsAggregator.reanchor() } just Runs
         every { trafficStatsAggregator.pulse } returns
             MutableStateFlow(TrafficPulseState(0L, emptyList())).asStateFlow()
+        every { logActivityAggregator.activity } returns
+            MutableStateFlow(LogActivityState.empty(0L)).asStateFlow()
+        every { logActivityAggregator.blockedCount24h() } returns 0L
+        every { logActivityAggregator.blockedCount24h(any()) } returns 0L
+        every { logActivityAggregator.notificationSummary() } returns
+            NotificationBlockedSummary(0L, 0L, 0L, 0L, 0L)
+        every { logActivityAggregator.notificationSummary(any()) } returns
+            NotificationBlockedSummary(0L, 0L, 0L, 0L, 0L)
+        every { persistentState.showNotificationTrafficStats } returns true
         mockkObject(IpRulesManager)
         startKoin {
             modules(module {
@@ -826,7 +855,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         val adapter = mockk<GoVpnAdapter>(relaxed = true)
         every { persistentState.getVpnEnabled() } returns true
         every { adapter.hasTunnel() } returns true
-        coEvery { adapter.updateTun(any()) } returns true
+        coEvery { adapter.updateTun(any(), any()) } returns true
         val startedInfo = GoVpnAdapter.RemoteServiceInfo(
             type = GoVpnAdapter.RemoteServiceType.SOCKS5,
             id = "svcsocks5",
@@ -1060,7 +1089,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         val adapter = mockk<GoVpnAdapter>(relaxed = true)
         every { persistentState.getVpnEnabled() } returns true
         every { adapter.hasTunnel() } returns true
-        coEvery { adapter.updateTun(any()) } returns true
+        coEvery { adapter.updateTun(any(), any()) } returns true
         val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
         vpnAdapterField.isAccessible = true
         vpnAdapterField.set(service, adapter)
@@ -1099,7 +1128,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         assertFalse(Shadows.shadowOf(service).isStoppedBySelf)
-        coVerify(exactly = 0) { adapter.closeTun() }
+        coVerify(exactly = 0) { adapter.closeTun(any()) }
 
         serviceController.destroy()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -1125,7 +1154,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
             service.signalStopServiceAwait("testStopAwait", userInitiated = true)
             assertTrue(vpnStopRequested.get())
             assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
-            coVerify(exactly = 1) { adapter.closeTun() }
+            coVerify(exactly = 1) { adapter.closeTun(any()) }
 
             val refreshStarted = CompletableDeferred<Unit>()
             val refreshGate = CompletableDeferred<Unit>()
@@ -1465,7 +1494,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         val adapter = mockk<GoVpnAdapter>(relaxed = true)
         every { persistentState.getVpnEnabled() } returns true
         every { adapter.hasTunnel() } returns true
-        coEvery { adapter.updateTun(any()) } returns true
+        coEvery { adapter.updateTun(any(), any()) } returns true
         val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
         vpnAdapterField.isAccessible = true
         vpnAdapterField.set(service, adapter)
@@ -1892,5 +1921,535 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         assertTrue("Expected serializer executor to shut down on destroy", serializerExec.isShutdown)
         assertTrue("Expected initialized CoFactory executor to shut down on destroy", bind4Factory.isShutdown())
         assertFalse("Untouched lazy CoFactory must not be initialized during destroy", dnsQueryDelegate.isInitialized())
+    }
+
+    @Test
+    fun `formatVpnDestroyedEvent includes header code possibleCause and state across stop reasons`() {
+        val cases = listOf(
+            "startFg1: systemExempted=[SecurityException: denied], connectedDevice=[SecurityException: denied]" to "Android 14+ foreground service promotion failed",
+            "noTunRestart1: why=nwChg, builder.establish() returned null" to "VpnService.Builder.establish() returned null or threw",
+            "noTunRestart2: why=nwChg, updateLinkAndRoutes returned false" to "Firestack GoVpnAdapter creation, FD handoff",
+            "nwRegFail: onVpnStart/AUTO/validated: SecurityException: err" to "ConnectivityManager.registerNetworkCallback failed",
+            "goNotif(memLog): fatal socket error" to "Firestack/Go network engine emitted a USER-level fatal notification",
+            "revoked: onRevoke callback (alwaysOn=false, lockdown=false)" to "System invoked onRevoke",
+            "tasker_stop: caller=net.dinglisch.android.taskerm" to "External automation app sent VPN_STOP broadcast",
+            "automation: caller=com.example.auto" to "External automation app sent VPN_STOP broadcast",
+            "outOfSync: updateTun with vpnEnabled=false, hasTunnel=true" to "updateTun ran while persistentState.vpnEnabled was false",
+            "customUnknown: detail" to "Non-user-initiated stop (customUnknown)"
+        )
+
+        for ((reason, expectedCausePrefix) in cases) {
+            val expectedHeader = reason.substringBefore(':').trim()
+            val (msg, details) = BraveVPNService.formatVpnDestroyedEvent(
+                reason = reason,
+                userInitiated = false,
+                hadTunnel = true,
+                vpnEnabled = true
+            )
+            assertEquals("vpn service destroyed ($expectedHeader)", msg)
+            assertTrue("Missing reason in details for $reason: $details", details.contains("reason: $reason"))
+            assertTrue(
+                "Expected possibleCause prefix '$expectedCausePrefix' for $reason, got: $details",
+                details.contains("possibleCause: $expectedCausePrefix")
+            )
+            assertTrue(
+                "Missing state summary for $reason: $details",
+                details.contains("state: userInitiated=false, hadTunnel=true, vpnEnabled=true")
+            )
+        }
+    }
+
+    @Test
+    fun `signalStopServiceAwait logs VPN_STOP with detailed reason possibleCause and pre-teardown state`(): Unit =
+        runBlocking {
+            val service = serviceController.create().get()
+            preResolveEventLogger(service)
+            val persistentStateField = BraveVPNService::class.java.getDeclaredField("persistentState\$delegate")
+            persistentStateField.isAccessible = true
+            (persistentStateField.get(service) as Lazy<*>).value
+
+            val adapter = mockk<GoVpnAdapter>(relaxed = true)
+            every { adapter.hasTunnel() } returns true
+            every { persistentState.getVpnEnabled() } returns true
+            val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
+            vpnAdapterField.isAccessible = true
+            vpnAdapterField.set(service, adapter)
+
+            val capturedMsg = mutableListOf<String>()
+            val capturedDetails = mutableListOf<String?>()
+            every {
+                eventLogger.logHigh(
+                    EventType.VPN_STOP,
+                    capture(capturedMsg),
+                    EventSource.SERVICE,
+                    false,
+                    captureNullable(capturedDetails)
+                )
+            } just Runs
+
+            val fullReason = "noTunRestart1: why=nwChg, builder.establish() returned null"
+            service.signalStopServiceAwait(fullReason, userInitiated = false)
+
+            assertEquals(1, capturedMsg.size)
+            assertEquals("vpn service destroyed (noTunRestart1)", capturedMsg.single())
+            val details = capturedDetails.single()!!
+            assertTrue(details.contains("reason: $fullReason"))
+            assertTrue(details.contains("possibleCause: VpnService.Builder.establish() returned null or threw"))
+            assertTrue(details.contains("state: userInitiated=false, hadTunnel=true, vpnEnabled=true"))
+
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+
+    @Test
+    fun `onNetworkRegistrationFailed logs VPN_STOP with ConnectionMonitor registration failure reason`(): Unit =
+        runBlocking {
+            val service = serviceController.create().get()
+            preResolveEventLogger(service)
+            val persistentStateField = BraveVPNService::class.java.getDeclaredField("persistentState\$delegate")
+            persistentStateField.isAccessible = true
+            (persistentStateField.get(service) as Lazy<*>).value
+            every { persistentState.getVpnEnabled() } returns true
+
+            val cmField = BraveVPNService::class.java.getDeclaredField("connectionMonitor")
+            cmField.isAccessible = true
+            val monitor = cmField.get(service) as ConnectionMonitor
+            val reasonField = ConnectionMonitor::class.java.getDeclaredField("lastRegistrationFailureReason")
+            reasonField.isAccessible = true
+            reasonField.set(monitor, "onVpnStart/AUTO/validated: SecurityException: quota exceeded")
+
+            val logged = CompletableDeferred<Pair<String, String?>>()
+            every {
+                eventLogger.logHigh(
+                    EventType.VPN_STOP,
+                    any(),
+                    EventSource.SERVICE,
+                    false,
+                    any()
+                )
+            } answers {
+                logged.complete(secondArg<String>() to arg<String?>(4))
+            }
+
+            service.onNetworkRegistrationFailed()
+            awaitCondition { logged.isCompleted }
+
+            val (msg, details) = logged.await()
+            assertEquals("vpn service destroyed (nwRegFail)", msg)
+            assertNotNull(details)
+            assertTrue(details!!.contains("nwRegFail: onVpnStart/AUTO/validated: SecurityException: quota exceeded"))
+            assertTrue(details.contains("ConnectivityManager.registerNetworkCallback failed"))
+
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+
+    @Test
+    fun `maybeNetworkStall logs diags stall detected event with stall duration and reason`(): Unit =
+        runBlocking {
+            val service = serviceController.create().get()
+            preResolveEventLogger(service)
+
+            val lastRxField = TunFlowManager::class.java.getDeclaredField("lastRxTrafficTime")
+            lastRxField.isAccessible = true
+            val prevLastRx = lastRxField.getLong(TunFlowManager)
+            try {
+                lastRxField.setLong(TunFlowManager, android.os.SystemClock.elapsedRealtime() - 35_000L)
+
+                service.maybeNetworkStall()
+
+                verify(exactly = 1) {
+                    eventLogger.logMedium(
+                        EventType.VPN_RESTART,
+                        "diags stall detected",
+                        EventSource.SERVICE,
+                        false,
+                        match { details ->
+                            details != null &&
+                                details.contains("reason=diags ") &&
+                                details.contains("stallMs=") &&
+                                details.contains("lastRxMs=")
+                        }
+                    )
+                }
+            } finally {
+                lastRxField.setLong(TunFlowManager, prevLastRx)
+                serviceController.destroy()
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+
+    @Test
+    fun `maybeNetworkStall suppresses duplicate stall restarts within cooldown and allows after cooldown`(): Unit =
+        runBlocking {
+            val service = serviceController.create().get()
+            preResolveEventLogger(service)
+
+            val lastRxField = TunFlowManager::class.java.getDeclaredField("lastRxTrafficTime")
+            lastRxField.isAccessible = true
+            val prevLastRx = lastRxField.getLong(TunFlowManager)
+            val channelField = BraveVPNService::class.java.getDeclaredField("vpnRestartChannel")
+            channelField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val restartChannel = channelField.get(service) as Channel<BraveVPNService.RestartRequest>
+
+            try {
+                lastRxField.setLong(TunFlowManager, SystemClock.elapsedRealtime() - 35_000L)
+
+                service.maybeNetworkStall()
+                val first = restartChannel.tryReceive().getOrNull()
+                assertNotNull(first)
+                assertTrue(first!!.reason.startsWith("diags "))
+
+                // Within DIAGS_RESTART_COOLDOWN_MS (10s): duplicate diags signal must be skipped.
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+                service.maybeNetworkStall()
+                assertNull(restartChannel.tryReceive().getOrNull())
+
+                // Once cooldown expires (>= 10s total), a subsequent stall signal restarts again.
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(6))
+                service.maybeNetworkStall()
+                val afterCooldown = restartChannel.tryReceive().getOrNull()
+                assertNotNull(afterCooldown)
+                assertTrue(afterCooldown!!.reason.startsWith("diags "))
+
+                verify(exactly = 2) {
+                    eventLogger.logMedium(
+                        EventType.VPN_RESTART,
+                        "diags stall detected",
+                        EventSource.SERVICE,
+                        false,
+                        any()
+                    )
+                }
+            } finally {
+                lastRxField.setLong(TunFlowManager, prevLastRx)
+                serviceController.destroy()
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [
+            ShadowBackend::class,
+            LenientResourcesShadow::class,
+            LifecycleShadowVpnBuilder::class,
+            LifecycleShadowIntraInit::class,
+            LifecycleShadowSettingsInit::class
+        ],
+        sdk = [28]
+    )
+    fun `onStartCommand drains requests queued during awaitDatabaseRefresh while preserving post-cutoff restarts`() {
+        runStartupDrainScenario(enqueueDuringRefresh = true, enqueueDuringEstablish = false)
+        tearDown()
+        setup()
+        runStartupDrainScenario(enqueueDuringRefresh = false, enqueueDuringEstablish = true)
+    }
+
+    private fun runStartupDrainScenario(
+        enqueueDuringRefresh: Boolean,
+        enqueueDuringEstablish: Boolean
+    ) {
+        val service = serviceController.create().get()
+        preResolveEventLogger(service)
+
+        every { persistentState.getVpnEnabled() } returns true
+        every { persistentState.routeRethinkInRethink } returns true
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+        every { appConfig.getBraveMode() } returns AppConfig.BraveMode.FIREWALL
+        every { appConfig.getDnsType() } returns AppConfig.DnsType.SYSTEM_DNS
+        every { appConfig.getDefaultDns() } returns ""
+        every { appConfig.getInternetProtocol() } returns InternetProtocol.IPv4
+
+        val mockTunnel = mockk<Tunnel>(relaxed = true)
+        every { mockTunnel.isConnected } returns true
+
+        val channelField = BraveVPNService::class.java.getDeclaredField("vpnRestartChannel")
+        channelField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val restartChannel = channelField.get(service) as Channel<BraveVPNService.RestartRequest>
+
+        val observersField = BraveVPNService::class.java.getDeclaredField("observersRegistered")
+        observersField.isAccessible = true
+        val observersRegistered = observersField.get(service) as AtomicBoolean
+
+        val establishEntered = CompletableDeferred<Unit>()
+        LifecycleShadowVpnBuilder.onEstablishHook = {
+            if (enqueueDuringEstablish) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(5))
+                restartChannel.trySend(
+                    BraveVPNService.RestartRequest("during_restart", SystemClock.elapsedRealtime())
+                )
+            }
+            establishEntered.complete(Unit)
+        }
+
+        val refreshEntered = CompletableDeferred<Unit>()
+        coEvery { rdb.refresh(any(), any()) } coAnswers {
+            // Let initial ConnectionMonitor.onVpnStart work settle on serializer before cutoffMs.
+            Thread.sleep(50)
+            if (enqueueDuringRefresh) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+                restartChannel.trySend(
+                    BraveVPNService.RestartRequest(
+                        "nwConnect_during_refresh",
+                        SystemClock.elapsedRealtime()
+                    )
+                )
+                ShadowSystemClock.advanceBy(Duration.ofMillis(50))
+            }
+            refreshEntered.complete(Unit)
+            secondArg<suspend () -> Unit>().invoke()
+        }
+
+        mockkStatic(Intra::class, Settings::class)
+        try {
+            every { Intra.logLevel(any(), any(), any()) } just Runs
+            every {
+                Intra.connect(any(), any(), any(), any(), any(), any(), any())
+            } returns mockTunnel
+            every { Intra.loopback(any()) } just Runs
+            every { Intra.lowMem(any()) } just Runs
+            every { Intra.transparency(any(), any()) } just Runs
+            every { Intra.undelegatedDomains(any()) } just Runs
+            every { Intra.experimentalWireGuard(any()) } just Runs
+            every { Intra.floodWireGuard(any()) } just Runs
+            every { Intra.wireGuardSearchDomains(any()) } just Runs
+            every { Settings.dupTunFd(any()) } returns false
+            every { Settings.setTunMode(any(), any(), any()) } just Runs
+            every { Settings.setDialerOpts(any(), any(), any(), any(), any()) } returns false
+            every { Settings.setAutoMode(any()) } returns 0
+            every { Settings.setAutoDialsParallel(any()) } returns false
+            every { Settings.setPlusStrategy(any(), any()) } returns false
+
+            service.onStartCommand(Intent(service, BraveVPNService::class.java), 0, 1)
+            val shadowLooper = Shadows.shadowOf(Looper.getMainLooper())
+            shadowLooper.idle()
+            runBlocking { refreshEntered.await() }
+
+            // Wait for establishVpn's main-thread hop and run only until observersRegistered flips
+            // true (after drainPendingRestartRequests), before observeVpnRestartRequests executes.
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!observersRegistered.get() && System.currentTimeMillis() < deadline) {
+                if (!establishEntered.isCompleted) {
+                    shadowLooper.idle()
+                }
+                Thread.sleep(10)
+            }
+            assertTrue(
+                "Timed out waiting for startup to register observers " +
+                    "(establishEntered=${establishEntered.isCompleted}, " +
+                    "hasTunnel=${service.hasTunnel()})",
+                observersRegistered.get()
+            )
+            // Give the microsecond between compareAndSet(false, true) and drainPendingRestartRequests return.
+            Thread.sleep(20)
+
+            val pending = restartChannel.tryReceive().getOrNull()
+            if (enqueueDuringRefresh) {
+                assertNull(
+                    "Requests queued during awaitDatabaseRefresh must be drained before startup completes",
+                    pending
+                )
+            } else {
+                assertNotNull(
+                    "Requests queued during restartVpn (after awaitDatabaseRefresh cutoff) must be preserved",
+                    pending
+                )
+                assertEquals("during_restart", pending!!.reason)
+            }
+        } finally {
+            LifecycleShadowVpnBuilder.onEstablishHook = null
+            unmockkStatic(Intra::class, Settings::class)
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    @Config(
+        shadows = [
+            ShadowBackend::class,
+            LenientResourcesShadow::class,
+            ShadowGoSeq::class,
+            ShadowDNSSummary::class
+        ],
+        sdk = [28]
+    )
+    fun `handleBootstrapDnsResponse skips monitoring and resets active alert when default DNS is None`() {
+        val service = serviceController.create().get()
+        preResolveEventLogger(service)
+        try {
+            every { persistentState.connectivityChecks } returns true
+            every { persistentState.defaultDnsUrl } returns ""
+
+            val monitorField = BraveVPNService::class.java.getDeclaredField("bootstrapDnsHealthMonitor")
+            monitorField.isAccessible = true
+            val monitor = monitorField.get(service) as BootstrapDnsHealthMonitor
+
+            val alertField = BootstrapDnsHealthMonitor::class.java.getDeclaredField("alertShown")
+            alertField.isAccessible = true
+            alertField.setBoolean(monitor, true)
+            assertTrue(monitor.isAlertActive())
+
+            val summary = mockk<DNSSummary>(relaxed = true)
+            every { summary.id } returns Backend.Default
+            every { summary.status } returns Backend.SendFailed
+            every { summary.cached } returns false
+
+            val handlerMethod = BraveVPNService::class.java.getDeclaredMethod(
+                "handleBootstrapDnsResponse",
+                DNSSummary::class.java
+            )
+            handlerMethod.isAccessible = true
+            handlerMethod.invoke(service, summary)
+
+            assertFalse(monitor.isAlertActive())
+
+            val nameMethod = BraveVPNService::class.java.getDeclaredMethod("resolveBootstrapDnsDisplayName")
+            nameMethod.isAccessible = true
+            assertEquals(Constants.DEFAULT_DNS_LIST[0].name, nameMethod.invoke(service))
+
+            every { persistentState.defaultDnsUrl } returns "https://custom.example/dns-query"
+            assertEquals("https://custom.example/dns-query", nameMethod.invoke(service))
+
+            verify(exactly = 0) {
+                eventLogger.logHigh(
+                    EventType.DNS_FAIL,
+                    "bootstrap dns unreachable",
+                    any(),
+                    any(),
+                    any()
+                )
+            }
+        } finally {
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun `updateNotificationBuilder renders 10m, 24h, and blocked lines and respects logsEnabled`() {
+        val service = serviceController.create().get()
+        try {
+            val summary = NotificationTrafficSummary(
+                rxP50 = 0L,
+                txP50 = 0L,
+                rxP99 = 0L,
+                txP99 = 0L,
+                rxBytes24h = 128L * 1024L * 1024L,
+                txBytes24h = 14L * 1024L * 1024L,
+                rxBytes10m = (2.4 * 1024.0 * 1024.0).toLong(),
+                txBytes10m = 380L * 1024L
+            )
+            every { trafficStatsAggregator.notificationSummary() } returns summary
+            every { logActivityAggregator.notificationSummary() } returns
+                NotificationBlockedSummary(42L, 192L, 31L, 11L, 3L)
+            every { persistentState.logsEnabled } returns true
+            every { persistentState.showNotificationTrafficStats } returns true
+
+            val updateMethod = BraveVPNService::class.java.getDeclaredMethod(
+                "updateNotificationBuilder",
+                Boolean::class.javaPrimitiveType
+            )
+            updateMethod.isAccessible = true
+
+            val withBlocked = updateMethod.invoke(service, false) as android.app.Notification
+            val collapsedWithBlocked =
+                withBlocked.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
+            val expandedWithBlocked =
+                withBlocked.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString()
+            assertNotNull(collapsedWithBlocked)
+            assertNotNull(expandedWithBlocked)
+            assertEquals(3, expandedWithBlocked!!.split('\n').size)
+
+            every { persistentState.showNotificationTrafficStats } returns false
+            val statsDisabled = updateMethod.invoke(service, false) as android.app.Notification
+            assertNull(statsDisabled.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+            assertNull(statsDisabled.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+            every { persistentState.showNotificationTrafficStats } returns true
+
+            every { persistentState.logsEnabled } returns false
+            val withoutBlocked = updateMethod.invoke(service, false) as android.app.Notification
+            val expandedWithoutBlocked =
+                withoutBlocked.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString()
+            assertNotNull(expandedWithoutBlocked)
+            assertEquals(2, expandedWithoutBlocked!!.split('\n').size)
+
+            every { trafficStatsAggregator.notificationSummary() } returns null
+            every { persistentState.logsEnabled } returns true
+            val blockedFallback = updateMethod.invoke(service, false) as android.app.Notification
+            val expandedBlockedFallback =
+                blockedFallback.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString()
+            assertNotNull(expandedBlockedFallback)
+            assertEquals(1, expandedBlockedFallback!!.split('\n').size)
+
+            every { logActivityAggregator.notificationSummary() } returns
+                NotificationBlockedSummary(0L, 0L, 0L, 0L, 0L)
+            val emptyNotif = updateMethod.invoke(service, false) as android.app.Notification
+            assertNull(emptyNotif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+            assertNull(emptyNotif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+        } finally {
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+}
+
+@Implements(VpnService.Builder::class)
+class LifecycleShadowVpnBuilder {
+    @RealObject
+    private lateinit var realBuilder: VpnService.Builder
+
+    companion object {
+        @Volatile
+        var onEstablishHook: (() -> Unit)? = null
+    }
+
+    @Implementation
+    fun addAddress(address: String, prefixLength: Int): VpnService.Builder = realBuilder
+
+    @Implementation
+    fun addRoute(address: String, prefixLength: Int): VpnService.Builder = realBuilder
+
+    @Implementation
+    fun addDnsServer(address: String): VpnService.Builder = realBuilder
+
+    @Implementation
+    fun addDisallowedApplication(packageName: String): VpnService.Builder = realBuilder
+
+    @Implementation
+    fun addAllowedApplication(packageName: String): VpnService.Builder = realBuilder
+
+    @Implementation
+    fun establish(): ParcelFileDescriptor? {
+        onEstablishHook?.invoke()
+        val pipe = ParcelFileDescriptor.createPipe()
+        try {
+            pipe[1].close()
+        } catch (_: Exception) {
+        }
+        return pipe[0]
+    }
+}
+
+@Implements(Intra::class)
+class LifecycleShadowIntraInit {
+    companion object {
+        @Implementation
+        @JvmStatic
+        fun `__staticInitializer__`() {
+        }
+    }
+}
+
+@Implements(Settings::class)
+class LifecycleShadowSettingsInit {
+    companion object {
+        @Implementation
+        @JvmStatic
+        fun `__staticInitializer__`() {
+        }
     }
 }
