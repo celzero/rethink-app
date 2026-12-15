@@ -21,6 +21,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -150,5 +151,34 @@ class TunFlowManagerTest : KoinTest {
             assertFalse(TunFlowManager.isVpnDns(""))
             assertFalse(TunFlowManager.isVpnDns("   "))
         }
+    }
+
+    @Test
+    fun `parseDomainsCsv returns empty list for null empty and blank comma inputs`() {
+        assertEquals(emptyList<String>(), TunFlowManager.parseDomainsCsv(null))
+        assertEquals(emptyList<String>(), TunFlowManager.parseDomainsCsv(""))
+        assertEquals(emptyList<String>(), TunFlowManager.parseDomainsCsv("   "))
+        assertEquals(emptyList<String>(), TunFlowManager.parseDomainsCsv(" , "))
+        assertEquals(emptyList<String>(), TunFlowManager.parseDomainsCsv(",,,"))
+    }
+
+    @Test
+    fun `parseDomainsCsv trims and filters blank entries while preserving valid domains`() {
+        assertEquals(
+            listOf("a.com", "b.com"),
+            TunFlowManager.parseDomainsCsv("a.com, b.com")
+        )
+        assertEquals(
+            listOf("a.com", "b.com"),
+            TunFlowManager.parseDomainsCsv(" , a.com , , b.com , ")
+        )
+        assertEquals(
+            "a.com",
+            TunFlowManager.parseDomainsCsv(" , a.com , b.com").firstOrNull() ?: ""
+        )
+        assertEquals(
+            "",
+            TunFlowManager.parseDomainsCsv(" , ").firstOrNull() ?: ""
+        )
     }
 }
