@@ -20,6 +20,7 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.celzero.bravedns.database.WgConfigFilesImmutable
+import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.InternetProtocol
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -707,5 +708,71 @@ class ConnectionMonitorTest {
     @Test
     fun `connectivity check interval is 15 seconds`() {
         assertEquals(15_000L, ConnectionMonitor.CONNECTIVITY_CHECK_INTERVAL_MS)
+    }
+
+    @Test
+    fun `switching from Auto to ALWAYSv46 disables reachability probes and restores OS-validated IPv6 network`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns true
+        every { persistentState.performAutoNetworkConnectivityChecks } returns true
+
+        mockkObject(ConnectivityCheckHelper)
+        coEvery {
+            ConnectivityCheckHelper.probeConnectivityInAutoMode(any(), any(), eq(ConnectionMonitor.PROTOCOL_V4), any(), any())
+        } returns true
+        coEvery {
+            ConnectivityCheckHelper.probeConnectivityInAutoMode(any(), any(), eq(ConnectionMonitor.PROTOCOL_V6), any(), any())
+        } returns false
+
+        val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+        } just Runs
+
+        val testNetwork = mockNetwork(4242L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+        val route4 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("0.0.0.0")
+            }
+        }
+        val route6 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("::")
+            }
+        }
+        val lp = mockk<LinkProperties>(relaxed = true) {
+            every { routes } returns listOf(route4, route6)
+        }
+        every { cm.activeNetwork } returns testNetwork
+        every { cm.getNetworkCapabilities(testNetwork) } returns cap
+        every { cm.getLinkProperties(testNetwork) } returns lp
+
+        val capturedNetworks = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(capturedNetworks)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+
+        // In Auto mode with IPv6 probe failing, ipv4Net has the network while ipv6Net is empty
+        callbackSlot.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+
+        assertTrue(capturedNetworks.isNotEmpty())
+        val autoResult = capturedNetworks.last()
+        assertTrue(autoResult.ipv4Net.isNotEmpty())
+        assertTrue(autoResult.ipv6Net.isEmpty())
+
+        // Switch to ALWAYSv46 and notify ConnectionMonitor: testReachability becomes false
+        // so OS-validated IPv6 default route is restored
+        every { persistentState.internetProtocolType } returns InternetProtocol.ALWAYSv46.id
+        monitor.onUserPreferenceChanged()
+        advanceUntilIdle()
+
+        val alwaysResult = capturedNetworks.last()
+        assertTrue(alwaysResult.ipv4Net.isNotEmpty())
+        assertTrue(alwaysResult.ipv6Net.isNotEmpty())
     }
 }
