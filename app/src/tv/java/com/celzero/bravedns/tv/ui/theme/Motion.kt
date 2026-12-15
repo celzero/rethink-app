@@ -171,15 +171,15 @@ object TvSizes {
     // that feels responsive on 10-foot displays without clipping or
     // colliding with neighboring cards in dense rows/grids.
     val FocusScaleDown = 1f
-    val FocusScaleUp = 1.028f
-    val PressedScale = 0.982f
+    val FocusScaleUp = 1.015f
+    val PressedScale = 0.988f
 
     // Repeated component dimensions.
     val RailWidth = 252.dp
-    val RailItem = 52.dp
-    val RailIcon = 24.dp
+    val RailItem = 48.dp
+    val RailIcon = 22.dp
     val ToggleTile = 44.dp
-    val LeadingIcon = 24.dp
+    val LeadingIcon = 22.dp
     val LeadingIconBadge = 42.dp
 
     // Network activity visualization dimensions.
@@ -193,9 +193,8 @@ object TvSizes {
 
 /**
  * Tonal elevation ladder. tv-material surfaces are flat-color; the
- * layering effect comes from stepping container tones upward
- * (see [TvColors] surface roles) plus a crisp ice-sky focus border
- * and restrained ambient aurora glow.
+ * layering effect comes from stepping neutral container tones upward
+ * (see [TvColors] surface roles) plus a crisp neutral focus border.
  */
 object TvElevation {
     /** Base screen level — flat background. */
@@ -207,6 +206,6 @@ object TvElevation {
     /** Cards inside panels, dialogs, dropdowns. */
     val Level2 = 6.dp
 
-    /** Focus glow halo radius for interactive surfaces. */
-    val FocusGlow = 14.dp
+    /** Focus glow halo disabled in favor of clean border & tonal lift. */
+    val FocusGlow = 0.dp
 }

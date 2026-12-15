@@ -10,35 +10,26 @@
 package com.celzero.bravedns.tv.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.MaterialTheme
 
 /**
- * Root theme for the `tv` flavor — Material You / Material 3 Expressive on tv-material.
+ * Root theme for the `tv` flavor — Obsidian Graphite on Material 3 + tv-material.
  *
- * Android TV apps are dark-themed for 10-foot living-room viewing.
- * We lock the TV flavor to the dark Material You scheme ([TvColors]) —
+ * Android TV apps use dark themes for 10-foot living-room viewing.
+ * We lock the TV flavor to the neutral Obsidian Graphite dark scheme ([TvColors]) —
  * no system-following light/dark toggle.
  *
- * Expressive adoption lives in the token objects next to this file:
- *  * [TvColors] — aurora-sky Material You emphasis and ice-sky focus rings on
- *    abyssal midnight-sapphire surfaces. tv-material 1.1.0's color scheme has no
- *    surface-container slots, so the full tonal container ladder lives in
- *    [TvColors] and screens/components pick steps from there directly.
- *  * [ExpressiveTypography] — bold display heroes, emphasized titles.
- *  * [TvShapes] — organic Material You roundness progression, corner morphing,
- *    and asymmetric Hero/Panel tokens.
- *  * [TvMotion] — shared spring physics for focus, route, and staggered entrance motion.
- *
- * Components read from these via MaterialTheme + the token objects; no
- * screen should hardcode colors, radii, or springs.
+ * `surfaceTint` is set to [Color.Transparent] so Material 3 tonal elevation
+ * never applies an unintended colored wash over neutral graphite cards or dialogs.
  */
 @Composable
 fun RethinkTvTheme(content: @Composable () -> Unit) {
     androidx.compose.material3.MaterialTheme(
-        colorScheme = expressiveM3DarkColorScheme(),
+        colorScheme = obsidianM3DarkColorScheme(),
     ) {
         MaterialTheme(
-            colorScheme = expressiveDarkColorScheme(),
+            colorScheme = obsidianTvDarkColorScheme(),
             typography = ExpressiveTypography,
             shapes = TvShapes.ThemeShapes,
             content = content,
@@ -46,7 +37,7 @@ fun RethinkTvTheme(content: @Composable () -> Unit) {
     }
 }
 
-private fun expressiveM3DarkColorScheme() = androidx.compose.material3.darkColorScheme(
+private fun obsidianM3DarkColorScheme() = androidx.compose.material3.darkColorScheme(
     primary = TvColors.Primary,
     onPrimary = TvColors.OnPrimary,
     primaryContainer = TvColors.PrimaryContainer,
@@ -66,7 +57,7 @@ private fun expressiveM3DarkColorScheme() = androidx.compose.material3.darkColor
     onSurface = TvColors.OnSurface,
     surfaceVariant = TvColors.SurfaceVariant,
     onSurfaceVariant = TvColors.OnSurfaceVariant,
-    surfaceTint = TvColors.Primary,
+    surfaceTint = Color.Transparent,
     inverseSurface = TvColors.InverseSurface,
     inverseOnSurface = TvColors.InverseOnSurface,
     error = TvColors.Error,
@@ -85,7 +76,7 @@ private fun expressiveM3DarkColorScheme() = androidx.compose.material3.darkColor
     surfaceContainerLowest = TvColors.SurfaceContainerLowest,
 )
 
-private fun expressiveDarkColorScheme() = androidx.tv.material3.darkColorScheme(
+private fun obsidianTvDarkColorScheme() = androidx.tv.material3.darkColorScheme(
     primary = TvColors.Primary,
     onPrimary = TvColors.OnPrimary,
     primaryContainer = TvColors.PrimaryContainer,
@@ -105,9 +96,7 @@ private fun expressiveDarkColorScheme() = androidx.tv.material3.darkColorScheme(
     onSurface = TvColors.OnSurface,
     surfaceVariant = TvColors.SurfaceVariant,
     onSurfaceVariant = TvColors.OnSurfaceVariant,
-    // tv-material 1.1.0's darkColorScheme has no surface-container
-    // parameters; the container ladder lives in [TvColors] only.
-    surfaceTint = TvColors.Primary,
+    surfaceTint = Color.Transparent,
     inverseSurface = TvColors.InverseSurface,
     inverseOnSurface = TvColors.InverseOnSurface,
     error = TvColors.Error,
