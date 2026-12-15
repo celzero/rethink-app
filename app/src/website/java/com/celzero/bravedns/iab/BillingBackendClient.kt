@@ -122,6 +122,11 @@ class BillingBackendClient(
     /** Serializes identity writes and network operations to prevent concurrent CID/DID updates. */
     private val identityMutex = Mutex()
 
+    private val prodApiWithRinR: IBillingServerApi by lazy { buildProductionApi(true) }
+    private val prodApiDirect: IBillingServerApi by lazy { buildProductionApi(false) }
+    private val testApiWithRinR: IBillingServerApiTest by lazy { buildTestApi(true) }
+    private val testApiDirect: IBillingServerApiTest by lazy { buildTestApi(false) }
+
     /**
      * Returns the [SecureIdentityStore.Env] that corresponds to the current app mode.
      *
@@ -484,9 +489,9 @@ class BillingBackendClient(
             val vcode = persistentState.appVersion.toString()
             Logger.v(LOG_IAB, "$TAG $mname [${env.label}]: calling /d/acc, cidHeader=${if (cidHeader != null) "present(len=${cidHeader.length})" else "absent"}")
             val response = if (env == SecureIdentityStore.Env.TEST) {
-                buildTestApi().registerCustomer(cidHeader, "",  vcode, test = "", meta)
+                getOrCreateTestApi().registerCustomer(cidHeader, "",  vcode, test = "", meta)
             } else {
-                buildProductionApi().registerCustomer(cidHeader, "", vcode, meta)
+                getOrCreateProductionApi().registerCustomer(cidHeader, "", vcode, meta)
             }
             return@withContext when {
                 response == null -> {
@@ -569,9 +574,9 @@ class BillingBackendClient(
             val vcode = persistentState.appVersion.toString()
             Logger.v(LOG_IAB, "$TAG $mname [${env.label}]: calling /d/reg, cidLen=${accountId.length}, didHeader=${if (didHeader != null) "present(len=${didHeader.length})" else "absent"}")
             val response = if (env == SecureIdentityStore.Env.TEST) {
-                buildTestApi().registerDevice(accountId, didHeader, vcode, test = "", meta = meta)
+                getOrCreateTestApi().registerDevice(accountId, didHeader, vcode, test = "", meta = meta)
             } else {
-                buildProductionApi().registerDevice(accountId, didHeader, vcode, meta = meta)
+                getOrCreateProductionApi().registerDevice(accountId, didHeader, vcode, meta = meta)
             }
             return@withContext when {
                 response == null -> {
@@ -1409,16 +1414,22 @@ class BillingBackendClient(
     private fun apiForEnvironment(env: SecureIdentityStore.Env): ApiHandle =
         if (env == SecureIdentityStore.Env.TEST) {
             Logger.d(LOG_IAB, "$TAG resolveApi: using TEST interface")
-            ApiHandle.Test(buildTestApi(), true)
+            ApiHandle.Test(getOrCreateTestApi(), true)
         } else {
             Logger.d(LOG_IAB, "$TAG resolveApi: using PROD interface")
-            ApiHandle.Production(buildProductionApi())
+            ApiHandle.Production(getOrCreateProductionApi())
         }
 
+    private fun getOrCreateProductionApi(): IBillingServerApi =
+        if (persistentState.routeRethinkInRethink) prodApiWithRinR else prodApiDirect
+
+    private fun getOrCreateTestApi(): IBillingServerApiTest =
+        if (persistentState.routeRethinkInRethink) testApiWithRinR else testApiDirect
+
     /** Builds a Retrofit instance for the production billing API. */
-    private fun buildProductionApi(): IBillingServerApi {
+    private fun buildProductionApi(isRinRActive: Boolean): IBillingServerApi {
         val client = RetrofitManager
-            .okHttpClient(persistentState.routeRethinkInRethink)
+            .okHttpClient(isRinRActive)
             .newBuilder()
             // Outermost: on 5xx or network IOException, transparently retries against
             // RPN_FALLBACK_URL before the response surfaces to Retrofit. Must be added
@@ -1447,9 +1458,9 @@ class BillingBackendClient(
      * [Constants.RPN_TEST_BASE_URL] as the primary, and transparently fall back to
      * [Constants.RPN_TEST_FALLBACK_URL] on 5xx or network errors.
      */
-    private fun buildTestApi(): IBillingServerApiTest {
+    private fun buildTestApi(isRinRActive: Boolean): IBillingServerApiTest {
         val client = RetrofitManager
-            .okHttpClient(persistentState.routeRethinkInRethink)
+            .okHttpClient(isRinRActive)
             .newBuilder()
             .addInterceptor(buildFallbackInterceptor(
                 Constants.RPN_TEST_BASE_URL, Constants.RPN_TEST_FALLBACK_URL

@@ -122,10 +122,10 @@ class BillingBackendClient(
     /** Serializes identity writes and network operations to prevent concurrent CID/DID updates. */
     private val identityMutex = Mutex()
 
-    /** Synchronizes lazy creation and lookup of cached Retrofit API instances. */
-    private val apiCacheLock = Any()
-    private val prodApiCache = HashMap<Boolean, IBillingServerApi>(2)
-    private val testApiCache = HashMap<Boolean, IBillingServerApiTest>(2)
+    private val prodApiWithRinR: IBillingServerApi by lazy { buildProductionApi(true) }
+    private val prodApiDirect: IBillingServerApi by lazy { buildProductionApi(false) }
+    private val testApiWithRinR: IBillingServerApiTest by lazy { buildTestApi(true) }
+    private val testApiDirect: IBillingServerApiTest by lazy { buildTestApi(false) }
 
     /**
      * Returns the [SecureIdentityStore.Env] that corresponds to the current app mode.
@@ -1420,19 +1420,11 @@ class BillingBackendClient(
             ApiHandle.Production(getOrCreateProductionApi())
         }
 
-    private fun getOrCreateProductionApi(): IBillingServerApi {
-        val isRinRActive = persistentState.routeRethinkInRethink
-        synchronized(apiCacheLock) {
-            return prodApiCache.getOrPut(isRinRActive) { buildProductionApi(isRinRActive) }
-        }
-    }
+    private fun getOrCreateProductionApi(): IBillingServerApi =
+        if (persistentState.routeRethinkInRethink) prodApiWithRinR else prodApiDirect
 
-    private fun getOrCreateTestApi(): IBillingServerApiTest {
-        val isRinRActive = persistentState.routeRethinkInRethink
-        synchronized(apiCacheLock) {
-            return testApiCache.getOrPut(isRinRActive) { buildTestApi(isRinRActive) }
-        }
-    }
+    private fun getOrCreateTestApi(): IBillingServerApiTest =
+        if (persistentState.routeRethinkInRethink) testApiWithRinR else testApiDirect
 
     /** Builds a Retrofit instance for the production billing API. */
     private fun buildProductionApi(isRinRActive: Boolean): IBillingServerApi {
