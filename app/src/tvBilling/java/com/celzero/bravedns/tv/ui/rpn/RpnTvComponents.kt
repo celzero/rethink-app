@@ -158,30 +158,16 @@ internal fun RpnActionRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(
-                            when {
-                                !enabled -> TvColors.DisabledContainer
-                                destructive -> TvColors.ErrorContainer
-                                else -> TvColors.SurfaceContainerHighest
-                            },
-                            TvShapes.Medium,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = when {
-                            !enabled -> TvColors.DisabledContent
-                            destructive -> TvColors.OnErrorContainer
-                            else -> MaterialTheme.colorScheme.primary
-                        },
-                        modifier = Modifier.size(TvSizes.LeadingIcon),
-                    )
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> TvColors.DisabledContent
+                        destructive -> TvColors.OnErrorContainer
+                        else -> TvColors.OnSurfaceVariant
+                    },
+                    modifier = Modifier.size(TvSizes.LeadingIcon),
+                )
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -232,9 +218,9 @@ internal fun RpnStatusChip(text: String, kind: RpnStatusKind) {
     }
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.Pill)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.ExtraSmall)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
         Text(
             text = text,
@@ -364,16 +350,16 @@ private fun TvDialogButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = when {
             destructive -> TvSurfaceStyles.destructiveButtonColors()
             subtle -> TvSurfaceStyles.secondaryButtonColors()
             else -> TvSurfaceStyles.primaryButtonColors()
         },
         border = if (subtle) {
-            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill)
+            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small)
         } else {
-            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill)
+            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small)
         },
         modifier = modifier,
     ) {

@@ -85,7 +85,6 @@ import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -781,28 +780,22 @@ private fun RpnBenefitsOverviewCard(availability: SubscriptionUiState.Available?
     androidx.tv.material3.Surface(
         shape = TvShapes.Panel,
         colors = SurfaceDefaults.colors(
-            containerColor = TvColors.SurfaceContainer,
+            containerColor = TvColors.SurfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
         border = TvSurfaceStyles.cardBorder(TvShapes.Panel),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(brush = TvGradients.heroAccent(), shape = TvShapes.Panel),
+        Column(
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.tv_rpn_unlock_heading),
+                style = MaterialTheme.typography.labelLarge,
+                color = TvColors.OnSurface,
+                fontWeight = FontWeight.SemiBold,
             )
-            Column(
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.tv_rpn_unlock_heading),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TvColors.PrimaryBright,
-                    fontWeight = FontWeight.SemiBold,
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -856,7 +849,6 @@ private fun RpnBenefitsOverviewCard(availability: SubscriptionUiState.Available?
                 }
             }
         }
-    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -898,7 +890,7 @@ private fun ProductTypeToggle(
 ) {
     Row(
         modifier = Modifier
-            .background(TvColors.SurfaceContainerLow, TvShapes.Pill)
+            .background(TvColors.SurfaceContainerLow, TvShapes.Small)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1001,7 +993,7 @@ private fun PlanCard(
         colors = TvSurfaceStyles.selectableRowColors(selected = selected),
         border = TvSurfaceStyles.interactiveBorder(
             shape = TvShapes.Medium,
-            restingColor = if (selected) TvColors.Primary else TvColors.BorderVariant,
+            restingColor = if (selected) TvColors.Primary.copy(alpha = 0.50f) else TvColors.BorderVariant,
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -1028,7 +1020,7 @@ private fun PlanCard(
                     if (savingsPct > 0) {
                         Box(
                             modifier = Modifier
-                                .background(TvColors.SuccessContainer, TvShapes.Pill)
+                                .background(TvColors.SuccessContainer, TvShapes.ExtraSmall)
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         ) {
                             Text(
@@ -1045,11 +1037,7 @@ private fun PlanCard(
                 Text(
                     text = billingInfo,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (selected) {
-                        TvColors.OnPrimaryContainer.copy(alpha = 0.85f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1100,9 +1088,9 @@ private fun SubscribeCta(
             Surface(
                 onClick = onSubscribe,
                 enabled = !purchaseInFlight,
-                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                 colors = TvSurfaceStyles.primaryButtonColors(),
-                border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
+                border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
                 modifier = Modifier
                     .width(280.dp)
                     .height(52.dp),
@@ -1123,9 +1111,9 @@ private fun SubscribeCta(
                 Surface(
                     onClick = onRestore,
                     enabled = !purchaseInFlight,
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                     colors = TvSurfaceStyles.rowColors(),
-                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
                     modifier = Modifier
                         .width(220.dp)
                         .height(52.dp),

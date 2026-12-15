@@ -49,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -309,44 +310,44 @@ fun RpnDashboardScreen(navController: NavController) {
                     TvCompactShortcutCard(
                         icon = Icons.Filled.TravelExplore,
                         title = stringResource(R.string.tv_rpn_dash_locations),
-                        accent = TvColors.Primary,
-                        accentContainer = TvColors.PrimaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         onClick = { navController.navigate(RPN_SERVERS_ROUTE) },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Apps,
                         title = stringResource(R.string.fapps_bypass_block_dialog_title),
-                        accent = TvColors.Secondary,
-                        accentContainer = TvColors.SecondaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         onClick = { navController.navigate("proxy/rpn-bypass") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Hub,
                         title = stringResource(R.string.tv_rpn_dash_remote_service),
-                        accent = TvColors.Tertiary,
-                        accentContainer = TvColors.TertiaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         onClick = { navController.navigate("proxy/rpn-remote-service") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.QueryStats,
                         title = stringResource(R.string.title_statistics),
                         badge = liveCount.takeIf { it.isNotEmpty() && it != "0" },
-                        accent = TvColors.Success,
-                        accentContainer = TvColors.SuccessContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         onClick = { navController.navigate("rpn/stats") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Speed,
                         title = stringResource(R.string.tv_rpn_dash_ping),
-                        accent = TvColors.PrimaryBright,
-                        accentContainer = TvColors.PrimaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         onClick = { navController.navigate("rpn/ping") },
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.SupportAgent,
                         title = stringResource(R.string.contact_support_title),
-                        accent = TvColors.Secondary,
-                        accentContainer = TvColors.SecondaryContainer,
+                        accent = TvColors.OnSurfaceVariant,
+                        accentContainer = Color.Transparent,
                         onClick = { navController.navigate("rpn/support") },
                     )
                 }

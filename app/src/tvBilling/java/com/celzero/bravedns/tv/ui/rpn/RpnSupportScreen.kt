@@ -379,9 +379,9 @@ fun RpnSupportScreen() {
                 Surface(
                     onClick = { send() },
                     enabled = !sending,
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                     colors = TvSurfaceStyles.primaryButtonColors(),
-                    border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
+                    border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
                     modifier = Modifier
                         .width(360.dp)
                         .height(64.dp),
@@ -460,10 +460,9 @@ private data class SupportHeroUi(
 private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = if (selected) TvSurfaceStyles.railItemColors(selected = true)
-        else TvSurfaceStyles.rowColors(),
-        border = TvSurfaceStyles.railItemBorder(selected = selected),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.chipColors(selected = selected),
+        border = TvSurfaceStyles.chipBorder(selected = selected, shape = TvShapes.Small),
     ) {
         androidx.compose.foundation.layout.Box(
             modifier = Modifier.padding(

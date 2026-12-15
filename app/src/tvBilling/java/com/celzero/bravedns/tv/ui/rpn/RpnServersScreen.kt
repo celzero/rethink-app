@@ -107,7 +107,6 @@ import com.celzero.bravedns.tv.ui.common.TvStatusDot
 import com.celzero.bravedns.tv.ui.common.TvStatusPill
 import com.celzero.bravedns.tv.ui.common.rememberTvVpnStarter
 import com.celzero.bravedns.tv.ui.theme.TvColors
-import com.celzero.bravedns.tv.ui.theme.TvGradients
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -834,7 +833,7 @@ fun RpnServersScreen(navController: NavController) {
                             .padding(bottom = 12.dp),
                         contentAlignment = podVerticalAlignment,
                     ) {
-                        // Floating Glass Console Pod (760.dp Centered Pod)
+                        // Console Pod (760.dp Centered Pod)
                         Column(
                             modifier = Modifier
                                 .widthIn(max = 760.dp)
@@ -850,40 +849,34 @@ fun RpnServersScreen(navController: NavController) {
                                 .background(TvColors.SurfaceContainer, TvShapes.ExtraLarge)
                                 .border(1.dp, TvColors.Border, TvShapes.ExtraLarge),
                         ) {
-                            // Top glass gradient header inside pod
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .background(brush = TvGradients.heroAccent()),
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 22.dp, vertical = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    if (ackInfo != null) {
-                                        AckFailureBanner(
-                                            info = ackInfo!!,
-                                            onSupport = { navController.navigate("rpn/support") },
-                                        )
-                                    }
-                                    RpnPodHeaderRow(
-                                        selected = u.selected,
-                                        statusText = statusText,
-                                        statusActive = u.hasTunnel && !u.proxyStopped,
-                                        severity = pillSeverity,
-                                        expiryText = expiryText,
-                                        liveCount = liveCount,
-                                    )
-                                    RpnPodTabStrip(
-                                        activeTab = consoleTab,
-                                        selectedCount = u.selectedCount,
-                                        countriesCount = u.countries.size,
-                                        onSelectTab = { consoleTab = it },
+                            // Top neutral header inside pod
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(TvColors.SurfaceContainerHigh)
+                                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (ackInfo != null) {
+                                    AckFailureBanner(
+                                        info = ackInfo!!,
+                                        onSupport = { navController.navigate("rpn/support") },
                                     )
                                 }
+                                RpnPodHeaderRow(
+                                    selected = u.selected,
+                                    statusText = statusText,
+                                    statusActive = u.hasTunnel && !u.proxyStopped,
+                                    severity = pillSeverity,
+                                    expiryText = expiryText,
+                                    liveCount = liveCount,
+                                )
+                                RpnPodTabStrip(
+                                    activeTab = consoleTab,
+                                    selectedCount = u.selectedCount,
+                                    countriesCount = u.countries.size,
+                                    onSelectTab = { consoleTab = it },
+                                )
                             }
 
                             // Thin hairline divider separating pod header from pod body
@@ -891,7 +884,7 @@ fun RpnServersScreen(navController: NavController) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(1.dp)
-                                    .background(TvColors.BorderVariant.copy(alpha = 0.6f)),
+                                    .background(TvColors.BorderVariant),
                             )
 
                             // Pod Body
@@ -1395,13 +1388,13 @@ private fun RpnPodHeaderRow(
         if (liveCount.isNotEmpty()) {
             Box(
                 modifier = Modifier
-                    .background(TvColors.SurfaceContainerHighest, TvShapes.Pill)
+                    .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall)
                     .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
                 Text(
                     text = stringResource(R.string.rpn_stats_conn_count, liveCount),
                     style = MaterialTheme.typography.labelSmall,
-                    color = TvColors.PrimaryBright,
+                    color = TvColors.Primary,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -1431,7 +1424,7 @@ private fun RpnPodTabStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(TvColors.SurfaceContainerLowest, TvShapes.Pill)
+            .background(TvColors.SurfaceContainerLowest, TvShapes.Medium)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1467,9 +1460,9 @@ private fun PodSegmentButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = TvSurfaceStyles.railItemColors(selected = selected),
-        border = TvSurfaceStyles.railItemBorder(selected = selected),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.chipColors(selected = selected),
+        border = TvSurfaceStyles.chipBorder(selected = selected, shape = TvShapes.Small),
         modifier = modifier.height(38.dp),
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1509,19 +1502,12 @@ private fun PodToolTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .background(TvColors.SurfaceContainerHighest, TvShapes.Small),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = spec.icon,
-                    contentDescription = null,
-                    tint = TvColors.PrimaryBright,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Icon(
+                imageVector = spec.icon,
+                contentDescription = null,
+                tint = TvColors.OnSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(spec.titleRes),
@@ -1541,13 +1527,13 @@ private fun PodToolTile(
             if (!spec.badge.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
-                        .background(TvColors.PrimaryContainer, TvShapes.Pill)
+                        .background(TvColors.PrimaryContainer, TvShapes.ExtraSmall)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = spec.badge,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TvColors.PrimaryBright,
+                        color = TvColors.OnPrimaryContainer,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -1595,7 +1581,7 @@ private fun MeshAutoTile(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    TvStatusDot(color = if (active) TvColors.PrimaryBright else TvColors.DisabledContent)
+                    TvStatusDot(color = if (active) TvColors.Primary else TvColors.DisabledContent)
                     Text(
                         text = stringResource(R.string.tv_rpn_automatic_with_globe),
                         style = MaterialTheme.typography.titleSmall,
@@ -1648,7 +1634,7 @@ private fun MeshActiveExitTile(
             colors = TvSurfaceStyles.selectableRowColors(selected = true),
             border = TvSurfaceStyles.interactiveBorder(
                 shape = TvShapes.Medium,
-                restingColor = TvColors.Primary,
+                restingColor = TvColors.Primary.copy(alpha = 0.50f),
             ),
             modifier = Modifier
                 .weight(1f)
@@ -1684,14 +1670,14 @@ private fun MeshActiveExitTile(
                     Text(
                         text = if (row.load > 0) "${row.load}%" else row.cc.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = TvColors.OnPrimaryContainer.copy(alpha = 0.85f),
+                        color = TvColors.OnSurfaceVariant,
                         maxLines = 1,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (row.hopEnabled) {
                             Box(
                                 modifier = Modifier
-                                    .background(TvColors.SuccessContainer, TvShapes.Pill)
+                                    .background(TvColors.SuccessContainer, TvShapes.ExtraSmall)
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
@@ -1707,8 +1693,8 @@ private fun MeshActiveExitTile(
                             Box(
                                 modifier = Modifier
                                     .background(
-                                        TvColors.OnPrimaryContainer.copy(alpha = 0.16f),
-                                        TvShapes.Pill,
+                                        TvColors.SurfaceContainerHighest,
+                                        TvShapes.ExtraSmall,
                                     )
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
@@ -1812,16 +1798,9 @@ private fun RpnToolPill(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = if (highlighted) {
-            TvSurfaceStyles.railItemColors(selected = true)
-        } else {
-            TvSurfaceStyles.rowColors(
-                container = TvColors.SurfaceContainerHigh,
-                content = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.chipColors(selected = highlighted),
+        border = TvSurfaceStyles.chipBorder(selected = highlighted, shape = TvShapes.Small),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -1910,11 +1889,7 @@ private fun CompactCountryCard(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (country.isEnabled) {
-                            TvColors.OnPrimaryContainer.copy(alpha = 0.82f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1922,7 +1897,7 @@ private fun CompactCountryCard(
                 if (activeCitiesCount > 0) {
                     Box(
                         modifier = Modifier
-                            .background(TvColors.SuccessContainer, TvShapes.Pill)
+                            .background(TvColors.SuccessContainer, TvShapes.ExtraSmall)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
                         Text(
@@ -2103,11 +2078,7 @@ private fun CompactCityShelfCard(
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (city.isEnabled) {
-                            androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.8f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2116,7 +2087,7 @@ private fun CompactCityShelfCard(
                     modifier = Modifier
                         .background(
                             if (city.isEnabled) TvColors.SuccessContainer else TvColors.PrimaryContainer,
-                            TvShapes.Pill,
+                            TvShapes.ExtraSmall,
                         )
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
@@ -2127,7 +2098,7 @@ private fun CompactCityShelfCard(
                             else -> "+"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (city.isEnabled) TvColors.Success else TvColors.PrimaryBright,
+                        color = if (city.isEnabled) TvColors.Success else TvColors.Primary,
                         maxLines = 1,
                         softWrap = false,
                     )

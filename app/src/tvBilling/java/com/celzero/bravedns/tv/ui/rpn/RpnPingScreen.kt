@@ -246,9 +246,9 @@ fun RpnPingScreen() {
             Surface(
                 onClick = { runTest() },
                 enabled = !testing,
-                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+                shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
                 colors = TvSurfaceStyles.primaryButtonColors(),
-                border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Pill),
+                border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
                 modifier = Modifier
                     .width(360.dp)
                     .height(60.dp),
