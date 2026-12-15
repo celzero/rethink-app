@@ -172,6 +172,101 @@ class TrafficSplineMathTest {
     }
 
     @Test
+    fun `niceAxisScaleBytesPerSec and formatAxisRate produce clean integer Y-axis bounds`() {
+        val inputsAndExpected = listOf(
+            // 10.3 Mbps -> 12 Mbps
+            (10_300_000f / 8f) to "12Mbps",
+            // 12.1 Mbps -> 15 Mbps
+            (12_100_000f / 8f) to "15Mbps",
+            // 103.23 Mbps -> 125 Mbps
+            (103_230_000f / 8f) to "125Mbps",
+            // 850 Mbps -> 1 Gbps
+            (850_000_000f / 8f) to "1Gbps",
+            // 1024 B/s (8.192 Kbps) -> 10 Kbps
+            1024f to "10Kbps"
+        )
+        for ((input, expectedLabel) in inputsAndExpected) {
+            val snapped = niceAxisScaleBytesPerSec(input)
+            assertTrue("expected snapped >= input for $input ($snapped)", snapped >= input)
+            assertEquals(expectedLabel, formatAxisRate(snapped.toLong()))
+        }
+
+        assertEquals("12Mb", formatAxisRate(niceAxisScaleBytesPerSec(10_300_000f / 8f).toLong(), includePerSec = false))
+        assertEquals("0bps", formatAxisRate(0L))
+        assertEquals("0b", formatAxisRate(0L, includePerSec = false))
+    }
+
+    @Test
+    fun `splitValueAndUnitRuns splits totals, rates, and ranges with lowercase units`() {
+        assertEquals(emptyList<HudTextRun>(), splitValueAndUnitRuns(""))
+
+        assertEquals(
+            listOf(HudTextRun("0", HudTextRunKind.VALUE), HudTextRun("b", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("0B")
+        )
+        assertEquals(
+            listOf(HudTextRun("512", HudTextRunKind.VALUE), HudTextRun("b", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("512B")
+        )
+        assertEquals(
+            listOf(HudTextRun("12", HudTextRunKind.VALUE), HudTextRun("kb", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("12KB")
+        )
+        assertEquals(
+            listOf(HudTextRun("148", HudTextRunKind.VALUE), HudTextRun("mb", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("148MB")
+        )
+        assertEquals(
+            listOf(HudTextRun("1.5", HudTextRunKind.VALUE), HudTextRun("gb", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("1.5GB")
+        )
+        assertEquals(
+            listOf(HudTextRun("2.0", HudTextRunKind.VALUE), HudTextRun("tb", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("2.0TB")
+        )
+        assertEquals(
+            listOf(HudTextRun("0", HudTextRunKind.VALUE), HudTextRun("bps", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("0bps")
+        )
+        assertEquals(
+            listOf(HudTextRun("96", HudTextRunKind.VALUE), HudTextRun("kbps", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("96Kbps")
+        )
+        assertEquals(
+            listOf(HudTextRun("2.5", HudTextRunKind.VALUE), HudTextRun("mbps", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("2.5Mbps")
+        )
+        assertEquals(
+            listOf(HudTextRun("1.2", HudTextRunKind.VALUE), HudTextRun("gbps", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("1.2Gbps")
+        )
+        assertEquals(
+            listOf(HudTextRun("96", HudTextRunKind.VALUE), HudTextRun("kb", HudTextRunKind.UNIT)),
+            splitValueAndUnitRuns("96Kb")
+        )
+        assertEquals(
+            listOf(
+                HudTextRun("48", HudTextRunKind.VALUE),
+                HudTextRun("kb", HudTextRunKind.UNIT),
+                HudTextRun("–", HudTextRunKind.SEPARATOR),
+                HudTextRun("180", HudTextRunKind.VALUE),
+                HudTextRun("kbps", HudTextRunKind.UNIT)
+            ),
+            splitValueAndUnitRuns("48Kb–180Kbps")
+        )
+        assertEquals(
+            listOf(
+                HudTextRun("512", HudTextRunKind.VALUE),
+                HudTextRun("b", HudTextRunKind.UNIT),
+                HudTextRun("–", HudTextRunKind.SEPARATOR),
+                HudTextRun("2.5", HudTextRunKind.VALUE),
+                HudTextRun("mbps", HudTextRunKind.UNIT)
+            ),
+            splitValueAndUnitRuns("512b–2.5Mbps")
+        )
+    }
+
+    @Test
     fun `ensureContrastColor guarantees WCAG AA for sky-blue upload and plum-violet download across all six Rethink themes`() {
         data class ThemePalette(
             val name: String,
@@ -196,19 +291,56 @@ class TrafficSplineMathTest {
             val accentAlpha = if (t.isLight) 0xFF else 0xEB
             val p50Alpha = if (t.isLight) 0xEB else 0xD9
             val labelAlpha = if (t.isLight) 0xCC else 0xB8
+            val unitAlpha = if (t.isLight) 0xB8 else 0xA6
+            val axisAlpha = if (t.isLight) 0xC4 else 0xB8
+            val peakBorderAlpha = 0x7A
 
             val txText = ensureContrastColor((accentAlpha shl 24) or (t.txHue and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
             val rxText = ensureContrastColor((accentAlpha shl 24) or (t.rxHue and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
             val txP50 = ensureContrastColor((p50Alpha shl 24) or (t.txHue and 0xFFFFFF), t.cardBg, t.primaryText, 3.0)
             val rxP50 = ensureContrastColor((p50Alpha shl 24) or (t.rxHue and 0xFFFFFF), t.cardBg, t.primaryText, 3.0)
             val labelText = ensureContrastColor((labelAlpha shl 24) or (t.secondaryText and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
+            val unitText = ensureContrastColor((unitAlpha shl 24) or (t.secondaryText and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
+            val axisText = ensureContrastColor((axisAlpha shl 24) or (t.secondaryText and 0xFFFFFF), t.cardBg, t.primaryText, 4.5)
+            val txPeakBorder = ensureContrastColor((peakBorderAlpha shl 24) or (t.txHue and 0xFFFFFF), t.cardBg, t.primaryText, 3.0)
+            val rxPeakBorder = ensureContrastColor((peakBorderAlpha shl 24) or (t.rxHue and 0xFFFFFF), t.cardBg, t.primaryText, 3.0)
 
             assertTrue("${t.name} TX text contrast", contrastRatio(txText, t.cardBg) >= 4.5)
             assertTrue("${t.name} RX text contrast", contrastRatio(rxText, t.cardBg) >= 4.5)
             assertTrue("${t.name} TX P50 contrast", contrastRatio(txP50, t.cardBg) >= 3.0)
             assertTrue("${t.name} RX P50 contrast", contrastRatio(rxP50, t.cardBg) >= 3.0)
             assertTrue("${t.name} HUD label contrast", contrastRatio(labelText, t.cardBg) >= 4.5)
+            assertTrue("${t.name} HUD unit contrast", contrastRatio(unitText, t.cardBg) >= 4.5)
+            assertTrue("${t.name} Y-axis text contrast", contrastRatio(axisText, t.cardBg) >= 4.5)
+            assertTrue("${t.name} TX peak border contrast", contrastRatio(txPeakBorder, t.cardBg) >= 3.0)
+            assertTrue("${t.name} RX peak border contrast", contrastRatio(rxPeakBorder, t.cardBg) >= 3.0)
         }
+    }
+
+    @Test
+    fun `findPeakSlotIndex returns single peak, breaks ties toward most recent slot, ignores unsampled, and returns -1 when empty or zero`() {
+        assertEquals(-1, findPeakSlotIndex(floatArrayOf(), booleanArrayOf()))
+        assertEquals(
+            -1,
+            findPeakSlotIndex(
+                floatArrayOf(0f, 0f, 500f),
+                booleanArrayOf(true, true, false)
+            )
+        )
+        assertEquals(
+            1,
+            findPeakSlotIndex(
+                floatArrayOf(100f, 400f, 900f, 200f),
+                booleanArrayOf(true, true, false, true)
+            )
+        )
+        assertEquals(
+            3,
+            findPeakSlotIndex(
+                floatArrayOf(500f, 100f, 500f, 500f, 250f),
+                booleanArrayOf(true, true, true, true, true)
+            )
+        )
     }
 
     @Test

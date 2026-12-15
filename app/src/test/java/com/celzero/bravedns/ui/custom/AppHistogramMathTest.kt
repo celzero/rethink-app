@@ -183,4 +183,44 @@ class AppHistogramMathTest {
             assertTrue("${t.name} blocked bar contrast", contrastRatio(blockedBar, t.cardBg) >= 3.0)
         }
     }
+
+    @Test
+    fun `computeAllowedBarLayout places icon at top and splits remaining height equally`() {
+        val layout = computeAllowedBarLayout(
+            totalHeight = 348f,
+            iconSizePx = 42f,
+            iconGapPx = 15f,
+            halfGapPx = 9f
+        )
+
+        assertEquals(0f, layout.iconTop, 0.001f)
+        assertEquals(57f, layout.uploadTop, 0.001f)
+        assertEquals(198f, layout.uploadBottom, 0.001f)
+        assertEquals(207f, layout.downloadTop, 0.001f)
+        assertEquals(348f, layout.downloadBottom, 0.001f)
+        assertEquals(
+            layout.uploadBottom - layout.uploadTop,
+            layout.downloadBottom - layout.downloadTop,
+            0.001f
+        )
+    }
+
+    @Test
+    fun `computeAllowedBarLayout keeps bounds non-inverted for tiny and zero heights`() {
+        for (totalHeight in listOf(0f, 20f, 57f, 60f)) {
+            val layout = computeAllowedBarLayout(
+                totalHeight = totalHeight,
+                iconSizePx = 42f,
+                iconGapPx = 15f,
+                halfGapPx = 9f
+            )
+
+            assertEquals(0f, layout.iconTop, 0.001f)
+            assertTrue(layout.uploadTop >= 0f)
+            assertTrue(layout.uploadBottom >= layout.uploadTop)
+            assertTrue(layout.downloadTop >= layout.uploadBottom)
+            assertTrue(layout.downloadBottom >= layout.downloadTop)
+            assertTrue(layout.downloadBottom <= totalHeight + 0.001f)
+        }
+    }
 }

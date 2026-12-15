@@ -108,3 +108,41 @@ internal fun computeSingleSegmentHeight(
     val floor = minOf(minSegmentPx.coerceAtLeast(0f), availablePx)
     return maxOf(availablePx * (value.toFloat() / maxVal), floor).coerceAtMost(availablePx)
 }
+
+internal data class AllowedBarLayout(
+    val iconTop: Float,
+    val uploadTop: Float,
+    val uploadBottom: Float,
+    val downloadTop: Float,
+    val downloadBottom: Float
+)
+
+/**
+ * Computes vertical bounds for allowed mode with the app icon pinned at the
+ * top of each slot and equal-height Upload (upper) and Download (lower) halves
+ * separated by [halfGapPx] below the icon.
+ */
+internal fun computeAllowedBarLayout(
+    totalHeight: Float,
+    iconSizePx: Float,
+    iconGapPx: Float,
+    halfGapPx: Float
+): AllowedBarLayout {
+    val safeHeight = totalHeight.coerceAtLeast(0f)
+    val barsTop = (iconSizePx.coerceAtLeast(0f) + iconGapPx.coerceAtLeast(0f))
+        .coerceAtMost(safeHeight)
+    val barsHeight = (safeHeight - barsTop).coerceAtLeast(0f)
+    val effectiveGap = minOf(halfGapPx.coerceAtLeast(0f), barsHeight)
+    val halfHeight = ((barsHeight - effectiveGap) / 2f).coerceAtLeast(0f)
+    val uploadTop = barsTop
+    val uploadBottom = uploadTop + halfHeight
+    val downloadTop = uploadBottom + effectiveGap
+    val downloadBottom = safeHeight.coerceAtLeast(downloadTop)
+    return AllowedBarLayout(
+        iconTop = 0f,
+        uploadTop = uploadTop,
+        uploadBottom = uploadBottom,
+        downloadTop = downloadTop,
+        downloadBottom = downloadBottom
+    )
+}
