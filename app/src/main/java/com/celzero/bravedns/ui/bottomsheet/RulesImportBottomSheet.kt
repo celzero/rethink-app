@@ -697,7 +697,7 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             severity = Severity.LOW,
             message = label,
             source = EventSource.UI,
-            userAction = false,
+            userAction = true,
             details = "File: $fileName, Action: $action, Added: ${summary.added}, Updated: ${summary.updated}, Unchanged: ${summary.unchanged}",
         )
     }
