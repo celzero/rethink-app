@@ -380,14 +380,14 @@ object TunFlowManager : KoinComponent {
         val connId = cid
 
         // TODO: handle multiple domains, for now, use the first domain
-        var domains = d?.split(",") ?: emptyList()
+        var domains = parseDomainsCsv(d)
         if (domains.isEmpty()) {
             // add probableDomains in case of empty domains, do this only when the log level is
             // debug or below, and when in play-version.
             val canAddProbableDomains = isPlayStoreFlavour() || Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
                 ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
             if (canAddProbableDomains) {
-                domains = probableDomains?.split(",") ?: emptyList()
+                domains = parseDomainsCsv(probableDomains)
             }
         }
 
@@ -435,7 +435,7 @@ object TunFlowManager : KoinComponent {
                 // possible domains only used for logging purposes, it may be available if
                 // the domains are empty. So, use the possibleDomains only if domains is empty
                 // no need to show the possible domains other than rethink
-                cm.query = probableDomains?.split(",")?.firstOrNull() ?: ""
+                cm.query = parseDomainsCsv(probableDomains).firstOrNull() ?: ""
             }
 
             // TODO: should handle the LanIp.GATEWAY, LanIp.ROUTER addresses as well
@@ -725,6 +725,17 @@ object TunFlowManager : KoinComponent {
             netLogTracker.writeIpLog(cm)
         }
         Logger.d(LOG_TAG_VPN, "expired connMetaData, close conns: $cm")
+    }
+
+    /**
+     * Splits a comma-separated domain list into trimmed, non-empty domain strings.
+     * Returns an empty list for null, blank, or delimiter-only input so callers
+     * fall back to probableDomains when no real domain is present.
+     */
+    @VisibleForTesting
+    internal fun parseDomainsCsv(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     /**
