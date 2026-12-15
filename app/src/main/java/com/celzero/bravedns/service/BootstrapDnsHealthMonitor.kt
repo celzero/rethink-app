@@ -26,12 +26,16 @@ import com.celzero.firestack.backend.Backend
 class BootstrapDnsHealthMonitor(
     private val failureThreshold: Int = DEFAULT_FAILURE_THRESHOLD,
     private val windowMs: Long = DEFAULT_WINDOW_MS,
+    private val minFailureSpanMs: Long = DEFAULT_MIN_FAILURE_SPAN_MS,
+    private val warmupMs: Long = DEFAULT_WARMUP_MS,
     private val nowMs: () -> Long = { SystemClock.elapsedRealtime() }
 ) {
 
     init {
         require(failureThreshold > 0) { "failureThreshold must be positive" }
         require(windowMs > 0L) { "windowMs must be positive" }
+        require(minFailureSpanMs in 0L..windowMs) { "minFailureSpanMs must be in 0..windowMs" }
+        require(warmupMs >= 0L) { "warmupMs must be non-negative" }
     }
 
     sealed class ResponseAction {
@@ -57,6 +61,7 @@ class BootstrapDnsHealthMonitor(
     private var probeInFlight = false
     private var alertShown = false
     private var generation = 0L
+    private var warmupUntilMs: Long = nowMs() + warmupMs
 
     /**
      * Evaluates a Firestack DNS response summary and returns the next monitor action.
@@ -89,12 +94,16 @@ class BootstrapDnsHealthMonitor(
             }
 
             val now = nowMs()
+            if (now < warmupUntilMs) {
+                return ResponseAction.None
+            }
             while (failureTimestamps.isNotEmpty() && now - failureTimestamps.first() > windowMs) {
                 failureTimestamps.removeFirst()
             }
             failureTimestamps.addLast(now)
 
-            return if (failureTimestamps.size >= failureThreshold) {
+            val spanMs = now - failureTimestamps.first()
+            return if (failureTimestamps.size >= failureThreshold && spanMs >= minFailureSpanMs) {
                 probeInFlight = true
                 ResponseAction.ProbeConnectivity(
                     generation = generation,
@@ -144,13 +153,16 @@ class BootstrapDnsHealthMonitor(
             probeInFlight = false
             alertShown = false
             generation++
+            warmupUntilMs = nowMs() + warmupMs
             return wasAlertShown
         }
     }
 
     companion object {
-        const val DEFAULT_FAILURE_THRESHOLD = 5
+        const val DEFAULT_FAILURE_THRESHOLD = 8
         const val DEFAULT_WINDOW_MS = 60_000L
+        const val DEFAULT_MIN_FAILURE_SPAN_MS = 10_000L
+        const val DEFAULT_WARMUP_MS = 15_000L
 
         fun isBootstrapTransportId(id: String?): Boolean {
             if (id.isNullOrBlank()) return false
@@ -161,8 +173,7 @@ class BootstrapDnsHealthMonitor(
         fun isUnreachableFailureStatus(status: Int): Boolean {
             return status == Backend.SendFailed ||
                 status == Backend.NoResponse ||
-                status == Backend.TransportError ||
-                status == Backend.BadResponse
+                status == Backend.TransportError
         }
     }
 }
