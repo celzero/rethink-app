@@ -6,15 +6,15 @@
     <string name="settings_http_proxy_error_text4">A conexão do host falhou. Tente novamente.</string>
     <string name="settings_dns_proxy_dialog_username">Usuário</string>
     <string name="settings_dns_proxy_dialog_port_number">Número da porta</string>
-    <string name="settings_dns_proxy_dialog_positive_btn">definir</string>
+    <string name="settings_dns_proxy_dialog_positive_btn">Definir</string>
     <string name="settings_theme_dialog_themes_2">Claro</string>
     <string name="settings_socks5_dialog_hint_password">Senha (opcional)</string>
     <string name="settings_theme_dialog_themes_1">Definido pelo sistema</string>
     <string name="settings_theme_dialog_themes_3">Escuro</string>
     <string name="settings_theme_heading">Aparência</string>
     <string name="settings_network_all_networks_desc">Quando ativado, o Rethink usa todas as redes disponíveis para se conectar à Internet. Caso contrário, ele usará a rede considerada <i>ativa</i> pelo Android.</string>
-    <string name="settings_ip_dialog_ipv6">IPv6 (experimental)</string>
-    <string name="settings_ip_dialog_ipv46">Automático (experimental)</string>
+    <string name="settings_ip_dialog_ipv6">IPv6</string>
+    <string name="settings_ip_dialog_ipv46">Automático</string>
     <string name="settings_ip_text_ipv46">Automático</string>
     <string name="settings_notification_dialog_option_2">\nDNS / DNS + Firewall\nMostrar dois botões para alternar rapidamente entre o modo DNS para economia de bateria e modo normal DNS + Firewall.</string>
     <string name="about_version_install_source" translatable="false">v%1$s (%2$s)</string>
@@ -37,7 +37,7 @@
     <string name="vpn_profile_error">Não foi possível iniciar o perfil VPN.</string>
     <string name="cd_dns_proxy_mode_external">Externo</string>
     <string name="cd_dns_crypt_dialog_title">Adicionar resolvedor ou relé DNSCrypt</string>
-    <string name="contributors_list"><![CDATA[O <i>Projeto Rethink Open Source</i> deve sua existência a esses voluntários que dedicam inúmeras horas ao seu desenvolvimento.<br/>\n<br/>🛡️ Aplicativo Android <br/>\n<a href=\"https://github.com/anthonyryan1\">Anthony Ryan</a> /\n<a href=\"https://github.com/BayLee4\">BayLee4</a> /\n<a href=\"https://github.com/Ch4t4r\">Ch4t4r</a> /\n<a href=\"https://github.com/samthesamman\">CodingAttack</a> /\n<a href=\"https://github.com/HrBDev\">HrBDev</a> /\n<a href=\"https://github.com/hussainmohd-a\">hussainmohd-a</a> /\n<a href=\"https://github.com/ignoramous\">ignorante</a> / \n<a href=\"https://github.com/ironveil\">véu de ferro</a> / \n<a href=\"https://github.com/markwmuller\">markwmuller</a> / \n<a href=\"https://github.com/mohammaduvez\">Mohammaduvez</a> / \n<a href=\"https://github.com/Mygod\">Meu Deus</a> / \n<a href=\"https://github.com/Poussinou\">Poussinou</a> / \n<a href=\"https://github.com/pjosingh\">pjosingh</a> / \n<a href=\"https://github.com/RohitSurwase\">RohitSurwase</a> / \n<a href=\"https://github.com/ShantanuVichare\">Shantanu</a> /\n<a href=\"https://github.com/Uldiniad\">Uldiniad</a><br/> /\n<a href=\"https://github.com/yurtpage\">yurtpage</a><br/>\n<br/>🚂 Motor de rede <br/>\n<a href=\"https://github.com/alalamav\">alalamav</a> /\n<a href=\"https://github.com/bemasc\">bemasc</a> /\n<a href=\"https://github.com/dmcardle\">dmcardle</a> /\n<a href=\"https://github.com/fortuna\">fortuna</a> /\n<a href=\"https://github.com/ignoramous\">ignoramous</a> /\n<a href=\"https://github.com/PeterDaveHello\">PeterDaveHello</a> /\n<a <a href=\"https://github.com/santhosh-ponnusamy\">santhosh-ponnusamy</a> /\n<a href=\"https://github.com/SeanBurford\">SeanBurford</a><br/>\n<br/>📚 Resolver <br/>\n<a href=\"https://github.com/ahmed-tasaly\">ahmed-tasaly</a> /\n<a href=\"https://github.com/amithm7\">amithm7</a> /\n<a href=\"https://github.com/arfshl\">arfshl</a> /\n<a href=\"https://github.com/badmojr\">badmojr</a> /\n<a href=\"https://github.com/bongochong\">bongochong</a> /\n<a href=\"https://github.com/elliotwutingfeng\">elliotwutingfeng</a> /\n<a <a href=\"https://github.com/georgyo\">georgyo</a> /\n<a href=\"https://github.com/GiddyGoatGaming\">GiddyGoatGaming</a> /\n<a href=\"https://github.com/Harish-Narayan\">Harish-Narayan</a> /\n<a href=\"https://github.com/ignoramous\">ignoramous</a> /\n<a href=\"https://github.com/JakeChampion\">JakeChampion</a> /\n<a href=\"https://github.com/MasterKia\">MasterKia</a> /\n<a href=\"https://github.com/mtxadmin\">mtxadmin</a> /\n<a href=\"https://github.com/neneeen\">neneeen</a> /\n\n<a href=\"https://github.com/PeterDaveHello\">PeterDaveHello</a> /\n<a <a href=\"https://github.com/santhosh-ponnusamy\">santhosh-ponnusamy</a> /\n<a href=\"https://github.com/shruuub\">shruuub</a> /\n<a href=\"https://github.com/shuvashish76\">shuvashish76</a><br/>\n<br/>⚜ Moderadores da comunidade <br/>\n<a href=\"https://t.me/amithm7\">amithm7</a> /\n<a href=\"https://t.me/TronSlayer\">Andersen</a> /\n<a href=\"https://t.me/ppatra\">ppatra</a> /\n<a href=\"https://t.me/InFamous23\">InFamous23</a> /\n<a href=\"https://t.me/TheTr1ckst3r\">TheTr1ckst3r</a> /\n<a href=\"https://t.me/Ch4t4r\">Ch4t4r</a> /\n<a href=\"https://t.me/Billi_ance\">Billi_ance</a> /\n<a href=\"https://t.me/kaliangel\">kaliangel</a> /\n<a href=\"https://github.com/PoneyClairDeLune\">PoneyClairDeLune</a><br/>\n<br/>📌 Geo-IP <br/>\n<a href=\"https://db-ip.com\">db-ip.com</a> / <a href=\"https://ipinfo.io/lite\">IPinfo Lite</a><br/>\n<br/>❇ Traduções <br/>\n<a href=\"https://weblate.org/en/\">Weblate</a><br/>\n<br/>🦆 Ícones <br/>\n<a href=\"https://github.com/celzero/rethink-app/issues/346\">Ícones</a><br/>\n<br/>📦 Servidores de compilação <br/>\n<a href=\"https://jitpack.io/\">JitPack</a> /\n<a href=\"https://github.com/\">GitHub</a> /\n<a href=\"https://central.sonatype.com/\">Sonatype</a><br/>\n]]></string>
+    <string name="contributors_list"><![CDATA[O <i>Projeto de Código Aberto Rethink</i> deve sua existência a estes voluntários, que dedicam inúmeras horas ao seu desenvolvimento.<br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🛡️ Aplicativo Android <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/anthonyryan1">Anthony Ryan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arifpedia">Arif Budiman</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/BayLee4">BayLee4</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Coding-Young">Coding-Young</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/samthesamman">CodingAttack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dsremo">dsremo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fernandovelarde559-maker">fernandovelarde559-maker</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fluffylenny">fluffylenny</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/HrBDev">HrBDev</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/hussainmohd-a">hussainmohd-a</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ironveil">ironveil</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/LeoPrissberg">LeoPrissberg</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/markwmuller">markwmuller</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mohammaduvez">Mohammaduvez</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mvanhorn">Matt Van Horn</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Mygod">Mygod</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Poussinou">Poussinou</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/pjosingh">pjosingh</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/RohitSurwase">RohitSurwase</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/rootshel">rootshel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ayeeeruben">Ruben</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ShantanuVichare">Shantanu</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Uldiniad">Uldiniad</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/VASHvic">VASHvic</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/yurtpage">yurtpage</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/WhoIsDevelop">WhoIsDevelop</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🚂 Mecanismo de rede <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/alalamav">alalamav</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bemasc">bemasc</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dmcardle">dmcardle</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fortuna">fortuna</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/SeanBurford">SeanBurford</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📚 Resolvedor <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ahmed-tasaly">ahmed-tasaly</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arfshl">arfshl</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/badmojr">badmojr</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bongochong">bongochong</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/elliotwutingfeng">elliotwutingfeng</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/georgyo">georgyo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/GiddyGoatGaming">GiddyGoatGaming</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Harish-Narayan">Harish-Narayan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/JakeChampion">JakeChampion</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/MasterKia">MasterKia</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mtxadmin">mtxadmin</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/neneeen">neneeen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shruuub">shruuub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shuvashish76">shuvashish76</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>⚜ Moderadores da comunidade <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TronSlayer">Andersen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/ppatra">ppatra</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 <a href="https://t.me/InFamous23">InFamous23</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TheTr1ckst3r">TheTr1ckst3r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Billi_ance">Billi_ance</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/kaliangel">kaliangel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PoneyClairDeLune">PoneyClairDeLune</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📌 Geolocalização por IP <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://db-ip.com">db-ip.com</a> / <a href="https://ipinfo.io/lite">IPinfo Lite</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>❇ Traduções <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://weblate.org/en/">Weblate</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🦆 Ícones <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/celzero/rethink-app/issues/346">Ícones</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📦 Servidores de compilação <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://jitpack.io/">JitPack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/">GitHub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://central.sonatype.com/">Sonatype</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020]]></string>
     <string name="firewall_status_excluded">excluído do dns e firewall</string>
     <string name="cd_custom_dns_proxy_name">Proxy %1$s</string>
     <string name="cd_custom_dns_proxy_default_ip" translatable="false">127.0.0.1</string>
@@ -46,7 +46,7 @@
     <string name="ct_bs_app_info_error">Informações do aplicativo não encontradas</string>
     <string name="firewall_card_status_active">%1$s aplicativos</string>
     <string name="hsf_vpn_dialog_header">Atenção!</string>
-    <string name="dc_other_dns_heading">tipo</string>
+    <string name="dc_other_dns_heading">Tipo</string>
     <string name="dc_custom_dns_radio">Outros DNS</string>
     <string name="about_mail_to_string">para:</string>
     <string name="hsf_start_dialog_message">Você está a um passo de ter um Android seguro e protegido: Veja instantaneamente atividade da rede, bloquear sites, IPs e aplicativos suspeitos.</string>
@@ -62,16 +62,16 @@
     <string name="hsf_chip_appearance">Tema: %1$s</string>
     <string name="dc_local_block_desc_1">Escolha entre mais de 195 listas de bloqueio. Clique aqui para baixar ou configurar listas de bloqueio.</string>
     <string name="dc_custom_block_heading">Regras de domínio</string>
-    <string name="dc_block_heading">regras</string>
-    <string name="dc_dns_website_heading">Mostrar ícone de sites em registros de DNS (experimental)</string>
+    <string name="dc_block_heading">Regras</string>
+    <string name="dc_dns_website_heading">Exibir ícone do site nos registros DNS</string>
     <string name="about_github">Contribuir no GitHub</string>
     <string name="about_mozilla">O Rethink conta com o apoio da Mozilla Builders, da FOSS United Foundation e do FLOSS/fund.</string>
     <string name="about_web">links</string>
     <string name="about_website">Acessar rethinkdns.com</string>
     <string name="about_faq">Perguntas frequentes</string>
-    <string name="about_app">aplicativo</string>
+    <string name="about_app">Aplicativo</string>
     <string name="about_settings_app_info">Detalhes do aplicativo</string>
-    <string name="about_settings">sistema</string>
+    <string name="about_settings">Sistema</string>
     <string name="about_whats_new">Novidades na versão %1$s</string>
     <string name="about_settings_vpn_profile">Perfil de VPN</string>
     <string name="about_settings_notification">Configurações de notificação</string>
@@ -85,7 +85,7 @@
     <string name="dns_btm_record_type">Tipo de consulta: %1$s</string>
     <string name="univ_firewall_rule_10">Bloquear todos, exceto aplicativos e IPs ignorados</string>
     <string name="univ_delete_firewall_dialog_message">Ao excluir estas regras você permitirá a qualquer aplicativo conectar-se aos IPs atualmente bloqueados.</string>
-    <string name="dns_info_positive">OK</string>
+    <string name="dns_info_positive">oK</string>
     <string name="fapps_filter_filter_heading">Tipo</string>
     <string name="fapps_filter_clear_btn">Limpar</string>
     <string name="dns_query_latency">%1$sms</string>
@@ -94,7 +94,7 @@
     <string name="dns_proxy_dialog_header_dns">Adicionar proxy DNS</string>
     <string name="fapps_firewall_filter_excluded">Excluído</string>
     <string name="dns_proxy_app">Aplicativo</string>
-    <string name="fapps_info_dialog_positive_btn">OK</string>
+    <string name="fapps_info_dialog_positive_btn">okay</string>
     <string name="fapps_metered_block_dialog_title">Bloquear em redes móveis</string>
     <string name="network_log_app_name_unknown">Desconhecido</string>
     <string name="cd_dns_proxy_error_text_1">Endereço IP inválido</string>
@@ -116,13 +116,13 @@
     <string name="firewall_rule_no_rule_desc">Nenhuma regra de firewall correspondeu a esta conexão.</string>
     <string name="firewall_rule_block_dns_bypass">DNS ignorado</string>
     <string name="firewall_rule_global_lockdown">Restrito</string>
-    <string name="firewall_rule_block_app_mobile_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este <i>aplicativo</i> ao tentar se conectar à rede <i>Medida</i>.<br/><br/> Para alterar, acesse a guia <i>Todos os Aplicativos</i>.]]></string>
-    <string name="firewall_rule_block_app_univ_mobile_desc"><![CDATA[Uma regra de firewall universal definida pelo usuário bloqueou este <i>aplicativo</i> ao tentar se conectar à rede <i>Móvel</i> (Móvel).<br/><br/> Para alterar, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_trusted_ip_desc"><![CDATA[Esta conexão foi permitida porque o <i>IP de destino</i> está configurado como IP confiável.<br/><br/> Para alterar, acesse a tela <i>Firewall específico do aplicativo</i>.]]></string>
-    <string name="firewall_rule_device_lock_desc"><![CDATA[Esta conexão foi bloqueada porque o dispositivo <i>estava bloqueado</i> naquele momento.<br/><br/> Para mudar este comportamento, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_block_udp_ntp_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou esta conexão <i>UDP</i>.<br/><br/> Para alterar, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_exempt_app_bypass_univ_desc"><![CDATA[Esta conexão foi permitida porque o <i>aplicativo de origem</i> está configurado para <i>ignorar regras universais</i> de firewall.<br/><br/> Para alterar, acesse a tela <i>Firewall específico do aplicativo</i>.]]></string>
-    <string name="firewall_rule_block_http_desc"><![CDATA[Esta conexão foi bloqueada porque provavelmente usava <i>HTTP inseguro</i>.<br/><br/> Para alterar, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_block_app_mobile_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este &lt;i&gt;aplicativo&lt;/i&gt; ao tentar se conectar por uma rede &lt;i&gt;com limite de dados&lt;/i&gt;.&lt;br/&gt;&lt;br/&gt; Para alterar essa configuração, acesse a guia &lt;i&gt;Todos os aplicativos&lt;/i&gt;.]]></string>
+    <string name="firewall_rule_block_app_univ_mobile_desc"><![CDATA[Uma regra universal de firewall definida pelo usuário bloqueou este <i>aplicativo</i> ao tentar se conectar por uma rede <i>com limite de dados</i> (dados móveis).<br><br> Para alterar essa configuração, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_trusted_ip_desc"><![CDATA[Esta conexão foi permitida porque o <i>endereço IP de destino</i> está definido como IP confiável.<br><br> Para alterar essa configuração, acesse a tela <i>Firewall específico por aplicativo</i>.]]></string>
+    <string name="firewall_rule_device_lock_desc"><![CDATA[Esta conexão foi bloqueada pelo firewall porque o <i>dispositivo estava bloqueado</i> no momento.<br><br> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_block_udp_ntp_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou esta conexão <i>UDP</i>.<br><br> Para alterar essa configuração, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_exempt_app_bypass_univ_desc"><![CDATA[Esta conexão foi permitida porque o <i>aplicativo de origem</i> está configurado para <i>ignorar as regras universais</i> do firewall.<br><br> Para alterar essa configuração, acesse a tela <i>Firewall específico por aplicativo</i>.]]></string>
+    <string name="firewall_rule_block_http_desc"><![CDATA[Esta conexão foi bloqueada porque provavelmente utilizou <i>HTTP não seguro</i>.<br><br> Para alterar essa configuração, acesse a guia <i>Universal</i>.]]></string>
     <string name="new_app_notification_action_toast_allow">Conexão de rede permitida para este aplicativo</string>
     <string name="notif_channel_firewall_alerts">Alertas de Firewall</string>
     <string name="notif_channel_vpn_failure">VPN inativa</string>
@@ -144,7 +144,7 @@
     <string name="ci_no_rule_initial">N</string>
     <string name="ada_app_status_block_wifi">bloqueada em redes Wi-Fi</string>
     <string name="ada_app_status_allow">está permitido</string>
-    <string name="ada_ip_no_connection">Não há registros de rede para esta categoria de aplicativo.</string>
+    <string name="ada_ip_no_connection">Não há registros de rede para esta categoria.</string>
     <string name="ada_app_status_block_md">bloqueada em redes móveis</string>
     <string name="ada_app_status_whitelist">irá ignorar as regras universais de firewall</string>
     <string name="notif_download_content_title">Download da lista de bloqueio no dispositivo</string>
@@ -152,11 +152,11 @@
     <string name="rt_dialog_neutral">Continuar</string>
     <string name="rt_chip_check_update">Verificar atualizações</string>
     <string name="rt_re_download">Baixar novamente as listas de bloqueio</string>
-    <string name="rt_list_simple_btn_txt">simples</string>
+    <string name="rt_list_simple_btn_txt">Simples</string>
     <string name="rt_edit_dialog_positive">Editar</string>
     <string name="rt_download">Baixar listas de bloqueio</string>
     <string name="rt_chip_update_available">Atualização disponível</string>
-    <string name="lbl_advanced">avançado</string>
+    <string name="lbl_advanced">Avançado</string>
     <string name="lbbs_redownload">Baixar novamente listas de bloqueio</string>
     <string name="lbbs_download">Atualizar listas de bloqueio</string>
     <string name="brbs_backup_dialog_message">Fazer backup das configurações de aplicativos, rede e registros de DNS para um arquivo. Isso reiniciará a VPN.</string>
@@ -203,7 +203,7 @@
     <string name="settings_https_desc">Encaminhar conexões para o endpoint HTTP(S) CONNECT.</string>
     <string name="hybrid_mode_notification_title">Protegido! Conectado ao DNS + Firewall.</string>
     <string name="orbot_socks5">Apenas proxy TCP</string>
-    <string name="alert_firewall_accessibility_regrant_explanation">O serviço de acessibilidade do Rethink parou ou travou. <i><b>Vá para \"Configurações\" e \"Forçar parada\"</b></i> do Rethink e inicie novamente para usar o recurso <i>Bloquear qualquer aplicativo que não esteja em uso</i>. \n \nRethink usa o serviço de acessibilidade para rastrear quais aplicativos estão em uso (primeiro plano) e aqueles que não estão em uso (segundo plano).</string>
+    <string name="alert_firewall_accessibility_regrant_explanation">O serviço de acessibilidade do Rethink parou ou travou. <i><b>Acesse Configurações e force a parada</b></i> do Rethink e inicie-o novamente para usar o recurso <i>Bloquear qualquer aplicativo que não esteja em uso</i>.\n\nO Rethink utiliza o serviço de acessibilidade para identificar quais aplicativos estão em uso (em primeiro plano) e quais não estão em uso (em segundo plano).</string>
     <string name="orbot_socks5_desc">Encaminhar todas as conexões TCP para Orbot.</string>
     <string name="bsct_conn_rule_explanation">&lt;u&gt;#1&lt;/u&gt;: Impede que um aplicativo se conecte à internet. \n &lt;u&gt;#2&lt;/u&gt;: Impede que qualquer aplicativo se conecte a um IP específico. \n &lt;u&gt;#3&lt;/u&gt;: Bloqueia todas as conexões quando o dispositivo está bloqueado (Firewall Universal). \n &lt;u&gt;#4&lt;/u&gt;: Bloqueia qualquer aplicativo que não esteja em uso (Firewall Universal). \n &lt;u&gt;#5&lt;/u&gt;: Bloqueia conexões quando o aplicativo de origem for desconhecido (Firewall Universal). \n &lt;u&gt;#6&lt;/u&gt;: Bloqueia todo o tráfego UDP, exceto DNS (Firewall Universal). \n &lt;u&gt;#7&lt;/u&gt;: Bloqueia conexões quando o DNS é autorizado (Firewall Universal).</string>
     <string name="status_protected_with_tor">protegido com tor</string>
@@ -238,7 +238,7 @@
     <string name="notification_content" description="Indicates what will happen if the user taps the notification.">Toque para alterar a configuração de proteção</string>
     <string name="dns_mode_notification_title">Protegido! Conectado ao DNS rápido e seguro.</string>
     <string name="firewall_mode_notification_title">Protegido! Conectado ao Firewall.</string>
-    <string name="pause_mode_notification_title">Pausado! Os aplicativos bloqueados continuarão protegidos por firewall.</string>
+    <string name="pause_mode_notification_title">Pausado! Os aplicativos bloqueados continuarão sendo bloqueados pelo firewall.</string>
     <string name="status_waiting" description="This text appears during the connection process if Intra needs user permission or the phone is offline.">esperando</string>
     <string name="status_failing" description="This text appears if the connection is currently not working correctly. [CHAR_LIMIT=NONE]">falhando</string>
     <string name="status_protected" description="This is a large message in a reassuring color.  It indicates that DNS queries can't be surveilled or modified in transit.">protegido</string>
@@ -318,7 +318,7 @@
     <string name="download_update_dialog_trylater_message">A atualização não pode ser executada agora, tente novamente mais tarde.</string>
     <string name="search_firewall_network_log"><font size="12">Buscar aplicativos, IPs, domínios</font></string>
     <string name="search_firewall_all_apps"><font size="12">Buscar aplicativos por uid, nome</font></string>
-    <string name="search_dns_logs"><font size="12"> Buscar nomes de domínio ou IPs</font></string>
+    <string name="search_dns_logs"><font size="12">Pesquisar nomes de domínio ou IPs</font></string>
     <string name="app_mode_dns_low_battery">DNS (economia de bateria)</string>
     <string name="app_mode_dns">DNS</string>
     <string name="app_mode_firewall">Firewall</string>
@@ -373,11 +373,11 @@
     <string name="settings_orbot_disabled_error">Desative o proxy HTTP(S) e/ou SOCKS5 para continuar com a configuração do Tor-as-a-proxy.</string>
     <string name="settings_orbot_notification_content">Falha ao iniciar o Tor-as-a-Proxy. Abra o aplicativo Orbot para iniciá-lo manualmente.</string>
     <string name="settings_orbot_notification_action">Abrir Orbot</string>
-    <string name="settings_network_all_networks">Usar todas as redes disponíveis (experimental)</string>
+    <string name="settings_network_all_networks">Usar todas as redes disponíveis</string>
     <string name="settings_check_update_heading">Buscar por atualizações do aplicativo</string>
     <string name="settings_check_update_desc">Verifica automaticamente atualizações do aplicativos uma vez por semana.</string>
     <string name="settings_custom_downloader_heading">Usar assistente de download do aplicativo</string>
-    <string name="settings_custom_downloader_desc">Se desativado, o <i>Gerenciador de Downloads</i> integrado do Android será usado</string>
+    <string name="settings_custom_downloader_desc">Se estiver desativado, será usado o <i>Gerenciador de downloads</i> integrado ao Android.</string>
     <string name="settings_import_export_heading">Backup &amp; Restauração</string>
     <string name="settings_import_export_desc">Fazer backup ou restaurar os dados e configurações do aplicativo.</string>
     <string name="settings_http_proxy_desc">Encaminhando para %1$s</string>
@@ -428,7 +428,7 @@
     <string name="hsf_start_btn_state">iniciar</string>
     <string name="hsf_stop_btn_state">encerrar</string>
     <string name="hsf_uptime" translatable="false">(ativo %1$s; protos: %2$s; tipo: %3$s)</string>
-    <string name="hsf_vpn_dialog_message">Rethink precisa de permissão para configurar uma VPN local para criptografar as solicitações DNS do dispositivo, implementar um monitor de rede e aplicar regras de firewall. \n \nRethink não coleta nenhuma informação nem espiona você de forma alguma.</string>
+    <string name="hsf_vpn_dialog_message">O Rethink precisa de permissão para configurar uma VPN local, a fim de criptografar as solicitações DNS do dispositivo, implementar um monitor de rede e aplicar regras de firewall.\n\nA automação de proxy baseada em Wi-Fi requer a permissão de localização para identificar a rede Wi-Fi conectada (SSID). Essa permissão só será solicitada quando você ativar esse recurso.\n\nO Rethink não coleta nenhuma informação nem espiona você de forma alguma.</string>
     <string name="lbl_proceed">Continuar</string>
     <string name="hsf_vpn_prepare_failure">Permissão VPN ausente ou outro aplicativo está com a opção \"VPN Sempre Ativa\".</string>
     <string name="hsf_start_dialog_header">Iniciar %1$s</string>
@@ -437,10 +437,10 @@
     <string name="hsf_blocklist_chip_text_no_data">Ativar RDNS+</string>
     <string name="hsf_exclude_error">Não é possível excluir no modo \"VPN Restrito\"</string>
     <string name="hsf_pause_vpn_failure">Não é possível pausar: Rethink não está ativo</string>
-    <string name="dc_dns_website_desc">Busca ícones de sites em <i>nextdns.io</i> e <i>duckduckgo.com</i>. Consome até 350 MB de espaço em disco</string>
-    <string name="dc_dns_leaks_desc">Quando ativado, o Rethink captura todos os pacotes na porta 53 e os encaminha para um endpoint DNS configurado pelo usuário</string>
+    <string name="dc_dns_website_desc">Obtém ícones de sites de <i>nextdns.io</i> e <i>duckduckgo.com</i>. Ocupa até 350 mb de espaço em disco.</string>
+    <string name="dc_dns_leaks_desc">Quando ativado, o Rethink captura todos os pacotes na porta 53 e os encaminha para um endpoint DNS definido pelo usuário.</string>
     <string name="dc_check_update_heading">Avisar sobre atualizações de listas de bloqueio</string>
-    <string name="dc_check_update_desc">Verifica se há atualizações da lista de bloqueio uma vez a cada <i>três</i> dias</string>
+    <string name="dc_check_update_desc">Verifica se há atualizações das listas de bloqueio a cada <i>três</i> dias.</string>
     <string name="about_bravedns_explantion">Rethink é a melhor maneira de monitorar as atividades da rede, ignorar a censura da internet e implementar um firewall para os aplicativos em seu dispositivo Android.</string>
     <string name="about_bravedns_whoarewe">Rethink é um projeto gratuito e de software livre, liderado por ex-engenheiros da Amazon, IBM e Scientific Games.</string>
     <string name="about_bravedns_toreport_text">ajuda e feedback</string>
@@ -453,14 +453,14 @@
     <string name="about_bug_no_log_dialog_positive_btn">Enviar email</string>
     <string name="dc_dns_leaks_heading">Evitar vazamentos de DNS</string>
     <string name="about_docs">Documentação</string>
-    <string name="about_connect">contato</string>
+    <string name="about_connect">Contato</string>
     <string name="about_sponsor_link_text">Patrocinar</string>
     <string name="about_email">Envie-nos um e-mail</string>
     <string name="log_file_not_available">Não foi encontrado nenhum relatório de erro</string>
     <string name="error_loading_log_file">Erro ao carregar o arquivo de registro</string>
     <string name="collecting_logs_progress_text">Obtendo…</string>
     <string name="contributors_dialog_title">Autores</string>
-    <string name="cd_dns_crypt_title">resolvedores</string>
+    <string name="cd_dns_crypt_title">Resolvedores</string>
     <string name="cd_custom_doh_dialog_title">URL do servidor personalizado</string>
     <string name="cd_custom_doh_url_name_default">DoH</string>
     <string name="cd_custom_doh_url_name">DoH %1$s</string>
@@ -470,7 +470,7 @@
     <string name="cd_dns_proxy_error_text_2">O intervalo de portas deve ser a partir de 1024 a 65535</string>
     <string name="cd_dns_crypt_name_default">DNSCrypt</string>
     <string name="cd_dns_crypt_name">DNSCrypt %1$s</string>
-    <string name="cd_dns_crypt_relay_name">DNSRelay %1$s</string>
+    <string name="cd_dns_crypt_relay_name">DNSrelay %1$s</string>
     <string name="cd_dns_crypt_dialog_heading">Adicionar resolvedor ou relé DNSCrypt</string>
     <string name="cd_dns_crypt_resolver_heading">Resolvedor</string>
     <string name="cd_dns_crypt_relay_heading">Relé</string>
@@ -489,11 +489,11 @@
     <string name="ctbs_block_other_apps">Regras aplicadas para %1$s também serão aplicadas para %2$s outros aplicativos</string>
     <string name="ctbs_dialog_negative_btn">Voltar</string>
     <string name="dns_log_dialog_positive">Excluir registros</string>
-    <string name="dns_btm_sheet_dialog_message"><Data><![CDATA[ <h3><u><font size="8">%1$s</font></u>: %2$s lista(s) de bloqueio</h3>%3$s.<br/><br/>]]></Data> \u0020</string>
-    <string name="dns_btm_sheet_dialog_ips"><Data><![CDATA[ %1$s %2$s <br/>]]></Data> \u0020</string>
+    <string name="dns_btm_sheet_dialog_message"><Data><![CDATA[ <h3><u><font size="8">%1$s</font></u>: %2$s lista(s) de bloqueio(s)</h3>%3$s.<br/><br/>]]></Data></string>
+    <string name="dns_btm_sheet_dialog_ips"><Data><![CDATA[ %1$s %2$s <br/>]]></Data></string>
     <string name="dns_btm_sheet_chip_no_answer">Sem resposta</string>
     <string name="dns_btm_resolved_crypt">resolvido &lt;u&gt;de forma anônima&lt;/u&gt; %1$s por %2$s via %3$s</string>
-    <string name="hs_download_positive_play_store">Atualização concluída</string>
+    <string name="hs_download_positive_play_store">Abrir a Play Store</string>
     <string name="hs_download_positive_website">Visitar site</string>
     <string name="hs_download_negative_default">Lembre-me mais tarde</string>
     <string name="univ_firewall_rule_1">Bloquear todos aplicativos quando o dispositivo estiver bloqueado</string>
@@ -553,8 +553,8 @@
     <string name="pause_desc">Observação: %1$s aplicativos bloqueados continuarão protegidos por firewall.</string>
     <string name="other_dns_list_tab1">DoH</string>
     <string name="other_dns_list_tab2">Dnscrypt</string>
-    <string name="other_dns_list_tab3">Proxy DNS</string>
-    <string name="hs_btm_sheet_lock_down">Não é possível alterar os modos quando a VPN está bloqueada. Toque para editar as configurações da VPN.</string>
+    <string name="other_dns_list_tab3">Proxy dns</string>
+    <string name="hs_btm_sheet_lock_down">Não é possível alterar os modos quando a VPN está em <i>bloqueio permanente</i>. Toque para &lt;u&gt;editar as configurações da VPN&lt;/u&gt;.</string>
     <string name="firewall_rule_no_rule">Sem regras</string>
     <string name="firewall_rule_block_app">Aplicativo bloqueado</string>
     <string name="firewall_rule_block_unmetered">Wi-Fi</string>
@@ -567,19 +567,19 @@
     <string name="firewall_rule_foreground">Aplicativo não está em uso</string>
     <string name="firewall_rule_unknown">Fonte desconhecida</string>
     <string name="firewall_rule_block_udp_ntp">UDP bloqueado</string>
-    <string name="firewall_rule_block_app_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este <i>aplicativo</i>.<br/><br/> Para alterar, acesse a guia <i>Todos os Aplicativos</i>.]]></string>
-    <string name="firewall_rule_new_app_desc"><![CDATA[Este aplicativo se conectou pela <i>primeira</i> vez.<br/><br/> Para alterar, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_block_app_unmetered_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este <i>aplicativo</i> ao tentar se conectar à rede <i>Ilimitada</i>.<br/><br/> Para alterar, acesse a guia <i>Todos os Aplicativos</i>.]]></string>
-    <string name="firewall_rule_isolate_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou a conexão deste <i>aplicativo</i> com IPs que não sejam <i>IPs ignorados</i>.<br/><br/> Para alterar, acesse a guia <i>Todos os Aplicativos</i>.]]></string>
-    <string name="firewall_rule_block_ip_univ_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou o <i>IP / Porta de destino</i>.<br/><br/> Para alterar, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_block_ip_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou o <i>IP de destino</i>.<br/><br/> Para alterar, acesse a tela <i>Firewall específico do aplicativo</i>.]]></string>
+    <string name="firewall_rule_block_app_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este <i>aplicativo</i>.<br><br> Para alterá-la, acesse a guia <i>Todos os aplicativos</i>.]]></string>
+    <string name="firewall_rule_new_app_desc"><![CDATA[Este aplicativo fez uma conexão pela <i>primeira</i> vez.<br><br> Para alterar essa configuração, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_block_app_unmetered_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este <i>aplicativo</i> ao tentar se conectar por uma rede <i>não limitada</i>.<br><br> Para alterar essa configuração, acesse a guia <i>Todos os aplicativos</i>.]]></string>
+    <string name="firewall_rule_isolate_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou este <i>aplicativo</i> ao tentar se conectar a endereços IP que não estão na lista de exceções.<br><br> Para alterar essa configuração, acesse a guia <i>Todos os aplicativos</i>.]]></string>
+    <string name="firewall_rule_block_ip_univ_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou o <i>endereço IP / porta de destino</i>.<br><br> Para alterar essa configuração, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_block_ip_desc"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou o <i>endereço IP de destino</i>.<br><br> Para alterar essa configuração, acesse a tela <i>Firewall específico por aplicativo</i>.]]></string>
     <string name="firewall_rule_bypass_universal_ip_desc"><![CDATA[Esta conexão foi permitida porque o <i>IP de destino</i> está configurado para ignorar todas as regras universais de firewall.<br/><br/> Para alterar, acesse a guia <i>Regras de IP<i> em <i>Universal</i>.]]></string>
-    <string name="firewall_rule_foreground_desc"><![CDATA[Esta conexão foi protegida por firewall porque o aplicativo de origem <i>não estava em primeiro plano</i>.<br/><br/> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_unknown_desc"><![CDATA[Esta conexão foi protegida por firewall porque o <i>aplicativo de origem</i> não podia ser determinado.<br/><br/> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_block_dns_bypass_desc"><![CDATA[Esta conexão foi bloqueada porque o <i>aplicativo de origem</i> ignorou o DNS escolhido pelo o usuário.<br/><br/> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
-    <string name="firewall_rule_exempt_dns_proxied_desc"><![CDATA[Esta conexão de DNS usou proxy e foi encaminhada ao endpoint do DNS escolhido pelo usuário.<br/><br/> Para alterar, desative <i>Impedir vazamentos do DNS</i> acessando a tela de <i>Configuração</i> do DNS.]]></string>
+    <string name="firewall_rule_foreground_desc"><![CDATA[Esta conexão foi bloqueada pelo firewall porque o aplicativo de origem <i>não estava em primeiro plano</i>.<br><br> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_unknown_desc"><![CDATA[Esta conexão foi bloqueada pelo firewall porque não foi possível identificar o <i>aplicativo de origem</i>.<br><br> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_block_dns_bypass_desc"><![CDATA[Esta conexão foi bloqueada porque o <i>aplicativo de origem</i> ignorou o DNS preferido pelo usuário.<br><br> Para alterar esse comportamento, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_exempt_dns_proxied_desc"><![CDATA[Esta conexão DNS passou por um proxy e foi encaminhada ao endpoint DNS preferido pelo usuário.<br><br> Para alterar esse comportamento, desative <i>Impedir vazamentos de DNS</i> na tela <i>Configurar</i> do DNS.]]></string>
     <string name="firewall_rule_exempt_orbot_setup_desc"><![CDATA[Esta conexão foi permitida porque a configuração de <i>Tor-como-proxy em um clique</i> via Orbot estava em andamento.]]></string>
-    <string name="firewall_rule_global_lockdown_desc"><![CDATA[Esta conexão foi bloqueada porque foi definida uma restrição universal.<br/><br/> Para alterar, acesse a guia <i>Universal</i>.]]></string>
+    <string name="firewall_rule_global_lockdown_desc"><![CDATA[Esta conexão foi bloqueada porque o bloqueio universal está ativado.<br><br> Para alterar essa configuração, acesse a guia <i>Universal</i>.]]></string>
     <string name="new_app_bulk_notification_title">Atenção</string>
     <string name="new_app_bulk_notification_content">Rethink bloqueou %1$s novos aplicativos. Toque para ver ou modificar.</string>
     <string name="new_app_notification_content">Rethink bloqueou um aplicativo instalado recentemente: %1$s.</string>
@@ -626,15 +626,15 @@
     <string name="ci_delete">excluir</string>
     <string name="ada_noapp_dialog_title">Esse aplicativo não existe</string>
     <string name="ada_noapp_dialog_message">Faltam informações do aplicativo. Talvez este aplicativo tenha sido desinstalado?</string>
-    <string name="ada_noapp_dialog_positive">OK</string>
+    <string name="ada_noapp_dialog_positive">okay</string>
     <string name="ada_firewall_status"><![CDATA[Este aplicativo <b><i>%1$s</i></b> .]]></string>
     <string name="ada_ip_connection_count">Nº de endereços IP: %1$s</string>
     <string name="ada_ip_connection_count_zero">Endereços IP: 0</string>
     <string name="ada_app_status_block">está bloqueado</string>
     <string name="ada_app_status_exclude">está excluído do dns e firewall</string>
-    <string name="ada_app_status_isolate">está isolado; apenas IPs e domínios confiáveis são permitidos</string>
+    <string name="ada_app_status_isolate">Está isolado; somente endereços IP e domínios confiáveis são permitidos</string>
     <string name="ada_app_status_unknown">é desconhecido</string>
-    <string name="ada_network_log_title">registro de rede para este aplicativo</string>
+    <string name="ada_network_log_title">Estatísticas de rede deste aplicativo</string>
     <string name="ada_app_metered">Rede móvel</string>
     <string name="ada_app_unmetered">Rede Wi-Fi</string>
     <string name="ada_app_bypass_univ">Ignorar todos</string>
@@ -671,13 +671,13 @@
     <string name="lbbs_heading">Configurar mais de 195 listas de bloqueio</string>
     <string name="brbs_title">Backup &amp; Restauração</string>
     <string name="brbs_backup_title">Backup</string>
-    <string name="brbs_backup_desc">Fazer backup das configurações do aplicativo, rede e registros de DNS</string>
+    <string name="brbs_backup_desc">Fazer backup das configurações do aplicativo, rede e registros de dns</string>
     <string name="brbs_restore_title">Restaurar</string>
     <string name="brbs_restore_desc">Restaurar de um arquivo de backup</string>
     <string name="brbs_backup_dialog_title">Fazer backup</string>
     <string name="brbs_backup_dialog_positive">Backup</string>
     <string name="brbs_restore_dialog_title">Restaurar backup</string>
-    <string name="brbs_restore_dialog_message">Restaurar configurações de aplicativos, rede e registros de DNS do arquivo de backup. Isso irá reiniciar o aplicativo.</string>
+    <string name="brbs_restore_dialog_message">Restaurar configurações de aplicativos, rede e registros de dns do arquivo de backup. Isso irá reiniciar o aplicativo.</string>
     <string name="brbs_restore_dialog_positive">Restaurar</string>
     <string name="brbs_backup_dialog_failure_message">Não foi possível fazer o backup. Tente novamente?</string>
     <string name="brbs_backup_dialog_failure_positive">Refazer Backup</string>
@@ -696,7 +696,7 @@
     <string name="rt_filter_parent_selected">Selecionado</string>
     <string name="notification_screen_error">Não foi possível abrir a tela de notificação do aplicativo.</string>
     <string name="no_browser_error">Não é possível abrir a página da web no navegador.</string>
-    <string name="ada_firewall_title">regras de firewall para este aplicativo</string>
+    <string name="ada_firewall_title">Regras de firewall para este aplicativo</string>
     <string name="ada_app_isolate">Isolar</string>
     <string name="rt_filter_hint">Mostrando <u>todas</u> as listas de bloqueio</string>
     <string name="rt_filter_desc"><![CDATA[Mostrando <u>%1$s</u> listas de bloqueio]]></string>
@@ -706,7 +706,7 @@
     <string name="firewall_rule_block_univ_ip">IP / Porta (Universal)</string>
     <string name="private_dns_dialog_heading">Desativar DNS Privado</string>
     <string name="private_dns_dialog_desc">As configurações de DNS do Rethink estão sendo substituídas pelo \"DNS Privado\" do Android.\n \nPara usar o DNS do Rethink, acesse as configurações do seu dispositivo Android e desative a opção \"DNS Privado\".</string>
-    <string name="private_dns_error">Não foi possível iniciar a tela de DNS Privado.</string>
+    <string name="private_dns_error">Não foi possível abrir a tela de dns privado.</string>
     <string name="private_dns_dialog_positive">Ir para as configurações</string>
     <string name="lbl_apply" translatable="true">Aplicar</string>
     <string name="lbl_disabled" translatable="true">Desativado</string>
@@ -732,7 +732,7 @@
     <string name="bsct_block_domain" translatable="true">Bloquear, confiar &lt;u&gt;domínio(s)&lt;/u&gt; para &lt;u&gt;este aplicativo&lt;/u&gt;</string>
     <string name="settings_general_customize" translatable="true">Personalizar</string>
     <string name="settings_pcap_heading" translatable="true">Captura de pacotes</string>
-    <string name="settings_default_dns_heading" translatable="true">Escolher DNS alternativo</string>
+    <string name="settings_default_dns_heading" translatable="true">Escolher DNS de bootstrap</string>
     <string name="settings_pcap_dialog_option_1" translatable="true">Desativado (padrão)</string>
     <string name="settings_locale_heading" translatable="true">Alterar idioma</string>
     <string name="settings_locale_dialog_title" translatable="true">Escolha o seu idioma preferido</string>
@@ -772,7 +772,7 @@
     <string name="firewall_card_universal_rules" translatable="true">%1$s regra(s) universal(is)</string>
     <string name="lbl_http" translatable="true">HTTP</string>
     <string name="pcap_failure_toast" translatable="true">Erro ao criar arquivo pcap, Tente novamente!</string>
-    <string name="lbl_wireguard" translatable="true">WireGuard</string>
+    <string name="lbl_wireguard" translatable="true">Wireguard</string>
     <string name="lbl_sec" translatable="true">seg</string>
     <string name="fapps_info_bypass_dns_firewall_msg" translatable="true">Ignora as regras de DNS e firewall.</string>
     <string name="lbl_hour" translatable="true">hr</string>
@@ -795,7 +795,7 @@
     <string name="lbl_active" translatable="true">Ativo</string>
     <string name="lbl_app_wise" translatable="true">Por aplicativo</string>
     <string name="status_protected_with_wg" translatable="true">Protegido com wireguard</string>
-    <string name="settings_default_dns_desc" translatable="true">Em casos raros, quando o DNS preferido do usuário não pode ser determinado, o DNS alternativo é usado.</string>
+    <string name="settings_default_dns_desc" translatable="true">Usado apenas durante a inicialização para descobrir o endereço IP do servidor DNS criptografado.</string>
     <string name="lbl_insecure" translatable="true">(inseguro)</string>
     <string name="lbl_min" translatable="true">min</string>
     <string name="lbl_private_key" translatable="true">Chave privada</string>
@@ -803,21 +803,21 @@
     <string name="lbl_very" translatable="true">muito</string>
     <string name="lbl_select_all" translatable="true">Selecionar todos</string>
     <string name="app_ip_domain_rules" translatable="true">Regras de IP/domínio por aplicativo</string>
-    <string name="firewall_status_bypass_dns_firewall" translatable="true">ignora regras de DNS e firewall</string>
+    <string name="firewall_status_bypass_dns_firewall" translatable="true">Ignora as regras de dns e do firewall</string>
     <string name="status_protected_with_wg_private_dns" translatable="true">protegido com wireguard &amp; dns privado</string>
     <string name="hs_biometeric_desc" translatable="true">Usar autenticação biométrica para desbloquear o Rethink</string>
     <string name="lbl_listen_port" translatable="true">Porta</string>
     <string name="lbl_random" translatable="true">(aleatório)</string>
     <string name="settings_app_notification_persistent_desc" translatable="true">Manter a notificação persistente</string>
     <string name="settings_app_notification_persistent_heading" translatable="true">Notificação persistente</string>
-    <string name="firewall_rule_domain_blocked_univ_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o <i>domínio</i> está configurado como bloqueado nas regras de domínio universais.<br/><br/> Para alterar esse comportamento, acesse a guia <i>Configurar DNS</i>.]]></string>
-    <string name="ada_app_status_bypass_dns_firewall" translatable="true">irá ignorar as regras universais de DNS e firewall</string>
+    <string name="firewall_rule_domain_blocked_univ_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o <i>domínio</i> está definido como bloqueado nas regras universais de domínio.<br><br> Para alterar esse comportamento, acesse a guia <i>Configurar DNS</i>.]]></string>
+    <string name="ada_app_status_bypass_dns_firewall" translatable="true">irá ignorar as regras universais de dns e firewall</string>
     <string name="ada_app_bypass_dns_firewall" translatable="true">Ignorar DNS + Firewall</string>
     <string name="fapps_isolate_block_dialog_message" translatable="true">Isolar aplicativos <i>listados</i>\?</string>
     <string name="ci_trust_txt" translatable="true">Confiável</string>
     <string name="ssv_see_more" translatable="true">Mostrar todos</string>
-    <string name="ssv_most_contacted_domain_heading" description="This label will appear on the stats screen as a header for most visited domains" translatable="true">domínios mais contatados</string>
-    <string name="ssv_app_blocked_heading" description="This label will appear on the stats screen as a header for blocked applications." translatable="true">aplicativos mais bloqueados</string>
+    <string name="ssv_most_contacted_domain_heading" description="This label will appear on the stats screen as a header for most visited domains" translatable="true">Domínios com mais conexões</string>
+    <string name="ssv_app_blocked_heading" description="This label will appear on the stats screen as a header for blocked applications." translatable="true">Aplicativos mais bloqueados</string>
     <string name="firewall_rule_dns_blocked" translatable="true">DNS bloqueado</string>
     <string name="firewall_rule_domain_blocked_univ" translatable="true">Domínio (Univ)</string>
     <string name="lbl_mtu" translatable="true">MTU</string>
@@ -826,12 +826,12 @@
     <string name="lbl_preshared_key" translatable="true">Chave pré-compartilhada</string>
     <string name="lbl_optional" translatable="true">(opcional)</string>
     <string name="lbl_persistent_keepalive" translatable="true">Keepalive persistente</string>
-    <string name="settings_allow_lan_heading" translatable="true">Não encaminhar IPs privados (experimental)</string>
-    <string name="settings_allow_lan_desc" translatable="true">Excluir rotas LAN, loopback, multicast e link-local no túnel VPN do Rethink.</string>
+    <string name="settings_allow_lan_heading" translatable="true">Não rotear endereços IP privados</string>
+    <string name="settings_allow_lan_desc" translatable="true">Excluir rotas de rede local (LAN), loopback, broadcast e link-local do túnel VPN do Rethink.</string>
     <string name="settings_lock_down_proxy_desc" translatable="true">Não é possível configurar proxies quando a VPN está sendo executada somente no modo DNS.</string>
     <string name="settings_pcap_dialog_option_3" translatable="true">Saída para a pasta Downloads</string>
     <string name="ada_delete_logs_dialog_desc" description="Appears as dialog description to clear the logs in app specific screen" translatable="true">Limpar todos os registros relacionados a este aplicativo.</string>
-    <string name="ssv_most_blocked_countries_heading" description="This label will appear on the stats screen as a header for most blocked domains by country" translatable="true">países mais bloqueados</string>
+    <string name="ssv_most_blocked_countries_heading" description="This label will appear on the stats screen as a header for most blocked domains by country" translatable="true">Países com mais bloqueios</string>
     <string name="bad_config_reason_missing_attribute" translatable="true">Atributo ausente</string>
     <string name="bad_config_reason_invalid_value" translatable="true">Valor inválido</string>
     <string name="bad_config_reason_missing_section" translatable="true">Seção ausente</string>
@@ -851,14 +851,14 @@
     <string name="dc_refresh_toast" translatable="true">Atualização concluída</string>
     <string name="dc_setting_dns_cache_heading" translatable="true">Impulsionar DNS</string>
     <string name="brbs_backup_restore_desc" translatable="true">Não funciona em todas as versões do aplicativo</string>
-    <string name="ssv_most_contacted_ips_heading" description="This label will appear on the stats screen as a header for most visited ips" translatable="true">ips mais contatados</string>
-    <string name="ssv_most_blocked_ips_heading" description="This label will appear on the stats screen as a header for most blocked ips" translatable="true">ips mais bloqueados</string>
+    <string name="ssv_most_contacted_ips_heading" description="This label will appear on the stats screen as a header for most visited ips" translatable="true">IPs com mais conexões</string>
+    <string name="ssv_most_blocked_ips_heading" description="This label will appear on the stats screen as a header for most blocked ips" translatable="true">IPs mais bloqueados</string>
     <string name="bad_config_reason_syntax_error" translatable="true">Erro de sintaxe</string>
     <string name="key_length_explanation_hex" translatable="true">: As chaves hexadecimais do WireGuard devem ter 64 caracteres (32 bytes)</string>
     <string name="parse_error_integer" translatable="true">número</string>
     <string name="bad_config_explanation_pka" translatable="true">: Deve ser positivo e não superior a 65535</string>
     <string name="key_length_error" translatable="true">Comprimento de chave incorreto</string>
-    <string name="parse_error_inet_endpoint" translatable="true">Endpoint</string>
+    <string name="parse_error_inet_endpoint" translatable="true">EndPoint</string>
     <string name="parse_error_inet_address" translatable="true">Endereço IP</string>
     <string name="bad_config_error" translatable="true">%1$s em %2$s</string>
     <string name="bad_config_context" translatable="true">%1$s\'s %2$s</string>
@@ -877,13 +877,13 @@
     <string name="fapps_bypass_dns_firewall_dialog_title" translatable="true">Ignorar aplicativos</string>
     <string name="fapps_unblock_dialog_message" translatable="true">Permitir conexões para aplicativos <i>listados</i>\?</string>
     <string name="ci_trust_rule" translatable="true">Confiar</string>
-    <string name="firewall_rule_block_domain_desc" translatable="true"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou o <i>domínio</i>.<br/><br/> Para alterar, acesse a tela <i>Firewall específico do aplicativo</i>.]]></string>
-    <string name="firewall_rule_trusted_domain_desc" translatable="true"><![CDATA[Esta conexão foi permitida porque o <i>domínio</i> está configurado como Domínio confiável.<br/><br/> Para alterar, acesse a tela <i>Firewall específico do aplicativo</i>.]]></string>
-    <string name="firewall_rule_domain_trusted_univ_desc" translatable="true"><![CDATA[Esta conexão foi permitida porque o <i>domínio</i> está configurado como confiável nas regras de domínio universal.<br/><br/> Para alterar esse comportamento, acesse a guia <i>Configurar DNS</i>.]]></string>
-    <string name="dc_setting_dns_cache_desc" translatable="true">Agrupar solicitações, respostas de cache, tratamento de erros resiliente</string>
+    <string name="firewall_rule_block_domain_desc" translatable="true"><![CDATA[Uma regra de firewall definida pelo usuário bloqueou o <i>domínio</i>.<br><br> Para alterar essa configuração, acesse a tela <i>Firewall específico por aplicativo</i>.]]></string>
+    <string name="firewall_rule_trusted_domain_desc" translatable="true"><![CDATA[Esta conexão foi permitida porque o <i>domínio</i> está definido como domínio confiável.<br><br> Para alterar essa configuração, acesse a tela <i>Firewall específico por aplicativo</i>.]]></string>
+    <string name="firewall_rule_domain_trusted_univ_desc" translatable="true"><![CDATA[Esta conexão foi permitida porque o <i>domínio</i> está definido como confiável nas regras universais de domínio.<br><br> Para alterar esse comportamento, acesse a guia <i>Configurar DNS</i>.]]></string>
+    <string name="dc_setting_dns_cache_desc" translatable="true">Agrupa solicitações, armazena respostas em cache e oferece tratamento de erros resiliente.</string>
     <string name="rsv_blocklist_count_text" description="This label will appear in rethink configure simple view screen which shows number of blocklists for each category" translatable="true">%1$s lista(s) de bloqueio</string>
-    <string name="ssv_most_contacted_countries_heading" description="This label will appear on the stats screen as a header for most visited domains by country" translatable="true">países mais contactados</string>
-    <string name="ssv_most_blocked_domain_heading" description="This label will appear on the stats screen as a header for most blocked domains" translatable="true">domínios mais bloqueados</string>
+    <string name="ssv_most_contacted_countries_heading" description="This label will appear on the stats screen as a header for most visited domains by country" translatable="true">Países com mais conexões</string>
+    <string name="ssv_most_blocked_domain_heading" description="This label will appear on the stats screen as a header for most blocked domains" translatable="true">Domínios mais bloqueados</string>
     <string name="bad_config_reason_invalid_key" translatable="true">Chave inválida</string>
     <string name="bad_config_reason_invalid_number" translatable="true">Número inválido</string>
     <string name="key_length_explanation_base64" translatable="true">: As chaves base64 do WireGuard devem ter 44 caracteres (32 bytes)</string>
@@ -896,13 +896,13 @@
     <string name="config_delete_dialog_title">Excluir configuração</string>
     <string name="wireguard_description" translatable="true">WireGuard como proxy.</string>
     <string name="include_all_app_wg_dialog_desc">Usar esta VPN WireGuard para todos os aplicativos?</string>
-    <string name="wireguard_disclaimer">DNS encaminhado para %1$s, ICMP (ex: ping) enviado para a rede subjacente.</string>
+    <string name="wireguard_disclaimer">O DNS foi encaminhado para %1$s.</string>
     <string name="cloudflare_dns_desc" translatable="true">Não bloqueia nenhuma solicitação de DNS. Usa o endpoint DNS 1.1.1.1 da Cloudflare.</string>
     <string name="cleanbrowsing_family_dns_desc" translatable="true">O filtro familiar bloqueia o acesso a todos os sites adultos, pornográficos e explícitos. Ele também bloqueia domínios proxy e VPN que poderiam ser usados para ignorar nossos filtros. Sites de conteúdo misto (como Reddit) também são bloqueados. Google, Bing e Youtube estão configurados para o modo de segurança.</string>
     <string name="quad9_dns_desc" translatable="true">A Quad9 encaminha as suas consultas DNS através de uma rede segura de servidores em todo o mundo.</string>
     <string name="crypt_cleanbrowsing_family_desc" translatable="true">Bloquear acesso a todos os sites adultos, pornográficos e explícitos. Ele também bloqueia domínios proxy e VPN usados para ignorar os filtros. Sites de conteúdo misto (como Reddit) também são bloqueados. Google, Bing e Youtube estão configurados para o modo de segurança.</string>
     <string name="crypt_relay_us" translatable="true">Relé DNS anônimo hospedada nos EUA - Los Angeles, CA, fornecida por https://cryptostrom.is/.</string>
-    <string name="crypt_quad9_desc" translatable="true">Quad9 (anycast) no–dnssec/no–log/no–filter/ecs 9.9.9.12 – 149.112.112.12</string>
+    <string name="crypt_quad9_desc" translatable="true">Quad9 (anycast) dnssec/sem registros/sem filtro 9.9.9.10 – 149.112.112.10</string>
     <string name="fapps_bypass_block_dialog_message" translatable="true">Ignorar regras de firewall universais para aplicativos <i>listados</i>\?</string>
     <string name="fapps_bypass_dns_firewall_dialog_message" translatable="true">Ignorar regras universais de DNS e firewall para aplicativos <i>listados</i>\?</string>
     <string name="fapps_exclude_block_dialog_message" translatable="true">Excluir aplicativos <i>listados</i> do DNS e do Firewall?</string>
@@ -910,15 +910,15 @@
     <string name="firewall_rule_trusted_domain" translatable="true">Domínio confiável (Aplicativo)</string>
     <string name="firewall_rule_block_domain" translatable="true">Domínio (Aplicativo)</string>
     <string name="firewall_rule_domain_trusted_univ" translatable="true">Domínio confiável (Univ)</string>
-    <string name="firewall_rule_bypass_dns_firewall_desc" translatable="true"><![CDATA[Esta conexão foi permitida porque o <i>aplicativo de origem</i> está configurado para <i>ignorar regras de DNS e firewall</i>.<br/><br/> Para alterar, acesse a tela <i>Firewall específico do aplicativo </i> .]]></string>
+    <string name="firewall_rule_bypass_dns_firewall_desc" translatable="true"><![CDATA[Esta conexão foi permitida porque o <i>aplicativo de origem</i> está configurado para <i>ignorar as regras de dns e do firewall</i>.<br><br> Para alterar essa configuração, acesse a tela <i>Firewall específico por aplicativo</i>.]]></string>
     <string name="firewall_rule_proxied" translatable="true">Via proxy</string>
-    <string name="firewall_rule_dns_blocked_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o <i>domínio</i> está bloqueado pelo DNS preferido do usuário.<br/><br/> Para alterar esse comportamento, acesse a guia <i>Configurar DNS</i>.]]></string>
-    <string name="firewall_rule_proxied_desc" translatable="true"><![CDATA[Esta conexão foi encaminhada para o proxy preferido do usuário.<br/><br/> Para alterar, acesse ao <i>Proxy</i> na tela <i>Configurar</i>.]]></string>
+    <string name="firewall_rule_dns_blocked_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o <i>domínio</i> está bloqueado pelo DNS preferido pelo usuário.<br><br> Para alterar esse comportamento, acesse a guia <i>Configurar DNS</i>.]]></string>
+    <string name="firewall_rule_proxied_desc" translatable="true"><![CDATA[Esta conexão foi encaminhada ao proxy preferido pelo usuário.<br><br> Para alterar essa configuração, acesse <i>Proxy</i> na tela <i>Configurar</i>.]]></string>
     <string name="cd_no_rules_text" translatable="true">Sem regras de domínio.</string>
     <string name="ci_trust_initial" translatable="true">T</string>
     <string name="rbl_parental_control_desc" description="The text appears as blocklists description in configure screen" translatable="true">Bloquear conteúdo adulto e pirateado, jogos e encontros on-line e mídias sociais.</string>
-    <string name="ssv_app_network_activity_heading" description="This label will appear on the stats screen as a header for allowed apps." translatable="true">aplicativos mais permitidos</string>
-    <string name="ssv_toast_start_rethink" description="This label will appear on the stats screen as toast to start Rethink app" translatable="true">Inicie o Rethink para continuar</string>
+    <string name="ssv_app_network_activity_heading" description="This label will appear on the stats screen as a header for allowed apps." translatable="true">Aplicativos com mais permissões</string>
+    <string name="ssv_toast_start_rethink" description="This label will appear on the stats screen as toast to start Rethink app" translatable="true">Iniciar o Rethink</string>
     <string name="no_configs_error" translatable="true">Nenhuma configuração encontrada</string>
     <string name="bad_extension_error" translatable="true">O arquivo deve ser \".conf\" ou \".zip\"</string>
     <string name="config_delete_dialog_desc">Tem certeza de que deseja excluir esta configuração?</string>
@@ -934,11 +934,11 @@
     <string name="crypt_relay_netherlands" translatable="true">Relé DNS anônimo hospedada na Holanda</string>
     <string name="crypt_relay_france" translatable="true">Relé DNS anônimo hospedada em Paris, França, fornecida por https://cryptostrom.is/.</string>
     <string name="crypt_relay_sweden" translatable="true">Relé DNS anônimo hospedada na Suécia fornecida por https://cryptostrom.is/.</string>
-    <string name="crypt_quad9_security_desc" translatable="true">Quad9 (anycast) dnssec/no–log/filter 9.9.9.9 – 149.112.112.9 – 149.112.112.112</string>
+    <string name="crypt_quad9_security_desc" translatable="true">Quad9 (anycast) dnssec/sem registros/filtro 9.9.9.9 – 149.112.112.9 – 149.112.112.112</string>
     <string name="dot_custom_url_remove_dialog_message" translatable="true">Excluir endpoint DNS sobre TLS da configuração salva.</string>
     <string name="dot_custom_url_remove_dialog_title" translatable="true">Excluir endpoint \"DoT\" ?</string>
     <string name="orbot_no_app_toast" translatable="true">Adicione pelo menos um aplicativo para ativar Orbot</string>
-    <string name="settings_rinr_heading" translatable="true">Loopback (experimental)</string>
+    <string name="settings_rinr_heading" translatable="true">loopback (xperimental)</string>
     <string name="cd_dialog_edit_title" translatable="true">Editar regra de domínio</string>
     <string name="settings_rinr_desc_enabled" translatable="true">Encaminhando o próprio tráfego do Rethink através do túnel. A menos que você saiba o que está fazendo, desligue-o.</string>
     <string name="settings_rinr_desc_disabled" translatable="true">Encaminhar o próprio tráfego do Rethink, como downloads de listas de bloqueio, verificações de conectividade, conexões DNS, de volta ao túnel.</string>
@@ -951,7 +951,7 @@
     <string name="lbl_stopped" translatable="true">Encerrado</string>
     <string name="lbl_private" translatable="true">particular</string>
     <string name="lbl_secure" translatable="true">seguro</string>
-    <string name="lbl_peer" translatable="true">Peer</string>
+    <string name="lbl_peer" translatable="true">peer</string>
     <string name="lbl_status" translatable="true">Status</string>
     <string name="lbl_starting" translatable="true">Iniciando</string>
     <string name="lbl_remove" translatable="true">Remover</string>
@@ -990,12 +990,12 @@
     <string name="lbl_notification" translatable="true">Notificação</string>
     <string name="memory_notification_text">Rethink está com pouca memória. As ações do sistema podem ser limitadas.</string>
     <string name="lbl_test" translatable="true">Testar</string>
-    <string name="lbl_protos" translatable="true">protos</string>
-    <string name="lbl_experimental" translatable="true">(experimental)</string>
+    <string name="lbl_protos" translatable="true">Protocolos</string>
+    <string name="lbl_experimental" translatable="true">(Experimental)</string>
     <string name="lbl_service_providers" translatable="true">Provedores de serviços</string>
     <string name="lbl_hop" translatable="true">Relés</string>
     <string name="lbl_manual" translatable="true">Manual</string>
-    <string name="lbl_bootstrap" translatable="true">Bootstrap</string>
+    <string name="lbl_bootstrap" translatable="true">Inicialização</string>
     <string name="wireguard_title" translatable="true">Internet segura com WireGuard</string>
     <string name="wireguard_desc" translatable="true">Criptografe seu tráfego de internet com o WireGuard. Escolha rotas diferentes para aplicativos diferentes.</string>
     <string name="firewall_title" translatable="true">Proteja seu Android com Firewall</string>
@@ -1014,8 +1014,8 @@
     <string name="settings_biometric_dialog_option_3" translatable="true">Depois de 15 minutos</string>
     <string name="sponser_dialog_usage_msg" translatable="true">Você usa o Rethink há <b>%1$s dias</b>, o que representa um custo de uso de <b>$%2$s</b>. Você consideraria patrocinar para sustentar seu desenvolvimento?</string>
     <string name="dc_use_sys_dns_undelegated_heading" translatable="true">Use DNS do sistema para domínios não delegados</string>
-    <string name="dc_use_sys_dns_undelegated_desc" translatable="true">Use o DNS do sistema para domínios não controlados, como <i>.lan</i>, <i>.internal</i>, etc.</string>
-    <string name="dc_filtering_heading" translatable="true">filtragem</string>
+    <string name="dc_use_sys_dns_undelegated_desc" translatable="true">Usar o DNS do sistema para domínios não delegados, como <i>.lan</i>, <i>.internal</i> etc.</string>
+    <string name="dc_filtering_heading" translatable="true">Filtragem</string>
     <string name="cd_split_dns_heading" translatable="true">DNS dividido (experimental)</string>
     <string name="cd_split_dns_desc" translatable="true">Encaminhe consultas DNS de aplicativos proxy para os servidores DNS do proxy.</string>
     <string name="univ_firewall_rule_11" translatable="true">Bloquear todas as conexões de host local</string>
@@ -1036,16 +1036,16 @@
     <string name="firewall_rule_proxy_error" translatable="true">Erro de proxy</string>
     <string name="tour_btn_skip">Pular tour</string>
     <string name="settings_allow_incoming_wg_packets_desc" translatable="true">Quando habilitado, permitir conexões de entrada iniciadas por peers WireGuard.</string>
-    <string name="stability_program_snackbar_msg" translatable="true">Programa de estabilidade habilitado. Relatórios de falhas ajudam a melhorar recursos experimentais.</string>
+    <string name="stability_program_snackbar_msg" translatable="true">Programa de estabilidade ativado</string>
     <string name="top_active_conns" translatable="true">Principais conexões ativas</string>
     <string name="lbl_expires_on" translatable="true">Valido até</string>
-    <string name="ac_desync" translatable="true">Desincronizar</string>
+    <string name="ac_desync" translatable="true">Dessincronização</string>
     <plurals name="peer_count">
-        <item quantity="one">%d peer</item>
-        <item quantity="many">%d peers</item>
-        <item quantity="other">%d peers</item>
+        <item quantity="one">%d par</item>
+        <item quantity="many">%d pares</item>
+        <item quantity="other">%d pares</item>
     </plurals>
-    <string name="settings_allow_incoming_wg_packets" translatable="true">WireGuard P2P</string>
+    <string name="settings_allow_incoming_wg_packets" translatable="true">Wireguard P2P</string>
     <string name="ac_retry_options_after_split_desc" translatable="true">Sempre aplicar técnicas anticensura.</string>
     <string name="lbl_paused" translatable="true">Pausado</string>
     <string name="ac_split_tcp" translatable="true">TCP</string>
@@ -1067,7 +1067,7 @@
     <string name="ac_split_tls_desc" translatable="true">Altere os pacotes TCP ou TLS.</string>
     <string name="adv_set_dial_timeout_title" translatable="true">Tempo limite de inatividade</string>
     <string name="stability_program_toast" translatable="true">Inscrito no <i>programa de estabilidade</i> para <i>recursos experimentais</i>.</string>
-    <string name="console_log_desc" translatable="true">Os registros podem conter informações sensíveis.</string>
+    <string name="console_log_desc" translatable="true">Os registros podem conter informações confidenciais. O registro de logs permanece ativo por no máximo 3 horas. Após esse período, o nível de log volta automaticamente para registrar apenas erros, caso tenha sido definido um nível mais detalhado.</string>
     <string name="fail_open_network_title" translatable="true">Interromper na perda de conexão</string>
     <string name="smart_dns" translatable="true">DNS inteligente</string>
     <string name="anti_censorship_title" translatable="true">Anticensura</string>
@@ -1085,7 +1085,7 @@
     <string name="firewall_rule_private_dns_desc" translatable="true"><![CDATA[Esta conexão está procurando um servidor de <i>DNS privado</i> que não existe.]]></string>
     <string name="console_log_title" translatable="true">Registros de aplicativos</string>
     <string name="firewall_rule_lockdown_wg_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o WireGuard está em modo de <i>lockdown</i>.<br><br> Para alterar, vá para a tela <i>WireGuard</i>.]]></string>
-    <string name="firewall_rule_proxy_error_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o <i>proxy</i> selecionado para o aplicativo não foi escolhido.<br><br> Para alterar, vá em <i>Proxy</i> na tela <i>Configurar</i>.]]></string>
+    <string name="firewall_rule_proxy_error_desc" translatable="true"><![CDATA[Esta conexão foi bloqueada porque o <i>proxy</i> selecionado para o aplicativo não foi escolhido.<br><br> Para alterá-lo, acesse <i>Proxy</i> na tela <i>Configurar</i>.]]></string>
     <string name="adv_set_dial_timeout_desc" translatable="true">Feche conexões TCP e UDP inativas após este período.</string>
     <string name="close_conns_dialog_title" translatable="true">Fechar conexões</string>
     <string name="fail_open_network_desc" translatable="true">Quando habilitado, Rethink interrompe todos os dados quando não há conectividade disponível, como no <i>Modo Avião</i>.</string>
@@ -1099,7 +1099,7 @@
     <string name="lbl_grace_period" translatable="true">Período de tolerância</string>
     <string name="ac_retry_options_never_desc" translatable="true">Em caso de falha, nunca tente novamente técnicas anticensura.</string>
     <string name="processing_dialog_title" translatable="true">Processando</string>
-    <string name="ac_desync_desc" translatable="true">Envie pacotes decoy conforme necessário.</string>
+    <string name="ac_desync_desc" translatable="true">Enviar pacotes de disfarce quando necessário.</string>
     <string name="no_stats_available" translatable="true">Sem estatísticas</string>
     <string name="ac_retry_options_desc" translatable="true">Defina como as tentativas de reconexão funcionam para conexões censuradas.</string>
     <string name="download_ip_info_title" translatable="true">Mostrar informações do provedor</string>
@@ -1126,7 +1126,7 @@
     <string name="dns_crypt_empty_state_desc" translatable="true">Adicione um endpoint no DNSCrypt para começar.</string>
     <string name="rethink_empty_state_title" translatable="true">Nenhuma lista de bloqueios encontrada</string>
     <string name="rethink_empty_state_desc" translatable="true">Baixe ou configure uma lista de bloqueios para começar.</string>
-    <string name="settings_rinr_btmsht_title" translatable="true">Loopback (experimental)</string>
+    <string name="settings_rinr_btmsht_title" translatable="true">loopback (experimental)</string>
     <string name="settings_rinr_btmsht_desc" translatable="true">No modo Loopback, o Rethink pode redirecionar seu próprio tráfego de rede. Isso significa que o Rethink pode aplicar regras de IP e domínio, regras universais de firewall e regras de proxy no tráfego do Rethink como se fosse qualquer outro aplicativo regular. Mesmo assim, o Loopback oferece mais controle, o comportamento disso pode nem sempre ser desejável.\n\n\nRecomenda-se isentar o Rethink de firewall, DNS e regras de proxy. Fazer isso não afeta o monitoramento ou o registro de rede, mas apenas as regras.\n\n\nNo modo Loopback, o Bloqueio do Proxy não será aplicado, por enquanto.</string>
     <string name="settings_rinr_exempt_btn" translatable="true">Isentar o Rethink</string>
     <string name="app_info_rethink_warning_title" translatable="true">Cuidado</string>
@@ -1153,7 +1153,7 @@
     <string name="dc_block_unknown_heading" translatable="true">Bloquear DNS de origem desconhecida</string>
     <string name="dc_block_unknown_desc" translatable="true">Bloquear todas as solicitações de DNS originadas de aplicativos desconhecidos.</string>
     <string name="fapps_filter_sort_heading" translatable="true">Ordenar por</string>
-    <string name="bsct_allow_reason" translatable="true">Motivo da permissão: %1$s</string>
+    <string name="bsct_allow_reason" translatable="true">%1$s</string>
     <string name="fapps_filter_sort_name" translatable="true">Nome</string>
     <string name="fapps_filter_sort_package" translatable="true">Nome do pacote</string>
     <string name="fapps_filter_sort_uid" translatable="true">UID</string>
@@ -1193,18 +1193,18 @@
     <string name="fs_configure_proxy_desc" translatable="true">Roteamento via WireGuard, SOCKS5 e proxy HTTP</string>
     <string name="fs_configure_others_desc" translatable="true">Aparência, notificações e muito mais</string>
     <string name="fs_configure_advanced_desc" translatable="true">Ferramentas de desenvolvedor e diagnósticos</string>
-    <string name="fs_configure_logs_desc" translatable="true">Analise as consultas de DNS e os logs de conexão.</string>
+    <string name="fs_configure_logs_desc" translatable="true">Revisar consultas DNS e registros de conexão</string>
     <string name="sponsor_continue" translatable="true">Continuar</string>
     <string name="mode_change_error_proxy_enabled" translatable="true">Não é possível alterar os modos quando proxies estão em uso. Toque para &lt;u&gt;editar as configurações de proxy&lt;/u&gt;.</string>
     <string name="blocklist_not_available_toast" translatable="true">Para atualizar as listas de bloqueio, baixe a versão mais recente do aplicativo.</string>
     <string name="wg_setting_use_on_mobile" translatable="true">Somente para dispositivos móveis</string>
     <string name="wg_setting_use_on_mobile_desc" translatable="true">Use esta VPN WireGuard em redes móveis.</string>
     <string name="hop_add_remove_title" translatable="true">Adicionar / Remover Relé</string>
-    <string name="bypasses_network_restrictions" translatable="true">As verificações de acessibilidade contornam todas as restrições de rede. No modo *Auto*, o Rethink utiliza aleatoriamente endereços IP e nomes de host conectados anteriormente.</string>
+    <string name="bypasses_network_restrictions" translatable="true">As verificações de conectividade ignoram todas as restrições de rede. No modo <i>Automático</i>, o Rethink usa aleatoriamente endereços IP e nomes de host aos quais já se conectou anteriormente.</string>
     <string name="most_contacted_asn" translatable="true">Fornecedores mais contatados</string>
     <string name="most_blocked_asn" translatable="true">Provedores mais bloqueados</string>
     <string name="adv_tasker_dialog_msg" translatable="true">‘Insira os nomes dos pacotes (separados por vírgula) com permissão para iniciar ou parar o Rethink.</string>
-    <string name="adv_tasker_dialog_instructions" translatable="true">Instruções: Parâmetros extras obrigatórios na transmissão (broadcast): • Chave: sender • Valor: O nome do pacote do aplicativo que realiza a chamada Exemplo: chave:sender valor:com.termux Ações suportadas: • Iniciar VPN – com.celzero.bravedns.intent.action.VPN_START • Parar VPN – com.celzero.bravedns.intent.action.VPN_STOP</string>
+    <string name="adv_tasker_dialog_instructions" translatable="true">Instruções:\nInformações obrigatórias adicionais no broadcast:\n • Chave: sender\n • Valor: nome do pacote do aplicativo que está realizando a chamada\n\nExemplo: chave: sender valor: com.termux\n\nAções compatíveis:\n • Iniciar VPN – com.celzero.bravedns.intent.action.VPN_START\n • Parar VPN – com.celzero.bravedns.intent.action.VPN_STOP\n\nAções do WireGuard (requerem que a opção de automação do WireGuard acima esteja ativada;\n chave adicional: wg_ids – IDs das configurações do WireGuard separados por vírgulas, por exemplo: 1,3):\n • Iniciar WireGuard – com.celzero.bravedns.intent.action.WG_START\n • Parar WireGuard – com.celzero.bravedns.intent.action.WG_STOP\n • Pausar WireGuard – com.celzero.bravedns.intent.action.WG_PAUSE\n • Retomar WireGuard – com.celzero.bravedns.intent.action.WG_RESUME</string>
     <string name="download_ip_info_desc" translatable="true">Busca detalhes do provedor de serviços para sites a partir de <i>rethinkdns.com</i>, com tecnologia de <i>%1$s</i></string>
     <string name="vpn_policy_sensitive" translatable="true">Confidencial</string>
     <string name="vpn_policy_sensitive_desc" translatable="true">Reage a todas as alterações de rede e conectividade.</string>
@@ -1213,7 +1213,7 @@
     <string name="vpn_policy_fixed" translatable="true">Conservador(a)</string>
     <string name="vpn_policy_fixed_desc" translatable="true">Reage minimamente a alterações na rede.</string>
     <string name="vpn_policy_title" translatable="true">Política de alteração de conexão</string>
-    <string name="use_bootstrap_dns_to_bypass" translatable="true">Use o DNS de bootstrap para contornar restrições.</string>
+    <string name="use_bootstrap_dns_to_bypass" translatable="true">Usar o DNS de bootstrap como exceção</string>
     <string name="use_bootstrap_dns_to_bypass_desc" translatable="true">Quando ativado, sempre utiliza DNS de bootstrap para domínios e IPs ignorados.</string>
     <string name="title_database_dump" translatable="true">Banco de dados</string>
     <string name="copied_clipboard" translatable="true">Copiado(a)</string>
@@ -1223,7 +1223,7 @@
     <string name="location_enable_explanation" translatable="true">Para acessar identificadores de Wi-Fi (%1$s), ative os Serviços de Localização.</string>
     <string name="ssid_location_error" translatable="true">Ativar serviços de localização</string>
     <string name="ssid_permission_error_action" translatable="true">Conceder permissão</string>
-    <string name="wg_ssid_and_mobile_err" translatable="true">Não é possível usar %1$s e %2$s simultaneamente.</string>
+    <string name="wg_ssid_and_mobile_err" translatable="true">Não é possível usar %1$s e %2$s ao mesmo tempo</string>
     <string name="location_disclosure_title" translatable="true">Permissão de localização para recursos de Wi-Fi</string>
     <string name="location_disclosure_message" translatable="true">O Rethink trata as informações da rede Wi-Fi (SSID/BSSID) como dados de localização. A localização em segundo plano permite que o aplicativo aplique automaticamente a automação de Proxy quando a rede Wi-Fi muda, mesmo que o aplicativo não esteja aberto. O Rethink NÃO coleta, armazena nem compartilha sua localização física via GPS.</string>
     <string name="location_disclosure_positive" translatable="true">Continuar</string>
@@ -1236,9 +1236,76 @@
     <string name="settings_firebase_error_reporting_heading" translatable="true">Programa de estabilidade</string>
     <string name="tombstone_app_title" translatable="true">Lembrar de aplicativos desinstalados</string>
     <string name="settings_locale_dialog_default" translatable="true">Padrão do sistema</string>
-    <string name="lockdown_download_message" translatable="true">O *Gerenciador de Downloads* nativo do Android pode falhar quando a VPN está no modo *Lockdown*. Deseja ativar o downloader do Rethink em vez dele?</string>
+    <string name="lockdown_download_message" translatable="true">O <i>Gerenciador de downloads</i> integrado ao Android pode falhar porque a VPN está no modo <i>Bloqueio permanente</i>. Deseja ativar o gerenciador de downloads do Rethink?</string>
     <string name="lockdown_download_enable_inapp" translatable="true">Ativar downloader</string>
-    <string name="settings_jumbo_packets_desc" translatable="true">Utiliza *jumbo packets* dentro do túnel VPN do Rethink.</string>
+    <string name="settings_jumbo_packets_desc" translatable="true">Usa <i>pacotes jumbo</i> dentro do túnel VPN do Rethink.</string>
     <string name="settings_tunnel_metered" translatable="true">Sempre medido</string>
     <string name="settings_tunnel_metered_desc" translatable="true">Marque o túnel VPN do Rethink como conexão limitada para incentivar os aplicativos a usar menos dados. Atenção: isso pode fazer com que os aplicativos pausem uploads e downloads grandes, como backups.</string>
+    <string name="lbl_unknown" translatable="true">Desconhecido</string>
+    <string name="lbl_on" translatable="true">Ligado</string>
+    <string name="lbl_off" translatable="true">Desligado</string>
+    <string name="log_activity_conn_count" translatable="true">%1$d conexões</string>
+    <string name="log_activity_interval_empty" translatable="true">Nenhuma atividade registrada neste período</string>
+    <string name="logs_card_grid_desc" translatable="true">Grade de atividades. Toque para ver os detalhes</string>
+    <string name="lbl_enable" translatable="true">Ativar</string>
+    <string name="restore_defaults_dialog_title" translatable="true">Restaurar as configurações padrão?</string>
+    <string name="restore_defaults_dialog_message" translatable="true">Todas as configurações desta tela serão restauradas aos valores padrão. Esta ação não poderá ser desfeita.</string>
+    <string name="restore_defaults_success_toast" translatable="true">Configurações restauradas para os valores padrão</string>
+    <string name="lbl_app_rules" translatable="true">Regras do aplicativo</string>
+    <string name="lbl_unselect_all" translatable="true">desmarcar tudo</string>
+    <string name="bsct_meta_destination" translatable="true">Destino</string>
+    <string name="bsct_meta_activity" translatable="true">Atividade</string>
+    <string name="bsct_meta_info" translatable="true">Informações</string>
+    <string name="download_update_dialog_message_play" translatable="true">Uma nova versão do aplicativo está disponível no Google Play. Deseja atualizar?</string>
+    <string name="pcap_mode_section_title" translatable="true">Modo de captura</string>
+    <string name="pcap_files_section_title" translatable="true">Arquivos capturados</string>
+    <string name="pcap_empty_state" translatable="true">Ainda não há arquivos pcap. Os arquivos gerados pela captura de pacotes aparecerão aqui.</string>
+    <string name="pcap_delete_file_confirmation" translatable="true">Excluir %1$s?</string>
+    <string name="pcap_delete_all_confirmation" translatable="true">Excluir todos os arquivos pcap capturados? A captura em andamento, se houver, será interrompida.</string>
+    <string name="pcap_file_delete_failed_toast" translatable="true">Não foi possível excluir %1$s</string>
+    <string name="pcap_active_file_label" translatable="true">Captura ativa</string>
+    <string name="pcap_view_file_desc" translatable="true">Visualizar arquivo pcap</string>
+    <string name="pcap_open_failed_toast" translatable="true">Não foi possível abrir</string>
+    <string name="pcap_open_folder" translatable="true">Abrir pasta</string>
+    <string name="pcap_files_desc" translatable="true">A captura de pacotes permanece ativa por no máximo 3 horas. Após esse período, ela é interrompida e desativada automaticamente.</string>
+    <string name="hsf_dns_mode_off_indicator" translatable="true">DNS · Desligado</string>
+    <string name="hsf_firewall_mode_off_indicator" translatable="true">Firewall · Desligado</string>
+    <string name="hsf_proxy_off_indicator" translatable="true">Proxy inativo</string>
+    <string name="hsf_rules_univ_label" translatable="true">Regras universais do firewall</string>
+    <string name="hsf_rules_ip_label" translatable="true">Regras universais de IP</string>
+    <string name="hsf_rules_dom_label" translatable="true">Regras universais de domínio</string>
+    <string name="hsf_rules_pager_desc" translatable="true">Deslize para visualizar as regras universais de firewall, IP e domínio</string>
+    <string name="logs_card_heatmap_window" translatable="true">Últimas 24 horas</string>
+    <string name="logs_card_apps_hint_allowed" translatable="true">Consumo de dados dos aplicativos mais ativos · últimas 24 horas</string>
+    <string name="logs_card_apps_hint_blocked" translatable="true">Aplicativos com mais tentativas bloqueadas · últimas 24 horas</string>
+    <string name="logs_card_apps_count_label_allowed" translatable="true">Dados utilizados</string>
+    <string name="logs_card_apps_count_label_blocked" translatable="true">Bloqueado</string>
+    <string name="logs_card_apps_totals" translatable="true">%1$s Wi-Fi · %2$s dados móveis</string>
+    <string name="logs_card_apps_empty" translatable="true">Nada ainda a exibir</string>
+    <string name="logs_card_apps_legend_wifi" translatable="true">wi-fi</string>
+    <string name="logs_card_apps_legend_mobile" translatable="true">Celular</string>
+    <string name="logs_card_pager_desc" translatable="true">Deslize para alternar entre atividade e apps mais usados</string>
+    <string name="logs_card_disabled_logs_hint" translatable="true">Ative os logs para ver sua atividade recente</string>
+    <string name="hsf_vpn_lockdown_prepare_failure" translatable="true">Não é possível iniciar o Rethink enquanto outro app estiver configurado como VPN sempre ativa com a opção “Bloquear conexões sem VPN” ligada. Altere as configurações de VPN para continuar.</string>
+    <string name="dc_use_sys_dns_captive_heading" translatable="true">Usar DNS do sistema em portais cativos</string>
+    <string name="dc_use_sys_dns_captive_desc" translatable="true">Use o DNS do sistema para resolver domínios até que o acesso ao portal cativo seja concluído.</string>
+    <string name="cd_doh_dialog_resolver_ip" translatable="true">Endereço IP do resolvedor (opcional)</string>
+    <string name="dns_btm_blocked" translatable="true">Bloqueado: %1$s</string>
+    <string name="dns_btm_resolved_anonymously" translatable="true">Resolvido anonimamente: %1$s</string>
+    <string name="dns_btm_info_via" translatable="true">%1$s por meio de %2$s</string>
+    <string name="dns_btm_info_on_device" translatable="true">No dispositivo</string>
+    <string name="bsdl_meta_resolver" translatable="true">Resolvedor</string>
+    <string name="bsdl_meta_query_type" translatable="true">Tipo de consulta</string>
+    <string name="ci_dialog_error_invalid_cidr" translatable="true">Não é um CIDR válido. Intervalos de IP (por exemplo, 1.1.1.1-55) e curingas não alinhados não são compatíveis. Use a notação CIDR, como 1.1.1.0/24.</string>
+    <string name="ada_insights_uploaded" description="Label for the total upload volume of a single app in the app info insights view." translatable="true">Carregado</string>
+    <string name="ada_insights_downloaded" description="Label for the total download volume of a single app in the app info insights view." translatable="true">Baixado</string>
+    <string name="bsac_universal_rule_hint" translatable="true">Já existe uma regra universal para este domínio ou endereço IP.</string>
+    <string name="bsdl_open_domain_connections" translatable="true">Abrir conexões do domínio</string>
+    <string name="bsdl_open_app_info" translatable="true">Abrir informações do aplicativo</string>
+    <string name="bsdl_meta_app" translatable="true">Aplicativo</string>
+    <string name="bsdl_meta_response" translatable="true">Resposta</string>
+    <string name="bsdl_meta_alias" translatable="true">Apelidos</string>
+    <string name="bsdl_meta_region" translatable="true">Região</string>
+    <string name="bsdl_rule_scope_app_title" translatable="true">Para este aplicativo</string>
+    <string name="bsdl_rule_scope_app_title_fmt" translatable="true">Para %1$s</string>
 </resources>
