@@ -301,7 +301,11 @@ internal data class NotificationTrafficSummary(
     val rxP99: Long,
     val txP99: Long,
     val rxBytes24h: Long,
-    val txBytes24h: Long
+    val txBytes24h: Long,
+    val rxBytes10m: Long = 0L,
+    val txBytes10m: Long = 0L,
+    val avgBytes10m24h: Long = 0L,
+    val activeBuckets24h: Int = 0
 )
 
 /**
@@ -327,22 +331,34 @@ data class TrafficPulseState(
             currentStart - (TrafficStatsAggregator.TOTAL_SLOTS - 1) * TrafficStatsAggregator.BUCKET_MS
         val latestValidStart = currentStart
 
-        var rxTotal24h = unflushedRxBytes.coerceAtLeast(0L)
-        var txTotal24h = unflushedTxBytes.coerceAtLeast(0L)
+        val safeUnflushedRx = unflushedRxBytes.coerceAtLeast(0L)
+        val safeUnflushedTx = unflushedTxBytes.coerceAtLeast(0L)
+        var rxTotal24h = safeUnflushedRx
+        var txTotal24h = safeUnflushedTx
+        var activeBuckets24h = 0
         var completedSlot: TrafficPulseSlot? = null
         var inFlightSlot: TrafficPulseSlot? = null
         val prevBucketStart = currentStart - TrafficStatsAggregator.BUCKET_MS
 
         for (slot in slots) {
             if (slot.startMs in earliestValidStart..latestValidStart) {
-                rxTotal24h += slot.rxBytes.coerceAtLeast(0L)
-                txTotal24h += slot.txBytes.coerceAtLeast(0L)
+                val slotRx = slot.rxBytes.coerceAtLeast(0L)
+                val slotTx = slot.txBytes.coerceAtLeast(0L)
+                rxTotal24h += slotRx
+                txTotal24h += slotTx
+                if (slotRx > 0L || slotTx > 0L) activeBuckets24h++
             }
             if (slot.startMs == prevBucketStart) {
                 completedSlot = slot
             } else if (slot.startMs == currentStart) {
                 inFlightSlot = slot
             }
+        }
+
+        val inFlightSlotEmpty =
+            (inFlightSlot?.rxBytes ?: 0L) <= 0L && (inFlightSlot?.txBytes ?: 0L) <= 0L
+        if ((safeUnflushedRx > 0L || safeUnflushedTx > 0L) && inFlightSlotEmpty) {
+            activeBuckets24h++
         }
 
         // Always prefer the most recent completed 10-minute bucket so post-boundary
@@ -354,7 +370,18 @@ data class TrafficPulseState(
                 else -> null
             }
 
-        if (rxTotal24h <= 0L && txTotal24h <= 0L && p50Slot == null) return null
+        if (rxTotal24h <= 0L && txTotal24h <= 0L && p50Slot == null) {
+            return null
+        }
+
+        val completedRx = (completedSlot?.rxBytes ?: 0L).coerceAtLeast(0L)
+        val completedTx = (completedSlot?.txBytes ?: 0L).coerceAtLeast(0L)
+        val inFlightRx = (inFlightSlot?.rxBytes ?: 0L).coerceAtLeast(0L) + safeUnflushedRx
+        val inFlightTx = (inFlightSlot?.txBytes ?: 0L).coerceAtLeast(0L) + safeUnflushedTx
+        val useCompleted10m = completedRx > 0L || completedTx > 0L
+        val rxBytes10m = if (useCompleted10m) completedRx else inFlightRx
+        val txBytes10m = if (useCompleted10m) completedTx else inFlightTx
+        val avgBytes10m24h = if (activeBuckets24h > 0) (rxTotal24h + txTotal24h) / activeBuckets24h else 0L
 
         return NotificationTrafficSummary(
             rxP50 = (p50Slot?.rxP50 ?: 0L).coerceAtLeast(0L),
@@ -362,7 +389,11 @@ data class TrafficPulseState(
             rxP99 = (p50Slot?.rxP99 ?: 0L).coerceAtLeast(0L),
             txP99 = (p50Slot?.txP99 ?: 0L).coerceAtLeast(0L),
             rxBytes24h = rxTotal24h,
-            txBytes24h = txTotal24h
+            txBytes24h = txTotal24h,
+            rxBytes10m = rxBytes10m,
+            txBytes10m = txBytes10m,
+            avgBytes10m24h = avgBytes10m24h,
+            activeBuckets24h = activeBuckets24h
         )
     }
 
@@ -653,7 +684,10 @@ class TrafficStatsAggregator(
         MutableStateFlow(TrafficPulseState.empty(bucketFloor(clock.millis()) + BUCKET_MS))
     val pulse = _pulse.asStateFlow()
 
-    internal fun notificationSummary(nowMs: Long = clock.millis()): NotificationTrafficSummary? {
+    internal fun notificationSummary(): NotificationTrafficSummary? =
+        notificationSummary(clock.millis())
+
+    internal fun notificationSummary(nowMs: Long): NotificationTrafficSummary? {
         return _pulse.value.notificationSummary(
             nowMs = nowMs,
             unflushedTxBytes = unflushedTxBytes.get(),

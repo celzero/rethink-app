@@ -694,4 +694,131 @@ class LogActivityAggregatorTest {
 
         assertEquals(count.toLong(), agg.activity.value.intervals.sumOf { it.networkBlocked })
     }
+
+    @Test
+    fun `blockedCount24h sums in-window blocked counts and excludes expired slots`() = runTest {
+        val currentBucket = LogActivityAggregator.bucketFloor(nowMs)
+        val inWindowIntervals = listOf(
+            LogActivityInterval(
+                startTimestamp = currentBucket - TOTAL_SLOTS * BUCKET_MS,
+                blocked = 999L,
+                allowed = 10L,
+                dnsBlocked = 999L,
+                dnsAllowed = 10L,
+                networkBlocked = 0L,
+                networkAllowed = 0L
+            ),
+            LogActivityInterval(
+                startTimestamp = currentBucket - (TOTAL_SLOTS - 1) * BUCKET_MS,
+                blocked = 12L,
+                allowed = 5L,
+                dnsBlocked = 10L,
+                dnsAllowed = 5L,
+                networkBlocked = 2L,
+                networkAllowed = 0L
+            ),
+            LogActivityInterval(
+                startTimestamp = currentBucket,
+                blocked = 30L,
+                allowed = 20L,
+                dnsBlocked = 20L,
+                dnsAllowed = 10L,
+                networkBlocked = 10L,
+                networkAllowed = 10L
+            )
+        )
+        val state = LogActivityState(currentBucket + BUCKET_MS, inWindowIntervals)
+        assertEquals(42L, state.blockedCount24h(nowMs))
+
+        val agg = aggregator()
+        agg.record(
+            listOf(
+                LogActivityEvent(minutesAgoMs(30), LogActivitySource.DNS, blocked = true),
+                LogActivityEvent(minutesAgoMs(5), LogActivitySource.NETWORK, blocked = true, key = "b1"),
+                LogActivityEvent(minutesAgoMs(5), LogActivitySource.DNS, blocked = false)
+            )
+        )
+        flushPendingSnapshot()
+        assertEquals(2L, agg.blockedCount24h(nowMs))
+    }
+
+    @Test
+    fun `notificationSummary aggregates shield breakdown and prefers in-flight 10m blocked over completed`() = runTest {
+        val currentBucket = LogActivityAggregator.bucketFloor(nowMs)
+        val intervals = listOf(
+            // Expired slot outside 24h window: excluded
+            LogActivityInterval(
+                startTimestamp = currentBucket - TOTAL_SLOTS * BUCKET_MS,
+                blocked = 500L,
+                allowed = 500L,
+                dnsBlocked = 400L,
+                dnsAllowed = 400L,
+                networkBlocked = 100L,
+                networkAllowed = 100L
+            ),
+            // Older in-window slot
+            LogActivityInterval(
+                startTimestamp = currentBucket - 4 * BUCKET_MS,
+                blocked = 15L,
+                allowed = 80L,
+                dnsBlocked = 12L,
+                dnsAllowed = 50L,
+                networkBlocked = 3L,
+                networkAllowed = 30L
+            ),
+            // Previous completed 10m bucket
+            LogActivityInterval(
+                startTimestamp = currentBucket - BUCKET_MS,
+                blocked = 7L,
+                allowed = 30L,
+                dnsBlocked = 5L,
+                dnsAllowed = 20L,
+                networkBlocked = 2L,
+                networkAllowed = 10L
+            ),
+            // Current in-flight 10m bucket (zero blocked)
+            LogActivityInterval(
+                startTimestamp = currentBucket,
+                blocked = 0L,
+                allowed = 10L,
+                dnsBlocked = 0L,
+                dnsAllowed = 5L,
+                networkBlocked = 0L,
+                networkAllowed = 5L
+            )
+        )
+
+        val fallbackCompleted = LogActivityState(currentBucket + BUCKET_MS, intervals).notificationSummary(nowMs)
+        assertEquals(22L, fallbackCompleted.blocked24h)
+        assertEquals(120L, fallbackCompleted.allowed24h)
+        assertEquals(17L, fallbackCompleted.dnsBlocked24h)
+        assertEquals(5L, fallbackCompleted.firewallBlocked24h)
+        assertEquals(7L, fallbackCompleted.blocked10m)
+
+        val withInFlight = LogActivityState(
+            currentBucket + BUCKET_MS,
+            intervals.dropLast(1) + intervals.last().copy(blocked = 3L, dnsBlocked = 2L, networkBlocked = 1L)
+        ).notificationSummary(nowMs)
+        assertEquals(25L, withInFlight.blocked24h)
+        assertEquals(120L, withInFlight.allowed24h)
+        assertEquals(19L, withInFlight.dnsBlocked24h)
+        assertEquals(6L, withInFlight.firewallBlocked24h)
+        assertEquals(3L, withInFlight.blocked10m)
+
+        val agg = aggregator()
+        agg.record(
+            listOf(
+                LogActivityEvent(minutesAgoMs(30), LogActivitySource.DNS, blocked = true),
+                LogActivityEvent(minutesAgoMs(5), LogActivitySource.NETWORK, blocked = true, key = "n1"),
+                LogActivityEvent(minutesAgoMs(5), LogActivitySource.DNS, blocked = false)
+            )
+        )
+        flushPendingSnapshot()
+        val liveSummary = agg.notificationSummary(nowMs)
+        assertEquals(2L, liveSummary.blocked24h)
+        assertEquals(1L, liveSummary.allowed24h)
+        assertEquals(1L, liveSummary.dnsBlocked24h)
+        assertEquals(1L, liveSummary.firewallBlocked24h)
+        assertEquals(1L, liveSummary.blocked10m)
+    }
 }

@@ -1226,4 +1226,183 @@ class TrafficStatsAggregatorTest {
 
         agg.stopNow()
     }
+
+    @Test
+    fun `attributeGap clamps large wall-clock jumps and stopWithFinalDrain persists gap-only bytes`() = runTest {
+        val startMs = TrafficStatsAggregator.bucketFloor(1_700_000_000_000L)
+        mutableClock.setMillis(startMs + 10_000L)
+        val agg = aggregator()
+        agg.onSample(1_000L, 2_000L, nowMs = startMs + 10_000L)
+
+        // Jump 30 days ahead (> 4320 buckets >> TOTAL_SLOTS=144) with non-zero counters
+        val jumpMs = startMs + 30L * 24 * 60 * 60 * 1000L + 5_000L
+        mutableClock.setMillis(jumpMs)
+        agg.processSample(
+            TxRxSample(10_000L, 20_000L, 1_000_000L),
+            TxRxSample(1_000L, 2_000L, 10_000L)
+        )
+        // Must stay bounded to at most TOTAL_SLOTS+1 DB upserts rather than ~4320
+        assertTrue(
+            "expected bounded upserts on 30-day jump, was ${upsertedRows.size}",
+            upsertedRows.size <= TrafficStatsAggregator.TOTAL_SLOTS + 2
+        )
+
+        // Clear recorded upserts, apply an intra-bucket gap (gap-only bytes, quantiles null), then stopWithFinalDrain
+        upsertedRows.clear()
+        quantiles.reset()
+        val intraGapEnd = jumpMs + 120_000L
+        mutableClock.setMillis(intraGapEnd)
+        agg.processSample(
+            TxRxSample(14_000L, 28_000L, 1_120_000L),
+            TxRxSample(10_000L, 20_000L, 1_000_000L)
+        )
+        assertTrue(upsertedRows.isEmpty())
+
+        agg.stopWithFinalDrain()
+        assertEquals(1, upsertedRows.size)
+        assertTrue(upsertedRows.single().txBytes >= 4_000L)
+        assertTrue(upsertedRows.single().rxBytes >= 8_000L)
+    }
+
+    @Test
+    fun `setLiveViewing disables idle backoff while keeping screen-off throttle`() {
+        val agg = aggregator()
+        assertEquals(TrafficStatsAggregator.IDLE_POLL_INTERVAL_LONG_MS, agg.computePollIntervalMs(12))
+
+        agg.setLiveViewing(true)
+        assertEquals(TrafficStatsAggregator.PUSH_INTERVAL_MS, agg.computePollIntervalMs(12))
+
+        agg.setScreenInteractive(false)
+        assertEquals(TrafficStatsAggregator.SCREEN_OFF_POLL_INTERVAL_MS, agg.computePollIntervalMs(12))
+
+        agg.setScreenInteractive(true)
+        assertEquals(TrafficStatsAggregator.PUSH_INTERVAL_MS, agg.computePollIntervalMs(12))
+
+        agg.setLiveViewing(false)
+        assertEquals(TrafficStatsAggregator.IDLE_POLL_INTERVAL_LONG_MS, agg.computePollIntervalMs(12))
+    }
+
+    @Test
+    fun `processSample populates live rates, bumps liveTick only when viewing, and clears on gap or stop`() = runTest {
+        val agg = aggregator()
+        agg.restoreFromDatabase()
+        val pulseBefore = agg.pulse.value
+
+        // Sample while NOT live-viewing: live rates updated, liveTick stays at 0
+        mutableClock.setMillis(nowMs + 5_000L)
+        agg.processSample(
+            TxRxSample(5_000L, 10_000L, 10_000L),
+            TxRxSample(0L, 0L, 5_000L)
+        )
+        assertEquals(0L, agg.liveTick.value)
+        val snap1 = agg.liveSnapshot()
+        assertEquals(1_000L, snap1.liveTxBytesPerSec)
+        assertEquals(2_000L, snap1.liveRxBytesPerSec)
+        assertTrue(upsertedRows.isEmpty())
+        assertEquals(pulseBefore, agg.pulse.value)
+
+        // Enable live-viewing: next on-time tick bumps liveTick and refreshes live rates
+        agg.setLiveViewing(true)
+        mutableClock.setMillis(nowMs + 10_000L)
+        agg.processSample(
+            TxRxSample(15_000L, 35_000L, 15_000L),
+            TxRxSample(5_000L, 10_000L, 10_000L)
+        )
+        assertEquals(1L, agg.liveTick.value)
+        val snap2 = agg.liveSnapshot()
+        assertEquals(2_000L, snap2.liveTxBytesPerSec)
+        assertEquals(5_000L, snap2.liveRxBytesPerSec)
+
+        // Late gap tick clears stale live rates and still bumps liveTick while viewing
+        mutableClock.setMillis(nowMs + 40_000L)
+        agg.processSample(
+            TxRxSample(20_000L, 45_000L, 45_000L),
+            TxRxSample(15_000L, 35_000L, 15_000L)
+        )
+        assertEquals(2L, agg.liveTick.value)
+        val snapGap = agg.liveSnapshot()
+        assertNull(snapGap.liveTxBytesPerSec)
+        assertNull(snapGap.liveRxBytesPerSec)
+
+        // Populate again and verify stopWithFinalDrain and stopNow clear live rates
+        mutableClock.setMillis(nowMs + 45_000L)
+        agg.processSample(
+            TxRxSample(25_000L, 55_000L, 50_000L),
+            TxRxSample(20_000L, 45_000L, 45_000L)
+        )
+        assertEquals(1_000L, agg.liveSnapshot().liveTxBytesPerSec)
+        agg.stopWithFinalDrain()
+        assertNull(agg.liveSnapshot().liveTxBytesPerSec)
+        assertNull(agg.liveSnapshot().liveRxBytesPerSec)
+
+        mutableClock.setMillis(nowMs + 50_000L)
+        agg.processSample(
+            TxRxSample(30_000L, 65_000L, 55_000L),
+            TxRxSample(25_000L, 55_000L, 50_000L)
+        )
+        assertEquals(1_000L, agg.liveSnapshot().liveTxBytesPerSec)
+        agg.stopNow()
+        assertNull(agg.liveSnapshot().liveTxBytesPerSec)
+        assertNull(agg.liveSnapshot().liveRxBytesPerSec)
+    }
+
+    @Test
+    fun `notificationSummary prefers completed 10m bytes and falls back to in-flight plus unflushed`() = runTest {
+        coEvery { repo.getBuckets(any(), any()) } returns listOf(
+            // Expired slot outside 24h window: excluded from both 24h and 10m
+            bucketRow(
+                nowMs - TOTAL_SLOTS * BUCKET_MS,
+                tx = 9_000,
+                rx = 99_000,
+                samples = 5
+            ),
+            // Older in-window slot: included in 24h, excluded from 10m
+            bucketRow(
+                nowMs - 3 * BUCKET_MS,
+                tx = 5_000,
+                rx = 20_000,
+                samples = 10
+            ),
+            // Completed previous 10m bucket (prevBucketStart)
+            bucketRow(
+                nowMs - BUCKET_MS,
+                tx = 1_200,
+                rx = 4_800,
+                samples = 4
+            )
+        )
+
+        val agg = aggregator()
+        agg.restoreFromDatabase()
+
+        // Completed 10m bucket wins when non-zero, even if current bucket has unflushed traffic
+        agg.onSample(300, 700, nowMs)
+        val withCompleted = agg.notificationSummary(nowMs)
+        assertNotNull(withCompleted)
+        withCompleted!!
+        assertEquals(4_800L, withCompleted.rxBytes10m)
+        assertEquals(1_200L, withCompleted.txBytes10m)
+        assertEquals(25_500L, withCompleted.rxBytes24h)
+        assertEquals(6_500L, withCompleted.txBytes24h)
+        assertEquals(3, withCompleted.activeBuckets24h)
+        assertEquals((25_500L + 6_500L) / 3L, withCompleted.avgBytes10m24h)
+
+        // Advance past next bucket boundary so the 12:00 bucket (300/700) becomes prevBucketStart,
+        // then advance once more so prevBucketStart has 0 bytes and in-flight + unflushed wins
+        mutableClock.setMillis(nowMs + BUCKET_MS)
+        agg.reanchor()
+        mutableClock.setMillis(nowMs + 2 * BUCKET_MS)
+        agg.reanchor()
+        agg.onSample(250, 900, nowMs + 2 * BUCKET_MS)
+
+        val withInFlight = agg.notificationSummary(nowMs + 2 * BUCKET_MS)
+        assertNotNull(withInFlight)
+        withInFlight!!
+        assertEquals(900L, withInFlight.rxBytes10m)
+        assertEquals(250L, withInFlight.txBytes10m)
+        assertEquals(26_400L, withInFlight.rxBytes24h)
+        assertEquals(6_750L, withInFlight.txBytes24h)
+        assertEquals(4, withInFlight.activeBuckets24h)
+        assertEquals((26_400L + 6_750L) / 4L, withInFlight.avgBytes10m24h)
+    }
 }

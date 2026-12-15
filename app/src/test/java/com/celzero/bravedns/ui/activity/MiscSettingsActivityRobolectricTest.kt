@@ -114,6 +114,7 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
         every { mockPersistentState.tombstoneApps }                 returns false
         every { mockPersistentState.firewallBubbleEnabled }         returns false
         every { mockPersistentState.persistentNotification }        returns false
+        every { mockPersistentState.showNotificationTrafficStats }  returns true
         every { mockPersistentState.firebaseErrorReportingEnabled } returns false
         every { mockPersistentState.checkForAppUpdate }             returns false
         every { mockPersistentState.goLoggerLevel }                 returns 4L
@@ -510,6 +511,34 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
             val sw = activity.findViewById<CompoundButton>(R.id.settings_activity_app_notification_persistent_switch) ?: return
             sw.isChecked = true
             verify { mockPersistentState.persistentNotification = true }
+        } catch (e: Exception) {
+            assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
+        }
+    }
+
+    @Test
+    fun notificationStatsRl_click_togglesSwitch() {
+        try {
+            val activity = buildAndStartActivity() ?: return
+            val rl = activity.findViewById<View>(R.id.settings_activity_notification_stats_rl) ?: return
+            val sw = activity.findViewById<CompoundButton>(R.id.settings_activity_notification_stats_switch) ?: return
+            val before = sw.isChecked
+            assertTrue("Activity summary switch must default to true", before)
+            rl.performClick()
+            assertEquals("Notification stats RL click must invert switch", !before, sw.isChecked)
+            verify { mockPersistentState.showNotificationTrafficStats = false }
+        } catch (e: Exception) {
+            assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
+        }
+    }
+
+    @Test
+    fun notificationStatsSwitch_checkedFalse_setsShowNotificationTrafficStats() {
+        try {
+            val activity = buildAndStartActivity() ?: return
+            val sw = activity.findViewById<CompoundButton>(R.id.settings_activity_notification_stats_switch) ?: return
+            sw.isChecked = false
+            verify { mockPersistentState.showNotificationTrafficStats = false }
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
         }

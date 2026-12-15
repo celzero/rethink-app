@@ -329,6 +329,8 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
         b.tombstoneAppSwitch.isChecked = persistentState.tombstoneApps
 
         b.settingsFirewallBubbleSwitch.isChecked = persistentState.firewallBubbleEnabled
+        b.settingsActivityNotificationStatsSwitch.isChecked =
+            persistentState.showNotificationTrafficStats
 
         displayPcapUi()
         displayAppThemeUi()
@@ -621,6 +623,17 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
         b.settingsActivityNotificationRl.setOnClickListener {
             enableAfterDelay(TimeUnit.SECONDS.toMillis(1L), b.settingsActivityNotificationRl)
             showNotificationActionDialog()
+        }
+
+        b.settingsActivityNotificationStatsRl.setOnClickListener {
+            b.settingsActivityNotificationStatsSwitch.isChecked =
+                !b.settingsActivityNotificationStatsSwitch.isChecked
+        }
+
+        b.settingsActivityNotificationStatsSwitch.setOnCheckedChangeListener { _: CompoundButton,
+                                                                               isChecked: Boolean ->
+            persistentState.showNotificationTrafficStats = isChecked
+            logEvent("Notification activity summary set to $isChecked")
         }
 
         b.settingsActivityAppNotificationPersistentRl.setOnClickListener {
@@ -1393,7 +1406,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Misc settings", EventSource.UI, false, details)
+        eventLogger.log(EventType.UI_TOGGLE, Severity.LOW, "Misc settings", EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) = lifecycleScope.launch(Dispatchers.IO) { f() }

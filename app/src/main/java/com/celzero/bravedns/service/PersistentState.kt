@@ -65,6 +65,8 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val ORBOT_PROXY_TYPE = "proxy_orbot_type"
         const val NETWORK = "add_all_networks_to_vpn"
         const val NOTIFICATION_ACTION = "notification_action"
+        const val SHOW_NOTIFICATION_TRAFFIC_STATS = "show_notification_traffic_stats"
+        const val LOCAL_LOGS = "local_logs"
         const val DNS_CHANGE = "connected_dns_name"
         const val INTERNET_PROTOCOL = "internet_protocol"
         const val PROTOCOL_TRANSLATION = "protocol_translation"
@@ -188,7 +190,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var pauseDurationMinutes by intPref("pause_duration_minutes").withDefault<Int>(15)
 
     // enable / disable logging dns and tcp/udp connections to db
-    var logsEnabled by booleanPref("local_logs").withDefault<Boolean>(true)
+    var logsEnabled by booleanPref(LOCAL_LOGS).withDefault<Boolean>(true)
 
     // the last-set app version; useful to detect an update where the current
     // app version is going to be greater than the one stored, and so, update flow
@@ -506,6 +508,10 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // make notification persistent (Android 13 and above), default false
     var persistentNotification by booleanPref("persistent_notification").withDefault<Boolean>(false)
+
+    // show traffic and blocked activity summary in the ongoing VPN notification
+    var showNotificationTrafficStats by
+        booleanPref(SHOW_NOTIFICATION_TRAFFIC_STATS).withDefault<Boolean>(true)
 
     // biometric authentication TODO: remove this
     var biometricAuth by booleanPref("biometric_authentication").withDefault<Boolean>(false)
