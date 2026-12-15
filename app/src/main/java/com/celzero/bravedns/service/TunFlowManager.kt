@@ -24,6 +24,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Process
 import android.os.SystemClock.elapsedRealtime
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
@@ -819,59 +820,39 @@ object TunFlowManager : KoinComponent {
         return KnownPorts.isDoT(port)
     }
 
-    private fun isVpnDns(ip: String): Boolean {
+    private fun canonicalizeDnsIp(raw: String): String {
+        val clean = raw.split("/").firstOrNull()?.trim().orEmpty()
+        if (clean.isEmpty()) return ""
+        val host = HostName(clean)
+        return host.asAddress()?.toCanonicalString() ?: host.toString()
+    }
+
+    @VisibleForTesting
+    internal fun isVpnDns(ip: String): Boolean {
+        val normalizedIp = canonicalizeDnsIp(ip)
+        if (normalizedIp.isEmpty()) return false
         val isCustomLanIp = persistentState.customLanIpMode
         if (isCustomLanIp) {
-            val customDnsIp4 = persistentState.customLanDnsIpv4
-            val customDnsIp6 = persistentState.customLanDnsIpv6
-            val ipv4Parts = customDnsIp4.split("/").firstOrNull() ?: ""
-            val ipv6Parts = customDnsIp6.split("/").firstOrNull() ?: ""
-            val ipv4 = HostName(ipv4Parts).toString()
-            val ipv6 = HostName(ipv6Parts).toString()
+            val ipv4 = canonicalizeDnsIp(persistentState.customLanDnsIpv4)
+            val ipv6 = canonicalizeDnsIp(persistentState.customLanDnsIpv6)
+            val matchesV4 = ipv4.isNotEmpty() && normalizedIp == ipv4
+            val matchesV6 = ipv6.isNotEmpty() && normalizedIp == ipv6
             return when (persistentState.internetProtocolType) {
-                InternetProtocol.IPv4.id -> {
-                    ip == ipv4
-                }
-
-                InternetProtocol.IPv6.id -> {
-                    false
-                }
-
-                InternetProtocol.IPv46.id -> {
-                    ip == ipv4 || ip == ipv6
-                }
-
-                InternetProtocol.ALWAYSv46.id -> {
-                    ip == ipv4 || ip == ipv6
-                }
-
-                else -> {
-                    ip == ipv4
-                }
+                InternetProtocol.IPv4.id -> matchesV4
+                InternetProtocol.IPv6.id -> matchesV6
+                InternetProtocol.IPv46.id -> matchesV4 || matchesV6
+                InternetProtocol.ALWAYSv46.id -> matchesV4 || matchesV6
+                else -> matchesV4
             }
         } else {
-            val fakeDnsIpv4: String = LanIp.DNS.make(IPV4_TEMPLATE)
-            val fakeDnsIpv6: String = LanIp.DNS.make(IPV6_TEMPLATE)
+            val fakeDnsIpv4 = canonicalizeDnsIp(LanIp.DNS.make(IPV4_TEMPLATE))
+            val fakeDnsIpv6 = canonicalizeDnsIp(LanIp.DNS.make(IPV6_TEMPLATE))
             return when (persistentState.internetProtocolType) {
-                InternetProtocol.IPv4.id -> {
-                    ip == fakeDnsIpv4
-                }
-
-                InternetProtocol.IPv6.id -> {
-                    ip == fakeDnsIpv6
-                }
-
-                InternetProtocol.IPv46.id -> {
-                    ip == fakeDnsIpv4 || ip == fakeDnsIpv6
-                }
-
-                InternetProtocol.ALWAYSv46.id -> {
-                    ip == fakeDnsIpv4 || ip == fakeDnsIpv6
-                }
-
-                else -> {
-                    ip == fakeDnsIpv4
-                }
+                InternetProtocol.IPv4.id -> normalizedIp == fakeDnsIpv4
+                InternetProtocol.IPv6.id -> normalizedIp == fakeDnsIpv6
+                InternetProtocol.IPv46.id -> normalizedIp == fakeDnsIpv4 || normalizedIp == fakeDnsIpv6
+                InternetProtocol.ALWAYSv46.id -> normalizedIp == fakeDnsIpv4 || normalizedIp == fakeDnsIpv6
+                else -> normalizedIp == fakeDnsIpv4
             }
         }
     }
