@@ -15,43 +15,45 @@
  */
 package com.celzero.bravedns.ui.activity
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.trafficlogs.ConsoleLogRow
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
-import android.view.View
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.paging.PagingData
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.celzero.bravedns.R
-import com.celzero.bravedns.adapter.ConsoleLogAdapter
 import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.ConsoleLogRepository
-import com.celzero.bravedns.databinding.ActivityConnIdLogsBinding
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.BaseActivity
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
-import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
-import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
 // shows all log lines mentioning a single conn-id: db rows plus live go-side trace logs
-class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
-
-    private val b by viewBinding(ActivityConnIdLogsBinding::bind)
+class ConnIdLogsActivity : BaseActivity() {
+    private val logs = mutableStateOf<List<ConsoleLog>?>(null)
     private val persistentState by inject<PersistentState>()
     private val consoleLogRepository by inject<ConsoleLogRepository>()
 
-    private var recyclerAdapter: ConsoleLogAdapter? = null
 
     companion object {
         const val EXTRA_CONN_ID = "conn_id"
@@ -70,7 +72,6 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -88,18 +89,25 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
             return
         }
 
-        b.connIdLogsInfoText.text = cid
-        setAdapter()
+        setContent {
+            RethinkTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.safeDrawingPadding()) {
+                        Text(cid, Modifier.padding(16.dp))
+                        logs.value?.let { rows ->
+                            if (rows.isEmpty()) Text(stringResource(R.string.conn_id_logs_empty), Modifier.padding(16.dp))
+                            LazyColumn {
+                                items(rows) { row ->
+                                    if (row.id == LIVE_TRACE_DIVIDER_ID) HorizontalDivider()
+                                    else ConsoleLogRow(row)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         loadLogs(cid)
-    }
-
-    private fun setAdapter() {
-        b.connIdLogsList.setHasFixedSize(true)
-        b.connIdLogsList.itemAnimator = null
-        b.connIdLogsList.layoutManager = LinearLayoutManager(this)
-        val adapter = ConsoleLogAdapter(this)
-        recyclerAdapter = adapter
-        b.connIdLogsList.adapter = adapter
     }
 
     private fun loadLogs(cid: String) {
@@ -141,9 +149,7 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
             val merged = liveTraceSection + sortedDbLogs
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed) return@withContext
-                recyclerAdapter?.submitData(lifecycle, PagingData.from(merged))
-                b.connIdLogsEmpty.visibility =
-                    if (merged.isEmpty()) View.VISIBLE else View.GONE
+                logs.value = merged
             }
         }
     }

@@ -28,7 +28,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
-import dev.androidbroadcast.vbpd.viewBinding
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.EventSource
@@ -76,8 +75,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * Holds the on/off state, the mode (simple: all apps, advanced: the apps picked in the shared,
  * exclusive picker), the server endpoint and the forwarder app options.
  */
-class Socks5ConfigActivity : BaseActivity(R.layout.activity_socks5_config) {
-    private val b by viewBinding(ActivitySocks5ConfigBinding::bind)
+class Socks5ConfigActivity : BaseActivity() {
+    private lateinit var b: ActivitySocks5ConfigBinding
 
     private val persistentState by inject<PersistentState>()
     private val appConfig by inject<AppConfig>()
@@ -118,6 +117,8 @@ class Socks5ConfigActivity : BaseActivity(R.layout.activity_socks5_config) {
 
         handleFrostEffectIfNeeded(persistentState.theme)
         // edge-to-edge is on (BaseActivity); keep the content clear of the status/nav bars
+        b = ActivitySocks5ConfigBinding.inflate(layoutInflater)
+        setContentView(b.root)
         b.root.applySystemBarEdgeInsets()
 
         if (isAtleastQ()) {
