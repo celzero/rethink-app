@@ -117,11 +117,49 @@ abstract class LogDatabase : RoomDatabase() {
             return newBuilder(appContext)
         }
 
-        private fun newBuilder(context: Context): LogDatabase =
-            baseBuilder(context, LOGS_DATABASE_NAME)
-                .openHelperFactory(SelfHealingOpenHelperFactory(context, LOGS_DATABASE_NAME))
+        private fun newBuilder(context: Context): LogDatabase {
+            var dbRef: LogDatabase? = null
+            val helperFactory = SelfHealingOpenHelperFactory(context, LOGS_DATABASE_NAME) {
+                dbRef?.let { resyncInvalidationTrackerAfterRecovery(it) }
+            }
+            return baseBuilder(context, LOGS_DATABASE_NAME)
+                .openHelperFactory(helperFactory)
                 .fallbackToDestructiveMigration(false) // recreate the database if no migration is found
                 .build()
+                .also { dbRef = it }
+        }
+
+        private fun resyncInvalidationTrackerAfterRecovery(db: LogDatabase) {
+            runCatching {
+                val tracker = db.invalidationTracker
+                val implField = tracker.javaClass.getDeclaredField("implementation").apply {
+                    isAccessible = true
+                }
+                val impl = implField.get(tracker)
+                val resetMethod = impl.javaClass.methods.firstOrNull {
+                    it.name.startsWith("resetSync") && it.parameterCount == 0
+                }
+                resetMethod?.invoke(impl)
+                tracker.refreshAsync()
+                val notifyMethod = tracker.javaClass.methods.firstOrNull {
+                    it.name.startsWith("notifyObserversByTableNames") && it.parameterCount == 1
+                }
+                if (notifyMethod != null) {
+                    val tablesField = tracker.javaClass.getDeclaredField("tableNames").apply {
+                        isAccessible = true
+                    }
+                    val names = (tablesField.get(tracker) as? Array<*>)
+                        ?.filterIsInstance<String>()
+                        ?.toSet()
+                        ?: emptySet()
+                    if (names.isNotEmpty()) {
+                        notifyMethod.invoke(tracker, names)
+                    }
+                }
+            }.onFailure {
+                Logger.w(LOG_TAG_APP_DB, "err resyncing log db invalidation tracker: ${it.message}")
+            }
+        }
 
         // see AppDatabase#restoreProbeBuilder()
         // Intentionally omits SelfHealingOpenHelperFactory so backup/restore validation
@@ -169,7 +207,8 @@ abstract class LogDatabase : RoomDatabase() {
             private val appContext: Context,
             private val dbName: String,
             private val delegateFactory: SupportSQLiteOpenHelper.Factory =
-                FrameworkSQLiteOpenHelperFactory()
+                FrameworkSQLiteOpenHelperFactory(),
+            private val onDatabaseRecovered: () -> Unit = {}
         ) : SupportSQLiteOpenHelper.Factory {
             override fun create(
                 configuration: SupportSQLiteOpenHelper.Configuration
@@ -223,7 +262,8 @@ abstract class LogDatabase : RoomDatabase() {
                     appContext = appContext,
                     dbName = dbName,
                     initialDelegate = delegateFactory.create(wrappedConfig),
-                    recreateDelegate = { delegateFactory.create(wrappedConfig) }
+                    recreateDelegate = { delegateFactory.create(wrappedConfig) },
+                    onDatabaseRecovered = onDatabaseRecovered
                 )
                 helperRef = helper
                 return helper
@@ -234,7 +274,8 @@ abstract class LogDatabase : RoomDatabase() {
             private val appContext: Context,
             private val dbName: String,
             initialDelegate: SupportSQLiteOpenHelper,
-            private val recreateDelegate: () -> SupportSQLiteOpenHelper
+            private val recreateDelegate: () -> SupportSQLiteOpenHelper,
+            private val onDatabaseRecovered: () -> Unit = {}
         ) : SupportSQLiteOpenHelper {
             private val lock = ReentrantLock()
             @Volatile private var initialized: Boolean = false
@@ -333,6 +374,7 @@ abstract class LogDatabase : RoomDatabase() {
 
                 var eventReason: String? = null
                 var eventDetails: String? = null
+                var notifyObserverResync = false
                 val db = lock.withLock {
                     if (explicitlyClosed) {
                         throw IllegalStateException(
@@ -348,6 +390,7 @@ abstract class LogDatabase : RoomDatabase() {
                         return@withLock live
                     }
 
+                    val hadPriorOpen = wasOpenedOnce
                     val openedDb =
                         if (wasOpenedOnce && (!initialized || (live != null && !live.isOpen))) {
                             eventReason = pendingRecoveryReason ?: "Closed log database"
@@ -355,6 +398,7 @@ abstract class LogDatabase : RoomDatabase() {
                                 pendingRecoveryDetails ?: "Log database closed unexpectedly while active"
                             pendingRecoveryReason = null
                             pendingRecoveryDetails = null
+                            notifyObserverResync = true
                             recreateAndOpen(writable)
                         } else {
                             openWithFallback(writable) { reason, details ->
@@ -362,6 +406,9 @@ abstract class LogDatabase : RoomDatabase() {
                                 eventDetails = pendingRecoveryDetails ?: details
                                 pendingRecoveryReason = null
                                 pendingRecoveryDetails = null
+                                if (hadPriorOpen) {
+                                    notifyObserverResync = true
+                                }
                             }
                         }
                     if (eventReason == null && pendingRecoveryReason != null) {
@@ -376,6 +423,9 @@ abstract class LogDatabase : RoomDatabase() {
                     openedDb
                 }
 
+                if (notifyObserverResync) {
+                    onDatabaseRecovered()
+                }
                 eventReason?.let { logRecoveryEvent(it, eventDetails.orEmpty()) }
                 return db
             }

@@ -39,6 +39,10 @@ class CustomIpRepository(private val customIpDao: CustomIpDao) {
         customIpDao.updateUid(uid, newUid)
     }
 
+    suspend fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        customIpDao.remapUids(pairs, tempBase)
+    }
+
     suspend fun getIpRules(): List<CustomIp> {
         return customIpDao.getCustomIpRules()
     }

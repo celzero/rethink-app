@@ -176,14 +176,14 @@ class RemoteServiceLogDAOTest {
 
     @Test
     fun `purgeLogsByDate removes only older entries`() = runBlocking {
-        dao.insert(entry(connId = "old", timeStamp = 100L))
-        dao.insert(entry(connId = "new", timeStamp = 500L))
+        dao.insert(entry(connId = "old", timeStamp = 100L, isCompleted = true))
+        dao.insert(entry(connId = "old-active", timeStamp = 100L, isCompleted = false))
+        dao.insert(entry(connId = "new", timeStamp = 500L, isCompleted = true))
 
         repo.purgeLogsByDate(300L)
 
         val all = loadAll(repo.getLogs())
-        assertEquals(1, all.size)
-        assertEquals("new", all[0].connId)
+        assertEquals(setOf("old-active", "new"), all.map { it.connId }.toSet())
     }
 
     @Test

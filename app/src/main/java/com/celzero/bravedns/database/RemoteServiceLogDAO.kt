@@ -89,6 +89,6 @@ interface RemoteServiceLogDAO {
     @Query("delete from RemoteServiceLog")
     fun clearAllData()
 
-    @Query("delete from RemoteServiceLog where timeStamp < :date")
+    @Query("delete from RemoteServiceLog where timeStamp < :date and isCompleted = 1")
     fun purgeLogsByDate(date: Long)
 }

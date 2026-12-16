@@ -139,6 +139,18 @@ interface CustomIpDao {
         deleteRulesByUid(uid)
     }
 
+    @Transaction
+    fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        pairs.forEachIndexed { index, (oldUid, _) ->
+            val tempUid = tempBase - index
+            updateUid(oldUid, tempUid)
+        }
+        pairs.forEachIndexed { index, (_, newUid) ->
+            val tempUid = tempBase - index
+            updateUid(tempUid, newUid)
+        }
+    }
+
     @Query("""
         INSERT OR REPLACE INTO CustomIp (uid, ipAddress, port, protocol, isActive, status, ruleType, wildcard, proxyId, proxyCC, modifiedDateTime)
         SELECT :newUid, ipAddress, port, protocol, isActive, status, ruleType, wildcard, proxyId, proxyCC, modifiedDateTime 

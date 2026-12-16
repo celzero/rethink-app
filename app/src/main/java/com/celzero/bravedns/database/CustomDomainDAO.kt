@@ -90,6 +90,24 @@ interface CustomDomainDAO {
         deleteRulesByUid(uid)
     }
 
+    @Transaction
+    fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        pairs.forEachIndexed { index, (oldUid, _) ->
+            val tempUid = tempBase - index
+            updateUid(oldUid, tempUid)
+        }
+        pairs.forEachIndexed { index, (_, newUid) ->
+            val tempUid = tempBase - index
+            updateUid(tempUid, newUid)
+        }
+    }
+
+    @Transaction
+    fun replaceDomain(prevDomain: CustomDomain, newDomain: CustomDomain) {
+        delete(prevDomain)
+        insert(newDomain)
+    }
+
     @Query("""
         INSERT OR REPLACE INTO CustomDomain (domain, uid, ips, status, type, proxyId, proxyCC, modifiedTs, deletedTs, version)
         SELECT domain, :newUid, ips, status, type, proxyId, proxyCC, modifiedTs, deletedTs, version 

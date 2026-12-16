@@ -17,18 +17,23 @@ package com.celzero.bravedns.database
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
+import android.os.Looper
+import androidx.lifecycle.Observer
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.celzero.bravedns.service.EventLogger
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.robolectric.Shadows
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -355,4 +360,76 @@ class LogDatabaseRecoveryTest {
                 recoveredDb.close()
             }
         }
+
+    @Test
+    fun `active LiveData observer receives updates after runtime database recovery`() = runBlocking {
+        val db = LogDatabase.buildDatabase(context)
+        val eventLogger = createEventLogger(db)
+        LogDatabase.eventLoggerProvider = { eventLogger }
+        val observedCounts = CopyOnWriteArrayList<Long>()
+        val observer = Observer<Long> { count -> observedCounts.add(count) }
+        val logsCountLiveData = db.remoteServiceLogDAO().logsCount()
+        logsCountLiveData.observeForever(observer)
+
+        suspend fun awaitObservedCount(expected: Long) {
+            repeat(100) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                if (observedCounts.lastOrNull() == expected) return
+                delay(20L)
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(
+                "Expected LiveData logsCount to reach $expected (observed=$observedCounts)",
+                expected,
+                observedCounts.lastOrNull()
+            )
+        }
+
+        try {
+            awaitObservedCount(0L)
+
+            withContext(Dispatchers.IO) {
+                val liveDb = extractLiveSupportDb(db.openHelper)
+                val dbPath = liveDb.path
+                liveDb.close()
+                context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
+                invokeOnCorruptionDetected(db.openHelper, dbPath)
+
+                db.remoteServiceLogDAO().insert(
+                    RemoteServiceLog(
+                        connId = "svc-rec-1",
+                        serviceId = "svcsocks5",
+                        serviceType = "socks5",
+                        proxyId = "win",
+                        targetHost = "one.example.com",
+                        targetPort = 443,
+                        timeStamp = 1_700_000_000_000L,
+                        isCompleted = false
+                    )
+                )
+            }
+
+            awaitObservedCount(1L)
+
+            withContext(Dispatchers.IO) {
+                db.remoteServiceLogDAO().insert(
+                    RemoteServiceLog(
+                        connId = "svc-rec-2",
+                        serviceId = "svcsocks5",
+                        serviceType = "socks5",
+                        proxyId = "win",
+                        targetHost = "two.example.com",
+                        targetPort = 443,
+                        timeStamp = 1_700_000_001_000L,
+                        isCompleted = false
+                    )
+                )
+            }
+
+            awaitObservedCount(2L)
+        } finally {
+            logsCountLiveData.removeObserver(observer)
+            db.close()
+        }
+    }
 }
