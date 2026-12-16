@@ -50,4 +50,18 @@ object ODoHUrlValidator {
             false
         }
     }
+
+    fun isValidHttpsResolverUrl(url: String): Boolean {
+        return try {
+            val uri = URI(url)
+            uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrEmpty() &&
+                uri.path.isNotEmpty() &&
+                (uri.port == -1 || uri.port in 1..65535) &&
+                uri.query == null &&
+                uri.fragment == null
+        } catch (e: URISyntaxException) {
+            false
+        }
+    }
 }

@@ -45,8 +45,6 @@ import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
-import java.net.MalformedURLException
-import java.net.URL
 
 class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
     private val b by viewBinding(FragmentOdohListBinding::bind)
@@ -189,7 +187,7 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
 
             // Validate the resolver and any provided proxy.
             if (
-                checkUrl(resolver) &&
+                ODoHUrlValidator.isValidHttpsResolverUrl(resolver) &&
                     (proxy.isEmpty() || ODoHUrlValidator.isValidHttpsProxyUrl(proxy))
             ) {
                 insert(name, proxy, resolver)
@@ -205,21 +203,6 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
 
         cancelURLBtn.setOnClickListener { dialog.dismiss() }
         dialog.show()
-    }
-
-    // Check that the URL is a plausible DOH server: https with a domain, a path (at least "/"),
-    // and no query parameters or fragment.
-    private fun checkUrl(url: String): Boolean {
-        return try {
-            val parsed = URL(url)
-            parsed.protocol == "https" &&
-                parsed.host.isNotEmpty() &&
-                parsed.path.isNotEmpty() &&
-                parsed.query == null &&
-                parsed.ref == null
-        } catch (e: MalformedURLException) {
-            false
-        }
     }
 
     private fun insert(name: String, proxy: String, resolver: String) {
