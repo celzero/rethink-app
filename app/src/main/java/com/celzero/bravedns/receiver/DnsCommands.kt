@@ -143,9 +143,11 @@ class DnsCommands(
                 else -> null
             }
         }
-    }
 
-    private val commandMutex = Mutex()
+        // Process-wide mutex so back-to-back DNS_SET / DNS_SETTINGS broadcasts serialize cleanly
+        // even though Android instantiates a fresh BroadcastReceiver per broadcast.
+        private val commandMutex = Mutex()
+    }
 
     suspend fun setDns(rawType: String?, rawId: String?, callerPkg: String): List<Failure> =
         commandMutex.withLock {

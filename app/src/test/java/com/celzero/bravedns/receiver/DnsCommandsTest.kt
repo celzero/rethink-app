@@ -38,9 +38,14 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -484,4 +489,74 @@ class DnsCommandsTest {
             )
         }
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `concurrent mutations across separate DnsCommands instances serialize via companion mutex`() =
+        runTest {
+            val events = mutableListOf<String>()
+            val firstEntered = CompletableDeferred<Unit>()
+            val allowFirstToFinish = CompletableDeferred<Unit>()
+            val endpoint = DoHEndpoint(
+                1,
+                "Cloudflare",
+                "https://cloudflare-dns.com/dns-query",
+                null,
+                null,
+                false,
+                false,
+                true,
+                0L,
+                0
+            )
+            coEvery { appConfig.getDoHEndpointById(1) } coAnswers {
+                events.add("first-enter")
+                firstEntered.complete(Unit)
+                allowFirstToFinish.await()
+                events.add("first-exit")
+                endpoint
+            }
+            every { persistentState.proxyDns = any() } answers {
+                events.add("second-enter")
+            }
+
+            val secondInstance = DnsCommands(
+                context = context,
+                appConfig = appConfig,
+                persistentState = persistentState,
+                eventLogger = eventLogger,
+                hasTunnel = { tunnelUp },
+                isAtleastR = { atleastR }
+            )
+
+            val job1 = launch {
+                commands.setDns("doh", "1", "com.app.one")
+            }
+            firstEntered.await()
+
+            val settingsReq = DnsCommands.DnsSettingsRequest(
+                neverProxyDnsRaw = true,
+                hasNeverProxyDns = true,
+                splitDnsRaw = null,
+                hasSplitDns = false,
+                preventDnsLeaksRaw = null,
+                hasPreventDnsLeaks = false,
+                dnsForBypassRaw = null,
+                hasDnsForBypass = false
+            )
+            val job2 = launch {
+                secondInstance.applySettings(settingsReq, "com.app.two")
+            }
+            runCurrent()
+
+            assertTrue(job2.isActive)
+            assertFalse(job2.isCompleted)
+            assertEquals(listOf("first-enter"), events)
+
+            allowFirstToFinish.complete(Unit)
+            job1.join()
+            job2.join()
+
+            assertEquals(listOf("first-enter", "first-exit", "second-enter"), events)
+        }
 }
