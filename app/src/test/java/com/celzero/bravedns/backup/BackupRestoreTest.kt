@@ -29,6 +29,7 @@ import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
@@ -40,9 +41,12 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.ObjectOutputStream
+import java.net.URL
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -616,6 +620,105 @@ class BackupRestoreTest {
                 assertEquals(Constants.EMPTY_PACKAGE_NAME, cursor.getString(0))
             }
         }
+    }
+
+    @Test
+    fun `unzip rejects archive exceeding max entry count`() {
+        val tooManyZip = File(testWorkDir, "too_many_entries.rbk")
+        ZipOutputStream(FileOutputStream(tooManyZip)).use { zos ->
+            for (i in 0 until 257) {
+                zos.putNextEntry(ZipEntry("e_$i.txt"))
+                zos.write(byteArrayOf('a'.code.toByte()))
+                zos.closeEntry()
+            }
+        }
+
+        val outDir = File(testWorkDir, "too_many_entries_out").apply { mkdirs() }
+        val ok = FileInputStream(tooManyZip).use { BackupHelper.unzip(it, outDir.absolutePath) }
+
+        assertFalse(ok)
+        assertFalse(File(outDir, "e_256.txt").exists())
+    }
+
+    @Test
+    fun `restore rejects shared prefs backup containing disallowed serialized class`() = runBlocking {
+        val baseArchive = createValidBackupArchive(includeLogs = false)
+        val evilBytes = ByteArrayOutputStream().use { bos ->
+            ObjectOutputStream(bos).use { oos ->
+                oos.writeObject(
+                    HashMap<String, Any?>(
+                        mapOf(
+                            PersistentState.APP_VERSION to 123,
+                            "disallowed" to URL("https://example.com")
+                        )
+                    )
+                )
+            }
+            bos.toByteArray()
+        }
+        val evilPrefsFile = File(testWorkDir, "evil_prefs.txt").apply { writeBytes(evilBytes) }
+        val evilArchive = replaceZipEntry(
+            baseArchive,
+            "evil_prefs.rbk",
+            BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME,
+            evilPrefsFile
+        )
+
+        setSentinelLocalState()
+        val result = runRestore(evilArchive)
+
+        assertTrue(result is ListenableWorker.Result.Failure)
+        assertEquals(
+            BackupHelper.ERR_PREFS_FAILED,
+            result.outputData.getString(BackupHelper.DATA_ERROR_REASON)
+        )
+        assertSentinelPrefsIntact()
+    }
+
+    @Test
+    fun `restore forces USE_RPN disabled and preserves local rpn migration version`() = runBlocking {
+        val baseArchive = createValidBackupArchive(includeLogs = false)
+        val prefsBytes = ByteArrayOutputStream().use { bos ->
+            ObjectOutputStream(bos).use { oos ->
+                oos.writeObject(
+                    HashMap<String, Any?>(
+                        mapOf(
+                            PersistentState.APP_VERSION to 123,
+                            PersistentState.USE_RPN to RpnProxyManager.RpnState.ENABLED.id,
+                            "rpn_internal_storage_migration_version" to 42
+                        )
+                    )
+                )
+            }
+            bos.toByteArray()
+        }
+        val craftedPrefsFile = File(testWorkDir, "crafted_prefs.txt").apply { writeBytes(prefsBytes) }
+        val craftedArchive = replaceZipEntry(
+            baseArchive,
+            "crafted_rpn_prefs.rbk",
+            BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME,
+            craftedPrefsFile
+        )
+
+        PreferenceManager.getDefaultSharedPreferences(context)
+            .edit()
+            .putInt(PersistentState.USE_RPN, RpnProxyManager.RpnState.ENABLED.id)
+            .putInt("rpn_internal_storage_migration_version", 9)
+            .commit()
+
+        appDatabase.close()
+        logDatabase.close()
+        cleanupDatabases()
+
+        val result = runRestore(craftedArchive)
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        val restoredPrefs = PreferenceManager.getDefaultSharedPreferences(context)
+        assertEquals(
+            RpnProxyManager.RpnState.DISABLED.id,
+            restoredPrefs.getInt(PersistentState.USE_RPN, -1)
+        )
+        assertEquals(9, restoredPrefs.getInt("rpn_internal_storage_migration_version", -1))
     }
 
     // --- Test helpers ---

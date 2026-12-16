@@ -201,10 +201,12 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
         setupNavigationItemSelectedListener()
 
+        val isBackupRestore = isBackupOrRestoreIntent()
+
         // handle intent receiver for backup/restore
         handleIntent()
 
-        if (autoStartFromOnboarding && !isBackupOrRestoreIntent()) {
+        if (autoStartFromOnboarding && !isBackupRestore) {
             maybeAutoStartVpnAfterOnboarding(freshInstallSetupJob)
         }
 
@@ -227,10 +229,6 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
     override fun onResume() {
         super.onResume()
-        if (BackupHelper.isRestoreRestartPending && !restoreRestartScheduled) {
-            triggerRestoreRestart()
-            return
-        }
         // if app is coming from background, don't reset the activity stack
         if (appInBackground) {
             appInBackground = false
@@ -239,6 +237,10 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         // Show any pending Play Billing in-app messages (payment recovery, grace-period
         // notices, etc.).  This is a no-op on non-Play flavors.
         inAppMessageProvider.showMessages(this)
+    }
+
+    override fun onPendingRestoreRestart() {
+        triggerRestoreRestart()
     }
 
     // check if app running on TV
@@ -529,7 +531,8 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
     }
 
     private fun triggerRestoreRestart(logsSkipped: Boolean = false) {
-        if (restoreRestartScheduled) return
+        if (BackupHelper.isRestoreRestartScheduled || restoreRestartScheduled) return
+        BackupHelper.isRestoreRestartScheduled = true
         restoreRestartScheduled = true
         val toastRes =
             if (logsSkipped) R.string.brbs_restore_complete_logs_skipped_toast

@@ -296,7 +296,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                     isCancelable = false
                     setWorkInProgressUi(false)
                     val logsSkipped = workInfo.outputData.getBoolean(DATA_LOGS_SKIPPED, false)
-                    if (!restoreRestartScheduled) {
+                    if (!BackupHelper.isRestoreRestartScheduled && !restoreRestartScheduled) {
                         showRestoreSuccessUi(logsSkipped)
                     }
                     workManager.pruneWork()
@@ -487,13 +487,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             return
         }
 
+        val appContext = context?.applicationContext ?: return
         val active = withContext(Dispatchers.IO) {
-            BackupHelper.isBackupRestoreActive(requireContext())
+            BackupHelper.isBackupRestoreActive(appContext)
         }
+        if (!isAdded || _binding == null) return
         if (active) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup/restore already active, dropping restore")
             Utilities.showToastUiCentered(
-                requireContext(),
+                appContext,
                 getString(R.string.brbs_backup_restore_in_progress),
                 Toast.LENGTH_SHORT
             )
@@ -510,7 +512,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             if (Utilities.isAlphaBuild()) BACKUP_FILE_EXTN else BACKUP_FILE_EXTN_ALPHA
         val fileName =
             if (fileUri != null) {
-                getBackupFileNameFromUri(requireContext(), fileUri)
+                getBackupFileNameFromUri(appContext, fileUri)
             } else {
                 getFileNameFromPath(filePath ?: "")
             }
@@ -528,7 +530,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                 "invalid backup file selected: $fileName, expected extension: $expectedExtension"
             )
             Utilities.showToastUiCentered(
-                requireContext(),
+                appContext,
                 getString(R.string.brbs_restore_invalid_file, expectedExtension),
                 Toast.LENGTH_LONG
             )
@@ -556,6 +558,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
         if (!enqueueUniqueBackupRestoreWork(importWorker)) {
             return
         }
+        if (!isAdded || _binding == null) return
         isCancelable = false
         setWorkInProgressUi(true, getString(R.string.brbs_restore_in_progress))
         observeRestoreWorker(importWorker.id)
@@ -573,13 +576,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             return false
         }
 
+        val appContext = context?.applicationContext ?: return false
         val active = withContext(Dispatchers.IO) {
-            BackupHelper.isBackupRestoreActive(requireContext())
+            BackupHelper.isBackupRestoreActive(appContext)
         }
+        if (!isAdded || _binding == null) return false
         if (active) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup/restore already active, dropping backup")
             Utilities.showToastUiCentered(
-                requireContext(),
+                appContext,
                 getString(R.string.brbs_backup_restore_in_progress),
                 Toast.LENGTH_SHORT
             )
@@ -609,13 +614,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
         if (!enqueueUniqueBackupRestoreWork(downloadWatcher)) {
             return false
         }
+        if (!isAdded || _binding == null) return false
         setWorkInProgressUi(true, getString(R.string.brbs_backup_in_progress))
         observeBackupWorker(downloadWatcher.id)
         return true
     }
 
     private suspend fun enqueueUniqueBackupRestoreWork(request: OneTimeWorkRequest): Boolean {
-        val workManager = WorkManager.getInstance(requireContext().applicationContext)
+        val appContext = context?.applicationContext ?: return false
+        val workManager = WorkManager.getInstance(appContext)
         // unique work shared by backup and restore so concurrent runs never touch the same DBs
         workManager.enqueueUniqueWork(
             BackupHelper.BACKUP_RESTORE_WORK_NAME,
@@ -641,13 +648,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                 LOG_TAG_BACKUP_RESTORE,
                 "request kept out by existing work, reporting in-progress"
             )
-            Utilities.showToastUiCentered(
-                requireContext(),
-                getString(R.string.brbs_backup_restore_in_progress),
-                Toast.LENGTH_SHORT
-            )
+            if (isAdded) {
+                Utilities.showToastUiCentered(
+                    appContext,
+                    getString(R.string.brbs_backup_restore_in_progress),
+                    Toast.LENGTH_SHORT
+                )
+            }
         }
-        return accepted
+        return accepted && isAdded && _binding != null
     }
 
     private fun showBackupFailureDialog(reason: String? = null) {
@@ -679,9 +688,10 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun showRestoreSuccessUi(logsSkipped: Boolean = false) {
-        if (restoreRestartScheduled) return
+        if (BackupHelper.isRestoreRestartScheduled || restoreRestartScheduled) return
+        BackupHelper.isRestoreRestartScheduled = true
         restoreRestartScheduled = true
-        val appContext = requireContext().applicationContext
+        val appContext = context?.applicationContext ?: return
         val msgRes =
             if (logsSkipped) R.string.brbs_restore_complete_logs_skipped_toast
             else R.string.brbs_restore_complete_toast

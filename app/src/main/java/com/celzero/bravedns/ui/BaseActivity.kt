@@ -112,9 +112,15 @@ abstract class BaseActivity(@LayoutRes contentLayoutId: Int = 0) :
 
     override fun onResume() {
         super.onResume()
-        if (BackupHelper.isRestoreRestartPending) {
-            BackupHelper.restartApp(applicationContext)
+        if (BackupHelper.isRestoreRestartPending && !BackupHelper.isRestoreRestartScheduled) {
+            onPendingRestoreRestart()
         }
+    }
+
+    /** Hook invoked when a background restore finished and requires a process restart. */
+    protected open fun onPendingRestoreRestart() {
+        BackupHelper.isRestoreRestartScheduled = true
+        BackupHelper.restartApp(applicationContext)
     }
 
     /**

@@ -119,11 +119,20 @@ class BackupHelper {
         // while restoring the wireguard config, the temp dir to store the wireguard config
         const val TEMP_WG_DIR = "temp_wireguard"
 
+        // Hard bounds on ZIP extraction to prevent zip bombs or storage exhaustion on untrusted .rbk files.
+        private const val MAX_UNZIP_ENTRIES = 256
+        private const val MAX_UNZIP_BYTES = 256L * 1024L * 1024L
+
         // process-scoped flag set once RestoreAgent swaps database files on disk so any UI
         // screen returning to foreground restarts the process even if the initiating sheet
         // or observer was detached while the worker ran
         @Volatile
         var isRestoreRestartPending: Boolean = false
+
+        // Coordinated across BaseActivity, HomeScreenActivity, and BackupRestoreBottomSheet
+        // so two restart paths never race or prematurely exit(0) before post-restore toast/cleanup.
+        @Volatile
+        var isRestoreRestartScheduled: Boolean = false
 
         // Do a force restart of app: sometimes a restored database throws SQLITE_READONLY_DBMOVED
         // (error code 1032) if modified on an already-open connection; restarting gives Room fresh
@@ -226,12 +235,22 @@ class BackupHelper {
             }
             val canonicalDest = destDir.canonicalFile
             val canonicalDestPrefix = canonicalDest.path + File.separator
+            var entryCount = 0
             var extractedCount = 0
+            var totalBytes = 0L
             return try {
                 ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
                     val buffer = ByteArray(8192)
                     var ze: ZipEntry? = zis.nextEntry
                     while (ze != null) {
+                        entryCount++
+                        if (entryCount > MAX_UNZIP_ENTRIES) {
+                            Logger.w(
+                                Logger.LOG_TAG_BACKUP_RESTORE,
+                                "unzip: exceeded max entry limit ($MAX_UNZIP_ENTRIES)"
+                            )
+                            return false
+                        }
                         val outFile = File(canonicalDest, ze.name).canonicalFile
                         if (
                             outFile.path != canonicalDest.path &&
@@ -263,6 +282,14 @@ class BackupHelper {
                             FileOutputStream(outFile).use { fout ->
                                 var count: Int
                                 while (zis.read(buffer).also { count = it } != -1) {
+                                    totalBytes += count
+                                    if (totalBytes > MAX_UNZIP_BYTES) {
+                                        Logger.w(
+                                            Logger.LOG_TAG_BACKUP_RESTORE,
+                                            "unzip: exceeded max extracted size ($MAX_UNZIP_BYTES bytes)"
+                                        )
+                                        return false
+                                    }
                                     fout.write(buffer, 0, count)
                                 }
                             }

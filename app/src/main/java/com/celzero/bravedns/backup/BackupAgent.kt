@@ -228,8 +228,11 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                     try {
                         EncryptedFileManager.readByteArray(context, file).toString(Charsets.UTF_8)
                     } catch (e: Exception) {
-                        Logger.w(LOG_TAG_BACKUP_RESTORE, "cannot decrypt wg config $id: ${e.message}")
-                        file.readText(Charsets.UTF_8)
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "cannot decrypt wg config $id; omitting from backup: ${e.message}"
+                        )
+                        return@forEach
                     }
                 }
                 if (content.isNotEmpty()) {
@@ -512,8 +515,17 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
 
         try {
             output = ObjectOutputStream(FileOutputStream(prefFile))
-            val allPrefs = sharedPrefs.all
-            output.writeObject(allPrefs)
+            val exportablePrefs =
+                HashMap(
+                    sharedPrefs.all.filterKeys { key ->
+                        !key.contains("androidx.security", ignoreCase = true) &&
+                            !key.contains("keyset", ignoreCase = true) &&
+                            !key.contains("master_key", ignoreCase = true) &&
+                            key !in RestoreAgent.DEVICE_LOCAL_PREF_KEYS &&
+                            key != BackupHelper.PREF_PENDING_POST_RESTORE
+                    }
+                )
+            output.writeObject(exportablePrefs)
         } catch (e: Exception) {
             Logger.crash(LOG_TAG_BACKUP_RESTORE, "exception during shared pref backup, ${e.message}", e)
             return false
