@@ -181,7 +181,7 @@ fun RpnSupportScreen() {
                             "unavailable"
                         } else {
                             buildString {
-                                append("cid: ").append(details.cid()?.take(12)).append('\n')
+                                append("cid: ").append(details.cid()).append('\n')
                                 append("did: ").append(SupportDiagnostics.redactDid(details.did())).append('\n')
                                 append("expiry: ").append(
                                     SupportDiagnostics.formatTs(details.expiry())

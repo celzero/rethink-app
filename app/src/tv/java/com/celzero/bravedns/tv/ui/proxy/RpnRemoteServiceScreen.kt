@@ -529,8 +529,8 @@ fun RpnRemoteServiceScreen(navController: NavController) {
     val autoStopping = isStoppingAll || autoKey in stoppingServers
 
     val heroStatusText = when {
-        !hasTunnel -> stringResource(R.string.settings_socks5_vpn_disabled_error)
-        !isRpnActive -> stringResource(R.string.rpn_remote_service_no_rpn)
+        !hasTunnel && !autoRunning && !anyRunning() -> stringResource(R.string.settings_socks5_vpn_disabled_error)
+        !isRpnActive && !autoRunning && !anyRunning() -> stringResource(R.string.rpn_remote_service_no_rpn)
         autoBusy && autoStopping -> stringResource(R.string.rpn_remote_service_hero_stopping)
         autoBusy -> stringResource(R.string.rpn_remote_service_hero_starting)
         autoRunning || anyRunning() -> {
@@ -549,15 +549,15 @@ fun RpnRemoteServiceScreen(navController: NavController) {
         else -> stringResource(R.string.rpn_remote_service_hero_stopped)
     }
     val heroStatusSeverity = when {
-        !hasTunnel || !isRpnActive -> PillSeverity.ERROR
+        (!hasTunnel || !isRpnActive) && !autoRunning && !anyRunning() -> PillSeverity.ERROR
         isStoppingAll || autoBusy -> PillSeverity.WARNING
         autoRunning || anyRunning() -> PillSeverity.SUCCESS
         !hasRealWifi -> PillSeverity.ERROR
         else -> PillSeverity.NEUTRAL
     }
     val heroHint = when {
-        !hasTunnel -> stringResource(R.string.tv_remote_svc_no_tunnel_hint)
-        !isRpnActive -> stringResource(R.string.tv_remote_svc_no_rpn_hint)
+        !hasTunnel && !autoRunning && !anyRunning() -> stringResource(R.string.tv_remote_svc_no_tunnel_hint)
+        !isRpnActive && !autoRunning && !anyRunning() -> stringResource(R.string.tv_remote_svc_no_rpn_hint)
         autoRunning -> stringResource(R.string.tv_remote_svc_listening_hint)
         !hasRealWifi -> stringResource(R.string.tv_remote_svc_no_lan_hint)
         else -> stringResource(autoMode.captionRes)
@@ -963,10 +963,10 @@ private fun TvAutoSpotlightHero(
                             else -> stringResource(R.string.rpn_remote_service_start)
                         },
                         onClick = onStartStop,
-                        enabled = ready && !autoBusy && !transitioningAny && (autoRunning || canStartOnNetwork),
+                        enabled = !autoBusy && !transitioningAny && (autoRunning || (ready && canStartOnNetwork)),
                         destructive = autoRunning,
                     )
-                    if (ready && addedListeners > 0) {
+                    if (addedListeners > 0) {
                         TvButton(
                             text = stringResource(
                                 R.string.two_argument_parenthesis,
@@ -1109,7 +1109,7 @@ private fun TvServerRemoteCard(
                         if (isRunning) R.string.always_on_dialog_positive else R.string.rpn_remote_service_start,
                     ),
                     onClick = onStartStop,
-                    enabled = ready && !busy && (isRunning || canStartOnNetwork),
+                    enabled = !busy && (isRunning || (ready && canStartOnNetwork)),
                     destructive = isRunning,
                 )
             }

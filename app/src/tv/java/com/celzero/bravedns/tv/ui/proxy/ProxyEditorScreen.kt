@@ -326,7 +326,7 @@ fun ProxyEditorScreen(kind: ProxyEditorKind) {
                                 proxyPort = storedPort,
                                 userName = storedUser,
                                 password = storedPass,
-                                isSelected = true,
+                                isSelected = existing?.isSelected ?: false,
                                 isCustom = true,
                                 isUDP = false,
                                 modifiedDataTime = System.currentTimeMillis(),

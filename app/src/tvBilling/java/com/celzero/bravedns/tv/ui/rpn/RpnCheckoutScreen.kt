@@ -61,7 +61,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -99,6 +102,7 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "RpnTvCheckout"
 private const val PROCESSING_TIMEOUT_MS = 60_000L
+private const val STALE_PURCHASE_RECONCILE_DELAY_MS = 2_000L
 
 /**
  * Overlay / dialog states driven by [SubscriptionUiState] plus the
@@ -180,7 +184,7 @@ fun RpnCheckoutScreen(
                 }
             },
             onPurchasesResult = { ok ->
-                if (!ok && (vm.extendMode || vm.resubscribeMode)) {
+                if (!ok) {
                     scope.launch(Dispatchers.Main) {
                         purchaseInFlight = false
                         if (dialog !is CheckoutDialog.TransactionError &&
@@ -197,6 +201,30 @@ fun RpnCheckoutScreen(
 
     DisposableEffect(Unit) {
         onDispose { InAppBillingHandler.unregisterListener(listener) }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (InAppBillingHandler.getSubscriptionState() is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated &&
+                !InAppBillingHandler.isPreFlightPurchaseLaunchActive()
+            ) {
+                delay(STALE_PURCHASE_RECONCILE_DELAY_MS)
+                if (InAppBillingHandler.getSubscriptionState() is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated &&
+                    !InAppBillingHandler.isPreFlightPurchaseLaunchActive()
+                ) {
+                    val reconciled = InAppBillingHandler.reconcileStalePurchaseInitiated()
+                    if (reconciled) {
+                        Logger.w(LOG_IAB, "$TAG: reconciled stale PurchaseInitiated on resume; resetting UI")
+                        purchaseInFlight = false
+                        if (dialog is CheckoutDialog.Processing) {
+                            dialog = null
+                        }
+                        vm.resetInFlightPurchase()
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
