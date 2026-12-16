@@ -1099,6 +1099,7 @@
                                               <a href="https://github.com/BayLee4">BayLee4</a> /
                                               <a href="https://github.com/Coding-Young">Coding-Young</a> /
                                               <a href="https://github.com/Ch4t4r">Ch4t4r</a> /
+                                              <a href="https://github.com/Crissal1995">Crissal1995</a> /
                                               <a href="https://github.com/samthesamman">CodingAttack</a> /
                                               <a href="https://github.com/dsremo">dsremo</a> /
                                               <a href="https://github.com/fernandovelarde559-maker">fernandovelarde559-maker</a> /
@@ -1107,13 +1108,16 @@
                                               <a href="https://github.com/hussainmohd-a">hussainmohd-a</a> /
                                               <a href="https://github.com/ignoramous">ignoramous</a> /
                                               <a href="https://github.com/ironveil">ironveil</a> /
+                                              <a href="https://github.com/jfdl1991">jfdl1991</a> /
                                               <a href="https://github.com/LeoPrissberg">LeoPrissberg</a> /
+                                              <a href="https://github.com/majcosta">majcosta</a> /
                                               <a href="https://github.com/markwmuller">markwmuller</a> /
                                               <a href="https://github.com/mohammaduvez">Mohammaduvez</a> /
                                               <a href="https://github.com/mvanhorn">Matt Van Horn</a> /
                                               <a href="https://github.com/Mygod">Mygod</a> /
                                               <a href="https://github.com/Poussinou">Poussinou</a> /
                                               <a href="https://github.com/pjosingh">pjosingh</a> /
+                                              <a href="https://github.com/RazzoR023">RazzoR023</a> /
                                               <a href="https://github.com/RohitSurwase">RohitSurwase</a> /
                                               <a href="https://github.com/rootshel">rootshel</a> /
                                               <a href="https://github.com/ayeeeruben">Ruben</a> /
@@ -1121,6 +1125,7 @@
                                               <a href="https://github.com/Uldiniad">Uldiniad</a> /
                                               <a href="https://github.com/VASHvic">VASHvic</a> /
                                               <a href="https://github.com/yurtpage">yurtpage</a> /
+                                              <a href="https://github.com/weedy">weedy</a><br/> /
                                               <a href="https://github.com/WhoIsDevelop">WhoIsDevelop</a><br/>
                                               <br/>🚂 Network engine <br/>
                                               <a href="https://github.com/alalamav">alalamav</a> /
@@ -1130,7 +1135,8 @@
                                               <a href="https://github.com/ignoramous">ignoramous</a> /
                                               <a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /
                                               <a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /
-                                              <a href="https://github.com/SeanBurford">SeanBurford</a><br/>
+                                              <a href="https://github.com/SeanBurford">SeanBurford</a><br/> /
+                                              <a href="https://github.com/weedy">weedy</a><br/>
                                               <br/>📚 Resolver <br/>
                                               <a href="https://github.com/ahmed-tasaly">ahmed-tasaly</a> /
                                               <a href="https://github.com/amithm7">amithm7</a> /
@@ -2482,6 +2488,7 @@
     <string name="subscribe_title" translatable="false">Subscribe</string>
 
     <string name="resubscribe_title" translatable="false">Resubscribe</string>
+    <string name="rpn_resubscribe_desc" translatable="false">Resume automatic renewal or extend your RPN access.</string>
 
     <string name="extend_access_title" translatable="false">Extend access</string>
 
@@ -2877,7 +2884,7 @@
     <string name="rpn_status_no_plan" translatable="false">No plan</string>
     <string name="rpn_status_syncing" translatable="false">Syncing\u2026</string>
     <string name="rpn_no_active_plan_title" translatable="false">No active plan</string>
-    <string name="rpn_cta_get_plus" translatable="false">Get Rethink+</string>
+    <string name="rpn_cta_get_plus" translatable="false">Get RPN</string>
     <string name="rpn_no_purchase_subtitle" translatable="false">You don\u2019t have a plan yet. Explore private network servers.</string>
     <string name="rpn_unavailable_without_plan" translatable="false">Available with an active plan</string>
 
@@ -3033,7 +3040,7 @@
         <item quantity="other">%d Years</item>
     </plurals>
 
-    <!-- Rethink+ step -->
+    <!-- RPN step -->
     <string name="tour_step_rpn_desc" translatable="true">Go beyond a regular VPN with RPN. Chain countries, relay servers, and private networks to build your own path to the internet with more privacy, flexibility, and control.</string>
     <!-- Label shown in the golden badge strip inside the tooltip card -->
     <string name="tour_premium_badge_label" translatable="false">Premium Feature</string>
