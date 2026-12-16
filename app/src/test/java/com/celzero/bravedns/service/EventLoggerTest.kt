@@ -24,7 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -53,7 +53,7 @@ class EventLoggerTest {
 
     @Test
     fun `default userAction derives from EventSource UI across log overloads`() {
-        val inserted = Collections.synchronizedList(mutableListOf<Event>())
+        val inserted = CopyOnWriteArrayList<Event>()
         val latch = CountDownLatch(6)
         val dao = mockk<EventDao>()
         coEvery { dao.insert(any()) } answers {
@@ -82,7 +82,7 @@ class EventLoggerTest {
 
     @Test
     fun `explicit userAction overrides source default`() {
-        val inserted = Collections.synchronizedList(mutableListOf<Event>())
+        val inserted = CopyOnWriteArrayList<Event>()
         val latch = CountDownLatch(2)
         val dao = mockk<EventDao>()
         coEvery { dao.insert(any()) } answers {

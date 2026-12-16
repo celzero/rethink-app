@@ -30,7 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Interceptor
@@ -717,7 +717,7 @@ class BillingBackendClientTest : KoinTest {
 
         val directBuilds = AtomicInteger(0)
         val rinrBuilds = AtomicInteger(0)
-        val observedTransports = Collections.synchronizedList(mutableListOf<String>())
+        val observedTransports = CopyOnWriteArrayList<String>()
 
         every { RetrofitManager.okHttpClient(false) } answers {
             directBuilds.incrementAndGet()
@@ -758,8 +758,8 @@ class BillingBackendClientTest : KoinTest {
     fun `API cache isolates prod and test environments and session state`() = runTest {
         val directBuilds = AtomicInteger(0)
         val rinrBuilds = AtomicInteger(0)
-        val prodRequests = Collections.synchronizedList(mutableListOf<Request>())
-        val testRequests = Collections.synchronizedList(mutableListOf<Request>())
+        val prodRequests = CopyOnWriteArrayList<Request>()
+        val testRequests = CopyOnWriteArrayList<Request>()
 
         storedCid = "cid-prod-isolated-11111111111111111111111111111111"
         storedDid = "did-prod-isolated-11111111111111111111111111111111"
@@ -904,7 +904,7 @@ class BillingBackendClientTest : KoinTest {
         storedCid = "cid-toggle-session-33333333333333333333333333333333"
         storedDid = "did-toggle-session-33333333333333333333333333333333"
 
-        val recorded = Collections.synchronizedList(mutableListOf<Pair<String, Request>>())
+        val recorded = CopyOnWriteArrayList<Pair<String, Request>>()
         fun handleTransport(transport: String, request: Request): Response {
             recorded.add(transport to request)
             return when (request.url.encodedPath) {
