@@ -1257,7 +1257,10 @@ object TunFlowManager : KoinComponent {
         val isS5Forwarder = !packageName.isNullOrEmpty() && s5Fwdr == packageName
         val isHttpForwarder = !packageName.isNullOrEmpty() && httpFwdr == packageName
         val isOrbotForwarder =
-            orbotEnabled && packageName == com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME
+            orbotEnabled &&
+                !packageName.isNullOrEmpty() &&
+                (packageName == com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME ||
+                    appConfig.getConnectedOrbotProxy()?.proxyAppName == packageName)
         val isDnsProxyForwarder = !packageName.isNullOrEmpty() && dnsProxyFwdr == packageName
         val isAnyForwarderApp =
             isS5Forwarder || isHttpForwarder || isOrbotForwarder || isDnsProxyForwarder

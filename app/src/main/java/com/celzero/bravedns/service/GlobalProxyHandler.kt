@@ -271,7 +271,7 @@ object GlobalProxyHandler : KoinComponent {
             id == Backend.RpnWin -> RpnProxyManager.isRpnActive()
             id.startsWith(Backend.RpnWin) -> {
                 val key = id.removePrefix(Backend.RpnWin)
-                RpnProxyManager.getEnabledConfigs().any { it.key == key }
+                RpnProxyManager.isRpnActive() && RpnProxyManager.getEnabledConfigs().any { it.key == key }
             }
             id.startsWith(ID_WG_BASE) -> {
                 val proxyId = id.substring(ID_WG_BASE.length).toIntOrNull()

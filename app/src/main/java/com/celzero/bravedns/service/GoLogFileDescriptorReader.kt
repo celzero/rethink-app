@@ -19,6 +19,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_GO_LOGGER
 import com.celzero.bravedns.util.Logger.LOG_TAG_BUG_REPORT
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -166,6 +167,15 @@ class GoLogFileDescriptorReader(
         }
 
         val notificationManager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Utilities.isAtleastO()) {
+            val name = ctx.getString(R.string.notif_channel_vpn_failure)
+            val channel =
+                NotificationChannel(WARNING_CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        description = ctx.getString(R.string.notif_channel_desc_vpn_failure)
+                    }
+            notificationManager.createNotificationChannel(channel)
+        }
         val pendingIntent =
             Utilities.getActivityPendingIntent(
                 ctx,

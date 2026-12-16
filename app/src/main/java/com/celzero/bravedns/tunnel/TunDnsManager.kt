@@ -774,7 +774,10 @@ object TunDnsManager: KoinComponent {
         val isS5Forwarder = pkgName.isNotEmpty() && s5Fwdr == pkgName
         val isHttpForwarder = pkgName.isNotEmpty() && httpFwdr == pkgName
         val isOrbotForwarder =
-            orbotEnabled && pkgName == com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME
+            orbotEnabled &&
+                pkgName.isNotEmpty() &&
+                (pkgName == com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME ||
+                    appConfig.getConnectedOrbotProxy()?.proxyAppName == pkgName)
 
         val rpnIds =
             if (RpnProxyManager.isRpnActive()) {
