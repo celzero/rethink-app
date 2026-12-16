@@ -107,10 +107,9 @@ object SupportDiagnostics {
                 sb.append("  productId        : ${s.productId}\n")
                 sb.append("  planId           : ${s.planId}\n")
                 sb.append("  productTitle     : ${s.productTitle}\n")
-                sb.append("  purchaseToken    : ${s.purchaseToken}\n")
+                sb.append("  purchaseToken    : ${redactTokenPrefix(s.purchaseToken)}\n")
                 sb.append("  orderId          : ${s.orderId.ifEmpty { "N/A" }}\n")
-                // accountId: max 12 chars visible, rest redacted
-                sb.append("  accountId        : ${redactId(s.accountId)}\n")
+                sb.append("  accountId        : ${s.accountId.ifBlank { "N/A" }}\n")
                 val deviceId = if (SubscriptionStatus.hasDeviceId(s.deviceId)) {
                     deviceIdsByAccountId[s.accountId].orEmpty()
                 } else {
@@ -122,12 +121,9 @@ object SupportDiagnostics {
                 sb.append("  accountExpiry    : ${formatTs(s.accountExpiry)}\n")
                 sb.append("  lastUpdatedTs    : ${formatTs(s.lastUpdatedTs)}\n")
                 sb.append("  previousProductId: ${s.previousProductId.ifEmpty { "N/A" }}\n")
-                sb.append("  previousToken    : ${s.previousPurchaseToken.ifEmpty { "N/A" }}\n")
+                sb.append("  previousToken    : ${redactTokenPrefix(s.previousPurchaseToken)}\n")
                 sb.append("  replacedAt       : ${if (s.replacedAt > 0) formatTs(s.replacedAt) else "N/A"}\n")
-                // sessionToken truncated to 32 chars - it can be very long
-                val tokenDisplay = if (s.sessionToken.length > 32)
-                    s.sessionToken.take(32) + "..." else s.sessionToken
-                sb.append("  sessionToken     : $tokenDisplay\n")
+                sb.append("  sessionToken     : ${redactTokenPrefix(s.sessionToken)}\n")
             }
         }
         sb.append("\n")
@@ -485,6 +481,12 @@ object SupportDiagnostics {
             Logger.w(Logger.LOG_TAG_UI, "$TAG appFlavour error: ${e.message}", e)
             "unknown"
         }
+    }
+
+    // Keeps only the first 8 characters of purchase/session tokens for support lookup without leaking full secrets.
+    fun redactTokenPrefix(token: String): String {
+        if (token.isBlank()) return "N/A"
+        return if (token.length > 8) "${token.take(8)}..." else token
     }
 
     // keeps at most the first 12 chars of a sensitive id, rest replaced with "***"

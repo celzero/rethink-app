@@ -290,7 +290,7 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                         "unavailable"
                     } else {
                         val sb = StringBuilder()
-                        sb.append("cid: " + details.cid()?.take(12) + "\n")
+                        sb.append("cid: " + details.cid() + "\n")
                         sb.append("did: " + SupportDiagnostics.redactDid(details.did()) + "\n")
                         sb.append("expiry: " + SupportDiagnostics.formatTs(details.expiry()) + "\n")
                         sb.append("providerId: " + details.providerID() + "\n")
@@ -300,11 +300,12 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                     }
                 }.getOrElse { null }
 
-                val diagContent = buildDiagnosticText(
-                    description  = description,
-                    category     = category,
-                    statuses     = allStatuses,
-                    history      = recentHistory,
+                val diagContent = SupportDiagnostics.buildDiagnosticText(
+                    ctx = this@CustomerSupportActivity,
+                    description = description,
+                    category = category,
+                    statuses = allStatuses,
+                    history = recentHistory,
                     entitlementJson = entitlementJson,
                     deviceIdsByAccountId = deviceIdsByAccountId,
                 )
@@ -464,7 +465,13 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                     throw IllegalStateException("Support attachment exceeds the email size limit")
                 }
 
-                val emailBody = buildEmailBody(description, category, emailStatus)
+                val emailBody =
+                    SupportDiagnostics.buildEmailBody(
+                        this@CustomerSupportActivity,
+                        description,
+                        category,
+                        emailStatus,
+                    )
 
                 withContext(Dispatchers.Main) {
                     if (isFinishing || isDestroyed) return@withContext
@@ -484,143 +491,6 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                 }
             }
         }
-    }
-
-    private fun buildDiagnosticText(
-        description: String,
-        category: String?,
-        statuses: List<SubscriptionStatus>,
-        history: List<com.celzero.bravedns.database.SubscriptionStateHistory>,
-        entitlementJson: String? = null,
-        deviceIdsByAccountId: Map<String, String> = emptyMap(),
-    ): String {
-        // Use plain ASCII separators only: Unicode box-drawing characters (===, ---, arrows)
-        // get mangled by email clients and devices that mis-detect encoding.
-        val heavy = "===========================================================\n"
-        val light = "-----------------------------------------------------------\n"
-        val sb = StringBuilder()
-        val now = formatTs(System.currentTimeMillis())
-        val versionName = appVersionName()
-
-        sb.append(heavy)
-        sb.append("  RPN DIAGNOSTIC REPORT\n")
-        sb.append(heavy)
-        sb.append("Generated   : $now\n")
-        sb.append("App version : $versionName\n")
-        sb.append("Flavour     : ${appFlavour()}\n")
-        sb.append("Device      : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n")
-        sb.append("Android     : ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n")
-        sb.append("Package     : $packageName\n")
-        sb.append("\n")
-
-        sb.append(light)
-        sb.append("  USER DESCRIPTION\n")
-        sb.append(light)
-        if (category != null) sb.append("Category : $category\n")
-        sb.append(description.ifEmpty { "(no description provided)" })
-        sb.append("\n\n")
-
-        sb.append(light)
-        sb.append("  SUBSCRIPTION STATUS (${statuses.size} row(s))\n")
-        sb.append(light)
-        if (statuses.isEmpty()) {
-            sb.append("  No subscription records found.\n")
-        } else {
-            statuses.forEachIndexed { idx, s ->
-                sb.append("\n  -- Row ${idx + 1} ----------------------------------\n")
-                sb.append("  id               : ${s.id}\n")
-                sb.append("  status           : ${SubscriptionStatus.SubscriptionState.fromId(s.status).name} (${s.status})\n")
-                sb.append("  productId        : ${s.productId}\n")
-                sb.append("  planId           : ${s.planId}\n")
-                sb.append("  productTitle     : ${s.productTitle}\n")
-                sb.append("  purchaseToken    : ${s.purchaseToken}\n")
-                sb.append("  orderId          : ${s.orderId.ifEmpty { "N/A" }}\n")
-                // accountId: max 12 chars visible, rest redacted
-                sb.append("  accountId        : ${redactId(s.accountId)}\n")
-                val deviceId = if (SubscriptionStatus.hasDeviceId(s.deviceId)) {
-                    deviceIdsByAccountId[s.accountId].orEmpty()
-                } else {
-                    ""
-                }
-                sb.append("  deviceId         : ${SupportDiagnostics.redactDid(deviceId)}\n")
-                sb.append("  purchaseTime     : ${formatTs(s.purchaseTime)}\n")
-                sb.append("  billingExpiry    : ${formatTs(s.billingExpiry)}\n")
-                sb.append("  accountExpiry    : ${formatTs(s.accountExpiry)}\n")
-                sb.append("  lastUpdatedTs    : ${formatTs(s.lastUpdatedTs)}\n")
-                sb.append("  previousProductId: ${s.previousProductId.ifEmpty { "N/A" }}\n")
-                sb.append("  previousToken    : ${s.previousPurchaseToken.ifEmpty { "N/A" }}\n")
-                sb.append("  replacedAt       : ${if (s.replacedAt > 0) formatTs(s.replacedAt) else "N/A"}\n")
-                // sessionToken truncated to 32 chars - it can be very long
-                val tokenDisplay = if (s.sessionToken.length > 32)
-                    s.sessionToken.take(32) + "..." else s.sessionToken
-                sb.append("  sessionToken     : $tokenDisplay\n")
-            }
-        }
-        sb.append("\n")
-
-        sb.append(light)
-        sb.append("  STATE HISTORY (${history.size} of last $MAX_HISTORY_ENTRIES)\n")
-        sb.append(light)
-        if (history.isEmpty()) {
-            sb.append("  No history records found.\n")
-        } else {
-            history.forEach { h ->
-                val from = SubscriptionStatus.SubscriptionState.fromId(h.fromState).name.removePrefix("STATE_")
-                val to   = SubscriptionStatus.SubscriptionState.fromId(h.toState).name.removePrefix("STATE_")
-                sb.append("  ${formatTs(h.timestamp)}  $from -> $to")
-                if (!h.reason.isNullOrBlank()) sb.append("  [${h.reason}]")
-                sb.append("\n")
-            }
-        }
-        sb.append("\n")
-
-        if (!entitlementJson.isNullOrBlank()) {
-            sb.append(light)
-            sb.append("  ENTITLEMENT JSON\n")
-            sb.append(light)
-            sb.append(entitlementJson)
-            sb.append("\n\n")
-        }
-
-        sb.append(heavy)
-        sb.append("  END OF REPORT\n")
-        sb.append(heavy)
-
-        return sb.toString()
-    }
-
-    /**
-     * All subscription data, stats, and history are in the attached diagnostic file.
-     */
-    private fun buildEmailBody(
-        description: String,
-        category: String?,
-        supportStatus: SubscriptionStatus?,
-    ): String {
-        val sb = StringBuilder()
-
-        sb.append("Hello Rethink Support,\n\n")
-
-        if (category != null) {
-            sb.append("Issue category: $category\n\n")
-        }
-
-        sb.append(
-            description.ifEmpty { "(No description provided, please see the attached diagnostic file for details.)" }
-        )
-
-        sb.append("\n\n")
-        sb.append("--- App info ---\n")
-        sb.append("App version : ${appVersionName()}\n")
-        sb.append("Flavour     : ${appFlavour()}\n")
-        sb.append("Android     : ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n")
-        sb.append("\n")
-        sb.append(SupportDiagnostics.formatAccountInfo(supportStatus))
-        sb.append("Subscription status, state history, proxy statistics, and available recent console logs\n")
-        sb.append("are included in the attached diagnostic ZIP.\n\n")
-        sb.append("--\nSent via RPN Support")
-
-        return sb.toString()
     }
 
     private fun prepareWirelogAttachment(otherAttachmentsSize: Long): ByteArray? {
@@ -827,42 +697,6 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
             Logger.e(LOG_TAG_UI, "$TAG launchEmailIntent error: ${e.message}", e)
             Toast.makeText(this, getString(R.string.support_error_email), Toast.LENGTH_LONG).show()
         }
-    }
-
-    /** Returns the app version name, falling back to "?" on error. */
-    private fun appVersionName(): String =
-        runCatching { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" }
-            .getOrElse { "?" }
-
-    /**
-     * Returns the distribution channel of the installed build: "play",
-     * "fdroid", "website", "izzy", "alpha" or "unknown". IzzyOnDroid builds
-     * use the fdroid flavor with an ".izzy" application id suffix, similar to
-     * the ".alpha" suffix used by alpha builds.
-     */
-    private fun appFlavour(): String {
-        return when {
-            packageName.contains(".izzy") -> "izzy"
-            packageName.contains(".alpha") -> Constants.BUILD_TYPE_ALPHA
-            Utilities.isPlayStoreFlavour() -> Constants.FLAVOR_PLAY
-            Utilities.isFdroidFlavour() -> Constants.FLAVOR_FDROID
-            Utilities.isWebsiteFlavour() -> Constants.FLAVOR_WEBSITE
-            else -> BuildConfig.FLAVOR_releaseChannel
-        }
-    }
-
-    /**
-     * Redacts a sensitive ID (accountId, cid, etc.) so that at most the first
-     * 12 characters are visible and the rest is replaced with "***".
-     *
-     * Examples:
-     *   "37e3d67bc99b89eb4ac600f7ffdb4019" → "37e3d67bc99b***"
-     *   "short123" → "short123"  (≤12 chars shown as-is)
-     *   "" → "-"
-     */
-    private fun redactId(id: String): String {
-        if (id.isEmpty()) return "N/A"
-        return if (id.length > 12) "${id.take(12)}***" else id
     }
 
     private fun setLoading(loading: Boolean) {

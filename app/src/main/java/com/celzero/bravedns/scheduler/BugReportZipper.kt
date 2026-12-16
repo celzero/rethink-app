@@ -91,12 +91,16 @@ object BugReportZipper {
 
         val zipFile = getZipFile(dir) ?: return constructFileName(filePath, null)
         zipFile.use { zf ->
-            val nextFileNumber = zf.entries().toList().count()
+            val reportEntries =
+                zf.entries().toList().filter { it.name.startsWith(BUG_REPORT_FILE_NAME) }
+            val nextFileNumber = reportEntries.size
 
             if (nextFileNumber >= BUG_REPORT_MAX_FILES_ALLOWED) {
-                val f = File(getOldestEntry(zf))
-                val fileName = Files.getNameWithoutExtension(f.name)
-                return constructFileName(filePath, fileName)
+                val oldestName = reportEntries.minByOrNull { it.time }?.name
+                if (oldestName != null) {
+                    val fileName = Files.getNameWithoutExtension(File(oldestName).name)
+                    return constructFileName(filePath, fileName)
+                }
             }
             return constructFileName(filePath, BUG_REPORT_FILE_NAME + nextFileNumber)
         }
@@ -599,10 +603,7 @@ object BugReportZipper {
             return "[REDACTED]"
         }
         val raw = value?.toString() ?: return "null"
-        if (key.equals("http_proxy_ipaddress", ignoreCase = true)) {
-            return raw.replace(Regex("^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#]*@"), "$1")
-        }
-        return raw
+        return raw.replace(Regex("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#@\\s]*@"), "$1")
     }
 
     suspend fun dumpPrefs(prefs: SharedPreferences, file: File) {

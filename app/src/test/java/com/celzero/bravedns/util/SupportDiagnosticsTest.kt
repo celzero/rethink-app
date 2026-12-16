@@ -161,4 +161,44 @@ class SupportDiagnosticsTest {
             TimeZone.setDefault(originalTz)
         }
     }
+
+    @Test
+    fun accountInfoAndReportPreserveFullCidWhileRedactingPurchaseTokensToEightChars() {
+        val ctx = mockk<Context>(relaxed = true)
+        every { ctx.packageName } returns "com.celzero.bravedns"
+        val fullCid = "cid-full-0123456789abcdef"
+        val fullToken = "tok_12345678_secret_suffix_alpha"
+        val fullPrevToken = "prev_9876543_secret_suffix_beta"
+        val fullSessionToken = "sess_abcdefg_secret_suffix_gamma"
+
+        val status = SubscriptionStatus().apply {
+            accountId = fullCid
+            orderId = "GPA.9999-8888-7777"
+            productId = InAppBillingHandler.STD_PRODUCT_ID
+            purchaseToken = fullToken
+            previousPurchaseToken = fullPrevToken
+            sessionToken = fullSessionToken
+        }
+
+        val accountInfo = SupportDiagnostics.formatAccountInfo(status)
+        assertTrue(accountInfo.contains("Account (CID): $fullCid"))
+
+        val report = SupportDiagnostics.buildDiagnosticText(
+            ctx = ctx,
+            description = "Missing entitlement",
+            category = "RPN",
+            statuses = listOf(status),
+            history = emptyList(),
+            entitlementJson = """{"cid":"$fullCid","status":"ok"}"""
+        )
+
+        assertTrue(report.contains("accountId        : $fullCid"))
+        assertTrue(report.contains(""""cid":"$fullCid""""))
+        assertTrue(report.contains("purchaseToken    : tok_1234..."))
+        assertTrue(report.contains("previousToken    : prev_987..."))
+        assertTrue(report.contains("sessionToken     : sess_abc..."))
+        assertFalse(report.contains("secret_suffix_alpha"))
+        assertFalse(report.contains("secret_suffix_beta"))
+        assertFalse(report.contains("secret_suffix_gamma"))
+    }
 }
