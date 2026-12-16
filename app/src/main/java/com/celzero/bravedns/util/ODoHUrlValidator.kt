@@ -45,10 +45,25 @@ object ODoHUrlValidator {
             val uri = URI(url)
             uri.scheme.equals("https", ignoreCase = true) &&
                 !uri.host.isNullOrEmpty() &&
+                !hasUnescapedIpv6ScopeSeparator(uri) &&
                 (uri.port == -1 || uri.port in 1..65535)
         } catch (e: URISyntaxException) {
             false
         }
+    }
+
+    private fun hasUnescapedIpv6ScopeSeparator(uri: URI): Boolean {
+        val authority = uri.rawAuthority ?: return false
+        val hostAuthority = authority.substringAfterLast('@')
+        val openBracket = hostAuthority.indexOf('[')
+        val closeBracket = hostAuthority.indexOf(']', openBracket + 1)
+        if (openBracket < 0 || closeBracket < 0) return false
+
+        // Android URI accepts a raw '%' here, but Go's URL parser rejects it and Firestack
+        // can then treat the configured proxy as absent. RFC 6874 encodes the separator as %25.
+        val ipv6Literal = hostAuthority.substring(openBracket + 1, closeBracket)
+        val scopeSeparator = ipv6Literal.indexOf('%')
+        return scopeSeparator >= 0 && !ipv6Literal.startsWith("%25", scopeSeparator)
     }
 
     fun isValidHttpsResolverUrl(url: String): Boolean {
