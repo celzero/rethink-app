@@ -23,6 +23,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.spyk
 import io.mockk.unmockkAll
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -961,5 +962,37 @@ class BillingBackendClientTest : KoinTest {
         check(lastReq.header("x-rethink-app-did-token") == null) {
             "cleared didTokenProd must not be sent after recovery, got ${lastReq.header("x-rethink-app-did-token")}"
         }
+    }
+
+    @Test
+    fun `buildFallbackInterceptor does not retry fallback URL when call is cancelled`() {
+        val method = BillingBackendClient::class.java.getDeclaredMethod(
+            "buildFallbackInterceptor",
+            String::class.java,
+            String::class.java
+        ).apply { isAccessible = true }
+        val interceptor = method.invoke(
+            client,
+            "https://primary.example/",
+            "https://fallback.example/"
+        ) as Interceptor
+
+        val request = Request.Builder().url("https://primary.example/d/acc").build()
+        val mockCall = mockk<okhttp3.Call>()
+        every { mockCall.isCanceled() } returns true
+        val mockChain = mockk<Interceptor.Chain>()
+        every { mockChain.request() } returns request
+        every { mockChain.call() } returns mockCall
+        every { mockChain.proceed(any()) } throws java.io.IOException("Canceled")
+
+        var caught: java.io.IOException? = null
+        try {
+            interceptor.intercept(mockChain)
+        } catch (e: java.io.IOException) {
+            caught = e
+        }
+
+        check(caught != null) { "expected cancelled IOException to be rethrown" }
+        verify(exactly = 1) { mockChain.proceed(any()) }
     }
 }

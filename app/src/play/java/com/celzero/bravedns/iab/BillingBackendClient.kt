@@ -1525,6 +1525,9 @@ class BillingBackendClient(
                 response
             }
         } catch (e: IOException) {
+            if (chain.call().isCanceled()) {
+                throw e
+            }
             Logger.w(LOG_IAB, "$TAG fallback: network error (${e.message}) on ${request.url}, retrying with fallback URL")
             val fallbackRequest = request.newBuilder()
                 .url(request.url.toString().replace(baseUrl, fallbackUrl))

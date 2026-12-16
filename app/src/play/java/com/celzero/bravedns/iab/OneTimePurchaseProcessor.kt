@@ -67,7 +67,8 @@ internal class OneTimePurchaseProcessor(
     private val reconcileCidDid: suspend (accountId: String) -> Unit,
     private val validatePayloadAndFetchIfRequired: suspend (purchaseDtl: PurchaseDetail) -> PurchaseDetail,
     private val onPurchaseSucceeded: ((purchase: Purchase) -> Unit)? = null,
-    private val onPurchasePending: ((purchase: Purchase) -> Unit)? = null
+    private val onPurchasePending: ((purchase: Purchase) -> Unit)? = null,
+    private val onAckFailed: ((purchase: Purchase, reason: String) -> Unit)? = null
 ) {
 
     companion object {
@@ -186,7 +187,8 @@ internal class OneTimePurchaseProcessor(
         )
 
         val withStoredIdentity = preserveStoredPlanAndExpiry(purchaseDtl, storedDetail)
-        val orderHistoryDetail = enrichFromOrderHistory(withStoredIdentity)
+        val allowCooldownWrite = purchase.isAcknowledged || serverAckPayload.isNotEmpty()
+        val orderHistoryDetail = enrichFromOrderHistory(withStoredIdentity, allowCooldownWrite)
         val now = System.currentTimeMillis()
         if (orderHistoryDetail.expiryTime < now) {
             logd(mname, "INAPP purchase expired: productId=$productId, " +
@@ -247,22 +249,33 @@ internal class OneTimePurchaseProcessor(
     private fun preservePlanAndExpiry(
         validatedDetail: PurchaseDetail,
         planDetail: PurchaseDetail
-    ): PurchaseDetail = validatedDetail.copy(
-        planId = planDetail.planId,
-        productTitle = planDetail.productTitle,
-        planTitle = planDetail.planTitle,
-        expiryTime = planDetail.expiryTime,
-        windowDays = planDetail.windowDays,
-        accountId = planDetail.accountId.ifBlank { validatedDetail.accountId },
-        deviceId = planDetail.deviceId.ifBlank { validatedDetail.deviceId },
-        isPlanIdServerConfirmed = planDetail.isPlanIdServerConfirmed
-    )
+    ): PurchaseDetail {
+        val resolvedExpiry = when {
+            validatedDetail.expiryTime > planDetail.expiryTime &&
+                validatedDetail.expiryTime != Long.MAX_VALUE -> validatedDetail.expiryTime
+            planDetail.expiryTime > 0L && planDetail.expiryTime != Long.MAX_VALUE -> planDetail.expiryTime
+            else -> validatedDetail.expiryTime
+        }
+        return validatedDetail.copy(
+            planId = planDetail.planId,
+            productTitle = planDetail.productTitle,
+            planTitle = planDetail.planTitle,
+            expiryTime = resolvedExpiry,
+            windowDays = planDetail.windowDays,
+            accountId = planDetail.accountId.ifBlank { validatedDetail.accountId },
+            deviceId = planDetail.deviceId.ifBlank { validatedDetail.deviceId },
+            isPlanIdServerConfirmed = planDetail.isPlanIdServerConfirmed
+        )
+    }
 
     /**
      * Corrects planId/title/expiry from the server order history's purchaseOptionId.
      * Skip paths reapply the recorded correction so later reconstructions keep it.
      */
-    private suspend fun enrichFromOrderHistory(purchaseDtl: PurchaseDetail): PurchaseDetail =
+    private suspend fun enrichFromOrderHistory(
+        purchaseDtl: PurchaseDetail,
+        allowCooldownWrite: Boolean = true
+    ): PurchaseDetail =
         orderHistoryMutex.withLock {
             val mname = "enrichFromOrderHistory"
             val token = purchaseDtl.purchaseToken
@@ -272,7 +285,9 @@ internal class OneTimePurchaseProcessor(
             val now = System.currentTimeMillis()
             val last = orderHistoryAttempts[token] ?: 0L
             if (now - last < ORDER_HISTORY_RETRY_MS) return@withLock purchaseDtl
-            orderHistoryAttempts[token] = now
+            if (allowCooldownWrite) {
+                orderHistoryAttempts[token] = now
+            }
 
             val entry = try {
                 fetchRecentOneTimeOrder(purchaseDtl.accountId, token)
@@ -447,6 +462,10 @@ internal class OneTimePurchaseProcessor(
             else -> acknowledgeWithRetry(accountId, deviceId, purchase)
         }
 
+        if (ackResult is AckResult.Success) {
+            orderHistoryAttempts.remove(purchase.purchaseToken)
+        }
+
         val currentStoredDetail = subscriptionStateMachine.getPersistedInAppPurchaseDetail(purchase.purchaseToken)
             ?.let { detail ->
                 if (purchaseCid.accountId.isBlank()) detail
@@ -489,9 +508,16 @@ internal class OneTimePurchaseProcessor(
 
             is AckResult.PermanentFailure -> {
                 loge(mname, "server ack permanent failure: ${ackResult.reason}")
-                subscriptionStateMachine.serverAckFailed(
+                val transitioned = subscriptionStateMachine.serverAckFailed(
                     "Server acknowledgement failed: ${ackResult.reason}"
                 )
+                if (!transitioned) {
+                    try {
+                        onAckFailed?.invoke(purchase, ackResult.reason)
+                    } catch (e: Exception) {
+                        loge(mname, "onAckFailed callback failed (non-fatal): ${e.message}", e)
+                    }
+                }
             }
         }
     }
@@ -530,6 +556,8 @@ internal class OneTimePurchaseProcessor(
 
             val (ackOk, payload) = try {
                 acknowledgePurchase(accountId, deviceId, purchase.purchaseToken, ProductType.INAPP)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 loge(mname, "exception during ack attempt $attempt: ${e.message}", e)
                 // Network exception

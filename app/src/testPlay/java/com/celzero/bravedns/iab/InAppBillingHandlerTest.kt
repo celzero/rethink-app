@@ -43,8 +43,11 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlin.coroutines.Continuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -152,6 +155,10 @@ class InAppBillingHandlerTest : KoinTest {
         @Suppress("UNCHECKED_CAST")
         val initFlag = getPrivateField<java.util.concurrent.atomic.AtomicBoolean>(InAppBillingHandler, "isInitialized")
         initFlag.set(false)
+        getPrivateField<java.util.concurrent.atomic.AtomicInteger>(
+            InAppBillingHandler,
+            "preFlightPurchaseLaunchCount"
+        ).set(0)
     }
 
     @After
@@ -1986,6 +1993,166 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify(exactly = 1) { mockStateMachine.startPurchase() }
         coVerify(exactly = 0) { mockStateMachine.purchaseFailed(any(), any()) }
     }
+
+    @Test
+    fun `purchaseSubs cancellation during resolveIdentity reverts PurchaseInitiated under NonCancellable`() =
+        runTest {
+            every { mockStateMachine.canMakePurchase() } returns true
+            coEvery { mockStateMachine.startPurchase() } returns true
+
+            val resolveEntered = CompletableDeferred<Unit>()
+            var revertedViaNonCancellable = false
+            coEvery { mockBillingBackendClient.resolveIdentity() } coAnswers {
+                resolveEntered.complete(Unit)
+                awaitCancellation()
+            }
+            coEvery { mockStateMachine.purchaseFlowCancelled() } coAnswers {
+                // Suspend inside the mock so a missing withContext(NonCancellable) fails immediately.
+                kotlinx.coroutines.yield()
+                revertedViaNonCancellable = true
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val storeList =
+                getPrivateField<java.util.concurrent.CopyOnWriteArrayList<QueryProductDetail>>(
+                    InAppBillingHandler,
+                    "storeProductDetails"
+                )
+            val mockOffer = mockk<ProductDetails.SubscriptionOfferDetails>(relaxed = true).apply {
+                every { offerToken } returns "offer-tok-cancel"
+            }
+            storeList.add(
+                QueryProductDetail(
+                    productDetail = ProductDetail(
+                        productId = InAppBillingHandler.STD_PRODUCT_ID,
+                        planId = "plan-cancel",
+                        productTitle = "Monthly",
+                        productType = BillingClient.ProductType.SUBS,
+                        pricingDetails = emptyList()
+                    ),
+                    productDetails = mockk(relaxed = true),
+                    offerDetails = mockOffer,
+                    oneTimeOfferDetails = null
+                )
+            )
+            try {
+                val mockActivity = mockk<Activity>(relaxed = true)
+                val job = launch {
+                    InAppBillingHandler.purchaseSubs(
+                        mockActivity,
+                        InAppBillingHandler.STD_PRODUCT_ID,
+                        "plan-cancel"
+                    )
+                }
+                resolveEntered.await()
+                job.cancelAndJoin()
+
+                assertTrue(job.isCancelled)
+                assertTrue(revertedViaNonCancellable)
+                coVerify(exactly = 1) { mockStateMachine.purchaseFlowCancelled() }
+                coVerify(exactly = 0) { mockStateMachine.purchaseFailed(any(), any()) }
+            } finally {
+                storeList.clear()
+            }
+        }
+
+    @Test
+    fun `purchaseSubs cancellation during startPurchase reverts PurchaseInitiated under NonCancellable`() =
+        runTest {
+            every { mockStateMachine.canMakePurchase() } returns true
+            val startEntered = CompletableDeferred<Unit>()
+            var revertedViaNonCancellable = false
+            coEvery { mockStateMachine.startPurchase() } coAnswers {
+                startEntered.complete(Unit)
+                awaitCancellation()
+            }
+            coEvery { mockStateMachine.purchaseFlowCancelled() } coAnswers {
+                kotlinx.coroutines.yield()
+                revertedViaNonCancellable = true
+            }
+
+            val mockActivity = mockk<Activity>(relaxed = true)
+            val job = launch {
+                InAppBillingHandler.purchaseSubs(
+                    mockActivity,
+                    InAppBillingHandler.STD_PRODUCT_ID,
+                    "plan-start-cancel"
+                )
+            }
+            startEntered.await()
+            job.cancelAndJoin()
+
+            assertTrue(job.isCancelled)
+            assertTrue(revertedViaNonCancellable)
+            coVerify(exactly = 1) { mockStateMachine.purchaseFlowCancelled() }
+            coVerify(exactly = 0) { mockStateMachine.purchaseFailed(any(), any()) }
+        }
+
+    @Test
+    fun `reconcileStalePurchaseInitiated queries Play and reverts PurchaseInitiated when Play returns no purchases`() =
+        runTest {
+            val state = SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated
+            every { mockStateMachine.currentMachineState() } returns state
+            val listenerSlot = slot<PurchasesResponseListener>()
+            every {
+                mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), capture(listenerSlot))
+            } just Runs
+            val okResult = BillingResult.newBuilder()
+                .setResponseCode(BillingClient.BillingResponseCode.OK)
+                .build()
+
+            var result: Boolean? = null
+            val job = launch(Dispatchers.IO) {
+                result = InAppBillingHandler.reconcileStalePurchaseInitiated()
+            }
+
+            awaitUntil { listenerSlot.isCaptured }
+            val inappListener = listenerSlot.captured
+            inappListener.onQueryPurchasesResponse(okResult, emptyList())
+            awaitUntil { listenerSlot.captured !== inappListener }
+            listenerSlot.captured.onQueryPurchasesResponse(okResult, emptyList())
+
+            awaitUntil { result != null }
+            assertTrue(job.isCompleted)
+            assertEquals(true, result)
+            coVerify(exactly = 1) { mockStateMachine.purchaseFlowCancelled() }
+        }
+
+    @Test
+    fun `reconcileStalePurchaseInitiated returns false without querying Play when state is not PurchaseInitiated`() =
+        runTest {
+            every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+
+            val result = InAppBillingHandler.reconcileStalePurchaseInitiated()
+
+            assertFalse(result)
+            verify(exactly = 0) {
+                mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+            }
+            coVerify(exactly = 0) { mockStateMachine.purchaseFlowCancelled() }
+        }
+
+    @Test
+    fun `reconcileStalePurchaseInitiated returns false without reverting when pre-flight launch is active`() =
+        runTest {
+            every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated
+            val counter = getPrivateField<java.util.concurrent.atomic.AtomicInteger>(
+                InAppBillingHandler,
+                "preFlightPurchaseLaunchCount"
+            )
+            counter.incrementAndGet()
+            try {
+                assertTrue(InAppBillingHandler.isPreFlightPurchaseLaunchActive())
+                val result = InAppBillingHandler.reconcileStalePurchaseInitiated()
+                assertFalse(result)
+                verify(exactly = 0) {
+                    mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+                }
+                coVerify(exactly = 0) { mockStateMachine.purchaseFlowCancelled() }
+            } finally {
+                counter.decrementAndGet()
+            }
+        }
 
     // =========================================================================
     // 13. Purchase Flow - purchaseOneTime

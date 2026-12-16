@@ -248,7 +248,9 @@ data class ResponseErr(
      * is no longer active.  Callers should expire the local purchase rather than preserving it.
      */
     val isSubscriptionExpired: Boolean
-        get() = linkedPurchaseId.isNullOrBlank() && state == "SUBSCRIPTION_STATE_EXPIRED"
+        get() = linkedPurchaseId.isNullOrBlank() &&
+            (state == "SUBSCRIPTION_STATE_EXPIRED" ||
+                error.equals("subscription expired", ignoreCase = true))
 
     /**
      * True when the server authoritatively refused entitlement for this purchase token

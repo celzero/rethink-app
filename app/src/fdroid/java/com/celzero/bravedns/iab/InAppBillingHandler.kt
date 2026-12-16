@@ -203,6 +203,12 @@ object InAppBillingHandler {
 
     /** Returns an empty byte array: F-Droid build has no test purchase payload. */
     fun getTestPurchasePayloadBytes(): ByteArray = ByteArray(0)
+
+    /** No-op: F-Droid build has no active pre-flight purchase launch. */
+    fun isPreFlightPurchaseLaunchActive(): Boolean = false
+
+    /** No-op: F-Droid build has no Play purchase state to reconcile. */
+    suspend fun reconcileStalePurchaseInitiated(): Boolean = false
 }
 
 
