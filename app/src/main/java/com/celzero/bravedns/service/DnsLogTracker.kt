@@ -263,7 +263,7 @@ internal constructor(
                 } else {
                     appNames[0]
                 }
-                val pkgName = FirewallManager.getPackageNameByAppName(appNames[0])
+                val pkgName = FirewallManager.getPackageNameByUid(transaction.uid)
                 dnsLog.packageName = pkgName ?: EMPTY_PACKAGE_NAME
             } else {
                 dnsLog.appName = context.getString(R.string.network_log_app_name_unnamed, transaction.uid.toString())
