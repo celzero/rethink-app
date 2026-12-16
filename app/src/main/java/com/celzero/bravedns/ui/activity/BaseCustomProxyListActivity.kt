@@ -104,12 +104,13 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
     override fun onResume() {
         super.onResume()
         restoreFrost(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme))
+        adapter.resumePolling(b.proxyListRecycler)
         refreshUiItems()
     }
 
     override fun onPause() {
         super.onPause()
-        adapter.stopPolling()
+        adapter.pausePolling()
     }
 
     override fun onDestroy() {
@@ -209,7 +210,7 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
         refreshJob?.cancel()
         refreshJob = lifecycleScope.launch {
             val items = withContext(Dispatchers.IO) {
-                appConfig.migrateCustomProxyAllAppsIfNeeded()
+                appConfig.migrateMultiProxyIfNeeded()
                 ProxyManager.ensureLoaded()
 
                 val protocolEnabled =

@@ -1185,7 +1185,14 @@ internal constructor(
     }
 
     private fun setCustomSocks5(enabled: Boolean) {
-        if (persistentState.customSocks5Enabled == enabled) return
+        val wasLegacy =
+            ProxyProvider.getProxyProvider(persistentState.proxyProvider).isProxyProviderCustom() &&
+                ProxyType.of(persistentState.proxyType).isSocks5Enabled()
+        if (!enabled && wasLegacy) {
+            persistentState.proxyProvider = ProxyProvider.NONE.name
+            persistentState.proxyType = ProxyType.NONE.name
+        }
+        if (persistentState.customSocks5Enabled == enabled && !wasLegacy) return
         persistentState.customSocks5Enabled = enabled
         persistentState.updateProxyStatus()
     }
@@ -1622,7 +1629,7 @@ internal constructor(
     }
 
     suspend fun activateCustomProxyEndpoint(endpoint: ProxyEndpoint): ProxyEndpoint {
-        migrateCustomProxyAllAppsIfNeeded()
+        migrateMultiProxyIfNeeded()
         val isHttp = endpoint.proxyMode == ProxyManager.ProxyMode.HTTP.value
         val prevActive = if (isHttp) getHttpProxyDetails() else getSocks5ProxyDetails()
         val prevFwdr = prevActive?.proxyAppName.orEmpty()
@@ -1680,6 +1687,7 @@ internal constructor(
     }
 
     suspend fun deactivateCustomProxy(mode: Int) {
+        migrateMultiProxyIfNeeded()
         val isHttp = mode == ProxyManager.ProxyMode.HTTP.value
         proxyEndpointRepository.clearSelectionForMode(mode)
         if (isHttp) {

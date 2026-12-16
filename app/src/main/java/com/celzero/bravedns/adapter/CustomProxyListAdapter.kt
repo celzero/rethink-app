@@ -113,6 +113,13 @@ class CustomProxyListAdapter(
         holder.bind(getItem(position))
     }
 
+    override fun onViewAttachedToWindow(holder: ProxyViewHolder) {
+        super.onViewAttachedToWindow(holder)
+        if (holder.isBoundActive()) {
+            registerStatusHolder(holder)
+        }
+    }
+
     override fun onViewDetachedFromWindow(holder: ProxyViewHolder) {
         super.onViewDetachedFromWindow(holder)
         unregisterStatusHolder(holder)
@@ -122,6 +129,21 @@ class CustomProxyListAdapter(
         super.onDetachedFromRecyclerView(recyclerView)
         statusTicker.cancel()
         activeHolders.clear()
+    }
+
+    fun pausePolling() {
+        statusTicker.cancel()
+    }
+
+    fun resumePolling(recyclerView: RecyclerView) {
+        activeHolders.clear()
+        for (i in 0 until recyclerView.childCount) {
+            val child = recyclerView.getChildAt(i)
+            val holder = recyclerView.getChildViewHolder(child) as? ProxyViewHolder ?: continue
+            if (holder.isBoundActive()) {
+                registerStatusHolder(holder)
+            }
+        }
     }
 
     fun stopPolling() {
@@ -174,7 +196,10 @@ class CustomProxyListAdapter(
     inner class ProxyViewHolder(private val b: ListItemCustomProxyBinding) :
         RecyclerView.ViewHolder(b.root) {
 
+        @Volatile
         private var boundItem: CustomProxyUiItem? = null
+
+        fun isBoundActive(): Boolean = boundItem?.isActive == true
         private val activeStrokePx: Int =
             TypedValue.applyDimension(
                     TypedValue.COMPLEX_UNIT_DIP,

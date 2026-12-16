@@ -136,6 +136,7 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
     companion object {
         private const val EXTRA_PROXY_MODE = "extra_proxy_mode"
         private const val EXTRA_ENDPOINT_ID = "extra_endpoint_id"
+        private const val STATE_ENDPOINT_ID = "state_endpoint_id"
         private const val STATE_HTTP_SCHEME = "state_http_scheme"
         private const val STATE_FWDR_PKG = "state_fwdr_pkg"
         private const val STATE_ALL_APPS = "state_all_apps"
@@ -178,7 +179,8 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
 
         proxyModeValue =
             intent.getIntExtra(EXTRA_PROXY_MODE, ProxyManager.ProxyMode.SOCKS5.value)
-        endpointId = intent.getIntExtra(EXTRA_ENDPOINT_ID, 0)
+        val initialEndpointId = intent.getIntExtra(EXTRA_ENDPOINT_ID, 0)
+        endpointId = savedInstanceState?.getInt(STATE_ENDPOINT_ID, initialEndpointId) ?: initialEndpointId
 
         if (savedInstanceState != null) {
             preservedHttpScheme =
@@ -209,6 +211,7 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putInt(STATE_ENDPOINT_ID, endpointId)
         outState.putString(STATE_HTTP_SCHEME, preservedHttpScheme)
         outState.putString(STATE_FWDR_PKG, currentFwdrPkg)
         outState.putBoolean(STATE_ALL_APPS, currentAllApps)
@@ -343,7 +346,7 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
     private fun loadInitialState(fillForm: Boolean) {
         val fwdrPkgOverride = if (fillForm) null else currentFwdrPkg
         lifecycleScope.launch(Dispatchers.IO) {
-            appConfig.migrateCustomProxyAllAppsIfNeeded()
+            appConfig.migrateMultiProxyIfNeeded()
             ProxyManager.ensureLoaded()
 
             val ep =
@@ -849,13 +852,18 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
         saveInProgress = true
         updateDirtyState()
 
-        val candidate = buildEndpointEntity(form, activate)
+        val candidate = buildEndpointEntity(form, activate = false)
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                // Save endpoint first, then sync per-profile allApps before activating so
-                // activateCustomProxyEndpoint reads the updated allApps flag immediately.
+                // For existing (potentially active) profiles, sync per-profile allApps before saving
+                // so notifyCustomProxyUpdated reads the updated allApps flag.
+                if (candidate.id > 0) {
+                    appConfig.setAllAppsForProxyProfile(proxyModeValue, candidate.id, currentAllApps)
+                }
                 val savedDraft = appConfig.saveCustomProxyEndpoint(candidate, activate = false)
-                appConfig.setAllAppsForProxyProfile(proxyModeValue, savedDraft.id, currentAllApps)
+                if (candidate.id <= 0) {
+                    appConfig.setAllAppsForProxyProfile(proxyModeValue, savedDraft.id, currentAllApps)
+                }
                 val profilePid = ProxyManager.customProxyId(proxyModeValue, savedDraft.id)
                 ProxyManager.updateProxyNameForProxyId(profilePid, savedDraft.proxyName)
 
@@ -1032,20 +1040,26 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
         if (saveInProgress) return
         saveInProgress = true
         lifecycleScope.launch(Dispatchers.IO) {
-            appConfig.deleteCustomProxyEndpoint(ep)
-            logEvent(
-                if (isHttp) "Custom HTTP Proxy deleted" else "Custom SOCKS5 Proxy deleted",
-                "id=${ep.id}, name=${ep.proxyName}",
-            )
-            withContext(Dispatchers.Main) {
-                saveInProgress = false
-                if (isFinishing || isDestroyed) return@withContext
-                showToastUiCentered(
-                    this@CustomProxyEditorActivity,
-                    getString(R.string.hsf_proxy_chip_removed_toast),
-                    Toast.LENGTH_SHORT,
+            try {
+                appConfig.deleteCustomProxyEndpoint(ep)
+                logEvent(
+                    if (isHttp) "Custom HTTP Proxy deleted" else "Custom SOCKS5 Proxy deleted",
+                    "id=${ep.id}, name=${ep.proxyName}",
                 )
-                finish()
+                withContext(Dispatchers.Main) {
+                    saveInProgress = false
+                    if (isFinishing || isDestroyed) return@withContext
+                    showToastUiCentered(
+                        this@CustomProxyEditorActivity,
+                        getString(R.string.hsf_proxy_chip_removed_toast),
+                        Toast.LENGTH_SHORT,
+                    )
+                    finish()
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    saveInProgress = false
+                }
             }
         }
     }
