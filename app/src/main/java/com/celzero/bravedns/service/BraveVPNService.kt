@@ -222,7 +222,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     @Volatile
     private var latestStartId: Int = -1
     private val vpnStopRequested = AtomicBoolean(false)
-    private val initializedCoFactories = ConcurrentHashMap.newKeySet<CoFactory<*>>()
+    private val initializedCoFactories: MutableSet<CoFactory<*>> = ConcurrentHashMap.newKeySet()
 
     private fun <T> lazyCoFactory(tag: String, defaultProvider: () -> T): Lazy<CoFactory<T>> = lazy {
         Daemons.ioDispatcher(tag, defaultProvider(), vpnScope).also { initializedCoFactories.add(it) }

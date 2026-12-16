@@ -88,7 +88,7 @@ object GlobalProxyHandler : KoinComponent {
 
     // Tracks proxy IDs currently being re-added by checkAndReadd() so re-entrant
     // GoVpnAdapter track() calls do not wipe attempts or backoff state.
-    private val readding = ConcurrentHashMap.newKeySet<String>()
+    private val readding: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     @Volatile private var job: Job? = null
 
