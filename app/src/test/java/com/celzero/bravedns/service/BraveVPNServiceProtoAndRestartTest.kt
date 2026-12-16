@@ -125,6 +125,7 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
         stopKoin()
         startKoin {
             modules(module {
+                single<CoroutineScope> { CoroutineScope(Dispatchers.Unconfined) }
                 single { appConfig }
                 single { orbotHelper }
                 single { persistentState }

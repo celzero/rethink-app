@@ -136,6 +136,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         mockkObject(IpRulesManager)
         startKoin {
             modules(module {
+                single<CoroutineScope> { CoroutineScope(Dispatchers.Unconfined) }
                 single { appConfig }
                 single { orbotHelper }
                 single { persistentState }
@@ -1921,6 +1922,21 @@ class BraveVPNServiceLifecycleTest : KoinTest {
         assertTrue("Expected serializer executor to shut down on destroy", serializerExec.isShutdown)
         assertTrue("Expected initialized CoFactory executor to shut down on destroy", bind4Factory.isShutdown())
         assertFalse("Untouched lazy CoFactory must not be initialized during destroy", dnsQueryDelegate.isInitialized())
+    }
+
+    @Test
+    fun `onDestroy clears dangling vpnAdapter and closes tunnel on appScope`() {
+        val service = serviceController.create().get()
+        val adapter = mockk<GoVpnAdapter>(relaxed = true)
+        val vpnAdapterField = BraveVPNService::class.java.getDeclaredField("vpnAdapter")
+        vpnAdapterField.isAccessible = true
+        vpnAdapterField.set(service, adapter)
+
+        serviceController.destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(vpnAdapterField.get(service))
+        coVerify(exactly = 1) { adapter.closeTun("onDestroy") }
     }
 
     @Test
