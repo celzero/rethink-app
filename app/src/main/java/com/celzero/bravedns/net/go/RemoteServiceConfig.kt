@@ -161,7 +161,7 @@ data class RemoteServiceConfig(
             for ((rawKey, pair) in configuredPorts) {
                 val normalizedKey = normalizeServerKey(rawKey)
                 for (type in GoVpnAdapter.RemoteServiceType.entries) {
-                    if (normalizedKey == normalizedTarget && type == targetType) continue
+                    if (normalizedKey.equals(normalizedTarget, ignoreCase = true) && type == targetType) continue
                     if (pair.portFor(type) == port) {
                         return RemoteServicePortConflict(normalizedKey, type, port)
                     }
@@ -170,7 +170,7 @@ data class RemoteServiceConfig(
 
             for ((activeKey, activePort) in runningPorts) {
                 val normalizedKey = normalizeServerKey(activeKey.serverKey)
-                if (normalizedKey == normalizedTarget && activeKey.type == targetType) continue
+                if (normalizedKey.equals(normalizedTarget, ignoreCase = true) && activeKey.type == targetType) continue
                 if (activePort == port) {
                     return RemoteServicePortConflict(normalizedKey, activeKey.type, port)
                 }
@@ -233,7 +233,9 @@ data class RemoteServiceConfig(
                     GoVpnAdapter.RemoteServiceType.HTTP -> autoHttpPort
                 }
             }
-            return parseServerPortsJson(serverPortsJson)[norm]?.portFor(type) ?: AUTO_PORT
+            val ports = parseServerPortsJson(serverPortsJson)
+            val entry = ports[norm] ?: ports.entries.firstOrNull { it.key.equals(norm, ignoreCase = true) }?.value
+            return entry?.portFor(type) ?: AUTO_PORT
         }
 
         private fun parseStoredPort(obj: JsonObject, field: String): Int {
@@ -260,7 +262,7 @@ data class RemoteServiceConfig(
          * Rejects port `0` and rejects public/CGNAT addresses so an upstream proxy's
          * remote endpoint can never be mistaken for the local listener port.
          */
-        fun extractLocalBoundPort(addr: String): String {
+        fun extractLocalBoundPort(addr: String, expectedBindHost: String = ""): String {
             if (addr.isBlank()) return ""
             val rawPort = addr.substringAfterLast(':', missingDelimiterValue = "")
             val port = rawPort.toIntOrNull() ?: return ""
@@ -270,7 +272,9 @@ data class RemoteServiceConfig(
             if (rawHost.isEmpty()) return port.toString()
 
             val ip = parseLiteralIp(rawHost) ?: return ""
-            return if (isLocalBindIp(ip)) port.toString() else ""
+            if (isLocalBindIp(ip)) return port.toString()
+            val expected = parseLiteralIp(expectedBindHost.trim())
+            return if (expected != null && ip == expected) port.toString() else ""
         }
 
         fun isLoopbackIp(ip: String?): Boolean {

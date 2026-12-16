@@ -316,10 +316,10 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
             return
         }
         val map = RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson).toMutableMap()
+        val matchingKeys = map.keys.filter { it.equals(norm, ignoreCase = true) }
+        matchingKeys.forEach { map.remove(it) }
         val pair = RemoteServicePortPair(socks5Port = socks5Port, httpPort = httpPort)
-        if (pair.isAllAuto) {
-            map.remove(norm)
-        } else {
+        if (!pair.isAllAuto) {
             map[norm] = pair
         }
         remoteSvcServerPortsJson = RemoteServiceConfig.encodeServerPortsJson(map)
@@ -329,7 +329,9 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
         if (norm == RemoteServiceConfig.AUTO_KEY) return
         val map = RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson).toMutableMap()
-        if (map.remove(norm) != null) {
+        val matchingKeys = map.keys.filter { it.equals(norm, ignoreCase = true) }
+        if (matchingKeys.isNotEmpty()) {
+            matchingKeys.forEach { map.remove(it) }
             remoteSvcServerPortsJson = RemoteServiceConfig.encodeServerPortsJson(map)
         }
     }
@@ -342,6 +344,11 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         serverKey: String,
         type: GoVpnAdapter.RemoteServiceType
     ): RemoteServiceConfig? {
+        val hasHalfSocksAuth = remoteSvcSocks5User.isNotBlank() != remoteSvcSocks5Password.isNotBlank()
+        val hasHalfHttpAuth = remoteSvcHttpUser.isNotBlank() != remoteSvcHttpPassword.isNotBlank()
+        if (!hasRemoteServiceGlobalAuth() && (hasHalfSocksAuth || hasHalfHttpAuth)) {
+            return null
+        }
         val config = RemoteServiceConfig(
             port = getRemoteServicePort(serverKey, type),
             userName = getRemoteServiceGlobalUser(),
@@ -858,7 +865,11 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
                 WireguardManager.isAnyWgActive() ||
                 AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
                     AppConfig.ProxyProvider.WIREGUARD
-        val s5On = customSocks5Enabled
+        val s5On =
+            customSocks5Enabled ||
+                (AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.CUSTOM &&
+                    AppConfig.ProxyType.of(proxyType).isSocks5Enabled())
         val httpOn =
             customHttpEnabled ||
                 (AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==

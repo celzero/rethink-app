@@ -26,48 +26,147 @@ import com.celzero.bravedns.util.Protocol
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.ServerSummary
 import com.celzero.firestack.backend.Tab
+import inet.ipaddr.IPAddress
 import inet.ipaddr.IPAddressString
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
+import java.net.InetAddress
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 object RemoteServiceFlowManager : KoinComponent {
     private const val TAG = "RemoteServiceFlowManager"
     private const val ORPHANED_SESSION_MSG = "session ended"
+    private const val LOG_CHANNEL_CAPACITY = 2048
 
     private val svcConnCounter = AtomicLong(0L)
+    @Volatile
+    private var activeLanPrefixes: Set<IPAddress> = emptySet()
 
-    // Single-threaded looper ensures svcRoute commits before onSvcComplete.
+    private sealed interface LogEvent {
+        data class RouteInsert(val entry: RemoteServiceLog) : LogEvent
+        data class CompleteUpdate(
+            val connId: String,
+            val serviceId: String,
+            val serviceType: String,
+            val proxyId: String,
+            val downloadBytes: Long,
+            val uploadBytes: Long,
+            val durationMs: Long,
+            val message: String,
+            val allowFallbackInsert: Boolean,
+        ) : LogEvent
+        data object MarkOrphaned : LogEvent
+        data class Flush(val ack: CompletableDeferred<Unit>) : LogEvent
+    }
+
+    // Single-threaded looper + bounded channel ensures FIFO ordering and bounds RAM under floods.
     private val logLooper = Daemons.make("svcl")
     private val logScope = CoroutineScope(SupervisorJob() + logLooper)
+    private val logChannel = Channel<LogEvent>(
+        capacity = LOG_CHANNEL_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    ).also { ch ->
+        logScope.launch(CoroutineName("svcLogDrainer")) {
+            for (event in ch) {
+                processLogEvent(event)
+            }
+        }
+    }
+
+    private suspend fun processLogEvent(event: LogEvent) {
+        if (event is LogEvent.Flush) {
+            event.ack.complete(Unit)
+            return
+        }
+        val repo = koinGetOrNull<RemoteServiceLogRepository>() ?: return
+        try {
+            when (event) {
+                is LogEvent.RouteInsert -> repo.insert(event.entry)
+                is LogEvent.CompleteUpdate -> {
+                    val updated = repo.updateSummary(
+                        connId = event.connId,
+                        serviceId = event.serviceId,
+                        serviceType = event.serviceType,
+                        proxyId = event.proxyId,
+                        downloadBytes = event.downloadBytes,
+                        uploadBytes = event.uploadBytes,
+                        durationMs = event.durationMs,
+                        message = event.message,
+                    )
+                    if (updated == 0 && event.allowFallbackInsert) {
+                        val existing = repo.getByConnId(event.connId)
+                        if (existing == null || !existing.isBlocked) {
+                            Logger.w(
+                                LOG_TAG_VPN,
+                                "$TAG onSvcComplete: no existing active row for cid=${event.connId}; inserting summary fallback",
+                            )
+                            repo.insert(
+                                RemoteServiceLog(
+                                    connId = event.connId,
+                                    serviceId = event.serviceId,
+                                    serviceType = event.serviceType,
+                                    proxyId = event.proxyId,
+                                    isBlocked = false,
+                                    timeStamp = System.currentTimeMillis(),
+                                    downloadBytes = event.downloadBytes,
+                                    uploadBytes = event.uploadBytes,
+                                    durationMs = event.durationMs,
+                                    message = event.message,
+                                    isCompleted = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+                is LogEvent.MarkOrphaned -> {
+                    val updated = repo.markOrphanedActiveClosed(ORPHANED_SESSION_MSG)
+                    if (updated > 0) {
+                        Logger.i(LOG_TAG_VPN, "$TAG marked $updated orphaned active remote service rows closed")
+                    }
+                }
+                is LogEvent.Flush -> Unit
+            }
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_VPN, "$TAG err processing remote service log event: ${e.message}", e)
+        }
+    }
 
     private inline fun <reified T : Any> koinGetOrNull(): T? =
         runCatching { getKoin().get<T>() }.getOrNull()
 
     internal suspend fun awaitIdleForTest() {
+        val ack = CompletableDeferred<Unit>()
+        logChannel.send(LogEvent.Flush(ack))
+        ack.await()
         withContext(logLooper) {}
+    }
+
+    internal fun setActiveLanPrefixes(prefixes: Collection<Pair<InetAddress, Int>>) {
+        activeLanPrefixes = prefixes.mapNotNull { (addr, prefixLen) ->
+            if (prefixLen <= 0) return@mapNotNull null
+            val bytes = addr.address
+            val maxPrefix = bytes.size * 8
+            if (prefixLen > maxPrefix) return@mapNotNull null
+            runCatching {
+                val parsed = IPAddressString("${addr.hostAddress}/$prefixLen").address
+                parsed?.toPrefixBlock()
+            }.getOrNull()
+        }.toSet()
     }
 
     private fun isLoggingEnabled(): Boolean =
         koinGetOrNull<PersistentState>()?.logsEnabled ?: false
 
     fun markOrphanedActiveClosed() {
-        logScope.launch(CoroutineName("svcMarkOrphaned")) {
-            val repo = koinGetOrNull<RemoteServiceLogRepository>() ?: return@launch
-            try {
-                val updated = repo.markOrphanedActiveClosed(ORPHANED_SESSION_MSG)
-                if (updated > 0) {
-                    Logger.i(LOG_TAG_VPN, "$TAG marked $updated orphaned active remote service rows closed")
-                }
-            } catch (e: Exception) {
-                Logger.e(LOG_TAG_VPN, "$TAG err marking orphaned active rows closed: ${e.message}", e)
-            }
-        }
+        logChannel.trySend(LogEvent.MarkOrphaned)
     }
 
     internal fun isAllowedLanPeer(clientIp: String): Boolean {
@@ -88,12 +187,13 @@ object RemoteServiceFlowManager : KoinComponent {
             rawBytes
         }
 
-        return when (bytes.size) {
+        val matchesStaticRange = when (bytes.size) {
             4 -> {
                 val b0 = bytes[0].toInt() and 0xFF
                 val b1 = bytes[1].toInt() and 0xFF
                 b0 == 127 || // 127.0.0.0/8 loopback
                     b0 == 10 || // 10.0.0.0/8 RFC1918
+                    (b0 == 100 && b1 in 64..127) || // 100.64.0.0/10 CGNAT
                     (b0 == 172 && b1 in 16..31) || // 172.16.0.0/12 RFC1918
                     (b0 == 192 && b1 == 168) || // 192.168.0.0/16 RFC1918
                     (b0 == 169 && b1 == 254) // 169.254.0.0/16 link-local
@@ -109,6 +209,11 @@ object RemoteServiceFlowManager : KoinComponent {
             }
             else -> false
         }
+        if (matchesStaticRange) return true
+
+        val onLinkPrefixes = activeLanPrefixes
+        if (onLinkPrefixes.isEmpty()) return false
+        return onLinkPrefixes.any { prefix -> prefix.contains(parsed) }
     }
 
     private fun recordSvcRouteLog(
@@ -146,14 +251,7 @@ object RemoteServiceFlowManager : KoinComponent {
             message = message,
             isCompleted = isCompleted,
         )
-        logScope.launch(CoroutineName("svcRouteInsert")) {
-            val repo = koinGetOrNull<RemoteServiceLogRepository>() ?: return@launch
-            try {
-                repo.insert(entry)
-            } catch (e: Exception) {
-                Logger.e(LOG_TAG_VPN, "$TAG err persisting svcRoute(cid=$connId): ${e.message}", e)
-            }
-        }
+        logChannel.trySend(LogEvent.RouteInsert(entry))
     }
 
     fun handleSvcRoute(
@@ -252,47 +350,21 @@ object RemoteServiceFlowManager : KoinComponent {
             )
         }
 
-        if (!isLoggingEnabled()) return
-
-        logScope.launch(CoroutineName("svcCompleteUpdate")) {
-            val repo = koinGetOrNull<RemoteServiceLogRepository>() ?: return@launch
-            try {
-                val resolvedType = resolveServiceType(type.ifEmpty { sid })
-                val updated = repo.updateSummary(
-                    connId = connId,
-                    serviceId = sid,
-                    serviceType = resolvedType,
-                    proxyId = pid,
-                    downloadBytes = rx,
-                    uploadBytes = tx,
-                    durationMs = durationMs,
-                    message = msg,
-                )
-                if (updated == 0) {
-                    Logger.w(
-                        LOG_TAG_VPN,
-                        "$TAG onSvcComplete: no existing active row for cid=$connId; inserting summary fallback",
-                    )
-                    repo.insert(
-                        RemoteServiceLog(
-                            connId = connId,
-                            serviceId = sid,
-                            serviceType = resolvedType,
-                            proxyId = pid,
-                            isBlocked = false,
-                            timeStamp = System.currentTimeMillis(),
-                            downloadBytes = rx,
-                            uploadBytes = tx,
-                            durationMs = durationMs,
-                            message = msg,
-                            isCompleted = true,
-                        ),
-                    )
-                }
-            } catch (e: Exception) {
-                Logger.e(LOG_TAG_VPN, "$TAG err persisting onSvcComplete(cid=$connId): ${e.message}", e)
-            }
-        }
+        val allowFallback = isLoggingEnabled()
+        val resolvedType = resolveServiceType(type.ifEmpty { sid })
+        logChannel.trySend(
+            LogEvent.CompleteUpdate(
+                connId = connId,
+                serviceId = sid,
+                serviceType = resolvedType,
+                proxyId = pid,
+                downloadBytes = rx,
+                uploadBytes = tx,
+                durationMs = durationMs,
+                message = msg,
+                allowFallbackInsert = allowFallback,
+            )
+        )
     }
 
     internal fun parseNetworkProtocol(network: String?): Int {

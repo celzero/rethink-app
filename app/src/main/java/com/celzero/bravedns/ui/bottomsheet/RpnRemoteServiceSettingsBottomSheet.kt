@@ -282,7 +282,7 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                 null
             }
 
-            if (!isAdded || _binding == null) return@launch
+            if (!isAdded || isDetached || _binding == null) return@launch
             isSaving = false
             b.rmtssSave.isEnabled = true
 
@@ -309,7 +309,7 @@ class RpnRemoteServiceSettingsBottomSheet : BaseBottomSheetDialogFragment() {
                 RESULT_KEY,
                 Bundle().apply { putString(RESULT_SERVER_KEY, serverKey) }
             )
-            dismiss()
+            dismissAllowingStateLoss()
         }
     }
 

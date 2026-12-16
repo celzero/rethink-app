@@ -285,6 +285,7 @@ class RemoteServiceFlowManagerTest {
         assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("[fe80::1234%eth0]"))
         assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("fd00::1"))
         assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("fc00::abcd"))
+        assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("100.64.0.1"))
         assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("::ffff:192.168.1.10"))
 
         // Rejected peers
@@ -295,7 +296,6 @@ class RemoteServiceFlowManagerTest {
         assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("8.8.8.8"))
         assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("172.15.255.255"))
         assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("172.32.0.1"))
-        assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("100.64.0.1"))
         assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("2606:4700:4700::1111"))
         assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("::ffff:8.8.8.8"))
         assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("::"))

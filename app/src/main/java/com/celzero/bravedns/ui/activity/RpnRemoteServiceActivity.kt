@@ -271,7 +271,11 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
                 "$TAG: probed tunnel=$hasTunnel, rpn=$isRpnActive, servers=${servers.size}, active=${result.activeServices.keys}, lan=$lanIp"
             )
             render()
-            if (hasAnyRunning()) pollStatus() else stopPolling()
+            if (hasAnyRunning() || !hasTunnel || !isRpnActive || lanIp.isBlank()) {
+                pollStatus()
+            } else {
+                stopPolling()
+            }
         }
     }
 
@@ -322,11 +326,12 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
         runningByServer.values.count { it.isNotEmpty() }
 
     private fun onPrimaryCtaClicked() {
-        if (!hasTunnel || !isRpnActive || isStoppingAll || transitioningServers.isNotEmpty()) return
+        if (isStoppingAll || transitioningServers.isNotEmpty()) return
         if (hasAnyRunning()) {
             stopAllServices()
             return
         }
+        if (!hasTunnel || !isRpnActive) return
         if (lanIp.isBlank()) {
             showToast(getString(R.string.rpn_remote_service_no_wifi))
             return
@@ -381,12 +386,13 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
 
     private fun onServerRowClicked(config: CountryConfig) {
         val key = serverKeyOf(config)
-        if (!hasTunnel || !isRpnActive || isStoppingAll || key in transitioningServers) return
+        if (isStoppingAll || key in transitioningServers) return
 
         if (hasAnyRunning()) {
             if (isServerRunning(key)) {
                 stopServer(key)
             } else {
+                if (!hasTunnel || !isRpnActive) return
                 if (lanIp.isBlank()) {
                     showToast(getString(R.string.rpn_remote_service_no_wifi))
                     return
@@ -595,7 +601,11 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
             }
 
             render()
-            if (hasAnyRunning()) pollStatus() else stopPolling()
+            if (hasAnyRunning() || !hasTunnel || !isRpnActive || lanIp.isBlank()) {
+                pollStatus()
+            } else {
+                stopPolling()
+            }
         }
     }
 
@@ -675,47 +685,46 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
     private fun pollStatus() {
         stopPolling()
         statusPollJob = lifecycleScope.launch {
-            while (isActive && !isFinishing && !isDestroyed && hasAnyRunning() && !isStoppingAll) {
+            while (
+                isActive &&
+                !isFinishing &&
+                !isDestroyed &&
+                !isStoppingAll &&
+                (hasAnyRunning() || !hasTunnel || !isRpnActive || lanIp.isBlank())
+            ) {
                 if (transitioningServers.isEmpty()) {
-                    val (currentLan, activeMap) = withContext(Dispatchers.IO) {
+                    val (currentLan, activeMap, currentTunnel, currentRpn) = withContext(Dispatchers.IO) {
+                        val tunnel = VpnController.hasTunnel()
+                        val rpn = RpnProxyManager.isRpnActive()
                         val ip = VpnController.getRemoteServiceLanIp().orEmpty()
-                        val live = VpnController.getActiveRemoteServices()
-                        ip to live
+                        val live = if (tunnel) VpnController.getActiveRemoteServices() else emptyMap()
+                        listOf(ip, live, tunnel, rpn)
                     }
                     if (isFinishing || isDestroyed) return@launch
-                    lanIp = currentLan
-                    if (currentLan.isEmpty()) {
-                        withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
-                        runningByServer.clear()
-                        addressesByServer.clear()
-                        failedByServer.clear()
-                        if (selectedKeys.isEmpty()) selectedKeys.add(AUTO_SERVER_ID)
-                        hasTunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
-                        isRpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
-                        stopPolling()
-                        render()
-                        return@launch
-                    }
+                    lanIp = currentLan as String
+                    @Suppress("UNCHECKED_CAST")
+                    val active = activeMap as Map<GoVpnAdapter.RemoteServiceKey, Pair<Int, GoVpnAdapter.RemoteServiceInfo>>
+                    hasTunnel = currentTunnel as Boolean
+                    isRpnActive = currentRpn as Boolean
 
                     runningByServer.clear()
                     addressesByServer.clear()
-                    activeMap.forEach { (key, pair) ->
+                    active.forEach { (key, pair) ->
                         val normKey = RemoteServiceConfig.normalizeServerKey(key.serverKey)
                         runningByServer.getOrPut(normKey) { linkedMapOf() }[key.type] = pair.first
                         addressesByServer.getOrPut(normKey) { linkedMapOf() }[key.type] = pair.second
                     }
                     if (!hasAnyRunning()) {
-                        hasTunnel = withContext(Dispatchers.IO) { VpnController.hasTunnel() }
-                        isRpnActive = withContext(Dispatchers.IO) { RpnProxyManager.isRpnActive() }
                         if (!hasTunnel || !isRpnActive) {
                             failedByServer.clear()
                         }
                         if (selectedKeys.isEmpty()) selectedKeys.add(AUTO_SERVER_ID)
-                        stopPolling()
-                        render()
-                        return@launch
                     }
                     render()
+                    if (!hasAnyRunning() && hasTunnel && isRpnActive && lanIp.isNotBlank()) {
+                        stopPolling()
+                        return@launch
+                    }
                 }
                 delay(STATUS_POLL_INTERVAL_MS.milliseconds)
             }
@@ -771,13 +780,13 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
 
         val dotRes: Int
         when {
-            !hasTunnel -> {
+            !hasTunnel && !anyRunning -> {
                 dotRes = R.drawable.dot_red
                 b.rmtHeroStatusText.text = getString(R.string.rpn_remote_service_hero_stopped)
                 b.rmtHeroHeadline.text = getString(R.string.settings_socks5_vpn_disabled_error)
                 b.rmtHeroHint.text = getString(R.string.rpn_remote_service_no_tunnel_hint)
             }
-            !isRpnActive -> {
+            !isRpnActive && !anyRunning -> {
                 dotRes = R.drawable.dot_red
                 b.rmtHeroStatusText.text = getString(R.string.rpn_remote_service_hero_stopped)
                 b.rmtHeroHeadline.text = getString(R.string.rpn_remote_service_no_rpn)
@@ -879,7 +888,7 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
                 } else {
                     getString(R.string.always_on_dialog_positive)
                 }
-                b.rmtPrimaryCta.isEnabled = ready
+                b.rmtPrimaryCta.isEnabled = true
                 b.rmtPrimaryCta.backgroundTintList = ColorStateList.valueOf(resolveAttrColor(R.attr.accentBad))
                 b.rmtPrimaryCta.setTextColor(resolveAttrColor(com.google.android.material.R.attr.colorOnError))
             }
@@ -1102,9 +1111,9 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
                 val isBusy = isStoppingAll || key in transitioningServers
                 val isStopping = isStoppingAll || key in stoppingServers
                 val ready = hasTunnel && isRpnActive
-                val rowInteractive = ready && !isBusy && (!anySessionRunning || isRunning || lanIp.isNotBlank())
+                val rowInteractive = !isBusy && ((anySessionRunning && isRunning) || (ready && (!anySessionRunning || lanIp.isNotBlank())))
 
-                vb.rmtSrvCard.alpha = if (ready) 1f else 0.62f
+                vb.rmtSrvCard.alpha = if (ready || isRunning) 1f else 0.62f
                 val highlightCard = isRunning || (!anySessionRunning && isSelected)
                 vb.rmtSrvCard.strokeColor = resolveAttrColor(
                     if (highlightCard) R.attr.accentGood else R.attr.border
