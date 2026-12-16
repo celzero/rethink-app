@@ -69,6 +69,7 @@ import com.celzero.bravedns.util.Constants.Companion.RETHINK_BASE_URL_MAX
 import com.celzero.bravedns.util.Constants.Companion.RETHINK_BASE_URL_SKY
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV4
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV6
+import com.celzero.bravedns.util.ODoHUrlValidator
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.blocklistDir
@@ -465,8 +466,11 @@ class GoVpnAdapter : KoinComponent {
                 fallbackToRethinkDefault()
                 return
             }
-            val proxy = odoh.proxy
+            val proxy = ODoHUrlValidator.normalizeToHttps(odoh.proxy)
             resolver = odoh.resolver
+            if (proxy.isNotEmpty() && !ODoHUrlValidator.isValidHttpsProxyUrl(proxy)) {
+                throw IllegalArgumentException("Invalid ODoH proxy URL")
+            }
             val proxyIps = ""
             // add replaces the existing transport with the same id if successful
             // so no need to remove the transport before adding
