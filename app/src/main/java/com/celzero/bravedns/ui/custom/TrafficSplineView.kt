@@ -162,6 +162,103 @@ class TrafficSplineView @JvmOverloads constructor(
     private var seriesTxP99: FloatArray = FloatArray(0)
     private var stoppedBands: List<Pair<Int, Int>> = emptyList()
 
+    // Reusable per-frame scratch and cached display structures (no allocations in onDraw)
+    private class CachedHudDisplay(
+        val hud: LaneHud,
+        val windowBadge: String?,
+        val leftRuns: List<HudTextRun>,
+        val windowText: String?,
+        val liveRateRunsFull: List<HudTextRun>?,
+        val liveRateRunsCompact: List<HudTextRun>?,
+        val qRunsFull: Array<List<HudTextRun>>,
+        val qRunsCompact: Array<List<HudTextRun>>
+    )
+
+    private var cachedTxHudDisplay: CachedHudDisplay? = null
+    private var cachedRxHudDisplay: CachedHudDisplay? = null
+    private var cachedTxMaxValueText = ""
+    private var cachedTxMaxUnitText = ""
+    private var cachedRxMaxValueText = ""
+    private var cachedRxMaxUnitText = ""
+    private var cachedZeroValueText = ""
+    private var cachedZeroUnitText = ""
+    private var cachedTxPeakRateKey = Long.MIN_VALUE
+    private var cachedTxPeakRuns: List<HudTextRun> = emptyList()
+    private var cachedRxPeakRateKey = Long.MIN_VALUE
+    private var cachedRxPeakRuns: List<HudTextRun> = emptyList()
+
+    private var scratchCenter = FloatArray(0)
+    private var scratchHalfWidth = FloatArray(0)
+    private var scratchCenterTangents = FloatArray(0)
+    private var scratchWidthTangents = FloatArray(0)
+    private var scratchSplineY = FloatArray(0)
+    private var scratchSplineTangents = FloatArray(0)
+    private var scratchSecants = FloatArray(0)
+
+    private fun ensureSplineScratch(pointCount: Int) {
+        if (scratchCenter.size >= pointCount) return
+        scratchCenter = FloatArray(pointCount)
+        scratchHalfWidth = FloatArray(pointCount)
+        scratchCenterTangents = FloatArray(pointCount)
+        scratchWidthTangents = FloatArray(pointCount)
+        scratchSplineY = FloatArray(pointCount)
+        scratchSplineTangents = FloatArray(pointCount)
+        scratchSecants = FloatArray(pointCount)
+    }
+
+    private fun buildHudDisplay(hud: LaneHud, windowBadge: String?): CachedHudDisplay {
+        val liveRate = if (windowBadge == null) hud.liveRate else null
+        return CachedHudDisplay(
+            hud = hud,
+            windowBadge = windowBadge,
+            leftRuns = splitValueAndUnitRuns(hud.totalLabel),
+            windowText = windowBadge?.let { " · $it" },
+            liveRateRunsFull =
+                liveRate?.let { splitValueAndUnitRuns(formatCompactRate(it, includePerSec = true)) },
+            liveRateRunsCompact =
+                liveRate?.let { splitValueAndUnitRuns(formatCompactRate(it, includePerSec = false)) },
+            qRunsFull = arrayOf(
+                splitValueAndUnitRuns(formatCompactRate(hud.p25, includePerSec = true)),
+                splitValueAndUnitRuns(formatCompactRateRange(hud.p50, hud.p75, includePerSec = true)),
+                splitValueAndUnitRuns(formatCompactRate(hud.p99, includePerSec = true))
+            ),
+            qRunsCompact = arrayOf(
+                splitValueAndUnitRuns(formatCompactRate(hud.p25, includePerSec = false)),
+                splitValueAndUnitRuns(formatCompactRateRange(hud.p50, hud.p75, includePerSec = false)),
+                splitValueAndUnitRuns(formatCompactRate(hud.p99, includePerSec = false))
+            )
+        )
+    }
+
+    private fun getOrUpdateHudDisplay(isUp: Boolean, hud: LaneHud, windowBadge: String?): CachedHudDisplay {
+        val existing = if (isUp) cachedTxHudDisplay else cachedRxHudDisplay
+        if (existing != null && existing.hud == hud && existing.windowBadge == windowBadge) {
+            return existing
+        }
+        val rebuilt = buildHudDisplay(hud, windowBadge)
+        if (isUp) {
+            cachedTxHudDisplay = rebuilt
+        } else {
+            cachedRxHudDisplay = rebuilt
+        }
+        return rebuilt
+    }
+
+    private fun getPeakRunsCached(rawRate: Long, isTx: Boolean): List<HudTextRun> {
+        if (isTx) {
+            if (cachedTxPeakRateKey != rawRate) {
+                cachedTxPeakRateKey = rawRate
+                cachedTxPeakRuns = splitValueAndUnitRuns(formatCompactRate(rawRate, includePerSec = true))
+            }
+            return cachedTxPeakRuns
+        }
+        if (cachedRxPeakRateKey != rawRate) {
+            cachedRxPeakRateKey = rawRate
+            cachedRxPeakRuns = splitValueAndUnitRuns(formatCompactRate(rawRate, includePerSec = true))
+        }
+        return cachedRxPeakRuns
+    }
+
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
@@ -252,6 +349,8 @@ class TrafficSplineView @JvmOverloads constructor(
         rxHud = rx
         txHud = tx
         inspectedWindowLabel = inspectedWindow?.takeIf { it.isNotBlank() }
+        cachedTxHudDisplay = getOrUpdateHudDisplay(isUp = true, hud = txHud, windowBadge = inspectedWindowLabel)
+        cachedRxHudDisplay = getOrUpdateHudDisplay(isUp = false, hud = rxHud, windowBadge = null)
         invalidate()
     }
 
@@ -588,6 +687,15 @@ class TrafficSplineView @JvmOverloads constructor(
 
         plotLeft = axisGutter.coerceAtMost(maxAxisGutter)
         plotRight = width.toFloat()
+        val (txV, txU) = splitAxisValueAndUnit(txScale.toLong(), yAxisIncludePerSec)
+        cachedTxMaxValueText = txV
+        cachedTxMaxUnitText = txU
+        val (rxV, rxU) = splitAxisValueAndUnit(rxScale.toLong(), yAxisIncludePerSec)
+        cachedRxMaxValueText = rxV
+        cachedRxMaxUnitText = rxU
+        val (zeroV, zeroU) = splitAxisValueAndUnit(0L, yAxisIncludePerSec)
+        cachedZeroValueText = zeroV
+        cachedZeroUnitText = zeroU
         val plotWidth = (plotRight - plotLeft).coerceAtLeast(1f)
         slotPitch = plotWidth / slots.size.toFloat()
 
@@ -710,9 +818,10 @@ class TrafficSplineView @JvmOverloads constructor(
     private fun drawStoppedBands(canvas: Canvas, top: Float, bottom: Float) {
         val halfPitch = slotPitch / 2f
         bandPaint.color = colorUnsampledBand
-        for ((from, to) in stoppedBands) {
-            val left = (xFor(from) - halfPitch).coerceAtLeast(plotLeft)
-            val right = (xFor(to) + halfPitch).coerceAtMost(plotRight)
+        for (i in stoppedBands.indices) {
+            val band = stoppedBands[i]
+            val left = (xFor(band.first) - halfPitch).coerceAtLeast(plotLeft)
+            val right = (xFor(band.second) + halfPitch).coerceAtMost(plotRight)
             if (right > left) {
                 canvas.drawRect(left, top, right, bottom, bandPaint)
             }
@@ -774,8 +883,29 @@ class TrafficSplineView @JvmOverloads constructor(
         val labelRight = plotLeft - tickGap
         val minTextX = leftPad * 0.5f
 
-        val (maxValueText, maxUnitText) = splitAxisValueAndUnit(scale.toLong(), yAxisIncludePerSec)
-        val (minValueText, minUnitText) = splitAxisValueAndUnit(0L, yAxisIncludePerSec)
+        val maxValueText: String
+        val maxUnitText: String
+        if (scale == txScale && cachedTxMaxValueText.isNotEmpty()) {
+            maxValueText = cachedTxMaxValueText
+            maxUnitText = cachedTxMaxUnitText
+        } else if (scale == rxScale && cachedRxMaxValueText.isNotEmpty()) {
+            maxValueText = cachedRxMaxValueText
+            maxUnitText = cachedRxMaxUnitText
+        } else {
+            val split = splitAxisValueAndUnit(scale.toLong(), yAxisIncludePerSec)
+            maxValueText = split.first
+            maxUnitText = split.second
+        }
+        val minValueText: String
+        val minUnitText: String
+        if (cachedZeroValueText.isNotEmpty()) {
+            minValueText = cachedZeroValueText
+            minUnitText = cachedZeroUnitText
+        } else {
+            val split = splitAxisValueAndUnit(0L, yAxisIncludePerSec)
+            minValueText = split.first
+            minUnitText = split.second
+        }
 
         val maxValueX = (labelRight - hudQuantValuePaint.measureText(maxValueText)).coerceAtLeast(minTextX)
         val maxUnitX = (labelRight - hudUnitPaint.measureText(maxUnitText)).coerceAtLeast(minTextX)
@@ -846,9 +976,7 @@ class TrafficSplineView @JvmOverloads constructor(
 
         hudQuantValuePaint.textSize = textSize
         val fm = hudQuantValuePaint.fontMetrics
-        val runs = splitValueAndUnitRuns(
-            formatCompactRate(rawPeakRate.toLong(), includePerSec = true)
-        )
+        val runs = getPeakRunsCached(rawPeakRate.toLong(), isTx = plotTop == txPlotTop)
         val textW = measureStyledValue(runs, hudQuantValuePaint, unitSize, sepSize, gap)
         val padH = PEAK_PILL_PAD_H_DP * density
         val padV = PEAK_PILL_PAD_V_DP * density
@@ -965,22 +1093,14 @@ class TrafficSplineView @JvmOverloads constructor(
         ).coerceAtMost(maxHudTextPx * 0.9f)
 
         val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        val hudDisplay = getOrUpdateHudDisplay(isUp, hud, windowBadge)
         val leftValue = hud.totalLabel
-        val leftRuns = splitValueAndUnitRuns(leftValue)
-        val windowText = windowBadge?.let { " · $it" }
-        val liveRate = if (windowBadge == null) hud.liveRate else null
-        var liveRateRuns =
-            liveRate?.let {
-                splitValueAndUnitRuns(formatCompactRate(it, includePerSec = true))
-            }
+        val leftRuns = hudDisplay.leftRuns
+        val windowText = hudDisplay.windowText
+        var liveRateRuns = hudDisplay.liveRateRunsFull
 
         val qLabels = hudStatLabels
-        var qValues = arrayOf(
-            formatCompactRate(hud.p25, includePerSec = true),
-            formatCompactRateRange(hud.p50, hud.p75, includePerSec = true),
-            formatCompactRate(hud.p99, includePerSec = true)
-        )
-        var qValueRuns = Array(qValues.size) { splitValueAndUnitRuns(qValues[it]) }
+        var qValueRuns = hudDisplay.qRunsFull
 
         val available = (width - inset * 2f).coerceAtLeast(1f)
         val minCenterGap = 8f * density
@@ -992,78 +1112,56 @@ class TrafficSplineView @JvmOverloads constructor(
         var swatchW = HUD_SWATCH_WIDTH_DP * density
         var swatchGap = HUD_SWATCH_GAP_DP * density
 
-        fun measureStart(): Float {
-            hudTotalPaint.textSize = totalTextSize
-            hudQuantLabelPaint.textSize = quantTextSize * 0.92f
-            val arrowW = totalTextSize * HUD_ARROW_SIZE_RATIO
-            var w = arrowW
-            if (leftValue.isNotEmpty() || windowText != null || liveRateRuns != null) {
-                w += prefixGap
-            }
-            if (leftValue.isNotEmpty()) {
-                w += measureStyledValue(
-                    leftRuns,
-                    hudTotalPaint,
-                    totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
-                    totalTextSize * HUD_SEP_SIZE_RATIO,
-                    valueUnitGap
-                )
-            }
-            if (windowText != null) {
-                w += hudQuantLabelPaint.measureText(windowText)
-            } else {
-                val lr = liveRateRuns
-                if (lr != null) {
-                    w += hudQuantLabelPaint.measureText(LIVE_SEPARATOR)
-                    w += measureStyledValue(
-                        lr,
-                        hudTotalPaint,
-                        totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
-                        totalTextSize * HUD_SEP_SIZE_RATIO,
-                        valueUnitGap
-                    )
-                }
-            }
-            return w
-        }
-
-        fun measureQuantiles(): Float {
-            hudQuantLabelPaint.textSize = quantTextSize * 0.92f
-            hudQuantValuePaint.textSize = quantTextSize
-            var total = 0f
-            for (i in qLabels.indices) {
-                if (i > 0) total += pairGap
-                total += swatchW + swatchGap +
-                    hudQuantLabelPaint.measureText(qLabels[i]) + kvGap +
-                    measureStyledValue(
-                        qValueRuns[i],
-                        hudQuantValuePaint,
-                        quantTextSize * HUD_QUANT_UNIT_SIZE_RATIO,
-                        quantTextSize * HUD_SEP_SIZE_RATIO,
-                        valueUnitGap
-                    )
-            }
-            return total
-        }
-
         // First compact pass: drop "ps" suffix if full strip is tight on narrow screens / large fonts
-        if (measureStart() + minCenterGap + measureQuantiles() > available) {
+        val fullStartW = measureHudStartWidth(
+            totalTextSize = totalTextSize,
+            quantTextSize = quantTextSize,
+            prefixGap = prefixGap,
+            valueUnitGap = valueUnitGap,
+            leftValue = leftValue,
+            leftRuns = leftRuns,
+            windowText = windowText,
+            liveRateRuns = liveRateRuns
+        )
+        val fullQuantW = measureHudQuantilesWidth(
+            quantTextSize = quantTextSize,
+            pairGap = pairGap,
+            kvGap = kvGap,
+            valueUnitGap = valueUnitGap,
+            swatchW = swatchW,
+            swatchGap = swatchGap,
+            qLabels = qLabels,
+            qValueRuns = qValueRuns
+        )
+        if (fullStartW + minCenterGap + fullQuantW > available) {
             pairGap = 4f * density
-            if (liveRate != null) {
-                liveRateRuns = splitValueAndUnitRuns(
-                    formatCompactRate(liveRate, includePerSec = false)
-                )
-            }
-            qValues = arrayOf(
-                formatCompactRate(hud.p25, includePerSec = false),
-                formatCompactRateRange(hud.p50, hud.p75, includePerSec = false),
-                formatCompactRate(hud.p99, includePerSec = false)
-            )
-            qValueRuns = Array(qValues.size) { splitValueAndUnitRuns(qValues[it]) }
+            liveRateRuns = hudDisplay.liveRateRunsCompact
+            qValueRuns = hudDisplay.qRunsCompact
         }
+
+        val compactStartW = measureHudStartWidth(
+            totalTextSize = totalTextSize,
+            quantTextSize = quantTextSize,
+            prefixGap = prefixGap,
+            valueUnitGap = valueUnitGap,
+            leftValue = leftValue,
+            leftRuns = leftRuns,
+            windowText = windowText,
+            liveRateRuns = liveRateRuns
+        )
+        val compactQuantW = measureHudQuantilesWidth(
+            quantTextSize = quantTextSize,
+            pairGap = pairGap,
+            kvGap = kvGap,
+            valueUnitGap = valueUnitGap,
+            swatchW = swatchW,
+            swatchGap = swatchGap,
+            qLabels = qLabels,
+            qValueRuns = qValueRuns
+        )
 
         // Second pass: proportionally scale HUD font and swatches down cleanly if still wider than available
-        val needed = measureStart() + minCenterGap + measureQuantiles()
+        val needed = compactStartW + minCenterGap + compactQuantW
         if (needed > available) {
             scaleFactor = (available / needed).coerceIn(0.60f, 1f)
             totalTextSize *= scaleFactor
@@ -1076,8 +1174,26 @@ class TrafficSplineView @JvmOverloads constructor(
             swatchGap *= scaleFactor
         }
 
-        val startWidth = measureStart()
-        val quantWidth = measureQuantiles()
+        val startWidth = measureHudStartWidth(
+            totalTextSize = totalTextSize,
+            quantTextSize = quantTextSize,
+            prefixGap = prefixGap,
+            valueUnitGap = valueUnitGap,
+            leftValue = leftValue,
+            leftRuns = leftRuns,
+            windowText = windowText,
+            liveRateRuns = liveRateRuns
+        )
+        val quantWidth = measureHudQuantilesWidth(
+            quantTextSize = quantTextSize,
+            pairGap = pairGap,
+            kvGap = kvGap,
+            valueUnitGap = valueUnitGap,
+            swatchW = swatchW,
+            swatchGap = swatchGap,
+            qLabels = qLabels,
+            qValueRuns = qValueRuns
+        )
         val arrowSize = totalTextSize * HUD_ARROW_SIZE_RATIO
 
         hudTotalPaint.textSize = totalTextSize
@@ -1507,8 +1623,9 @@ class TrafficSplineView @JvmOverloads constructor(
         plotBottom: Float
     ) {
         val pointCount = to - from + 1
-        val center = FloatArray(pointCount)
-        val halfWidth = FloatArray(pointCount)
+        ensureSplineScratch(pointCount)
+        val center = scratchCenter
+        val halfWidth = scratchHalfWidth
         for (offset in 0 until pointCount) {
             val index = from + offset
             val top = yFor(upper[index], scale, plotTop, plotBottom)
@@ -1516,8 +1633,10 @@ class TrafficSplineView @JvmOverloads constructor(
             center[offset] = (top + bottom) / 2f
             halfWidth[offset] = max((bottom - top) / 2f, 0f)
         }
-        val centerTangents = monotoneSplineTangents(center)
-        val widthTangents = monotoneSplineTangents(halfWidth)
+        val centerTangents = scratchCenterTangents
+        val widthTangents = scratchWidthTangents
+        monotoneSplineTangentsInto(center, pointCount, centerTangents, scratchSecants)
+        monotoneSplineTangentsInto(halfWidth, pointCount, widthTangents, scratchSecants)
 
         bandPath.reset()
         bandPath.moveTo(xFor(from), center[0] - halfWidth[0])
@@ -1536,7 +1655,7 @@ class TrafficSplineView @JvmOverloads constructor(
                 direction = 1f
             )
         }
-        bandPath.lineTo(xFor(to), center.last() + halfWidth.last())
+        bandPath.lineTo(xFor(to), center[pointCount - 1] + halfWidth[pointCount - 1])
         for (offset in pointCount - 1 downTo 1) {
             appendBandSegment(
                 path = bandPath,
@@ -1607,6 +1726,75 @@ class TrafficSplineView @JvmOverloads constructor(
         canvas.drawPath(splinePath, paint)
     }
 
+    private fun measureHudStartWidth(
+        totalTextSize: Float,
+        quantTextSize: Float,
+        prefixGap: Float,
+        valueUnitGap: Float,
+        leftValue: String,
+        leftRuns: List<HudTextRun>,
+        windowText: String?,
+        liveRateRuns: List<HudTextRun>?
+    ): Float {
+        hudTotalPaint.textSize = totalTextSize
+        hudQuantLabelPaint.textSize = quantTextSize * 0.92f
+        val arrowW = totalTextSize * HUD_ARROW_SIZE_RATIO
+        var w = arrowW
+        if (leftValue.isNotEmpty() || windowText != null || liveRateRuns != null) {
+            w += prefixGap
+        }
+        if (leftValue.isNotEmpty()) {
+            w += measureStyledValue(
+                leftRuns,
+                hudTotalPaint,
+                totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
+                totalTextSize * HUD_SEP_SIZE_RATIO,
+                valueUnitGap
+            )
+        }
+        if (windowText != null) {
+            w += hudQuantLabelPaint.measureText(windowText)
+        } else if (liveRateRuns != null) {
+            w += hudQuantLabelPaint.measureText(LIVE_SEPARATOR)
+            w += measureStyledValue(
+                liveRateRuns,
+                hudTotalPaint,
+                totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
+                totalTextSize * HUD_SEP_SIZE_RATIO,
+                valueUnitGap
+            )
+        }
+        return w
+    }
+
+    private fun measureHudQuantilesWidth(
+        quantTextSize: Float,
+        pairGap: Float,
+        kvGap: Float,
+        valueUnitGap: Float,
+        swatchW: Float,
+        swatchGap: Float,
+        qLabels: Array<String>,
+        qValueRuns: Array<List<HudTextRun>>
+    ): Float {
+        hudQuantLabelPaint.textSize = quantTextSize * 0.92f
+        hudQuantValuePaint.textSize = quantTextSize
+        var total = 0f
+        for (i in qLabels.indices) {
+            if (i > 0) total += pairGap
+            total += swatchW + swatchGap +
+                hudQuantLabelPaint.measureText(qLabels[i]) + kvGap +
+                measureStyledValue(
+                    qValueRuns[i],
+                    hudQuantValuePaint,
+                    quantTextSize * HUD_QUANT_UNIT_SIZE_RATIO,
+                    quantTextSize * HUD_SEP_SIZE_RATIO,
+                    valueUnitGap
+                )
+        }
+        return total
+    }
+
     private fun appendSpline(
         path: Path,
         values: FloatArray,
@@ -1618,11 +1806,13 @@ class TrafficSplineView @JvmOverloads constructor(
     ) {
         val step = if (to >= from) 1 else -1
         val pointCount = if (to >= from) to - from + 1 else from - to + 1
-        val yValues =
-            FloatArray(pointCount) { offset ->
-                yFor(values[from + offset * step], scale, plotTop, plotBottom)
-            }
-        val tangents = monotoneSplineTangents(yValues)
+        ensureSplineScratch(pointCount)
+        val yValues = scratchSplineY
+        for (offset in 0 until pointCount) {
+            yValues[offset] = yFor(values[from + offset * step], scale, plotTop, plotBottom)
+        }
+        val tangents = scratchSplineTangents
+        monotoneSplineTangentsInto(yValues, pointCount, tangents, scratchSecants)
         path.moveTo(xFor(from), yValues[0])
 
         for (offset in 0 until pointCount - 1) {

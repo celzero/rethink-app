@@ -26,6 +26,9 @@ interface TrafficStatsDAO {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(bucket: TrafficStatsBucket)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(buckets: List<TrafficStatsBucket>)
+
     @Query(
         "select * from TrafficStatsBucket where bucketStartMs >= :rangeStart " +
             "and bucketStartMs < :rangeEnd order by bucketStartMs asc"

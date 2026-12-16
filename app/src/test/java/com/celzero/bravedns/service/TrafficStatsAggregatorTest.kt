@@ -190,6 +190,9 @@ class TrafficStatsAggregatorTest {
         quantiles.sinceMs = nowMs
         quantiles.rxSinceMs = nowMs
         coEvery { repo.upsert(capture(upsertedRows)) } just Runs
+        coEvery { repo.upsertAll(any()) } answers {
+            upsertedRows.addAll(firstArg<List<TrafficStatsBucket>>())
+        }
         coEvery { repo.getBuckets(any(), any()) } returns emptyList()
         coEvery { repo.deleteOlderThan(any()) } returns 0
     }

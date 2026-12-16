@@ -342,28 +342,48 @@ internal fun smoothThreeBucketSeries(values: FloatArray, valid: BooleanArray): F
 
 internal fun monotoneSplineTangents(values: FloatArray): FloatArray {
     if (values.size < 2) return FloatArray(values.size)
+    val tangents = FloatArray(values.size)
+    val secants = FloatArray(values.size - 1)
+    monotoneSplineTangentsInto(values, values.size, tangents, secants)
+    return tangents
+}
+
+internal fun monotoneSplineTangentsInto(
+    values: FloatArray,
+    count: Int,
+    tangentsOut: FloatArray,
+    secantsScratch: FloatArray
+) {
+    if (count <= 0) return
+    if (count == 1) {
+        tangentsOut[0] = 0f
+        return
+    }
 
     // Shape-preserving tangents keep the interpolated curves within their sample bounds.
-    val secants = FloatArray(values.size - 1) { i -> values[i + 1] - values[i] }
-    if (values.size == 2) return floatArrayOf(secants[0], secants[0])
+    for (i in 0 until count - 1) {
+        secantsScratch[i] = values[i + 1] - values[i]
+    }
+    if (count == 2) {
+        tangentsOut[0] = secantsScratch[0]
+        tangentsOut[1] = secantsScratch[0]
+        return
+    }
 
-    val tangents = FloatArray(values.size)
-    tangents[0] = endpointTangent(secants[0], secants[1])
-    tangents[tangents.lastIndex] =
-        endpointTangent(secants[secants.lastIndex], secants[secants.lastIndex - 1])
+    tangentsOut[0] = endpointTangent(secantsScratch[0], secantsScratch[1])
+    tangentsOut[count - 1] =
+        endpointTangent(secantsScratch[count - 2], secantsScratch[count - 3])
 
-    for (i in 1 until tangents.lastIndex) {
-        val previous = secants[i - 1]
-        val next = secants[i]
-        tangents[i] =
+    for (i in 1 until count - 1) {
+        val previous = secantsScratch[i - 1]
+        val next = secantsScratch[i]
+        tangentsOut[i] =
             if (previous * next <= 0f) {
                 0f
             } else {
                 2f * previous * next / (previous + next)
             }
     }
-
-    return tangents
 }
 
 private fun endpointTangent(first: Float, next: Float): Float {

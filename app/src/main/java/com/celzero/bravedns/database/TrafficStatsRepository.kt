@@ -21,6 +21,11 @@ class TrafficStatsRepository(private val trafficStatsDAO: TrafficStatsDAO) {
         trafficStatsDAO.upsert(bucket)
     }
 
+    suspend fun upsertAll(buckets: List<TrafficStatsBucket>) {
+        if (buckets.isEmpty()) return
+        trafficStatsDAO.upsertAll(buckets)
+    }
+
     suspend fun getBuckets(rangeStart: Long, rangeEnd: Long): List<TrafficStatsBucket> {
         return trafficStatsDAO.getBuckets(rangeStart, rangeEnd)
     }

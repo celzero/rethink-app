@@ -53,6 +53,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Clock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -582,13 +584,13 @@ class TrafficStatsAggregator(
                 resolveInterface = { resolveActiveVpnInterface(context.applicationContext) }
             )
 
-            private val lock = Any()
+            private val lock = ReentrantLock()
             private val generation = AtomicLong(0L)
             private var cachedIface: String? = null
             private var cachedAtMs = 0L
 
             fun invalidate() {
-                synchronized(lock) {
+                lock.withLock {
                     generation.incrementAndGet()
                     cachedIface = null
                     cachedAtMs = 0L
@@ -598,7 +600,7 @@ class TrafficStatsAggregator(
             fun get(forceRefresh: Boolean): String? {
                 if (sdkIntProvider() < Build.VERSION_CODES.S) return null
                 val genBefore: Long
-                synchronized(lock) {
+                lock.withLock {
                     val now = clockMs()
                     val current = cachedIface
                     if (!forceRefresh && current != null && now - cachedAtMs < VPN_IFACE_CACHE_TTL_MS) {
@@ -614,7 +616,7 @@ class TrafficStatsAggregator(
                         null
                     }
 
-                synchronized(lock) {
+                lock.withLock {
                     if (generation.get() == genBefore) {
                         cachedIface = resolved
                         cachedAtMs = clockMs()
@@ -643,7 +645,7 @@ class TrafficStatsAggregator(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Daemons.make("trafficPulse"))
-    private val lifecycleLock = Any()
+    private val lifecycleLock = ReentrantLock()
     private val mutex = Mutex()
     private val retentionCleanupMutex = Mutex()
     private var samplerJob: Job? = null
@@ -696,7 +698,7 @@ class TrafficStatsAggregator(
     }
 
     fun start(context: Context? = null, screenInteractive: Boolean = true) {
-        synchronized(lifecycleLock) {
+        lifecycleLock.withLock {
             this.screenInteractive.set(screenInteractive)
             if (samplerJob?.isActive == true) {
                 vpnInterfaceCache?.invalidate()
@@ -722,7 +724,7 @@ class TrafficStatsAggregator(
     fun setScreenInteractive(interactive: Boolean) {
         val previous = screenInteractive.getAndSet(interactive)
         if (!previous && interactive) {
-            val active = synchronized(lifecycleLock) { samplerJob?.isActive == true }
+            val active = lifecycleLock.withLock { samplerJob?.isActive == true }
             if (active) wakeSignal.trySend(Unit)
         }
     }
@@ -735,7 +737,7 @@ class TrafficStatsAggregator(
     fun setLiveViewing(active: Boolean) {
         val previous = liveViewing.getAndSet(active)
         if (!previous && active) {
-            val jobActive = synchronized(lifecycleLock) { samplerJob?.isActive == true }
+            val jobActive = lifecycleLock.withLock { samplerJob?.isActive == true }
             if (jobActive) wakeSignal.trySend(Unit)
         }
     }
@@ -760,7 +762,7 @@ class TrafficStatsAggregator(
      * reset, so a restart within the same bucket continues the same window.
      */
     suspend fun stopWithFinalDrain() {
-        val job = synchronized(lifecycleLock) {
+        val job = lifecycleLock.withLock {
             val current = samplerJob
             samplerJob = null
             vpnInterfaceCache = null
@@ -777,7 +779,7 @@ class TrafficStatsAggregator(
 
     /** Non-blocking cancellation safety net for service teardown when stop drain did not run. */
     fun stopNow() {
-        val job = synchronized(lifecycleLock) {
+        val job = lifecycleLock.withLock {
             val current = samplerJob
             samplerJob = null
             vpnInterfaceCache = null
@@ -822,7 +824,26 @@ class TrafficStatsAggregator(
         while (wakeSignal.tryReceive().isSuccess) {
             // drain any stale wake signal from an earlier session
         }
-        if (!restoreFromDatabase()) return
+        var restored = restoreFromDatabase()
+        if (!restored) {
+            val backoffsMs = longArrayOf(1_000L, 2_000L, 4_000L)
+            for (waitMs in backoffsMs) {
+                kotlinx.coroutines.delay(waitMs.milliseconds)
+                restored = restoreFromDatabase()
+                if (restored) break
+            }
+        }
+        if (!restored) {
+            Logger.w(LOG_TAG_VPN, "$TAG continuing with in-memory sampling after DB restore failure")
+            mutex.withLock {
+                if (!loaded) {
+                    currentBucketStart = bucketFloor(clock.millis())
+                    windowSamples = 0
+                    loaded = true
+                    publishLocked()
+                }
+            }
+        }
         resetStaleWindow()
         var baseline: TxRxSample? =
             try {
@@ -1003,6 +1024,7 @@ class TrafficStatsAggregator(
     // splits a late tick's bytes over the buckets the gap overlaps; clamps
     // large wall-clock jumps to TOTAL_SLOTS so work stays O(TOTAL_SLOTS)
     private suspend fun attributeGap(deltaTx: Long, deltaRx: Long, startMs: Long, nowMs: Long) {
+        val pendingPersist = ArrayList<TrafficStatsBucket>()
         mutex.withLock {
             val elapsed = (nowMs - startMs).coerceAtLeast(1L)
             val target = bucketFloor(nowMs)
@@ -1018,7 +1040,7 @@ class TrafficStatsAggregator(
                 }
                 applyPercentilesLocked(TOTAL_SLOTS - 1, pct)
                 windowSamples = 0
-                persistSlotLocked(TOTAL_SLOTS - 1)
+                buildSlotRowLocked(TOTAL_SLOTS - 1)?.let { pendingPersist.add(it) }
                 val skipBuckets =
                     ((firstVisibleBucket - currentBucketStart) / BUCKET_MS)
                         .coerceAtMost(TOTAL_SLOTS.toLong())
@@ -1043,7 +1065,7 @@ class TrafficStatsAggregator(
                         windowSamples = 0
                     }
                     crossedBuckets++
-                    persistSlotLocked(last)
+                    buildSlotRowLocked(last)?.let { pendingPersist.add(it) }
                     slideLocked(1)
                     currentBucketStart = bucket
                 }
@@ -1066,6 +1088,9 @@ class TrafficStatsAggregator(
                 loaded = true
                 publishLocked()
             }
+        }
+        if (pendingPersist.isNotEmpty()) {
+            trafficStatsRepository.upsertAll(pendingPersist)
         }
     }
 
@@ -1116,9 +1141,9 @@ class TrafficStatsAggregator(
     }
 
     // caller holds [mutex]; buckets without samples or bytes are never written
-    private suspend fun persistSlotLocked(index: Int) {
-        if (sampleCounts[index] <= 0 && txBytes[index] <= 0L && rxBytes[index] <= 0L) return
-        val row = TrafficStatsBucket(
+    private fun buildSlotRowLocked(index: Int): TrafficStatsBucket? {
+        if (sampleCounts[index] <= 0 && txBytes[index] <= 0L && rxBytes[index] <= 0L) return null
+        return TrafficStatsBucket(
             bucketStartMs = slotStart(currentBucketStart, index),
             txBytes = txBytes[index],
             rxBytes = rxBytes[index],
@@ -1133,7 +1158,10 @@ class TrafficStatsAggregator(
             sampleCount = sampleCounts[index],
             updatedAt = clock.millis()
         )
-        trafficStatsRepository.upsert(row)
+    }
+
+    private suspend fun persistSlotLocked(index: Int) {
+        buildSlotRowLocked(index)?.let { trafficStatsRepository.upsert(it) }
     }
 
     private fun slideLocked(deltaBuckets: Int) {
