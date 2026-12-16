@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.format.DateUtils
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -34,7 +35,6 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.celzero.bravedns.R
-import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.ConnectionTracker
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
@@ -311,15 +311,6 @@ class ConnTrackerBottomSheet : BaseBottomSheetDialogFragment(), KoinComponent {
             b.connectionMessage.text = info?.message
         }
 
-        val cid = info?.connId.orEmpty()
-        Logger.d(LOG_TAG_FIREWALL, "connId: $cid, isLogLvlDebugOrBelow: $isLogLvlDebugOrBelow")
-        if (cid.isEmpty() || !isLogLvlDebugOrBelow) {
-            b.connectionCid.visibility = View.GONE
-        } else {
-            b.connectionCid.text = cid
-            b.connectionCid.visibility = View.VISIBLE
-        }
-
         io {
             val currentInfo = info
             val hasCid = currentInfo != null && VpnController.hasCid(currentInfo.connId, currentInfo.uid)
@@ -464,11 +455,7 @@ class ConnTrackerBottomSheet : BaseBottomSheetDialogFragment(), KoinComponent {
         b.bsConnRuleRowIp.setOnClickListener { cycleIpRule() }
         b.bsConnRuleRowDomain.setOnClickListener { cycleDomainRule() }
 
-        b.connectionCid.setOnClickListener {
-            val cid = info?.connId ?: return@setOnClickListener
-            if (cid.isEmpty()) return@setOnClickListener
-            openConnIdLogs(cid)
-        }
+        setupConnIdClick()
     }
 
     /**
@@ -668,11 +655,45 @@ class ConnTrackerBottomSheet : BaseBottomSheetDialogFragment(), KoinComponent {
         requireContext().startActivity(intent)
     }
 
+    private fun setupConnIdClick() {
+        val msgText = b.connectionMessage.text?.toString().orEmpty()
+        if (msgText.isNotBlank()) {
+            b.connectionMessage.setOnLongClickListener {
+                val copied = UIUtils.clipboardCopy(requireContext(), msgText, getString(R.string.copy_clipboard_label))
+                val toastMsg = getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast)
+                showToastUiCentered(requireContext(), toastMsg, Toast.LENGTH_SHORT)
+                true
+            }
+        } else {
+            b.connectionMessage.setOnLongClickListener(null)
+            b.connectionMessage.isLongClickable = false
+        }
+
+        val cid = info?.connId.orEmpty()
+        if (cid.isEmpty()) {
+            b.connectionMessage.background = null
+            b.connectionMessage.setOnClickListener(null)
+            b.connectionMessage.isClickable = false
+            return
+        }
+        val typedValue = TypedValue()
+        if (
+            b.connectionMessage.context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackground,
+                typedValue,
+                true
+            ) && typedValue.resourceId != 0
+        ) {
+            b.connectionMessage.setBackgroundResource(typedValue.resourceId)
+        }
+        b.connectionMessage.setOnClickListener { openConnIdLogs(cid) }
+    }
+
     private fun openConnIdLogs(cid: String) {
-        this.dismiss()
         val intent = Intent(requireContext(), ConnIdLogsActivity::class.java)
         intent.putExtra(ConnIdLogsActivity.EXTRA_CONN_ID, cid)
         requireContext().startActivity(intent)
+        this.dismiss()
     }
 
     /**

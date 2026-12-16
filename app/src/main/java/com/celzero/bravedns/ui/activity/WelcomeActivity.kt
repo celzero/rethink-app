@@ -338,6 +338,18 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
                 Toast.LENGTH_LONG
             )
             return
+        } catch (e: SecurityException) {
+            Logger.e(LOG_TAG_VPN, "SecurityException preparing VPN service: ${e.message}", e)
+            pendingAutoStartAfterGrant = false
+            showToastUiCentered(
+                this,
+                getString(R.string.hsf_vpn_prepare_failure),
+                Toast.LENGTH_LONG
+            )
+            if (autoStartAfterGrant) {
+                launchHomeScreen(autoStartVpn = false)
+            }
+            return
         }
 
         if (prepareVpnIntent == null) {

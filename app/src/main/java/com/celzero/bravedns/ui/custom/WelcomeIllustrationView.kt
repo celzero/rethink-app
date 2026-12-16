@@ -72,6 +72,9 @@ class WelcomeIllustrationView @JvmOverloads constructor(
                 field = value
                 cachedWidth = 0
                 cachedHeight = 0
+                cachedRpnRouteShader = null
+                cachedSetupHaloShader = null
+                ellipsizeCache.clear()
                 invalidate()
             }
         }
@@ -80,6 +83,7 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         set(value) {
             if (field != value) {
                 field = value
+                cachedSetupHaloShader = null
                 invalidate()
             }
         }
@@ -102,6 +106,28 @@ class WelcomeIllustrationView @JvmOverloads constructor(
     private var cachedHeight = 0
 
     // Reusable drawing primitives (no allocations in onDraw)
+    private data class EllipsizeCacheEntry(
+        val source: String,
+        val paint: TextPaint,
+        val textSize: Float,
+        val maxWidth: Float,
+        val result: String
+    )
+
+    private val heroRingScales = floatArrayOf(0.56f, 0.78f, 1.0f)
+    private val heroRingAlphasLight = intArrayOf(58, 38, 22)
+    private val heroRingAlphasDark = intArrayOf(68, 42, 24)
+    private var cachedRpnRouteShader: LinearGradient? = null
+    private var cachedRpnShaderX0 = Float.NaN
+    private var cachedRpnShaderX3 = Float.NaN
+    private var cachedRpnShaderY = Float.NaN
+    private var cachedSetupHaloShader: RadialGradient? = null
+    private var cachedSetupHaloTone = 0
+    private var cachedSetupHaloCx = Float.NaN
+    private var cachedSetupHaloCy = Float.NaN
+    private var cachedSetupHaloRadius = Float.NaN
+    private val ellipsizeCache = ArrayList<EllipsizeCacheEntry>(16)
+
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -216,11 +242,14 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         nodeEntryLabel = context.getString(R.string.cd_dns_crypt_relay_heading)
         nodeExitLabel = context.getString(R.string.settings_proxy_header)
         nodeWebLabel = context.getString(R.string.lbl_network)
+        cachedRpnRouteShader = null
+        cachedSetupHaloShader = null
+        ellipsizeCache.clear()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        startAnimationIfAllowed()
+        updateAnimationState(isShown && windowVisibility == VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
@@ -230,7 +259,18 @@ class WelcomeIllustrationView @JvmOverloads constructor(
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if ((visibility == VISIBLE) && isAttachedToWindow) {
+        updateAnimationState(
+            visibility == VISIBLE && isShown && isAttachedToWindow && windowVisibility == VISIBLE
+        )
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        updateAnimationState(visibility == VISIBLE && isShown && isAttachedToWindow)
+    }
+
+    private fun updateAnimationState(visible: Boolean) {
+        if (visible) {
             startAnimationIfAllowed()
         } else {
             stopAnimation()
@@ -279,6 +319,9 @@ class WelcomeIllustrationView @JvmOverloads constructor(
 
     private fun rebuildRadialGlow(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
+        cachedRpnRouteShader = null
+        cachedSetupHaloShader = null
+        ellipsizeCache.clear()
         val cx = w * 0.5f
         val cy = h * 0.5f
         val r = min(w, h) * 0.52f
@@ -330,8 +373,8 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         canvas.drawCircle(cx, cy, maxR * 1.15f, glowPaint)
 
         // Three crisp concentric orbital rings
-        val ringScales = floatArrayOf(0.56f, 0.78f, 1.0f)
-        val ringAlphas = if (isLightSurface) intArrayOf(58, 38, 22) else intArrayOf(68, 42, 24)
+        val ringScales = heroRingScales
+        val ringAlphas = if (isLightSurface) heroRingAlphasLight else heroRingAlphasDark
         for (i in ringScales.indices) {
             val radius = maxR * ringScales[i]
             strokePaint.strokeWidth = dp(if (i == 0) 1.3f else 1f)
@@ -626,16 +669,26 @@ class WelcomeIllustrationView @JvmOverloads constructor(
 
         // Luminous gradient solid highlight along the route
         strokePaint.strokeWidth = dp(2.4f)
-        strokePaint.shader = LinearGradient(
-            x0, nodeY, x3, nodeY,
-            intArrayOf(
-                ColorUtils.setAlphaComponent(accentColor, 60),
-                accentColor,
-                positiveColor
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        if (cachedRpnRouteShader == null ||
+            cachedRpnShaderX0 != x0 ||
+            cachedRpnShaderX3 != x3 ||
+            cachedRpnShaderY != nodeY
+        ) {
+            cachedRpnShaderX0 = x0
+            cachedRpnShaderX3 = x3
+            cachedRpnShaderY = nodeY
+            cachedRpnRouteShader = LinearGradient(
+                x0, nodeY, x3, nodeY,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(accentColor, 60),
+                    accentColor,
+                    positiveColor
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        }
+        strokePaint.shader = cachedRpnRouteShader
         canvas.drawPath(routePath, strokePaint)
         strokePaint.shader = null
 
@@ -708,17 +761,30 @@ class WelcomeIllustrationView @JvmOverloads constructor(
 
         // Radial tint halo
         val coreAlpha = if (isLightSurface) 38 else 52
-        fillPaint.shader = RadialGradient(
-            cx,
-            cy,
-            (r * 1.15f).coerceAtLeast(1f),
-            intArrayOf(
-                ColorUtils.setAlphaComponent(activeTone, coreAlpha),
-                Color.TRANSPARENT
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        val haloRadius = (r * 1.15f).coerceAtLeast(1f)
+        if (cachedSetupHaloShader == null ||
+            cachedSetupHaloTone != activeTone ||
+            cachedSetupHaloCx != cx ||
+            cachedSetupHaloCy != cy ||
+            cachedSetupHaloRadius != haloRadius
+        ) {
+            cachedSetupHaloTone = activeTone
+            cachedSetupHaloCx = cx
+            cachedSetupHaloCy = cy
+            cachedSetupHaloRadius = haloRadius
+            cachedSetupHaloShader = RadialGradient(
+                cx,
+                cy,
+                haloRadius,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(activeTone, coreAlpha),
+                    Color.TRANSPARENT
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        }
+        fillPaint.shader = cachedSetupHaloShader
         canvas.drawCircle(cx, cy, r * 1.15f, fillPaint)
         fillPaint.shader = null
 
@@ -798,12 +864,7 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         badgePaint.textSize = sp(9.5f)
         val padX = dp(16f)
         val maxTextW = (maxPillWidth - padX).coerceAtLeast(dp(24f))
-        val displayLabel = TextUtils.ellipsize(
-            label,
-            badgePaint,
-            maxTextW,
-            TextUtils.TruncateAt.END
-        ).toString()
+        val displayLabel = ellipsizeCached(label, badgePaint, maxTextW)
         val textW = badgePaint.measureText(displayLabel)
         val pillH = dp(22f)
         val pillW = textW + padX
@@ -832,9 +893,33 @@ class WelcomeIllustrationView @JvmOverloads constructor(
         val display = if (paint.measureText(text) <= maxWidth) {
             text
         } else {
-            TextUtils.ellipsize(text, paint, maxWidth, TextUtils.TruncateAt.END).toString()
+            ellipsizeCached(text, paint, maxWidth)
         }
         canvas.drawText(display, x, y, paint)
+    }
+
+    private fun ellipsizeCached(text: String, paint: TextPaint, maxWidth: Float): String {
+        val textSize = paint.textSize
+        for (i in 0 until ellipsizeCache.size) {
+            val entry = ellipsizeCache[i]
+            if (entry.source == text &&
+                entry.paint === paint &&
+                entry.textSize == textSize &&
+                entry.maxWidth == maxWidth
+            ) {
+                return entry.result
+            }
+        }
+        val ellipsized = TextUtils.ellipsize(
+            text,
+            paint,
+            maxWidth,
+            TextUtils.TruncateAt.END
+        ).toString()
+        if (ellipsizeCache.size < 32) {
+            ellipsizeCache.add(EllipsizeCacheEntry(text, paint, textSize, maxWidth, ellipsized))
+        }
+        return ellipsized
     }
 
     private fun resolveAttrColor(attrRes: Int, fallback: Int): Int {

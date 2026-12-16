@@ -461,9 +461,17 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
      */
     private fun scheduleTourIfNeeded() {
         if (!GuidedTourManager.shouldShowTour(persistentState)) return
-        delay(100L, lifecycleScope) {
+        if (view == null) return
+        delay(100L, viewLifecycleOwner.lifecycleScope) {
             val host = activity ?: return@delay
-            if (!isAdded || isDetached) return@delay
+            if (
+                !isAdded ||
+                isDetached ||
+                view == null ||
+                !viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
+                return@delay
+            }
             try {
                 TourOverlayController(
                     activity   = host,
@@ -1458,10 +1466,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsCardActive = false
         b.fhsLogsPager.visibility = View.GONE
         updateLogsDotsVisibility()
-        val showEnableChip = !persistentState.logsEnabled
-        b.fhsCardLogsLl.visibility = View.GONE
+        val showDisabledPrompt = isVpnActivated && !persistentState.logsEnabled
+        b.fhsCardLogsLl.visibility = if (showDisabledPrompt) View.VISIBLE else View.GONE
+        b.fhsLogsDisabledRow.visibility = if (showDisabledPrompt) View.VISIBLE else View.GONE
+        if (showDisabledPrompt) {
+            b.fhsLogsDisabledTxt.text = getString(R.string.logs_card_disabled_logs_hint)
+        }
         b.fhsLogsEnableChip.visibility =
-            if (showEnableChip) View.VISIBLE else View.GONE
+            if (showDisabledPrompt) View.VISIBLE else View.GONE
     }
 
     /**
@@ -1915,14 +1927,15 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         io {
             val entries = loadTopAppsEntries(blocked)
             uiCtx {
-                if (gen != topAppsRequestGen) return@uiCtx
+                if (view == null || !isAdded || gen != topAppsRequestGen) return@uiCtx
+                val page = _topAppsPage ?: return@uiCtx
                 topAppsEntries = entries
                 // a data refresh invalidates any tapped-app header swap
                 topAppsHeaderRevertJob?.cancel()
                 topAppsHeaderRevertJob = null
-                topAppsPage.fhsTopAppsHistogram.submit(entries, blocked)
-                topAppsPage.fhsTopAppsEmpty.isVisible = entries.isEmpty()
-                topAppsPage.fhsTopAppsHistogram.isVisible = entries.isNotEmpty()
+                page.fhsTopAppsHistogram.submit(entries, blocked)
+                page.fhsTopAppsEmpty.isVisible = entries.isEmpty()
+                page.fhsTopAppsHistogram.isVisible = entries.isNotEmpty()
                 renderTopAppsHeader(null)
             }
         }
@@ -2667,6 +2680,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             } else {
                 LogActivityIntervalBottomSheet.newInstance()
             }
+        if (!isAdded || parentFragmentManager.isStateSaved) return
         sheet.show(parentFragmentManager, LogActivityIntervalBottomSheet.TAG)
     }
 
@@ -3239,6 +3253,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     }
 
     private fun openBottomSheet() {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
         val bottomSheetFragment = HomeScreenSettingBottomSheet()
         bottomSheetFragment.show(parentFragmentManager, bottomSheetFragment.tag)
     }
@@ -4161,43 +4176,34 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         }
 
         if (statusId == R.string.status_protected) {
-            if (RpnProxyManager.isRpnActive()) {
-                statusId = R.string.status_protected_with_rpn
-            } else if (appConfig.getBraveMode().isDnsMode() && isPrivateDnsActive(ctx)) {
-                statusId = R.string.status_protected_with_private_dns
-            } else if (appConfig.getBraveMode().isDnsMode()) {
-                statusId = R.string.status_protected
-            } else if (appConfig.isOrbotProxyEnabled() && isPrivateDnsActive(ctx)) {
-                statusId = R.string.status_protected_with_tor_private_dns
-            } else if (appConfig.isOrbotProxyEnabled()) {
-                statusId = R.string.status_protected_with_tor
-            } else if (
-                appConfig.isCustomSocks5Enabled() &&
-                (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled()) &&
-                isPrivateDnsActive(ctx)
-            ) { // SOCKS5 + (Http or WireGuard) + PrivateDns
-                statusId = R.string.status_protected_with_proxy_private_dns
-            } else if (
-                appConfig.isCustomSocks5Enabled() &&
-                (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled())
-            ) {
-                statusId = R.string.status_protected_with_proxy
-            } else if (appConfig.isCustomSocks5Enabled() && isPrivateDnsActive(ctx)) {
-                statusId = R.string.status_protected_with_socks5_private_dns
-            } else if (
-                appConfig.isCustomHttpProxyEnabled() && isPrivateDnsActive(ctx)
-            ) {
-                statusId = R.string.status_protected_with_http_private_dns
-            } else if (appConfig.isCustomHttpProxyEnabled()) {
-                statusId = R.string.status_protected_with_http
-            } else if (appConfig.isCustomSocks5Enabled()) {
-                statusId = R.string.status_protected_with_socks5
-            } else if (isPrivateDnsActive(ctx)) {
-                statusId = R.string.status_protected_with_private_dns
-            } else if (appConfig.isWireGuardEnabled() && isPrivateDnsActive(ctx)) {
-                statusId = R.string.status_protected_with_wg_private_dns
-            } else if (appConfig.isWireGuardEnabled()) {
-                statusId = R.string.status_protected_with_wg
+            val activeProxyCount =
+                (if (appConfig.isWireGuardEnabled()) 1 else 0) +
+                    (if (appConfig.isOrbotProxyEnabled()) 1 else 0) +
+                    (if (appConfig.isCustomHttpProxyEnabled()) 1 else 0) +
+                    (if (appConfig.isCustomSocks5Enabled()) 1 else 0)
+            val privateDnsActive = isPrivateDnsActive(ctx)
+            statusId = when {
+                RpnProxyManager.isRpnActive() -> R.string.status_protected_with_rpn
+                appConfig.getBraveMode().isDnsMode() && privateDnsActive ->
+                    R.string.status_protected_with_private_dns
+                appConfig.getBraveMode().isDnsMode() -> R.string.status_protected
+                activeProxyCount >= 2 && privateDnsActive ->
+                    R.string.status_protected_with_proxy_private_dns
+                activeProxyCount >= 2 -> R.string.status_protected_with_proxy
+                appConfig.isOrbotProxyEnabled() && privateDnsActive ->
+                    R.string.status_protected_with_tor_private_dns
+                appConfig.isOrbotProxyEnabled() -> R.string.status_protected_with_tor
+                appConfig.isCustomSocks5Enabled() && privateDnsActive ->
+                    R.string.status_protected_with_socks5_private_dns
+                appConfig.isCustomHttpProxyEnabled() && privateDnsActive ->
+                    R.string.status_protected_with_http_private_dns
+                appConfig.isWireGuardEnabled() && privateDnsActive ->
+                    R.string.status_protected_with_wg_private_dns
+                appConfig.isWireGuardEnabled() -> R.string.status_protected_with_wg
+                appConfig.isCustomHttpProxyEnabled() -> R.string.status_protected_with_http
+                appConfig.isCustomSocks5Enabled() -> R.string.status_protected_with_socks5
+                privateDnsActive -> R.string.status_protected_with_private_dns
+                else -> R.string.status_protected
             }
         }
 
