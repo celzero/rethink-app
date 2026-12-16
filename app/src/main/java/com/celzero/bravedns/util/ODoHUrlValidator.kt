@@ -54,6 +54,8 @@ object ODoHUrlValidator {
     fun isValidHttpsResolverUrl(url: String): Boolean {
         return try {
             val uri = URI(url)
+            // URI.getHost() is null for Unicode labels. Keep rejecting them until the ODoH
+            // transport converts hostnames to IDNA ASCII before its DNS configuration lookup.
             uri.scheme.equals("https", ignoreCase = true) &&
                 !uri.host.isNullOrEmpty() &&
                 uri.path.isNotEmpty() &&
