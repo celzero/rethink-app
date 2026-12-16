@@ -30,6 +30,7 @@ import com.celzero.bravedns.iab.BillingBackendClient
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.PurchaseDetail
 import com.celzero.bravedns.iab.QueryEntitlementResult
+import com.celzero.bravedns.scheduler.RpnProxyUpdateWorker
 import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.EncryptionException
 import com.celzero.bravedns.service.PersistentState
@@ -143,14 +144,15 @@ object RpnProxyManager : KoinComponent {
     // storeWinEntitlement (payment / registerProxy recovery), and updateWinConfigState
     // (registerProxy / resetAndRefetchRpn) — all run on Dispatchers.IO with nothing
     // gating registration on load() completion, so they can overlap during startup.
-    // Readers (getWinEntitlement / getWinExistingStateData) are intentionally NOT
-    // locked: their delete-on-key-mismatch only fires on already-corrupt files and
-    // EncryptedFileManager.write tolerates a missing target, so reader-vs-writer races
-    // are not dangerous; only write-vs-write interleaving is.
+    // Both writers (migrateOneRpnFile, storeWinEntitlement, updateWinConfigState,
+    // clearAllData) and readers (load, getWinEntitlement, getWinExistingStateData)
+    // acquire winFileMutex so delete/write steps never interleave with key-mismatch
+    // deletes or partial reads.
     //
-    // Lock ordering: winRegistrationMutex -> winFileMutex (only updateWinConfigState
-    // nests both, and always in that order); nothing acquires them in reverse, so the
-    // pair is deadlock-safe.
+    // Lock ordering: winRegistrationMutex -> winFileMutex (registerOrUpdateUnderLock
+    // acquires winFileMutex via getWinExistingStateData and updateWinConfigState,
+    // always in that order); nothing acquires them in reverse, so the pair is
+    // deadlock-safe.
     private val winFileMutex = Mutex()
 
     /**
@@ -411,6 +413,16 @@ object RpnProxyManager : KoinComponent {
         persistentState.updateProxyStatus()
     }
 
+    private suspend fun deactivateAndTeardownRpn(reason: String) {
+        val wasEnabled = persistentState.rpnState != RpnState.DISABLED.id
+        deactivateRpn(reason)
+        if (wasEnabled || VpnController.isWinRegistered()) {
+            runCatching { VpnController.unregisterWin() }
+        }
+        runCatching { VpnController.handleRpnProxies() }
+        runCatching { RpnProxyUpdateWorker.cancel(applicationContext) }
+    }
+
     /**
      * Stops proxying by setting the RPN mode to [RpnMode.NONE].
      *
@@ -427,6 +439,8 @@ object RpnProxyManager : KoinComponent {
         setRpnMode(RpnMode.NONE)
         deactivateRpn("user request")
         VpnController.unregisterWin()
+        runCatching { VpnController.handleRpnProxies() }
+        runCatching { RpnProxyUpdateWorker.cancel(applicationContext) }
         Logger.i(LOG_TAG_PROXY, "$TAG; stopProxy: proxy routing stopped (mode=NONE)")
     }
 
@@ -463,7 +477,7 @@ object RpnProxyManager : KoinComponent {
      * @param newPayload  Optional override payload (e.g. from a fresh server entitlement query).
      */
     suspend fun activateRpn(purchase: PurchaseDetail, newPayload: String? = null) {
-        activateRpn(purchase, newPayload, autoEnableRpn = true)
+        activateRpn(purchase, newPayload, autoEnableRpn = !rpnMode().isNone())
     }
 
     internal suspend fun activateRpn(
@@ -1296,7 +1310,7 @@ object RpnProxyManager : KoinComponent {
                                         "$TAG; registerProxy: no entitlement bytes after server re-store (payloadLen=${updated.payload.length})"
                                     )
                                 }
-                                entitlementFromServer = wsBytes != null
+                                entitlementFromServer = isWsBytesEntitlementCurrent(wsBytes)
                             } else {
                                 Logger.w(
                                     LOG_TAG_PROXY,
@@ -1368,15 +1382,24 @@ object RpnProxyManager : KoinComponent {
                 }
                 val payloadCid = if (recoveryCid.isNotBlank()) {
                     recoveryCid
-                } else if (storedDid.isBlank()) {
-                    ""
                 } else {
-                    try {
-                        VpnController.getEntitlementDetails(registrationBytes, storedDid)?.cid()
-                    } catch (e: Exception) {
-                        Logger.w(LOG_TAG_PROXY, "$TAG; registerProxy: payload cid parse failed: ${e.message}")
-                        null
-                    }.orEmpty()
+                    val firestackCid = if (storedDid.isBlank()) {
+                        ""
+                    } else {
+                        try {
+                            VpnController.getEntitlementDetails(registrationBytes, storedDid)?.cid()
+                        } catch (e: Exception) {
+                            Logger.w(LOG_TAG_PROXY, "$TAG; registerProxy: payload cid parse failed: ${e.message}")
+                            null
+                        }.orEmpty()
+                    }
+                    firestackCid.ifBlank {
+                        try {
+                            JSONObject(String(registrationBytes)).optString("cid").trim()
+                        } catch (_: Exception) {
+                            ""
+                        }
+                    }
                 }
 
                 // bind the DID to the entitlement CID before registration.
@@ -1388,7 +1411,9 @@ object RpnProxyManager : KoinComponent {
                             "(cid=${payloadCid.take(8)}, code=${didResult.errorCode}); refusing WIN " +
                             "registration rather than sending a pair the server will reject"
                     )
-                    InAppBillingHandler.postDeviceNotRegisteredError(payloadCid, didResult.errorCode)
+                    if (payloadCid.isBlank() || didResult.errorCode != 401) {
+                        InAppBillingHandler.postDeviceNotRegisteredError(payloadCid, didResult.errorCode)
+                    }
                     return false
                 }
                 val deviceId = didResult.deviceId
@@ -2177,18 +2202,18 @@ object RpnProxyManager : KoinComponent {
             } else {
                 try {
                     val updatedPurchase = InAppBillingHandler.queryEntitlementFromServer(accountId, deviceId, purchase)
+                    val serverConfirmedExpired = !subscriptionStateMachine.hasValidSubscription() ||
+                        subscriptionStateMachine.isTokenServerExpired(purchase.purchaseToken)
                     if (updatedPurchase.expiryTime == 0L &&
                         updatedPurchase.payload.isEmpty() &&
-                        purchase.purchaseToken.isNotEmpty()
+                        purchase.purchaseToken.isNotEmpty() &&
+                        serverConfirmedExpired
                     ) {
                         Logger.w(
                             LOG_TAG_PROXY,
                             "$TAG; processRpnPurchase: server confirmed purchase expired for token=${purchase.purchaseToken.take(8)}; aborting RPN activation"
                         )
-                        if (!subscriptionStateMachine.hasValidSubscription()) {
-                            deactivateRpn("expired")
-                            runCatching { VpnController.unregisterWin() }
-                        }
+                        deactivateAndTeardownRpn("expired")
                         return false
                     }
                     val serverPayloadValid = isPayloadUsable(updatedPurchase.payload)
@@ -2259,7 +2284,7 @@ object RpnProxyManager : KoinComponent {
                 LOG_TAG_PROXY,
                 "$TAG; processRpnPurchase: subscription no longer valid for ${purchase.productId}; skipping RPN activation"
             )
-            deactivateRpn("subscription invalid")
+            deactivateAndTeardownRpn("subscription invalid")
             return false
         }
 
@@ -2273,18 +2298,21 @@ object RpnProxyManager : KoinComponent {
             return false
         }
 
+        val preserveManualStop = existingSubs != null && rpnMode().isNone()
+        val effectiveAutoEnable = autoEnableRpn && !preserveManualStop
+
         // This is the single point that writes the entitlement file and sets rpnState.
         // Calling it even when already-enabled ensures the file is present after app restart.
-        activateRpn(effectivePurchase, null, autoEnableRpn)
+        activateRpn(effectivePurchase, null, effectiveAutoEnable)
 
         // Activation alone doesn't touch the tunnel; register WIN now so UI variants
         // without a registration self-heal (e.g. TV) don't depend on a VPN restart.
-        if (autoEnableRpn || isRpnEnabled()) {
-            ensureWinRegisteredInTunnel()
+        if (effectiveAutoEnable || isRpnActive()) {
+            ensureWinRegisteredInTunnel(forceSetMode = effectiveAutoEnable)
         } else {
             Logger.i(
                 LOG_TAG_PROXY,
-                "$TAG; processRpnPurchase: autoEnableRpn=false and RPN is stopped; skipping tunnel registration"
+                "$TAG; processRpnPurchase: effectiveAutoEnable=$effectiveAutoEnable (auto=$autoEnableRpn), mode=${rpnMode()}, state=${rpnState()}; skipping tunnel registration"
             )
         }
 
@@ -2294,9 +2322,9 @@ object RpnProxyManager : KoinComponent {
     }
 
     // best-effort tunnel registration; non-fatal when the VPN service isn't running
-    private suspend fun ensureWinRegisteredInTunnel() {
+    private suspend fun ensureWinRegisteredInTunnel(forceSetMode: Boolean = true) {
         try {
-            if (rpnMode().isNone()) {
+            if (forceSetMode && rpnMode().isNone()) {
                 setRpnMode(RpnMode.ANTI_CENSORSHIP)
             }
             VpnController.handleRpnProxies()
@@ -2318,14 +2346,22 @@ object RpnProxyManager : KoinComponent {
         return try {
             val ws = extractWsObject(payload) ?: return false
             val ent = VpnController.getEntitlementDetails(ws, billingBackendClient.storedIdentityDidForCurrentEnv())
-            Logger.i(LOG_TAG_PROXY, "$TAG; isPayloadUsable: extracted entitlement from payload, checking session token usability")
-            if (DEBUG) {
-                Logger.d(LOG_TAG_PROXY, "$TAG; isPayloadUsable: payload ws block: $ws")
-                Logger.d(LOG_TAG_PROXY, "$TAG; isPayloadUsable: entitlement details: ${ent?.expiry()}, ${ent?.token()}, ${ent?.status()}, cidLen=${ent?.cid()?.length}, didLen=${ent?.did()?.length}, ${ent?.test()}, ${ent?.json()}")
+            if (ent != null) {
+                Logger.i(LOG_TAG_PROXY, "$TAG; isPayloadUsable: extracted entitlement from payload, checking session token usability")
+                val sessionToken = ent.token() ?: ""
+                val isUsable = sessionToken.isNotEmpty()
+                if (DEBUG) {
+                    Logger.d(
+                        LOG_TAG_PROXY,
+                        "$TAG; isPayloadUsable: expiry=${ent.expiry()}, status=${ent.status()}, cidLen=${ent.cid()?.length}, didLen=${ent.did()?.length}, test=${ent.test()}, tokenPresent=$isUsable"
+                    )
+                }
+                if (!isUsable) Logger.d(LOG_TAG_PROXY, "$TAG; isPayloadUsable: ws found but sessiontoken is empty")
+                return isUsable
             }
-            val sessionToken = ent?.token() ?: ""
+            val sessionToken = JSONObject(String(ws)).optString("sessiontoken", "")
             val isUsable = sessionToken.isNotEmpty()
-            if (!isUsable) Logger.d(LOG_TAG_PROXY, "$TAG; isPayloadUsable: ws found but sessiontoken is empty")
+            Logger.i(LOG_TAG_PROXY, "$TAG; isPayloadUsable: tunnel unavailable, pure-Kotlin check usable=$isUsable")
             isUsable
         } catch (e: Exception) {
             Logger.w(LOG_TAG_PROXY, "$TAG; isPayloadUsable: failed to parse payload: ${e.message}")
@@ -2357,7 +2393,7 @@ object RpnProxyManager : KoinComponent {
                     rowStatus == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
                 ) {
                     Logger.w(LOG_TAG_PROXY, "$TAG; active machine state has terminal DB data; refusing RPN activation")
-                    deactivateRpn("Subscription is terminal")
+                    deactivateAndTeardownRpn("Subscription is terminal")
                     return
                 }
                 // Use getEffectivePurchaseDetail() which tries in-memory purchaseDetail first,
@@ -2374,7 +2410,7 @@ object RpnProxyManager : KoinComponent {
                 // Even if rpnState is already ENABLED, the entitlement file may be absent
                 // after an app restart; activateRpn will re-store it from the DB payload.
                 try {
-                    activateRpn(purchaseDetail)
+                    activateRpn(purchaseDetail, null, autoEnableRpn = !rpnMode().isNone())
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_PROXY, "$TAG; handleStateChange.Active: error activating RPN: ${e.message}", e)
                 }
@@ -2389,7 +2425,7 @@ object RpnProxyManager : KoinComponent {
                         status.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id ||
                         status.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
                     ) {
-                        deactivateRpn("Cancelled state has terminal subscription data")
+                        deactivateAndTeardownRpn("Cancelled state has terminal subscription data")
                         return
                     }
                     // keep RPN active until the billing window ends.
@@ -2397,7 +2433,7 @@ object RpnProxyManager : KoinComponent {
                         status.billingExpiry != Long.MAX_VALUE
                     val windowEnded = expiryKnown && status.billingExpiry <= currTs
                     if (windowEnded) {
-                        deactivateRpn("Subscription cancelled and billing window ended")
+                        deactivateAndTeardownRpn("Subscription cancelled and billing window ended")
                     } else {
                         val purchaseDetail = getEffectivePurchaseDetail()
                         if (purchaseDetail == null) {
@@ -2410,7 +2446,7 @@ object RpnProxyManager : KoinComponent {
                         if (isRpnEnabled() && isEntitlementCurrentFor(status)) {
                             Logger.d(LOG_TAG_PROXY, "$TAG; cancelled state: RPN already enabled for the current entitlement; skipping re-activation")
                         } else {
-                            activateRpn(purchaseDetail)
+                            activateRpn(purchaseDetail, null, autoEnableRpn = !rpnMode().isNone())
                         }
                     }
                 } catch (e: Exception) {
@@ -2423,12 +2459,12 @@ object RpnProxyManager : KoinComponent {
                     if (isRpnEnabled() && verifyAndRestoreOnExpiry()) {
                         Logger.i(LOG_TAG_PROXY, "$TAG; server entitlement still valid, machine left the expired state, RPN stays enabled")
                     } else {
-                        deactivateRpn("Subscription expired")
+                        deactivateAndTeardownRpn("Subscription expired")
                     }
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_PROXY, "$TAG; error handling expired state: ${e.message}", e)
                     try {
-                        deactivateRpn("Subscription expired")
+                        deactivateAndTeardownRpn("Subscription expired")
                     } catch (e2: Exception) {
                         Logger.e(LOG_TAG_PROXY, "$TAG; error deactivating RPN on expiry: ${e2.message}", e2)
                     }
@@ -2437,7 +2473,7 @@ object RpnProxyManager : KoinComponent {
             is SubscriptionStateMachineV2.SubscriptionState.Revoked -> {
                 Logger.w(LOG_TAG_PROXY, "$TAG; subscription revoked, immediately disabling RPN")
                 try {
-                    deactivateRpn("Subscription revoked")
+                    deactivateAndTeardownRpn("Subscription revoked")
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_PROXY, "$TAG; error deactivating RPN on revocation: ${e.message}", e)
                 }
@@ -2453,14 +2489,23 @@ object RpnProxyManager : KoinComponent {
 
     // on Expired: server-verify; restore the machine on Success, deactivate otherwise; tunnel re-register is best-effort
     private suspend fun verifyAndRestoreOnExpiry(): Boolean {
+        val hadRegisteredStaleWin = VpnController.isWinRegistered() && isTunnelEntitlementStale()
         val outcome = refreshWinEntitlement(
             "expiry-restore", forceServerQuery = true, restoreMachine = true
         )
-        if (outcome == WinRefreshOutcome.Fresh) return true
-        // a failed tunnel re-register after a successful restore must not deactivate
-        val state = subscriptionStateMachine.currentMachineState()
-        return state is SubscriptionStateMachineV2.SubscriptionState.Active ||
+        val restored = if (outcome == WinRefreshOutcome.Fresh) {
+            true
+        } else {
+            // a failed tunnel re-register after a successful restore must not deactivate
+            val state = subscriptionStateMachine.currentMachineState()
+            state is SubscriptionStateMachineV2.SubscriptionState.Active ||
                 state is SubscriptionStateMachineV2.SubscriptionState.Cancelled
+        }
+        if (restored && hadRegisteredStaleWin) {
+            // Stale WIN unregistration purged child forks; re-add enabled locations now.
+            runCatching { VpnController.handleRpnProxies() }
+        }
+        return restored
     }
 
     fun collectSubscriptionState(): Flow<SubscriptionStateMachineV2.SubscriptionState> {
@@ -2488,7 +2533,7 @@ object RpnProxyManager : KoinComponent {
             val revokesCurrentPurchase = subscriptionStateMachine.subscriptionRevoked(purchaseToken)
             if (revokesCurrentPurchase) {
                 Logger.w(LOG_TAG_PROXY, "$TAG; current subscription revoked")
-                deactivateRpn()
+                deactivateAndTeardownRpn("Subscription revoked")
             } else {
                 Logger.i(LOG_TAG_PROXY, "$TAG; non-current purchase revoked; current RPN entitlement retained")
             }
@@ -2651,6 +2696,17 @@ object RpnProxyManager : KoinComponent {
             return emptyList()
         }
 
+        val existingBeforeSync = if (removedSelectedIds.isNotEmpty()) {
+            try {
+                countryConfigRepo.getAllConfigs()
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_PROXY, "$TAG; updateWinProxy: could not snapshot configs before sync: ${e.message}")
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
         try {
             syncWinServers(newServers)
         } catch (e: Exception) {
@@ -2692,15 +2748,9 @@ object RpnProxyManager : KoinComponent {
         }
 
         if (removedSelectedIds.isNotEmpty()) {
-            // Resolve full CountryConfig objects for the removed IDs so the UI can
-            // display country names / flags in ServerRemovalNotificationBottomSheet.
-            val removedConfigs = try {
-                countryConfigRepo.getAllConfigs()
-                    .filter { removedSelectedIds.contains(it.id) && !it.id.equals(AUTO_SERVER_ID, true) }
-            } catch (e: Exception) {
-                Logger.w(LOG_TAG_PROXY, "$TAG; updateWinProxy: could not resolve removed configs: ${e.message}")
-                emptyList()
-            }
+            // Use the pre-sync snapshot because syncWinServers() already deleted removed rows.
+            val removedConfigs = existingBeforeSync
+                .filter { removedSelectedIds.contains(it.id) && !it.id.equals(AUTO_SERVER_ID, true) }
 
             if (removedConfigs.isNotEmpty()) {
                 removedConfigs.forEach { removed ->
@@ -3118,7 +3168,7 @@ object RpnProxyManager : KoinComponent {
              val keysToRemove = mutableSetOf<String>()
              for (removedId in removedIds) {
                  val removed = existingServers.firstOrNull { it.id == removedId }
-                 if (removed != null) {
+                 if (removed != null && removed.isEnabled && !removed.id.equals(AUTO_SERVER_ID, true)) {
                      removedSelectedIds.add(removedId)
                      keysToRemove.add(removed.key)
                      Logger.w(LOG_TAG_PROXY, "$TAG; removed server $removedId (key=${removed.key}) was in tunnel")
@@ -3336,7 +3386,7 @@ object RpnProxyManager : KoinComponent {
             }
         }
 
-        if (config.isEnabled) {
+        if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
             VpnController.refreshOrPauseOrResumeOrReAddProxies()
         }
     }
@@ -3378,7 +3428,7 @@ object RpnProxyManager : KoinComponent {
             }
         }
 
-        if (config.isEnabled) {
+        if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
             VpnController.refreshOrPauseOrResumeOrReAddProxies()
         }
     }
@@ -3668,6 +3718,12 @@ object RpnProxyManager : KoinComponent {
 
             // Find the actual removed server objects for notification
             val removedServers = existingServers.filter { removedSelectedIds.contains(it.id) && !it.id.equals(AUTO_SERVER_ID, true) }
+            if (removedServers.isNotEmpty()) {
+                removedServers.forEach { removed ->
+                    VpnController.stopRemoteServicesForServer(removed.key)
+                    persistentState.removeRemoteServicePorts(removed.key)
+                }
+            }
 
              Logger.i(LOG_TAG_PROXY, "$TAG; refreshWinServers: refreshed ${newServers.size} servers, ${removedServers.size} selected servers removed")
              // Return the cache populated by syncWinServers (read from DB) instead of the
@@ -3683,15 +3739,21 @@ object RpnProxyManager : KoinComponent {
      }
 
     suspend fun isAnyProxyLockdown(proxies: List<String>): Boolean {
+        val autoWinId = VpnController.getWinByKey("")?.id() ?: VpnController.getWinProxyId()
         var lockdown = false
         proxies.forEach { pid ->
             val key = pid.removePrefix(Backend.RpnWin)
+            val isAuto = pid == Backend.RpnWin ||
+                (autoWinId != null && pid == autoWinId) ||
+                key.equals(AUTO_SERVER_ID, true) ||
+                key == "**" ||
+                key == "??"
             val config = winCacheMutex.withLock {
-                if (pid == Backend.RpnWin || key.equals(AUTO_SERVER_ID, true)) {
+                if (isAuto) {
                     winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
                 } else {
                     winServersCache.find {
-                        it.id == pid || it.key == pid || it.id == key || it.key == key
+                        it.id == pid || it.key == pid || it.id == key || it.key.equals(key, ignoreCase = true)
                     }
                 }
             }
@@ -3740,6 +3802,10 @@ object RpnProxyManager : KoinComponent {
                     }
                 }
             }
+            if (isAnyProxyLockdown(rpnProxyIdsForApp) && !isAnyProxyLockdown(proxyIds)) {
+                Logger.w(LOG_TAG_PROXY, "$TAG lockdown rpn for app($uid) ineligible on current network => return Block")
+                return listOf(Backend.Block)
+            }
         }
 
         if (isAnyProxyLockdown(proxyIds)) {
@@ -3750,12 +3816,14 @@ object RpnProxyManager : KoinComponent {
 
         // once the app-specific config is added, check if any catch-all config is enabled
         // if catch-all config is enabled, then add the config id to the list
-        val cac = winCacheMutex.withLock {
+        val (cac, autoConfig) = winCacheMutex.withLock {
             try {
-                winServersCache.filter { it.isEnabled && it.catchAll }.toList()
+                val catchAll = winServersCache.filter { it.isEnabled && it.catchAll }.toList()
+                val auto = winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
+                Pair(catchAll, auto)
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_PROXY, "$TAG; error filtering catch-all configs: ${e.message}", e)
-                emptyList()
+                Pair(emptyList(), null)
             }
         }
 
@@ -3763,8 +3831,18 @@ object RpnProxyManager : KoinComponent {
         cac.forEach {
             try {
                 val configId = Backend.RpnWin + it.key
-                if (isEligibleForNetwork(it.key, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, it.mobileOnly, it.ssidBased, it.ssids) &&
-                    !proxyIds.contains(configId)
+                val isAuto = it.id.equals(AUTO_SERVER_ID, true)
+                val automationConfig = if (!isAuto && it.hopEnabled) (autoConfig ?: it) else it
+                if (isEligibleForNetwork(
+                        it.key,
+                        usesMobileNw,
+                        isWifiActive,
+                        hasActiveNetwork,
+                        ssid,
+                        automationConfig.mobileOnly,
+                        automationConfig.ssidBased,
+                        automationConfig.ssids
+                    ) && !proxyIds.contains(configId)
                 ) {
                     val id = if (configId.contains(AUTO_SERVER_ID, true)) {
                         VpnController.getWinByKey("")?.id()
@@ -3866,9 +3944,14 @@ object RpnProxyManager : KoinComponent {
         }
         val actualId = id.substringAfter(Backend.RpnWin)
 
-        val config = winCacheMutex.withLock {
-            if (actualId == Backend.RpnWin || actualId.equals(AUTO_SERVER_ID, true)) winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
-            else winServersCache.find { it.id == id || it.id == actualId || it.key == id || it.key == actualId }
+        val (config, autoConfig) = winCacheMutex.withLock {
+            val cfg = if (actualId == Backend.RpnWin || actualId.equals(AUTO_SERVER_ID, true)) {
+                winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
+            } else {
+                winServersCache.find { it.id == id || it.id == actualId || it.key == id || it.key.equals(actualId, ignoreCase = true) }
+            }
+            val auto = winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
+            Pair(cfg, auto)
         }
 
         if (config == null) {
@@ -3878,15 +3961,17 @@ object RpnProxyManager : KoinComponent {
 
         Logger.vv(LOG_TAG_PROXY, "$TAG; config-details: $config")
 
+        val isAuto = config.id.equals(AUTO_SERVER_ID, true)
+        val automationConfig = if (!isAuto && config.hopEnabled) (autoConfig ?: config) else config
         val lockdown = config.lockdown
 
-        if (lockdown && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.mobileOnly, config.ssidBased, config.ssids)) {
+        if (lockdown && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, automationConfig.mobileOnly, automationConfig.ssidBased, automationConfig.ssids)) {
             Logger.d(LOG_TAG_PROXY, "$TAG; lockdown wg for $type => return $id")
             return true // no need to proceed further for lockdown
         }
 
         // check if the config is active and if it can be used on this network
-        if (config.isEnabled && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.mobileOnly, config.ssidBased, config.ssids)) {
+        if (config.isEnabled && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, automationConfig.mobileOnly, automationConfig.ssidBased, automationConfig.ssids)) {
             Logger.d(LOG_TAG_PROXY, "$TAG active wg for $type => add $id")
             return true
         }
@@ -4067,7 +4152,7 @@ object RpnProxyManager : KoinComponent {
             }
         }
 
-        if (config.isEnabled) {
+        if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
             // Refresh proxies to immediately pause/resume based on new SSID setting
             VpnController.refreshOrPauseOrResumeOrReAddProxies()
         }
@@ -4137,7 +4222,7 @@ object RpnProxyManager : KoinComponent {
             }
         }
 
-        if (config.isEnabled) {
+        if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
             // refresh proxies to immediately pause/resume based on new SSID setting
             VpnController.refreshOrPauseOrResumeOrReAddProxies()
         }
@@ -4146,7 +4231,7 @@ object RpnProxyManager : KoinComponent {
     suspend fun getCountryConfigByKey(key: String): CountryConfig? {
         return try {
             winCacheMutex.withLock {
-                winServersCache.find { it.key == key }
+                winServersCache.find { it.key.equals(key, ignoreCase = true) }
             }
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "$TAG; error getting country config for $key: ${e.message}", e)

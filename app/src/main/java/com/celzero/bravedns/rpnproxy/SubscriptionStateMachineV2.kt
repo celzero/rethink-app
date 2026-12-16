@@ -29,6 +29,7 @@ import com.celzero.bravedns.iab.InAppBillingHandler.REVOKE_WINDOW_ONE_TIME_5YRS_
 import com.celzero.bravedns.iab.InAppBillingHandler.REVOKE_WINDOW_SUBS_MONTHLY_DAYS
 import com.celzero.bravedns.iab.PurchaseDetail
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_IAB
@@ -1147,8 +1148,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
     }
 
     /** Checks again under the state lock after the linked entitlement's network query. */
-    internal suspend fun reactivateLinkedPurchase(purchaseDetail: PurchaseDetail): Boolean =
-        withStateLock {
+    internal suspend fun reactivateLinkedPurchase(purchaseDetail: PurchaseDetail): Boolean {
+        val shouldActivate = withStateLock {
             val current = stateMachine.getCurrentData()?.subscriptionStatus
             val hasPendingFlow = stateMachine.getCurrentState() == SubscriptionState.ServerAckPending
             if (current?.purchaseToken != purchaseDetail.purchaseToken &&
@@ -1160,17 +1161,23 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             if (stateMachine.getCurrentData()?.subscriptionStatus?.purchaseToken != purchaseDetail.purchaseToken ||
                 !hasValidSubscription()
             ) return@withStateLock false
-
-            RpnProxyManager.activateRpn(purchaseDetail)
             true
         }
+        if (shouldActivate) {
+            RpnProxyManager.activateRpn(purchaseDetail)
+        }
+        return shouldActivate
+    }
+
+    internal fun isTokenServerExpired(token: String): Boolean =
+        token.isNotBlank() && token in serverExpiredTokens
 
     open suspend fun purchaseFailed(error: String, billingResultCode: Int? = null) {
         processEventSafely(SubscriptionEvent.PurchaseFailed(error, billingResultCode))
     }
 
-    suspend fun serverAckFailed(error: String) {
-        processEventSafely(SubscriptionEvent.ServerAckFailed(error))
+    suspend fun serverAckFailed(error: String): Boolean {
+        return processEventSafely(SubscriptionEvent.ServerAckFailed(error))
     }
 
     suspend fun userCancelled(purchaseToken: String? = null, caller: String? = null) {
@@ -1554,12 +1561,13 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     val isResubscription = !isInApp && dbStatusIsCancelled && detail.isAutoRenewing
 
                     val tokenUnchanged = currentData?.subscriptionStatus?.purchaseToken == detail.purchaseToken
-                    val dbExpiry = currentData?.subscriptionStatus?.billingExpiry ?: 0L
+                    val rawDbExpiry = currentData?.subscriptionStatus?.billingExpiry ?: 0L
+                    val finiteDbExpiry = rawDbExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
                     val effectiveExpiry = when {
                         playExpiry == Long.MAX_VALUE ->
-                            if (tokenUnchanged) dbExpiry else Long.MAX_VALUE
+                            if (tokenUnchanged) rawDbExpiry else Long.MAX_VALUE
                         // if DB has a future expiry (likely from server), and play's local estimate is older, keep DB
-                        dbExpiry > 0L && tokenUnchanged && playExpiry <= dbExpiry -> dbExpiry
+                        finiteDbExpiry > 0L && tokenUnchanged && playExpiry <= finiteDbExpiry -> finiteDbExpiry
                         // otherwise use play's estimate (might be a renewal)
                         else -> playExpiry
                     }
@@ -1666,19 +1674,14 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         withStateLock { updateTerminalPurchaseRow(action.detail.purchaseToken, terminalState) }
                     } else if (action.isPlayCancelled) {
                         processPlayCancelledSafely(action.detail)
-                    } else if (action.event is SubscriptionEvent.SubscriptionExpired ||
-                        action.event is SubscriptionEvent.SubscriptionRevoked
-                    ) {
-                        val terminalState = if (action.event is SubscriptionEvent.SubscriptionRevoked) {
-                            SubscriptionState.Revoked
-                        } else {
-                            SubscriptionState.Expired
-                        }
+                    } else if (action.event is SubscriptionEvent.SubscriptionRevoked) {
                         processTerminalEventForToken(
                             action.detail.purchaseToken,
                             action.event,
-                            terminalState
+                            SubscriptionState.Revoked
                         )
+                    } else if (action.event is SubscriptionEvent.SubscriptionExpired) {
+                        expireTokenOrRestoreSurviving(action.detail.purchaseToken)
                     } else {
                         processEventSafely(action.event)
                     }
@@ -2311,13 +2314,18 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
                 val validSubsRow = rows.firstOrNull { row ->
                     !isInAppProduct(row.productId) &&
+                        row.purchaseToken !in serverExpiredTokens &&
                         row.status in listOf(
                             SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
                             SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,
                             SubscriptionStatus.SubscriptionState.STATE_GRACE.id,
                             SubscriptionStatus.SubscriptionState.STATE_ON_HOLD.id,
                             SubscriptionStatus.SubscriptionState.STATE_PAUSED.id
-                        )
+                        ) &&
+                        (row.status != SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id ||
+                            row.billingExpiry <= 0L ||
+                            row.billingExpiry == Long.MAX_VALUE ||
+                            row.billingExpiry > now)
                 }
                 if (validSubsRow != null) {
                     val validPd = createPurchaseDetailFromSubscription(validSubsRow)
@@ -2424,6 +2432,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         val activeStatuses = listOf(
             SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
             SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,
+            SubscriptionStatus.SubscriptionState.STATE_GRACE.id,
+            SubscriptionStatus.SubscriptionState.STATE_ON_HOLD.id,
+            SubscriptionStatus.SubscriptionState.STATE_PAUSED.id,
             SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id,
             SubscriptionStatus.SubscriptionState.STATE_PURCHASED.id
         )
@@ -2694,22 +2705,28 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         subscriptionStatus.windowDays = existing.windowDays
                     }
                 }
-                val storedExpiry = existing?.billingExpiry ?: 0L
+                val rawStoredExpiry = existing?.billingExpiry ?: 0L
+                val storedExpiry = rawStoredExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
                 if (authoritativeInAppPlan && purchaseDetail.expiryTime > 0L &&
                     purchaseDetail.expiryTime != Long.MAX_VALUE
                 ) {
                     subscriptionStatus.billingExpiry = purchaseDetail.expiryTime
                     subscriptionStatus.accountExpiry = purchaseDetail.expiryTime
-                } else if (storedExpiry > subscriptionStatus.billingExpiry) {
+                } else if (storedExpiry > 0L &&
+                    (subscriptionStatus.billingExpiry == Long.MAX_VALUE ||
+                        storedExpiry > subscriptionStatus.billingExpiry)
+                ) {
                     subscriptionStatus.billingExpiry = storedExpiry
                     subscriptionStatus.accountExpiry = storedExpiry
                 }
-                // update machine data only for the current/same token; a different pending
-                // token is persisted here and promoted on PaymentSuccessful
+                // Preserve an already-active coexisting purchase; otherwise install the
+                // pending token so checkout and background guards track the new purchase.
                 val currentData = stateMachine.getCurrentData()
-                if (currentData == null ||
-                    currentData.subscriptionStatus.purchaseToken == purchaseDetail.purchaseToken
-                ) {
+                val preserveCoexistingActive =
+                    stateMachine.getCurrentState() == SubscriptionState.Active &&
+                        currentData != null &&
+                        currentData.subscriptionStatus.purchaseToken != purchaseDetail.purchaseToken
+                if (!preserveCoexistingActive) {
                     stateMachine.updateData(
                         SubscriptionData(
                             subscriptionStatus,
@@ -3010,8 +3027,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     }
                     stateMachine.directTransitionTo(SubscriptionState.Revoked)
                     scope.launch {
-                        try { RpnProxyManager.deactivateRpn("revoked") }
-                        catch (e: Exception) {
+                        try {
+                            RpnProxyManager.deactivateRpn("revoked")
+                            runCatching { VpnController.unregisterWin() }
+                            runCatching { VpnController.handleRpnProxies() }
+                        } catch (e: Exception) {
                             Logger.e(LOG_IAB, "$TAG: handlePaymentSuccessful: revoke enforcement failed: ${e.message}", e)
                         }
                     }
@@ -3057,8 +3077,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     }
                     stateMachine.directTransitionTo(SubscriptionState.Expired)
                     scope.launch {
-                        try { RpnProxyManager.deactivateRpn("expired") }
-                        catch (e: Exception) {
+                        try {
+                            RpnProxyManager.deactivateRpn("expired")
+                            runCatching { VpnController.unregisterWin() }
+                            runCatching { VpnController.handleRpnProxies() }
+                        } catch (e: Exception) {
                             Logger.e(LOG_IAB, "$TAG: handlePaymentSuccessful: expire enforcement failed: ${e.message}", e)
                         }
                     }
@@ -3075,7 +3098,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             val sessionToken = RpnProxyManager.getSessionTokenFromPayload(purchaseDetail.payload)
             val samePurchase = existingByToken != null
 
-            val existingBillingExpiry = existing?.billingExpiry ?: 0L
+            val rawExistingExpiry = existing?.billingExpiry ?: 0L
+            val existingBillingExpiry = rawExistingExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
             val newBillingExpiry = if (billingExpiry == Long.MAX_VALUE) 0L else billingExpiry
             val authoritativeInAppPlan = isInAppProduct(purchaseDetail.productId) &&
                     purchaseDetail.isPlanIdServerConfirmed
@@ -3087,8 +3111,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     (newBillingExpiry <= 0L || newBillingExpiry < existingBillingExpiry) -> existingBillingExpiry
                 else -> newBillingExpiry
             }
-            // Direct comparison: 0L matches 0L, Long.MAX_VALUE matches Long.MAX_VALUE.
-            val expiryAlreadyCurrent = existingBillingExpiry == effectiveExpiry
+            // Compare against rawExistingExpiry so converting Long.MAX_VALUE triggers DB update.
+            val expiryAlreadyCurrent = rawExistingExpiry == effectiveExpiry
 
             val currentPayloadHasWs = RpnProxyManager.extractWsObject(existing?.developerPayload ?: "") != null
             val newPayloadHasWs = RpnProxyManager.extractWsObject(purchaseDetail.payload) != null
@@ -3358,8 +3382,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         s.productTitle = title
         s.state = d.state
         s.purchaseTime = if (d.purchaseTimeMillis > 0L) d.purchaseTimeMillis else s.purchaseTime
+        val existingFiniteExpiry = s.billingExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
         if (billingExpiry > 0L && billingExpiry != Long.MAX_VALUE) {
-            if (!samePurchase || isAuthoritativeInAppPlan(d) || s.billingExpiry < billingExpiry) {
+            if (!samePurchase || isAuthoritativeInAppPlan(d) || existingFiniteExpiry < billingExpiry) {
                 s.billingExpiry = billingExpiry
                 s.accountExpiry = billingExpiry
             }
@@ -3375,11 +3400,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
         s.lastUpdatedTs  = System.currentTimeMillis()
         val resolvedWindowDays = oneTimeWindowDaysFor(s.planId)
-        s.windowDays = when {
-            resolvedWindowDays != null -> resolvedWindowDays
-            isAuthoritativeInAppPlan(d) -> s.windowDays
-            else -> d.windowDays
-        }
+        s.windowDays = resolvedWindowDays
+            ?: if (isAuthoritativeInAppPlan(d) && samePurchase && s.windowDays > 0) s.windowDays
+            else d.windowDays.takeIf { it > 0 } ?: s.windowDays
     }
 
     /** A planId is resolved when it identifies a real purchase option, not the generic productId. */
@@ -3620,8 +3643,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             )
             stateMachine.directTransitionTo(SubscriptionState.Expired)
             scope.launch {
-                try { RpnProxyManager.deactivateRpn("expired") }
-                catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
+                try {
+                    RpnProxyManager.deactivateRpn("expired")
+                    runCatching { VpnController.unregisterWin() }
+                    runCatching { VpnController.handleRpnProxies() }
+                } catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
             }
             if (prevStatus != SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id) {
                 val updateResult = subscriptionDb.upsert(sub)
@@ -3658,8 +3684,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     )
                     stateMachine.directTransitionTo(SubscriptionState.Revoked)
                     scope.launch {
-                        try { RpnProxyManager.deactivateRpn("revoked") }
-                        catch (e: Exception) {
+                        try {
+                            RpnProxyManager.deactivateRpn("revoked")
+                            runCatching { VpnController.unregisterWin() }
+                            runCatching { VpnController.handleRpnProxies() }
+                        } catch (e: Exception) {
                             Logger.e(LOG_IAB, "$TAG: handleSubscriptionRestored: revoke enforcement failed: ${e.message}", e)
                         }
                     }
@@ -3687,22 +3716,21 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                 val billingExpiry = purchaseDetail.expiryTime
                 val sessionToken  = RpnProxyManager.getSessionTokenFromPayload(purchaseDetail.payload)
 
+                val rawExistingExpiry = existing.billingExpiry
+                val existingFiniteExpiry = rawExistingExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
                 val newBillingExpiry = if (billingExpiry == Long.MAX_VALUE) 0L else billingExpiry
                 val authoritativeInAppPlan = isInAppProduct(purchaseDetail.productId) &&
                         purchaseDetail.isPlanIdServerConfirmed
                 val effectiveBillingExpiry = when {
                     authoritativeInAppPlan && newBillingExpiry > 0L -> newBillingExpiry
-                    existing.billingExpiry > 0L &&
-                        (newBillingExpiry <= 0L || newBillingExpiry < existing.billingExpiry) -> existing.billingExpiry
+                    existingFiniteExpiry > 0L &&
+                        (newBillingExpiry <= 0L || newBillingExpiry < existingFiniteExpiry) -> existingFiniteExpiry
                     else -> newBillingExpiry
                 }
-                // Direct comparison so both 0L and Long.MAX_VALUE are treated as "unchanged".
-                // Previously we compared against newBillingExpiry (converted Long.MAX_VALUE→0L)
-                // and required > 0L, which caused the dedup to always fail for rows whose
-                // billingExpiry was 0 or Long.MAX_VALUE, writing lastUpdatedTs on every cold
-                // start. That timestamp update defeated expireStaleSubsFromDb's guard window,
-                // blocking legitimate expiry.
-                val expiryUnchanged = existing.billingExpiry == effectiveBillingExpiry
+                // Treat existing Long.MAX_VALUE with incoming unknown expiry as unchanged on cold-start
+                // dedup, while still letting a finite expiry replace Long.MAX_VALUE.
+                val expiryUnchanged = rawExistingExpiry == effectiveBillingExpiry ||
+                    (rawExistingExpiry == Long.MAX_VALUE && effectiveBillingExpiry == 0L)
 
                 val currentPayloadHasWs = RpnProxyManager.extractWsObject(existing.developerPayload) != null
                 val newPayloadHasWs = RpnProxyManager.extractWsObject(purchaseDetail.payload) != null
@@ -3778,8 +3806,11 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             )
             stateMachine.directTransitionTo(SubscriptionState.Revoked)
             scope.launch {
-                try { RpnProxyManager.deactivateRpn("revoked") }
-                catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
+                try {
+                    RpnProxyManager.deactivateRpn("revoked")
+                    runCatching { VpnController.unregisterWin() }
+                    runCatching { VpnController.handleRpnProxies() }
+                } catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
             }
             if (sub.status != SubscriptionStatus.SubscriptionState.STATE_REVOKED.id) {
                 val now = System.currentTimeMillis()

@@ -268,8 +268,9 @@ class StateMachineDatabaseSyncService : KoinComponent {
                 val hasIncomingExpiry = purchaseDetail.expiryTime > 0L &&
                         purchaseDetail.expiryTime != Long.MAX_VALUE
                 val authoritativeInAppExpiry = isInApp && purchaseDetail.isPlanIdServerConfirmed
+                val existingFiniteExpiry = existing.billingExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
                 if (hasIncomingExpiry &&
-                    (authoritativeInAppExpiry || existing.billingExpiry < purchaseDetail.expiryTime)
+                    (authoritativeInAppExpiry || existingFiniteExpiry < purchaseDetail.expiryTime)
                 ) {
                     existing.billingExpiry = purchaseDetail.expiryTime
                     existing.accountExpiry = purchaseDetail.expiryTime
