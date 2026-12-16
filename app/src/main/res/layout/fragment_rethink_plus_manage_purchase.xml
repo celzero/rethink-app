@@ -218,6 +218,64 @@
                         </LinearLayout>
 
                         <View
+                            android:id="@+id/divider_resubscribe"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginStart="16dp"
+                            android:background="?attr/divider"
+                            android:visibility="gone" />
+
+                        <LinearLayout
+                            android:id="@+id/row_resubscribe"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:padding="16dp"
+                            android:visibility="gone">
+
+                            <androidx.appcompat.widget.AppCompatImageView
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
+                                android:background="@drawable/ic_circle"
+                                android:backgroundTint="?attr/chipBgColorPositive"
+                                android:padding="8dp"
+                                android:src="@drawable/ic_rethink_plus"
+                                android:tint="?attr/chipTextPositive" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="13dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <androidx.appcompat.widget.AppCompatTextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:text="@string/resubscribe_title"
+                                    android:textColor="?attr/primaryTextColor"
+                                    android:textSize="14.5sp" />
+
+                                <androidx.appcompat.widget.AppCompatTextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/rpn_resubscribe_desc"
+                                    android:textColor="?attr/primaryLightColorText"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+
+                            <androidx.appcompat.widget.AppCompatImageView
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:src="@drawable/ic_right_arrow_white"
+                                android:tint="?attr/primaryLightColorText" />
+                        </LinearLayout>
+
+                        <View
                             android:id="@+id/divider_manage_play"
                             android:layout_width="match_parent"
                             android:layout_height="1dp"

@@ -301,7 +301,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
             startActivity(Intent(requireContext(), PingTestActivity::class.java))
         }
         b.rowManagePurchase.setOnClickListener { showManagePurchase() }
-        b.cardGetPlus.setOnClickListener { showPurchaseScreen(isCurrentCancelled) }
+        b.cardGetPlus.setOnClickListener { showPurchaseScreen(false) }
         b.rowReportIssue.setOnClickListener { CustomerSupportActivity.start(requireContext()) }
         b.rowRestoreDefaults.setOnClickListener { onRestoreDefaultsClicked() }
         b.tvHeroWho.setOnClickListener { copyWhoToClipboard() }

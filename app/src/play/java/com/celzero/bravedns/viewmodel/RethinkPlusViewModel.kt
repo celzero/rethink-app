@@ -168,6 +168,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
      * subscription is still inside its remaining access window.
      */
     @Volatile var resubscribeMode: Boolean = false
+    @Volatile private var restoreInFlight: Boolean = false
 
     private fun shouldBypassAlreadySubscribed(): Boolean = extendMode || resubscribeMode
 
@@ -602,38 +603,46 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                 message = ctx.resources.getString(R.string.verifying_with_play_store)
             )
         )
+        restoreInFlight = true
         viewModelScope.launch(Dispatchers.IO) {
-            val queried = InAppBillingHandler.refreshPurchasesAwait(
-                listOf(ProductType.SUBS, ProductType.INAPP),
-                timeoutMs = POLLING_TIMEOUT_MS
-            )
-            val hasValid = InAppBillingHandler.hasValidSubscription()
-            withContext(Dispatchers.Main) {
-                if (_uiState.value !is SubscriptionUiState.PendingPurchase) return@withContext
-                if (!queried) {
-                    onComplete(false)
-                    setUi(
-                        if (isOffline()) {
-                            SubscriptionUiState.NoInternet()
-                        } else {
-                            SubscriptionUiState.Error(
-                                title = "Connection Timeout",
-                                message = ctx.getString(R.string.billing_err_service_timeout),
-                                isRetryable = true
+            try {
+                val queried = InAppBillingHandler.refreshPurchasesAwait(
+                    listOf(ProductType.SUBS, ProductType.INAPP),
+                    timeoutMs = POLLING_TIMEOUT_MS
+                )
+                val hasValid = InAppBillingHandler.hasValidSubscription()
+                withContext(Dispatchers.Main) {
+                    restoreInFlight = false
+                    if (!queried) {
+                        onComplete(false)
+                        if (_uiState.value is SubscriptionUiState.PendingPurchase) {
+                            setUi(
+                                if (isOffline()) {
+                                    SubscriptionUiState.NoInternet()
+                                } else {
+                                    SubscriptionUiState.Error(
+                                        title = "Connection Timeout",
+                                        message = ctx.getString(R.string.billing_err_service_timeout),
+                                        isRetryable = true
+                                    )
+                                }
                             )
                         }
-                    )
-                    return@withContext
+                        return@withContext
+                    }
+                    onComplete(hasValid)
+                    if (_uiState.value !is SubscriptionUiState.PendingPurchase) return@withContext
+                    if (!shouldBypassAlreadySubscribed() && hasValid) {
+                        setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
+                    } else {
+                        val subState = InAppBillingHandler.getSubscriptionState()
+                        showPaymentScreenOrFetchProducts(
+                            isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled
+                        )
+                    }
                 }
-                onComplete(hasValid)
-                if (!shouldBypassAlreadySubscribed() && hasValid) {
-                    setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
-                } else {
-                    val subState = InAppBillingHandler.getSubscriptionState()
-                    showPaymentScreenOrFetchProducts(
-                        isResubscribe = resubscribeMode || subState.isExpired || subState.isCancelled
-                    )
-                }
+            } finally {
+                restoreInFlight = false
             }
         }
     }
@@ -718,8 +727,11 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         resetPurchaseFlow()
         stopPendingPurchasePolling()
         val currentUi = _uiState.value
-        // Don't disrupt Loading or Processing states triggered by an explicit action
-        if (currentUi is SubscriptionUiState.Loading || currentUi is SubscriptionUiState.Processing) return
+        // Don't disrupt Loading, Processing, or an active restorePurchases awaiting completion.
+        if (currentUi is SubscriptionUiState.Loading ||
+            currentUi is SubscriptionUiState.Processing ||
+            (currentUi is SubscriptionUiState.PendingPurchase && restoreInFlight)
+        ) return
         showPaymentScreenOrFetchProducts(isResubscribe = true)
     }
 

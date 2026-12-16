@@ -35,6 +35,7 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus) {
 
     companion object {
         const val ARG_RESUBSCRIBE_MODE = "arg_resubscribe_mode"
+        const val ARG_EXTEND_MODE = "arg_extend_mode"
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
