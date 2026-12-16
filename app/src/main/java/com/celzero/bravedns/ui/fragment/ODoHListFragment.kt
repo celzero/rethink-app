@@ -33,6 +33,7 @@ import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ODoHEndpoint
 import com.celzero.bravedns.databinding.DialogSetCustomOdohBinding
 import com.celzero.bravedns.databinding.FragmentOdohListBinding
+import com.celzero.bravedns.util.ODoHUrlValidator
 import com.celzero.bravedns.util.RecyclerViewSpacingDecoration
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.viewmodel.ODoHEndpointViewModel
@@ -44,8 +45,6 @@ import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
-import java.net.MalformedURLException
-import java.net.URL
 
 class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
     private val b by viewBinding(FragmentOdohListBinding::bind)
@@ -182,12 +181,15 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
 
         customName.setText(getString(R.string.lbl_odoh), TextView.BufferType.EDITABLE)
         applyURLBtn.setOnClickListener {
-            val proxy = customProxy.text.toString()
-            val resolver = customResolver.text.toString()
+            val proxy = ODoHUrlValidator.normalizeToHttps(customProxy.text.toString())
+            val resolver = ODoHUrlValidator.normalizeToHttps(customResolver.text.toString())
             val name = customName.text.toString()
 
-            // check if the url is valid for resolver, proxy is optional
-            if (checkUrl(resolver)) {
+            // Validate the resolver and any provided proxy.
+            if (
+                ODoHUrlValidator.isValidHttpsResolverUrl(resolver) &&
+                    (proxy.isEmpty() || ODoHUrlValidator.isValidHttpsProxyUrl(proxy))
+            ) {
                 insert(name, proxy, resolver)
                 dialog.dismiss()
             } else {
@@ -201,21 +203,6 @@ class ODoHListFragment : Fragment(R.layout.fragment_odoh_list) {
 
         cancelURLBtn.setOnClickListener { dialog.dismiss() }
         dialog.show()
-    }
-
-    // Check that the URL is a plausible DOH server: https with a domain, a path (at least "/"),
-    // and no query parameters or fragment.
-    private fun checkUrl(url: String): Boolean {
-        return try {
-            val parsed = URL(url)
-            parsed.protocol == "https" &&
-                parsed.host.isNotEmpty() &&
-                parsed.path.isNotEmpty() &&
-                parsed.query == null &&
-                parsed.ref == null
-        } catch (e: MalformedURLException) {
-            false
-        }
     }
 
     private fun insert(name: String, proxy: String, resolver: String) {
