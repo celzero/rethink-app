@@ -361,6 +361,7 @@ class CustomIpFragment : Fragment(R.layout.fragment_custom_ip), SearchView.OnQue
     }
 
     private fun showImportRulesBottomSheet() {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
         if (parentFragmentManager.findFragmentByTag(RulesImportBottomSheet.TAG) != null) return
         RulesImportBottomSheet.newInstance(RulesImportHelper.ImportType.IP)
             .show(parentFragmentManager, RulesImportBottomSheet.TAG)

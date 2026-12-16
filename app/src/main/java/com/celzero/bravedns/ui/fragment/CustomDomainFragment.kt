@@ -457,6 +457,7 @@ class CustomDomainFragment :
     }
 
     private fun showImportRulesBottomSheet() {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
         if (parentFragmentManager.findFragmentByTag(RulesImportBottomSheet.TAG) != null) return
         RulesImportBottomSheet.newInstance(RulesImportHelper.ImportType.DOMAIN)
             .show(parentFragmentManager, RulesImportBottomSheet.TAG)

@@ -30,6 +30,7 @@ import com.google.common.cache.Cache
 import com.google.common.cache.CacheBuilder
 import inet.ipaddr.IPAddress
 import inet.ipaddr.IPAddressString
+import java.util.concurrent.ConcurrentHashMap
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -52,7 +53,7 @@ object IpRulesManager : KoinComponent {
     private val resultsCache: Cache<CacheKey, IpRuleStatus> =
         CacheBuilder.newBuilder().maximumSize(CACHE_MAX_SIZE).build()
 
-    private val selectedCCs = mutableSetOf<String>()
+    private val selectedCCs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     enum class IPRuleType(val id: Int) {
         IPV4(0),
@@ -150,8 +151,9 @@ object IpRulesManager : KoinComponent {
     }
 
     fun getAllUniqueCCs(): Set<String> {
-        logv( "ip selectedCCs: $selectedCCs")
-        return selectedCCs
+        val snapshot = selectedCCs.toSet()
+        logv("ip selectedCCs: $snapshot")
+        return snapshot
     }
 
     suspend fun getRulesCountByCC(cc: String): Int {
@@ -851,16 +853,9 @@ object IpRulesManager : KoinComponent {
         val activePairs = pairs.filter { (oldUid, _) -> ips.any { it.uid == oldUid } }
         if (activePairs.isEmpty()) return
 
-        // Two-phase remapping prevents rule clobbering when two apps swap or chain UIDs
-        // (e.g. 10100 -> 10101 and 10101 -> 10100) across backup/restore.
-        activePairs.forEachIndexed { index, (oldUid, _) ->
-            val tempUid = TEMP_REMAP_UID_BASE - index
-            db.updateUid(oldUid, tempUid)
-        }
-        activePairs.forEachIndexed { index, (_, newUid) ->
-            val tempUid = TEMP_REMAP_UID_BASE - index
-            db.updateUid(tempUid, newUid)
-        }
+        // Two-phase atomic remapping prevents rule clobbering or orphaned negative UIDs on crash
+        // when two apps swap or chain UIDs (e.g. 10100 -> 10101 and 10101 -> 10100).
+        db.remapUids(activePairs, TEMP_REMAP_UID_BASE)
         resultsCache.invalidateAll()
         load()
         Logger.i(LOG_TAG_FIREWALL, "ip rules updated (${activePairs.size} uid mappings)")

@@ -117,6 +117,27 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
                 }
             }
         }
+
+        private fun recordImportEvent(
+            logger: com.celzero.bravedns.service.EventLogger,
+            type: ImportType,
+            fileName: String,
+            action: String,
+            summary: RulesImportHelper.ImportSummary
+        ) {
+            val label = when (type) {
+                ImportType.IP -> "Universal IP Import"
+                ImportType.DOMAIN -> "Universal Domain Import"
+            }
+            logger.log(
+                type = EventType.FW_RULE_MODIFIED,
+                severity = Severity.LOW,
+                message = label,
+                source = EventSource.UI,
+                userAction = true,
+                details = "File: $fileName, Action: $action, Added: ${summary.added}, Updated: ${summary.updated}, Unchanged: ${summary.unchanged}",
+            )
+        }
     }
 
     private fun isDarkThemeOn(): Boolean {
@@ -257,7 +278,11 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
                                 bindPlanPreview(refreshedPlan)
                                 setSheetState(SheetState.PREVIEW)
                             } else {
-                                setSheetState(SheetState.PREVIEW)
+                                if (currentPlan == null) {
+                                    setSheetState(SheetState.IDLE)
+                                } else {
+                                    setSheetState(SheetState.PREVIEW)
+                                }
                                 showErrorBanner(getString(R.string.import_rules_err_file))
                             }
                             RulesImportHelper.consumeTerminalUiImportState(importType)
@@ -510,6 +535,7 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
         val fileName = plan.parsed.fileName
         val typeSnapshot = importType
 
+        val logger = eventLogger
         setSheetState(SheetState.IMPORTING)
         val started = RulesImportHelper.launchTrackedUiImport(
             plan = plan,
@@ -517,7 +543,7 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             ipStatus = ipStatus,
             domainStatus = domainStatus,
             onCommitted = { summary ->
-                logImportEvent(typeSnapshot, fileName, actionDesc, summary)
+                recordImportEvent(logger, typeSnapshot, fileName, actionDesc, summary)
             }
         )
         if (!started) {
@@ -680,26 +706,6 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
             fetchToggleBtnColors(ctx, R.color.defaultToggleBtnBg)
         )
         rb.isChecked = false
-    }
-
-    private fun logImportEvent(
-        type: ImportType,
-        fileName: String,
-        action: String,
-        summary: RulesImportHelper.ImportSummary
-    ) {
-        val label = when (type) {
-            ImportType.IP -> "Universal IP Import"
-            ImportType.DOMAIN -> "Universal Domain Import"
-        }
-        eventLogger.log(
-            type = EventType.FW_RULE_MODIFIED,
-            severity = Severity.LOW,
-            message = label,
-            source = EventSource.UI,
-            userAction = true,
-            details = "File: $fileName, Action: $action, Added: ${summary.added}, Updated: ${summary.updated}, Unchanged: ${summary.unchanged}",
-        )
     }
 
     private fun fmt(value: Int): String = numberFormat.format(value)

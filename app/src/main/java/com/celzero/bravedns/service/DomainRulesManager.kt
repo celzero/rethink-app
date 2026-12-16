@@ -63,7 +63,7 @@ object DomainRulesManager : KoinComponent {
             "^\\*\\.(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)*(?:(?=[a-zA-Z0-9-]*[a-zA-Z])[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9]))$"
         )
 
-    private val selectedCCs: MutableSet<String> = mutableSetOf()
+    private val selectedCCs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private const val KV_SEP = ":"
     private const val BULK_CHUNK_SIZE = 2_500
@@ -450,7 +450,9 @@ object DomainRulesManager : KoinComponent {
             prevDomain.proxyCC
         )
         dbUpdate(prevDomain, cd)
-        removeFromTrie(prevDomain)
+        if (!prevDomain.domain.equals(cd.domain, ignoreCase = true) || prevDomain.uid != cd.uid) {
+            removeFromTrie(prevDomain)
+        }
         removeIfInTrustedMap(prevDomain.uid, prevDomain.domain)
         updateTrie(cd)
         maybeUpdateTrustedMap(cd.uid, cd.domain, status)
@@ -646,16 +648,9 @@ object DomainRulesManager : KoinComponent {
         val activePairs = pairs.filter { (oldUid, _) -> dms.any { it.uid == oldUid } }
         if (activePairs.isEmpty()) return
 
-        // Two-phase remapping prevents rule clobbering when two apps swap or chain UIDs
-        // (e.g. 10100 -> 10101 and 10101 -> 10100) across backup/restore.
-        activePairs.forEachIndexed { index, (oldUid, _) ->
-            val tempUid = TEMP_REMAP_UID_BASE - index
-            db.updateUid(oldUid, tempUid)
-        }
-        activePairs.forEachIndexed { index, (_, newUid) ->
-            val tempUid = TEMP_REMAP_UID_BASE - index
-            db.updateUid(tempUid, newUid)
-        }
+        // Two-phase atomic remapping prevents rule clobbering or orphaned negative UIDs on crash
+        // when two apps swap or chain UIDs (e.g. 10100 -> 10101 and 10101 -> 10100).
+        db.remapUids(activePairs, TEMP_REMAP_UID_BASE)
         load()
         Logger.i(LOG_TAG_FIREWALL, "domain rules updated (${activePairs.size} uid mappings)")
     }

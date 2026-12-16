@@ -721,6 +721,26 @@ class FirewallAssistSnapshotTest {
         assertEquals(75, noMatch.overflowBeyondCapCount)
     }
 
+    @Test
+    fun `computeVisibleBlockedDomains keeps search bar visible when query non-empty on small list`() {
+        val smallList = listOf(
+            blockedDomainEntry(1, domain = "one.example.com"),
+            blockedDomainEntry(2, domain = "two.example.com")
+        )
+
+        val result =
+            computeVisibleBlockedDomains(
+                loadedDomains = smallList,
+                totalBlockedDomainsCount = 2,
+                query = "nomatch",
+                isExpanded = false
+            )
+
+        assertTrue(result.isFiltered)
+        assertTrue(result.showSearchBar)
+        assertTrue(result.visibleDomains.isEmpty())
+    }
+
     private fun customDomainRow(
         domain: String = "tracker.example.com",
         uid: Int = 12001,

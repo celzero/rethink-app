@@ -871,6 +871,7 @@ class FirewallAssistBottomSheet : BaseBottomSheetDialogFragment() {
                             emptyList()
                         } else {
                             withContext(Dispatchers.IO) {
+                                DomainRulesManager.ensureLoaded()
                                 trackedEntries
                                     .filter { (_, item) ->
                                         !isDomainEffectivelyTrusted(
@@ -1291,6 +1292,9 @@ class FirewallAssistBottomSheet : BaseBottomSheetDialogFragment() {
                         it.targetRuleUid == item.targetRuleUid && it.domain == item.domain
                     } == true
                 if (alreadyInSnapshot) {
+                    loadJob?.cancel()
+                    loadJob = null
+                    loadGen++
                     applySelectedTabVisibility()
                 } else {
                     refreshLists(showLoading = false)

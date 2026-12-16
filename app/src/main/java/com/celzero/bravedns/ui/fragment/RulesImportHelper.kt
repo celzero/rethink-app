@@ -29,6 +29,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +40,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Reader
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shared helper for the Universal Rules Import feature used by [CustomIpFragment],
@@ -69,8 +72,13 @@ object RulesImportHelper {
      */
     const val MAX_SCAN_LINES = 1_000_000
 
+    /** Hard character budget across all lines/chars read from a candidate import stream. */
+    const val MAX_SCAN_CHARS = 64 * 1024 * 1024
+
     /** Upper bound on unique keys tracked in memory for exact count reporting on oversized files. */
     private const val MAX_SEEN_ENTRIES = 100_000
+
+    private val uiImportLaunchGuard = AtomicBoolean(false)
 
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val INLINE_URL_COMMENT_REGEX = Regex("\\s+#.*$")
@@ -185,7 +193,7 @@ object RulesImportHelper {
 
     /** Returns true if an import operation is currently executing. */
     val isImportInProgress: Boolean
-        get() = importMutex.isLocked
+        get() = uiImportLaunchGuard.get() || importMutex.isLocked
 
     /** Launches an import tied to [uiImportState] so UI recreation during import stays synchronized. */
     fun launchTrackedUiImport(
@@ -195,7 +203,7 @@ object RulesImportHelper {
         domainStatus: DomainRulesManager.Status,
         onCommitted: (ImportSummary) -> Unit
     ): Boolean {
-        if (isImportInProgress) return false
+        if (!uiImportLaunchGuard.compareAndSet(false, true)) return false
         _uiImportState.value = UiImportState.Running(importType)
         backgroundImportScope.launch {
             try {
@@ -230,6 +238,8 @@ object RulesImportHelper {
                     parsed = plan.parsed,
                     isQuotaExceeded = false
                 )
+            } finally {
+                uiImportLaunchGuard.set(false)
             }
         }
         return true
@@ -259,7 +269,8 @@ object RulesImportHelper {
         context: Context,
         uri: Uri,
         importType: ImportType,
-        maxScanLines: Int = MAX_SCAN_LINES
+        maxScanLines: Int = MAX_SCAN_LINES,
+        maxScanChars: Int = MAX_SCAN_CHARS
     ): ParsedFile? = withContext(Dispatchers.IO) {
         val fileName = resolveFileName(context, uri)
 
@@ -312,12 +323,16 @@ object RulesImportHelper {
             }
         }
 
+        val parseCoroutineContext = currentCoroutineContext()
         try {
+            val remainingChars = IntArray(1) { maxScanChars }
+            val checkActive = { parseCoroutineContext.ensureActive() }
             stream.bufferedReader(Charsets.UTF_8).use { reader ->
                 var linesScanned = 0
                 while (true) {
+                    parseCoroutineContext.ensureActive()
                     if (linesScanned >= maxScanLines) {
-                        when (readBoundedLine(reader)) {
+                        when (readBoundedLine(reader, remainingChars, checkActive)) {
                             is BoundedLine.Eof -> break
                             is BoundedLine.Binary -> {
                                 return@withContext ParsedFile(
@@ -329,14 +344,16 @@ object RulesImportHelper {
                                     isBinary = true
                                 )
                             }
-                            is BoundedLine.Overlong, is BoundedLine.Text -> {
+                            is BoundedLine.ScanLimitExceeded,
+                            is BoundedLine.Overlong,
+                            is BoundedLine.Text -> {
                                 isScanLimitExceeded = true
                                 break
                             }
                         }
                     }
 
-                    when (val lineResult = readBoundedLine(reader)) {
+                    when (val lineResult = readBoundedLine(reader, remainingChars, checkActive)) {
                         is BoundedLine.Eof -> break
                         is BoundedLine.Binary -> {
                             return@withContext ParsedFile(
@@ -347,6 +364,10 @@ object RulesImportHelper {
                                 inFileDuplicates = 0,
                                 isBinary = true
                             )
+                        }
+                        is BoundedLine.ScanLimitExceeded -> {
+                            isScanLimitExceeded = true
+                            break
                         }
                         is BoundedLine.Overlong -> {
                             linesScanned++
@@ -808,17 +829,26 @@ object RulesImportHelper {
         data object Eof : BoundedLine
         data object Binary : BoundedLine
         data object Overlong : BoundedLine
+        data object ScanLimitExceeded : BoundedLine
         data class Text(val value: String) : BoundedLine
     }
 
     /**
      * Reads a single line with constant `O(MAX_LINE_LENGTH)` memory ceiling while rejecting
-     * binary streams containing `\u0000` NUL bytes immediately.
+     * binary streams containing `\u0000` NUL bytes and enforcing total char scan budget.
      */
-    private fun readBoundedLine(reader: Reader): BoundedLine {
+    private fun readBoundedLine(
+        reader: Reader,
+        remainingChars: IntArray,
+        checkActive: () -> Unit
+    ): BoundedLine {
         val sb = StringBuilder()
         var overlong = false
+        var charsInLine = 0
         while (true) {
+            if ((charsInLine and 0xFFF) == 0) {
+                checkActive()
+            }
             val ch = reader.read()
             if (ch == -1) {
                 return when {
@@ -826,6 +856,10 @@ object RulesImportHelper {
                     sb.isEmpty() -> BoundedLine.Eof
                     else -> BoundedLine.Text(sb.toString())
                 }
+            }
+            charsInLine++
+            if (--remainingChars[0] < 0) {
+                return BoundedLine.ScanLimitExceeded
             }
             if (ch == 0) {
                 return BoundedLine.Binary
@@ -839,7 +873,11 @@ object RulesImportHelper {
                 if (next == 0) {
                     return BoundedLine.Binary
                 }
-                if (next != -1 && next != '\n'.code) {
+                if (next == '\n'.code) {
+                    if (--remainingChars[0] < 0) {
+                        return BoundedLine.ScanLimitExceeded
+                    }
+                } else if (next != -1) {
                     reader.reset()
                 }
                 return if (overlong) BoundedLine.Overlong else BoundedLine.Text(sb.toString())

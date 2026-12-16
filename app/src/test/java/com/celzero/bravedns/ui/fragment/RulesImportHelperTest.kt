@@ -969,4 +969,20 @@ class RulesImportHelperTest {
             maxAllowed = 3
         )
     }
+
+    @Test
+    fun `parseFile flags isScanLimitExceeded when overlong line exceeds maxScanChars budget`() =
+        runTest {
+            givenFileContent("${"a".repeat(80)}.example.com\nsecond.example.com\n")
+
+            val result = RulesImportHelper.parseFile(
+                context = mockContext,
+                uri = testUri,
+                importType = RulesImportHelper.ImportType.DOMAIN,
+                maxScanChars = 64
+            )
+
+            assertNotNull(result)
+            assertTrue(result!!.isScanLimitExceeded)
+        }
 }

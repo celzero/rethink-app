@@ -365,7 +365,7 @@ fun computeVisibleBlockedDomains(
     val safeLimit = initialVisibleLimit.coerceAtLeast(1)
     val trimmed = query.trim()
     val showSearchBar =
-        loadedDomains.size > safeLimit || totalBlockedDomainsCount > safeLimit
+        trimmed.isNotEmpty() || loadedDomains.size > safeLimit || totalBlockedDomainsCount > safeLimit
     val overflowBeyondCapCount = (totalBlockedDomainsCount - loadedDomains.size).coerceAtLeast(0)
 
     if (trimmed.isNotEmpty()) {
@@ -555,6 +555,7 @@ suspend fun loadFirewallAssistSnapshot(
     nowMs: Long = System.currentTimeMillis()
 ): FirewallAssistSnapshot =
     withContext(Dispatchers.IO) {
+        DomainRulesManager.ensureLoaded()
         val sinceTime = nowMs - FIREWALL_ASSIST_WINDOW_MS
         val tempAllowedRows =
             runCatching { appInfoRepository.getAllTempAllowedApps(nowMs) }
@@ -617,11 +618,20 @@ suspend fun loadFirewallAssistSnapshot(
             if (it.uid >= 0 && it.uid != Constants.UID_EVERYBODY) domainCandidateUids.add(it.uid)
         }
         val knownUids = HashSet<Int>(domainCandidateUids.size)
+        val appBlockedDomainUids = HashSet<Int>()
         for (uid in domainCandidateUids) {
             if (FirewallManager.hasUid(uid)) {
                 knownUids.add(uid)
+                if (
+                    FirewallManager.appStatus(uid) == FirewallManager.FirewallStatus.ISOLATE ||
+                        FirewallManager.connectionStatus(uid) == FirewallManager.ConnectionStatus.BOTH
+                ) {
+                    appBlockedDomainUids.add(uid)
+                }
             }
         }
+        val domainEligibleConn = connBlockedDomains.filter { it.uid !in appBlockedDomainUids }
+        val domainEligibleDns = dnsBlockedDomains.filter { it.uid !in appBlockedDomainUids }
 
         val metadataUids = LinkedHashSet<Int>(displayUids.size + knownUids.size)
         metadataUids.addAll(displayUids)
@@ -641,8 +651,8 @@ suspend fun loadFirewallAssistSnapshot(
             packageNamesForUid = { uid -> pkgByUid[uid].orEmpty() },
             appNamesForUid = { uid -> nameByUid[uid].orEmpty() },
             unknownAppLabel = unknownAppLabel,
-            connBlockedDomains = connBlockedDomains,
-            dnsBlockedDomains = dnsBlockedDomains,
+            connBlockedDomains = domainEligibleConn,
+            dnsBlockedDomains = domainEligibleDns,
             isAppKnown = { uid -> knownUids.contains(uid) },
             isDomainValid = DomainRulesManager::isValidDomain,
             isDomainTrusted = { domain, targetUid ->
