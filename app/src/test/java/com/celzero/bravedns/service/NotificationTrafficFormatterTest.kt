@@ -146,19 +146,19 @@ class NotificationTrafficFormatterTest {
             locale = Locale.US
         )!!
 
-        assertEquals("9% blocked | ↓ 128 MB, ↑ 14 MB", result.collapsed.toString())
-        assertEquals(listOf("9%", "128 MB", "14 MB"), boldSubstrings(result.collapsed))
+        assertEquals("9% blocked | ↑ 14 MB, ↓ 128 MB", result.collapsed.toString())
+        assertEquals(listOf("9%", "14 MB", "128 MB"), boldSubstrings(result.collapsed))
 
         assertEquals(
-            "Last 10m: ↓ 8.4 MB, ↑ 1.2 MB | ▲ 2.3× avg\n" +
-                "Last 24h: ↓ 128 MB, ↑ 14 MB\n" +
+            "Last 10m: ↑ 1.2 MB, ↓ 8.4 MB | ▲ 2.3× avg\n" +
+                "Last 24h: ↑ 14 MB, ↓ 128 MB\n" +
                 "Blocked (24h): 1.9K (9%) | 1.8K DNS, 50 Firewall | 1 in last 10m",
             result.expanded.toString()
         )
         assertEquals(
             listOf(
-                "8.4 MB", "1.2 MB", "2.3×",
-                "128 MB", "14 MB",
+                "1.2 MB", "8.4 MB", "2.3×",
+                "14 MB", "128 MB",
                 "1.9K", "9%", "1.8K", "50", "1"
             ),
             boldSubstrings(result.expanded)
@@ -188,12 +188,12 @@ class NotificationTrafficFormatterTest {
             blockedSummary = null,
             locale = Locale.US
         )!!
-        assertEquals("Last 24h: ↓ 50 MB, ↑ 10 MB", zero10m.collapsed.toString())
+        assertEquals("Last 24h: ↑ 10 MB, ↓ 50 MB", zero10m.collapsed.toString())
         assertEquals(
-            "Last 10m: Quiet\nLast 24h: ↓ 50 MB, ↑ 10 MB",
+            "Last 10m: Quiet\nLast 24h: ↑ 10 MB, ↓ 50 MB",
             zero10m.expanded.toString()
         )
-        assertEquals(listOf("Quiet", "50 MB", "10 MB"), boldSubstrings(zero10m.expanded))
+        assertEquals(listOf("Quiet", "10 MB", "50 MB"), boldSubstrings(zero10m.expanded))
 
         // ratio <= 0.4 -> "| Quiet" (unbolded cue)
         val quietRatio = NotificationTrafficFormatter.formatTemplates(
@@ -211,10 +211,10 @@ class NotificationTrafficFormatterTest {
             locale = Locale.US
         )!!
         assertEquals(
-            "Last 10m: ↓ 120 KB, ↑ 18 KB | Quiet\nLast 24h: ↓ 50 MB, ↑ 10 MB",
+            "Last 10m: ↑ 18 KB, ↓ 120 KB | Quiet\nLast 24h: ↑ 10 MB, ↓ 50 MB",
             quietRatio.expanded.toString()
         )
-        assertEquals(listOf("120 KB", "18 KB", "50 MB", "10 MB"), boldSubstrings(quietRatio.expanded))
+        assertEquals(listOf("18 KB", "120 KB", "10 MB", "50 MB"), boldSubstrings(quietRatio.expanded))
 
         // 0.4 < ratio < 1.5 -> "| Normal"
         val normalRatio = NotificationTrafficFormatter.formatTemplates(
@@ -232,7 +232,7 @@ class NotificationTrafficFormatterTest {
             locale = Locale.US
         )!!
         assertEquals(
-            "Last 10m: ↓ 2.4 MB, ↑ 380 KB | Normal\nLast 24h: ↓ 50 MB, ↑ 10 MB",
+            "Last 10m: ↑ 380 KB, ↓ 2.4 MB | Normal\nLast 24h: ↑ 10 MB, ↓ 50 MB",
             normalRatio.expanded.toString()
         )
 
@@ -252,7 +252,7 @@ class NotificationTrafficFormatterTest {
             locale = Locale.US
         )!!
         assertEquals(
-            "Last 10m: ↓ 5.0 MB, ↑ 1.0 MB\nLast 24h: ↓ 8.0 MB, ↑ 2.0 MB",
+            "Last 10m: ↑ 1.0 MB, ↓ 5.0 MB\nLast 24h: ↑ 2.0 MB, ↓ 8.0 MB",
             warmup.expanded.toString()
         )
 
@@ -272,7 +272,7 @@ class NotificationTrafficFormatterTest {
             locale = Locale.US
         )!!
         assertEquals(
-            "Last 10m: ↓ 80 KB, ↑ 10 KB | Normal\nLast 24h: ↓ 200 KB, ↑ 40 KB",
+            "Last 10m: ↑ 10 KB, ↓ 80 KB | Normal\nLast 24h: ↑ 40 KB, ↓ 200 KB",
             tinySpike.expanded.toString()
         )
     }
@@ -303,7 +303,7 @@ class NotificationTrafficFormatterTest {
             ),
             locale = Locale.US
         )!!
-        assertEquals("1.5K blocked | ↓ 10 MB, ↑ 2.0 MB", dnsOnlyNoAllowed.collapsed.toString())
+        assertEquals("1.5K blocked | ↑ 2.0 MB, ↓ 10 MB", dnsOnlyNoAllowed.collapsed.toString())
         assertTrue(dnsOnlyNoAllowed.expanded.toString().endsWith("\nBlocked (24h): 1.5K | 1.5K DNS"))
 
         // Firewall-only with allowed > 0
@@ -319,7 +319,7 @@ class NotificationTrafficFormatterTest {
             ),
             locale = Locale.US
         )!!
-        assertEquals("10% blocked | ↓ 10 MB, ↑ 2.0 MB", fwOnly.collapsed.toString())
+        assertEquals("10% blocked | ↑ 2.0 MB, ↓ 10 MB", fwOnly.collapsed.toString())
         assertTrue(fwOnly.expanded.toString().endsWith("\nBlocked (24h): 5 (10%) | 5 Firewall | 2 in last 10m"))
 
         // blocked24h == 0 -> collapsed keeps Last 24h, expanded shows Blocked (24h): 0
@@ -329,7 +329,7 @@ class NotificationTrafficFormatterTest {
             NotificationBlockedSummary(0L, 100L, 0L, 0L, 0L),
             locale = Locale.US
         )!!
-        assertEquals("Last 24h: ↓ 10 MB, ↑ 2.0 MB", zeroBlocked.collapsed.toString())
+        assertEquals("Last 24h: ↑ 2.0 MB, ↓ 10 MB", zeroBlocked.collapsed.toString())
         assertTrue(zeroBlocked.expanded.toString().endsWith("\nBlocked (24h): 0"))
 
         // no traffic yet, blocked > 0 -> falls back to Blocked (24h) line
@@ -375,7 +375,7 @@ class NotificationTrafficFormatterTest {
             blockedSummary = null,
             locale = Locale.US
         )!!
-        assertEquals("↓ 12 MB, ↑ 12 MB :24h", result.collapsed.toString())
+        assertEquals("↑ 12 MB, ↓ 12 MB :24h", result.collapsed.toString())
         assertEquals(listOf("12 MB", "12 MB"), boldSubstrings(result.collapsed))
         assertEquals(listOf("12 MB", "12 MB", "12 MB", "12 MB"), boldSubstrings(result.expanded))
     }
@@ -398,12 +398,12 @@ class NotificationTrafficFormatterTest {
         assertNotNull(formatted)
         formatted!!
         assertEquals(
-            "9% blocked | ↓ 128 MB, ↑ 14 MB",
+            "9% blocked | ↑ 14 MB, ↓ 128 MB",
             formatted.collapsed.toString()
         )
         assertEquals(
-            "Last 10m: ↓ 8.4 MB, ↑ 1.2 MB | ▲ 2.3× avg\n" +
-                "Last 24h: ↓ 128 MB, ↑ 14 MB\n" +
+            "Last 10m: ↑ 1.2 MB, ↓ 8.4 MB | ▲ 2.3× avg\n" +
+                "Last 24h: ↑ 14 MB, ↓ 128 MB\n" +
                 "Blocked (24h): 1.9K (9%) | 1.8K DNS, 50 Firewall | 1 in last 10m",
             formatted.expanded.toString()
         )

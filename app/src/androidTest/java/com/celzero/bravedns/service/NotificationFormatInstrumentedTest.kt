@@ -58,12 +58,12 @@ class NotificationFormatInstrumentedTest {
         formatted!!
 
         val expectedCollapsed =
-            "9% ${appContext.getString(R.string.firewall_status_blocked)} | ↓ 128 MB, ↑ 14 MB"
+            "9% ${appContext.getString(R.string.firewall_status_blocked)} | ↑ 14 MB, ↓ 128 MB"
         val expectedTrend = "▲ 2.3× ${appContext.getString(R.string.logs_card_traffic_stat_avg)}"
         val expected10m =
-            "${appContext.getString(R.string.notif_traffic_last_window, "10m", "↓ 8.4 MB, ↑ 1.2 MB")} | $expectedTrend"
+            "${appContext.getString(R.string.notif_traffic_last_window, "10m", "↑ 1.2 MB, ↓ 8.4 MB")} | $expectedTrend"
         val expected24h =
-            appContext.getString(R.string.notif_traffic_last_window, "24h", "↓ 128 MB, ↑ 14 MB")
+            appContext.getString(R.string.notif_traffic_last_window, "24h", "↑ 14 MB, ↓ 128 MB")
         val expectedBlockedBase = "${appContext.getString(R.string.lbl_blocked)} (24h): 1.9K (9%)"
         val expectedDns = "1.8K ${appContext.getString(R.string.app_mode_dns)}"
         val expectedFw = "50 ${appContext.getString(R.string.app_mode_firewall)}"

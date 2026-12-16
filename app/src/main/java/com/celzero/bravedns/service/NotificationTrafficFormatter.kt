@@ -182,7 +182,7 @@ internal object NotificationTrafficFormatter {
                 templates.lastWindow,
                 locale,
                 WINDOW_24H,
-                formatRxTx(rx24hStr, tx24hStr).first
+                formatTxRx(tx24hStr, rx24hStr).first
             )
             lines.add(line24h)
         }
@@ -207,11 +207,11 @@ internal object NotificationTrafficFormatter {
                     blockedPctStr ?: blockedCountStr,
                     templates.blockedLower
                 )
-                val collapsedRxTx = formatRxTx(rx24hStr, tx24hStr)
+                val collapsedTxRx = formatTxRx(tx24hStr, rx24hStr)
                 val spannable = SpannableStringBuilder(blockedPart.first)
                     .append(GROUP_SEPARATOR)
-                    .append(collapsedRxTx.first)
-                spannable to "${blockedPart.second}$GROUP_SEPARATOR${collapsedRxTx.second}"
+                    .append(collapsedTxRx.first)
+                spannable to "${blockedPart.second}$GROUP_SEPARATOR${collapsedTxRx.second}"
             }
             line24h != null -> line24h
             lineBlocked != null -> lineBlocked
@@ -254,7 +254,7 @@ internal object NotificationTrafficFormatter {
             templates.lastWindow,
             locale,
             WINDOW_10M,
-            formatRxTx(rx10mStr, tx10mStr).first
+            formatTxRx(tx10mStr, rx10mStr).first
         )
         if (summary.activeBuckets24h < MIN_TREND_BUCKETS || summary.avgBytes10m24h <= 0L) {
             return base
@@ -344,12 +344,12 @@ internal object NotificationTrafficFormatter {
         return spannable to plain.toString()
     }
 
-    private fun formatRxTx(rxStr: String, txStr: String): Pair<CharSequence, String> {
-        val spannable = SpannableStringBuilder("↓ ")
-            .append(bold(rxStr))
-            .append(", ↑ ")
+    private fun formatTxRx(txStr: String, rxStr: String): Pair<CharSequence, String> {
+        val spannable = SpannableStringBuilder("↑ ")
             .append(bold(txStr))
-        return spannable to "↓ $rxStr, ↑ $txStr"
+            .append(", ↓ ")
+            .append(bold(rxStr))
+        return spannable to "↑ $txStr, ↓ $rxStr"
     }
 
     private fun formatBoldWithLabel(value: String, label: String): Pair<CharSequence, String> {

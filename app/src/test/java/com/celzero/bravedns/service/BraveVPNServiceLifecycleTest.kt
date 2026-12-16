@@ -2362,7 +2362,10 @@ class BraveVPNServiceLifecycleTest : KoinTest {
                 withBlocked.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString()
             assertNotNull(collapsedWithBlocked)
             assertNotNull(expandedWithBlocked)
-            assertEquals(3, expandedWithBlocked!!.split('\n').size)
+            val collapsedText = collapsedWithBlocked!!
+            val expandedLines = expandedWithBlocked!!.split('\n')
+            assertEquals(3, expandedLines.size)
+            assertTrue(collapsedText.indexOf('↑') in 0 until collapsedText.indexOf('↓'))
 
             every { persistentState.showNotificationTrafficStats } returns false
             val statsDisabled = updateMethod.invoke(service, false) as android.app.Notification
