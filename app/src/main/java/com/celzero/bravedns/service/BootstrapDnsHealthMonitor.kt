@@ -17,6 +17,8 @@ package com.celzero.bravedns.service
 
 import android.os.SystemClock
 import com.celzero.firestack.backend.Backend
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Tracks consecutive live bootstrap DNS failures (`Backend.Default` / `Backend.Bootstrap`)
@@ -56,7 +58,7 @@ class BootstrapDnsHealthMonitor(
         data object ShowNotification : ProbeAction()
     }
 
-    private val lock = Any()
+    private val lock = ReentrantLock()
     private val failureTimestamps = ArrayDeque<Long>()
     private var probeInFlight = false
     private var alertShown = false
@@ -72,7 +74,7 @@ class BootstrapDnsHealthMonitor(
             return ResponseAction.None
         }
 
-        synchronized(lock) {
+        lock.withLock {
             if (status == Backend.Complete) {
                 failureTimestamps.clear()
                 generation++
@@ -121,7 +123,7 @@ class BootstrapDnsHealthMonitor(
      * Stale probe completions (after recovery or [reset]) are ignored.
      */
     fun onProbeResult(probeGeneration: Long, isOnlineWithoutDns: Boolean): ProbeAction {
-        synchronized(lock) {
+        lock.withLock {
             if (probeGeneration != generation) {
                 return ProbeAction.None
             }
@@ -137,7 +139,7 @@ class BootstrapDnsHealthMonitor(
 
     /** Returns `true` when the unreachable alert is currently marked active. */
     fun isAlertActive(): Boolean {
-        synchronized(lock) {
+        lock.withLock {
             return alertShown
         }
     }
@@ -147,7 +149,7 @@ class BootstrapDnsHealthMonitor(
      * transition, or VPN teardown). Returns `true` if an alert was active before resetting.
      */
     fun reset(): Boolean {
-        synchronized(lock) {
+        lock.withLock {
             val wasAlertShown = alertShown
             failureTimestamps.clear()
             probeInFlight = false

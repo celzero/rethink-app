@@ -19,6 +19,9 @@ import android.content.Context;
 
 import com.celzero.bravedns.net.go.GoProber;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
  * This class performs parallel probes to all of the specified servers and calls the listener when
  * the fastest probe succeeds or all probes have failed.  Each instance can only be used once.
@@ -59,23 +62,22 @@ public class Race {
     private static class Collector {
         private final int numCallbacks;
         private final Listener listener;
-        private int numFailed = 0;
-        private boolean reportedSuccess = false;
+        private final AtomicInteger numFailed = new AtomicInteger(0);
+        private final AtomicBoolean reportedSuccess = new AtomicBoolean(false);
 
         Collector(int numCallbacks, Listener listener) {
             this.numCallbacks = numCallbacks;
             this.listener = listener;
         }
 
-        synchronized void onCompleted(int index, boolean succeeded) {
+        void onCompleted(int index, boolean succeeded) {
             if (succeeded) {
-                if (!reportedSuccess) {
+                if (reportedSuccess.compareAndSet(false, true)) {
                     listener.onResult(index);
-                    reportedSuccess = true;
                 }
             } else {
-                ++numFailed;
-                if (numFailed == numCallbacks) {
+                if (numFailed.incrementAndGet() == numCallbacks
+                        && reportedSuccess.compareAndSet(false, true)) {
                     // All probes failed
                     listener.onResult(-1);
                 }

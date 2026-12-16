@@ -19,6 +19,8 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.P2Quantiles
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Byte-rate percentile estimates over one sampling window, fed by the
@@ -52,72 +54,77 @@ class P2TrafficQuantiles : TrafficQuantiles {
         private const val GO_SCALE = 1000L
     }
 
+    private val lock = ReentrantLock()
     private var tx: P2Quantiles = newEstimator()
     private var rx: P2Quantiles = newEstimator()
 
-    @Synchronized
     override fun add(txRate: Long, rxRate: Long) {
-        try {
-            tx.add(txRate)
-            rx.add(rxRate)
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err add(tx=$txRate, rx=$rxRate): ${e.message}")
+        lock.withLock {
+            try {
+                tx.add(txRate)
+                rx.add(rxRate)
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err add(tx=$txRate, rx=$rxRate): ${e.message}")
+            }
         }
     }
 
-    @Synchronized
     override fun all(): TrafficPercentiles? {
-        return try {
-            val q = tx.all()
-            val r = rx.all()
-            TrafficPercentiles(
-                txP25 = q.p25 / GO_SCALE,
-                txP50 = q.p50 / GO_SCALE,
-                txP75 = q.p75 / GO_SCALE,
-                txP99 = q.p99 / GO_SCALE,
-                rxP25 = r.p25 / GO_SCALE,
-                rxP50 = r.p50 / GO_SCALE,
-                rxP75 = r.p75 / GO_SCALE,
-                rxP99 = r.p99 / GO_SCALE,
-                txSinceMs = q.since,
-                rxSinceMs = r.since
-            )
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err all: ${e.message}")
-            null
+        return lock.withLock {
+            try {
+                val q = tx.all()
+                val r = rx.all()
+                TrafficPercentiles(
+                    txP25 = q.p25 / GO_SCALE,
+                    txP50 = q.p50 / GO_SCALE,
+                    txP75 = q.p75 / GO_SCALE,
+                    txP99 = q.p99 / GO_SCALE,
+                    rxP25 = r.p25 / GO_SCALE,
+                    rxP50 = r.p50 / GO_SCALE,
+                    rxP75 = r.p75 / GO_SCALE,
+                    rxP99 = r.p99 / GO_SCALE,
+                    txSinceMs = q.since,
+                    rxSinceMs = r.since
+                )
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err all: ${e.message}")
+                null
+            }
         }
     }
 
-    @Synchronized
     override fun reset(): TrafficPercentiles? {
-        return try {
-            val q = tx.reset()
-            val r = rx.reset()
-            TrafficPercentiles(
-                txP25 = q.p25 / GO_SCALE,
-                txP50 = q.p50 / GO_SCALE,
-                txP75 = q.p75 / GO_SCALE,
-                txP99 = q.p99 / GO_SCALE,
-                rxP25 = r.p25 / GO_SCALE,
-                rxP50 = r.p50 / GO_SCALE,
-                rxP75 = r.p75 / GO_SCALE,
-                rxP99 = r.p99 / GO_SCALE,
-                txSinceMs = q.since,
-                rxSinceMs = r.since
-            )
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err reset: ${e.message}")
-            null
+        return lock.withLock {
+            try {
+                val q = tx.reset()
+                val r = rx.reset()
+                TrafficPercentiles(
+                    txP25 = q.p25 / GO_SCALE,
+                    txP50 = q.p50 / GO_SCALE,
+                    txP75 = q.p75 / GO_SCALE,
+                    txP99 = q.p99 / GO_SCALE,
+                    rxP25 = r.p25 / GO_SCALE,
+                    rxP50 = r.p50 / GO_SCALE,
+                    rxP75 = r.p75 / GO_SCALE,
+                    rxP99 = r.p99 / GO_SCALE,
+                    txSinceMs = q.since,
+                    rxSinceMs = r.since
+                )
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err reset: ${e.message}")
+                null
+            }
         }
     }
 
-    @Synchronized
     override fun since(): Long {
-        return try {
-            minOf(tx.since(), rx.since())
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err since: ${e.message}")
-            0L
+        return lock.withLock {
+            try {
+                minOf(tx.since(), rx.since())
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "P2TrafficQuantiles; err since: ${e.message}")
+                0L
+            }
         }
     }
 

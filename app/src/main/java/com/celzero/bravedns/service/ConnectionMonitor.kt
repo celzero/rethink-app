@@ -81,6 +81,8 @@ import java.net.InetAddress
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
@@ -110,7 +112,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     // create drop oldest channel to handle the network changes from the connectivity manager
     private lateinit var channel: Channel<OpPrefs>
 
-    private val callbackLock = Any()
+    private val callbackLock = ReentrantLock()
 
     @Volatile
     private var started: Boolean = false
@@ -736,7 +738,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     fun onPolicyChanged() {
         Logger.d(LOG_TAG_CONNECTION, "onPolicyChanged")
         scope.launch(CoroutineName("cmPolicy") + serializer) {
-            val success = synchronized(callbackLock) {
+            val success = callbackLock.withLock {
                 if (!started || !::cm.isInitialized) {
                     Logger.w(LOG_TAG_CONNECTION, "onPolicyChanged ignored: monitor not started")
                     return@launch
@@ -762,7 +764,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
      * the VPN start is completed. Always called from the main thread
      */
     suspend fun onVpnStart(context: Context): Boolean {
-        if (synchronized(callbackLock) { started }) {
+        if (callbackLock.withLock { started }) {
             Logger.w(LOG_TAG_CONNECTION, "connection monitor is already running")
             return false
         }
@@ -773,8 +775,8 @@ class ConnectionMonitor(private val context: Context, private val networkListene
 
         val networkBehaviour = getConnectionMonitorBehaviour()
         Logger.i(LOG_TAG_CONNECTION, "new vpn is created force update the network, policy: $networkBehaviour")
-        val success = synchronized(callbackLock) {
-            if (started) return@synchronized false
+        val success = callbackLock.withLock {
+            if (started) return@withLock false
             val ok = registerCallbackBasedOnPolicy("onVpnStart")
             if (ok) {
                 started = true
@@ -819,12 +821,12 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     }
 
     private fun scheduleReachabilityRetry(delayMs: Long) {
-        synchronized(callbackLock) {
+        callbackLock.withLock {
             if (!started) return
             reachabilityRetryJob?.cancel()
             reachabilityRetryJob = scope.launch(CoroutineName("cmRetry") + serializer) {
                 delay(delayMs.milliseconds)
-                if (synchronized(callbackLock) { started }) {
+                if (callbackLock.withLock { started }) {
                     sendNetworkChanges()
                 }
             }
@@ -832,14 +834,14 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     }
 
     private fun cancelReachabilityRetry() {
-        synchronized(callbackLock) {
+        callbackLock.withLock {
             reachabilityRetryJob?.cancel()
             reachabilityRetryJob = null
         }
     }
 
     private fun unregisterNetworkCallbacks() {
-        synchronized(callbackLock) {
+        callbackLock.withLock {
             if (!::cm.isInitialized) return
             validatedCallback?.let {
                 try {
@@ -958,7 +960,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     // Always called synchronously from the main thread on service teardown
     fun onVpnStop() {
         try {
-            synchronized(callbackLock) {
+            callbackLock.withLock {
                 if (!started &&
                     reachabilityRetryJob == null &&
                     validatedCallback == null &&
