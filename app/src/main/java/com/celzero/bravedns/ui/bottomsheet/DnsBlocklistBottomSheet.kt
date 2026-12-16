@@ -225,7 +225,7 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
                 }
                 return@io
             }
-            val pkgName = FirewallManager.getPackageNameByAppName(appNames[0])
+            val pkgName = FirewallManager.getPackageNameByUid(log.uid)
 
             val appCount = appNames.count()
             uiCtx {
