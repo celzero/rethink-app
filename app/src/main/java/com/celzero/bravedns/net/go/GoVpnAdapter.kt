@@ -965,7 +965,7 @@ class GoVpnAdapter : KoinComponent {
             persistentState.setRemoteBlocklistCount(count)
             appConfig.enableRethinkDnsPlus()
             if (allowAddTransport) {
-                addTransport()
+                addTransport("pendingRdnsBlocklist")
             }
         }
         Logger.i(LOG_TAG_VPN, "$TAG flushed pending remote blocklist selection: count=$count")
@@ -1806,30 +1806,31 @@ class GoVpnAdapter : KoinComponent {
      * Refreshes proxies in Firestack and re-adds any missing/degraded WireGuard, RPN, or
      * custom SOCKS5/HTTP/Orbot proxies without modifying pause/resume state.
      */
-    suspend fun refreshAndReAddProxies() {
-        refreshProxiesAndReAdd()
+    suspend fun refreshAndReAddProxies(cause: String = "unknown") {
+        refreshProxiesAndReAdd(cause = cause)
     }
 
     private suspend fun refreshProxiesAndReAdd(
-        extraLogContext: String = ""
+        extraLogContext: String = "",
+        cause: String = "unknown"
     ): Pair<List<Config>, Set<CountryConfig>>? {
         if (!tunnel.isConnected) {
-            Logger.e(LOG_TAG_VPN, "$TAG no tunnel, skip refreshing proxies")
+            Logger.e(LOG_TAG_VPN, "$TAG no tunnel, skip refreshing proxies ($cause)")
             return null
         }
         return try {
             // refresh proxies should never return error/exception
             val res = getProxies()?.refreshProxies()
-            Logger.i(LOG_TAG_VPN, "$TAG wg refresh proxies: $res$extraLogContext")
+            Logger.i(LOG_TAG_VPN, "$TAG wg refresh proxies ($cause): $res$extraLogContext")
             // re-add the proxies if the not available in the tunnel
             val wgConfigs: List<Config> = WireguardManager.getActiveConfigs()
             val rpnConfigs: Set<CountryConfig> = RpnProxyManager.getEnabledConfigs()
             // first, refresh or re-add any missing/degraded proxies (including custom S5/HTTP/Orbot)
-            refreshOrReAddProxies(wgConfigs, rpnConfigs)
+            refreshOrReAddProxies(wgConfigs, rpnConfigs, cause)
             Pair(wgConfigs, rpnConfigs)
         } catch (e: Exception) {
-            Logger.e(LOG_TAG_VPN, "$TAG err refreshing proxies: ${e.message}", e)
-            logEvent(Severity.HIGH, "refresh proxies error", "err refreshing proxies, reason: ${e.message}")
+            Logger.e(LOG_TAG_VPN, "$TAG err refreshing proxies ($cause): ${e.message}", e)
+            logEvent(Severity.HIGH, "refresh proxies error", "err refreshing proxies ($cause), reason: ${e.message}")
             null
         }
     }
@@ -1838,10 +1839,11 @@ class GoVpnAdapter : KoinComponent {
         isMobileActive: Boolean,
         isWifiActive: Boolean,
         ssid: String,
-        hasActiveNetwork: Boolean = isMobileActive || isWifiActive
+        hasActiveNetwork: Boolean = isMobileActive || isWifiActive,
+        cause: String = "unknown"
     ) {
         val (wgConfigs, rpnConfigs) =
-            refreshProxiesAndReAdd(", mobile? $isMobileActive, wifi? $isWifiActive, ssid? $ssid")
+            refreshProxiesAndReAdd(", mobile? $isMobileActive, wifi? $isWifiActive, ssid? $ssid", cause)
                 ?: return
         if (wgConfigs.isEmpty() && rpnConfigs.isEmpty()) {
             Logger.i(LOG_TAG_VPN, "$TAG no active wg/rpn configs found for pause/resume")
@@ -1864,7 +1866,11 @@ class GoVpnAdapter : KoinComponent {
      *
      * Encapsulates the refresh/re-add half of [refreshOrPauseOrResumeOrReAddProxies].
      */
-    private suspend fun refreshOrReAddProxies(wgConfigs: List<Config>, rpnConfigs: Set<CountryConfig>) {
+    private suspend fun refreshOrReAddProxies(
+        wgConfigs: List<Config>,
+        rpnConfigs: Set<CountryConfig>,
+        cause: String = "unknown"
+    ) {
         val avoidReaddingProxies = true
         // re-add wireguard proxies in case of failure, consider proxy stats TNT as a failure
         // TNT means proxy UP but not responding
@@ -1933,9 +1939,9 @@ class GoVpnAdapter : KoinComponent {
                 logEvent(Severity.LOW, "re-add rpn proxy", "re-added rpn proxy with key: $key, reason: $status")
             } else if (status == Backend.TNT) {
                 if (avoidReaddingProxies) {
-                    refreshRpnProxy(key)
-                    Logger.i(LOG_TAG_VPN, "$TAG refreshed rpn proxy: $key")
-                    logEvent(Severity.LOW, "refresh rpn proxy", "refreshed rpn proxy with key: $key, rpn in TNT state")
+                    refreshRpnProxy(key, cause = "rpnTnt:$cause")
+                    Logger.i(LOG_TAG_VPN, "$TAG refreshed rpn proxy: $key ($cause)")
+                    logEvent(Severity.LOW, "refresh rpn proxy", "refreshed rpn proxy with key: $key, rpn in TNT state, cause=$cause")
                 } else {
                     reconnectRpnProxy(key)
                     Logger.i(LOG_TAG_VPN, "$TAG re-added rpn proxy: $key")
@@ -3648,9 +3654,9 @@ class GoVpnAdapter : KoinComponent {
         Logger.v(LOG_TAG_VPN, "$TAG rpn addDnsProxyTransport done")
     }
 
-    suspend fun refreshRpnProxy(id: String): Boolean {
+    suspend fun refreshRpnProxy(id: String, cause: String = "unknown"): Boolean {
         if (!tunnel.isConnected) {
-            Logger.i(LOG_TAG_PROXY, "$TAG no tunnel, skip refresh rpn proxy")
+            Logger.i(LOG_TAG_PROXY, "$TAG no tunnel, skip refresh rpn proxy ($cause)")
             return false
         }
 
@@ -3662,11 +3668,11 @@ class GoVpnAdapter : KoinComponent {
                 tunnel.proxies.rpn().win().get(id).refresh()
             }
             // refresh the dns resolvers regardless of split dns
-            refreshResolvers()
-            Logger.i(LOG_TAG_PROXY, "$TAG refreshed rpn proxy $id")
+            refreshResolvers("rpnRefresh:$cause")
+            Logger.i(LOG_TAG_PROXY, "$TAG refreshed rpn proxy $id ($cause)")
             true
         } catch (e: Exception) {
-            Logger.i(LOG_TAG_PROXY, "$TAG err refresh rpn proxies: ${e.message}")
+            Logger.i(LOG_TAG_PROXY, "$TAG err refresh rpn proxies ($cause): ${e.message}")
             false
         }
     }

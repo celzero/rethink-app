@@ -202,8 +202,8 @@ object VpnController : KoinComponent {
         return hasTunnel()
     }
 
-    suspend fun refreshResolvers() {
-        rvpn?.refreshResolvers()
+    suspend fun refreshResolvers(cause: String = "unknown") {
+        rvpn?.refreshResolvers(cause)
     }
 
     suspend fun refreshProxies() {
@@ -434,8 +434,8 @@ object VpnController : KoinComponent {
         rvpn?.resumeWireGuardProxy(id)
     }
 
-    suspend fun refreshOrPauseOrResumeOrReAddProxies() {
-        rvpn?.refreshOrPauseOrResumeOrReAddProxies()
+    suspend fun refreshOrPauseOrResumeOrReAddProxies(cause: String = "unknown") {
+        rvpn?.refreshOrPauseOrResumeOrReAddProxies(cause)
     }
 
     suspend fun readdCustomProxy() {
@@ -590,8 +590,8 @@ object VpnController : KoinComponent {
         return rvpn?.removeWinServer(key) ?: Pair(false, "vpn service not available")
     }
 
-    suspend fun refreshRpnProxy(id: String): Boolean {
-        return rvpn?.refreshRpnProxy(id) ?: false
+    suspend fun refreshRpnProxy(id: String, cause: String = "unknown"): Boolean {
+        return rvpn?.refreshRpnProxy(id, cause) ?: false
     }
 
     suspend fun stopRpnProxy(): Boolean {

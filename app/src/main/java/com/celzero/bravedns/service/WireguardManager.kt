@@ -1068,7 +1068,7 @@ object WireguardManager : KoinComponent {
         if (m.isActive) {
             VpnController.addWireGuardProxy(id = ID_WG_BASE + id)
             // Refresh proxies to immediately pause/resume based on new mobile-only setting and current network
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("wg:mobileOnly")
         }
     }
 
@@ -1142,7 +1142,7 @@ object WireguardManager : KoinComponent {
             if (ssidEnabled) VpnController.notifyConnectionMonitor(enforcePolicyChange = true)
             VpnController.addWireGuardProxy(id = ID_WG_BASE + id)
             // Refresh proxies to immediately pause/resume based on new ssid setting and current network
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("wg:ssidEnabled")
         }
     }
 
@@ -1176,7 +1176,7 @@ object WireguardManager : KoinComponent {
         if (m.isActive) {
             VpnController.addWireGuardProxy(id = ID_WG_BASE + id)
             // Refresh proxies to immediately pause/resume based on new ssid setting and current network
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("wg:ssids")
         }
     }
 

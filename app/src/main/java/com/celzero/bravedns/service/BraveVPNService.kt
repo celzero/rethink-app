@@ -3869,9 +3869,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         return activeStartJob.get()?.isActive == true
     }
 
-    suspend fun refreshResolvers() {
-        Logger.i(LOG_TAG_VPN, "refresh resolvers")
-        vpnAdapter?.refreshResolvers()
+    suspend fun refreshResolvers(cause: String = "unknown") {
+        Logger.i(LOG_TAG_VPN, "refresh resolvers ($cause)")
+        vpnAdapter?.refreshResolvers(cause)
     }
 
     suspend fun refreshProxies() {
@@ -4337,7 +4337,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             // Workaround for WireGuard connection issues after network change
             // WireGuard may fail to connect to the server when the network changes.
             Logger.i(LOG_TAG_VPN, "$TAG ssid/bound-nws changed, refresh wg if needed")
-            refreshOrPauseOrResumeOrReAddProxies() // takes care of adding the proxies if missing in tun
+            refreshOrPauseOrResumeOrReAddProxies("nwChange") // takes care of adding the proxies if missing in tun
             eventLogger.logLow(EventType.PROXY_REFRESH, "refresh/pause/resume/readd proxies",
                 EventSource.SERVICE, userAction = false, "nwChange, $isBoundNetworksChanged, ssidChanged: $isSsidChanged, ssid: ${networks.activeSsid}, refresh/pause/resume/readd proxies")
         }
@@ -5877,7 +5877,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 vpnAdapter?.handleOnWgAdded(pid)
                 updateSplitProxyInfo(pid)
             }
-            refreshOrPauseOrResumeOrReAddProxies()
+            refreshOrPauseOrResumeOrReAddProxies("onProxyAdded")
         }
     }
 
@@ -6315,14 +6315,14 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         )
     }
 
-    suspend fun refreshOrPauseOrResumeOrReAddProxies() {
-        logd("refresh wg config")
+    suspend fun refreshOrPauseOrResumeOrReAddProxies(cause: String = "unknown") {
+        logd("refresh wg config ($cause)")
         io("refreshWg") {
             val refreshAdapter =
                 withContext(CoroutineName("ref-pro-adp") + serializer) { vpnAdapter }
             // Keep slow Firestack proxy refreshes and missing-proxy re-adds outside
             // proxyPauseResumeMutex so fast observer pause/resume transitions are never stalled.
-            refreshAdapter?.refreshAndReAddProxies()
+            refreshAdapter?.refreshAndReAddProxies(cause)
             proxyPauseResumeMutex.withLock {
                 val (state, adapter) =
                     withContext(CoroutineName("ref-pro") + serializer) {
@@ -6725,8 +6725,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         return vpnAdapter?.removeWinServer(key) ?: Pair(false, "adapter is null")
     }
 
-    suspend fun refreshRpnProxy(id: String): Boolean {
-        return vpnAdapter?.refreshRpnProxy(id) ?: false
+    suspend fun refreshRpnProxy(id: String, cause: String = "unknown"): Boolean {
+        return vpnAdapter?.refreshRpnProxy(id, cause) ?: false
     }
 
     suspend fun getRpnClientInfoById(id: String): Client? {

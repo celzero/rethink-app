@@ -188,7 +188,7 @@ fun DnsScreen(navController: NavController? = null) {
         refreshing = true
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { VpnController.refreshResolvers() }
+                runCatching { VpnController.refreshResolvers("ui:tvDns") }
             }
             if (res.isFailure) {
                 refreshing = false

@@ -197,9 +197,9 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         iv.startAnimation(animation)
         io {
             if (RpnProxyManager.isRpnActive()) {
-                VpnController.refreshRpnProxy(Backend.RpnWin)
+                VpnController.refreshRpnProxy(Backend.RpnWin, "ui:proxySettings")
             }
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("ui:proxySettings")
         }
         delay(REFRESH_TIMEOUT, lifecycleScope) {
             if (isFinishing) return@delay

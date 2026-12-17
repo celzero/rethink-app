@@ -558,7 +558,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         io {
             val refreshed = if (RpnProxyManager.isRpnActive()) {
                 try {
-                    VpnController.refreshRpnProxy(Backend.RpnWin)
+                    VpnController.refreshRpnProxy(Backend.RpnWin, "ui:serverSelection")
                 } catch (e: Exception) {
                     Logger.e(LOG_TAG_UI, "$TAG.handleSwipeRefresh: refreshRpnProxy failed: ${e.message}", e)
                     false

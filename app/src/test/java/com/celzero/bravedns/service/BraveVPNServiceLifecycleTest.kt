@@ -1607,7 +1607,7 @@ class BraveVPNServiceLifecycleTest : KoinTest {
 
         val refreshStarted = CompletableDeferred<Unit>()
         val refreshGate = CompletableDeferred<Unit>()
-        coEvery { harness.adapter.refreshAndReAddProxies() } coAnswers {
+        coEvery { harness.adapter.refreshAndReAddProxies(any()) } coAnswers {
             refreshStarted.complete(Unit)
             refreshGate.await()
         }
@@ -2409,6 +2409,36 @@ class BraveVPNServiceLifecycleTest : KoinTest {
             val emptyNotif = updateMethod.invoke(service, false) as android.app.Notification
             assertNull(emptyNotif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
             assertNull(emptyNotif.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+        } finally {
+            serviceController.destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun `refreshResolvers, refreshRpnProxy, and refreshOrPauseOrResumeOrReAddProxies forward cause to GoVpnAdapter`() {
+        val harness = createProxyTestHarness()
+        stubSingleSsidWgConfig(id = 1, ssidEnabled = true)
+        val pauseDone = CompletableDeferred<Unit>()
+        coEvery { harness.adapter.refreshRpnProxy(any(), any()) } returns true
+        coEvery {
+            harness.adapter.pauseAndResumeProxies(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            pauseDone.complete(Unit)
+        }
+
+        try {
+            runBlocking {
+                harness.service.refreshResolvers("ui:dnsSettings")
+                assertTrue(harness.service.refreshRpnProxy(Backend.RpnWin, "ui:proxySettings"))
+                harness.service.refreshOrPauseOrResumeOrReAddProxies("nwChange")
+            }
+
+            awaitCondition { pauseDone.isCompleted }
+
+            coVerify(exactly = 1) { harness.adapter.refreshResolvers("ui:dnsSettings") }
+            coVerify(exactly = 1) { harness.adapter.refreshRpnProxy(Backend.RpnWin, "ui:proxySettings") }
+            coVerify(exactly = 1) { harness.adapter.refreshAndReAddProxies("nwChange") }
         } finally {
             serviceController.destroy()
             Shadows.shadowOf(Looper.getMainLooper()).idle()

@@ -234,7 +234,7 @@ fun RpnServerDetailScreen(configKey: String, navController: NavController) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    VpnController.refreshRpnProxy(lookupKey)
+                    VpnController.refreshRpnProxy(lookupKey, "ui:tvRpnDetail")
                 }.getOrDefault(false)
             }
             refreshInFlight = false

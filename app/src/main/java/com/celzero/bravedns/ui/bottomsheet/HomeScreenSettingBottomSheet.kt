@@ -235,7 +235,7 @@ class HomeScreenSettingBottomSheet : BaseBottomSheetDialogFragment() {
                     val start = System.currentTimeMillis()
                     ioCtx {
                         rdb.refresh(RefreshDatabase.ACTION_REFRESH_FORCE)
-                        VpnController.refreshResolvers()
+                        VpnController.refreshResolvers("ui:homeBtmSheet")
                         VpnController.refreshProxies()
                     }
                     // ensure the animation stays visible for a minimum duration

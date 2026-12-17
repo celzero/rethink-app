@@ -20,6 +20,7 @@ import com.celzero.bravedns.database.CountryConfig
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.ProxyEndpoint
+import com.celzero.bravedns.database.RethinkDnsEndpoint
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
@@ -30,6 +31,7 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.RethinkBlocklistManager
 import com.celzero.bravedns.service.WireguardManager
+import com.celzero.bravedns.util.Constants
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.DNSResolver
 import com.celzero.firestack.backend.DNSTransport
@@ -2009,4 +2011,147 @@ class GoVpnAdapterTest : KoinTest {
             )
         }
     }
+
+    @Test
+    fun `refreshRpnProxy forwards cause to refreshResolvers and logs cause in event`() = runTest {
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+        val win = mockk<RpnProxy>(relaxed = true)
+        val resolver = mockk<DNSResolver>(relaxed = true)
+        val transport = mockk<DNSTransport>(relaxed = true)
+
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.rpn() } returns rpn
+        every { rpn.win() } returns win
+        every { tunnel.resolver } returns resolver
+        every { resolver.get(Backend.Preferred) } returns transport
+        every { transport.id() } returns Backend.Preferred
+        every { transport.status() } returns 0
+
+        val adapter = newAdapter(tunnel)
+        assertTrue(adapter.refreshRpnProxy(Backend.RpnWin, cause = "ui:proxySettings"))
+
+        verify(exactly = 1) { win.refresh() }
+        verify(exactly = 1) { resolver.refresh() }
+        verify {
+            eventLogger.log(
+                EventType.DNS_SERVER_CHANGE,
+                Severity.LOW,
+                "refresh resolvers (rpnRefresh:ui:proxySettings)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=rpnRefresh:ui:proxySettings") }
+            )
+        }
+    }
+
+    @Test
+    fun `refreshAndReAddProxies with RPN proxy in TNT state propagates rpnTnt cause to refreshResolvers`() = runTest {
+        GlobalProxyHandler.stop()
+        mockkObject(WireguardManager)
+        mockkObject(RpnProxyManager)
+        every { WireguardManager.getActiveConfigs() } returns emptyList()
+        every { RpnProxyManager.isRpnActive() } returns true
+        val rpnCfg = CountryConfig(
+            id = "US-NYC",
+            cc = "US",
+            key = "us-nyc",
+            isEnabled = true
+        )
+        coEvery { RpnProxyManager.getEnabledConfigs() } returns setOf(rpnCfg)
+        every { appConfig.isCustomSocks5Enabled() } returns false
+        every { appConfig.isCustomHttpProxyEnabled() } returns false
+        every { appConfig.isOrbotProxyEnabled() } returns false
+
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        val proxies = mockk<Proxies>(relaxed = true)
+        val rpn = mockk<com.celzero.firestack.backend.Rpn>(relaxed = true)
+        val win = mockk<RpnProxy>(relaxed = true)
+        val childProxy = mockk<Proxy>(relaxed = true)
+        val resolver = mockk<DNSResolver>(relaxed = true)
+        val transport = mockk<DNSTransport>(relaxed = true)
+
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns proxies
+        every { proxies.refreshProxies() } returns ""
+        every { proxies.rpn() } returns rpn
+        every { rpn.win() } returns win
+        every { win.get("us-nyc") } returns childProxy
+        every { childProxy.status() } returns Backend.TNT
+        every { tunnel.resolver } returns resolver
+        every { resolver.get(Backend.Preferred) } returns transport
+        every { transport.id() } returns Backend.Preferred
+        every { transport.status() } returns 0
+
+        val adapter = newAdapter(tunnel)
+        adapter.refreshAndReAddProxies(cause = "nwChange")
+
+        verify(exactly = 1) { childProxy.refresh() }
+        verify(exactly = 1) { resolver.refresh() }
+        verify {
+            eventLogger.log(
+                EventType.DNS_SERVER_CHANGE,
+                Severity.LOW,
+                "refresh resolvers (rpnRefresh:rpnTnt:nwChange)",
+                EventSource.VPN,
+                false,
+                match { it.contains("cause=rpnRefresh:rpnTnt:nwChange") }
+            )
+        }
+        GlobalProxyHandler.stop()
+    }
+
+    @Test
+    fun `setRDNS non-init flushes pending remote blocklist and calls addTransport with pendingRdnsBlocklist`() =
+        runTest {
+            val timestamp = 123456L
+            val remoteDir = File(
+                context.filesDir.canonicalPath +
+                    File.separator +
+                    Constants.REMOTE_BLOCKLIST_DOWNLOAD_FOLDER_NAME +
+                    File.separator +
+                    timestamp
+            )
+            remoteDir.mkdirs()
+            File(remoteDir, Constants.FILE_TAG).writeText("{}")
+
+            try {
+                mockkObject(RethinkBlocklistManager)
+                coEvery { RethinkBlocklistManager.getSelectedFileTagsRemote() } returns listOf(1)
+                every { persistentState.remoteBlocklistTimestamp } returns timestamp
+                every { persistentState.rdnsPlusApplyPending } returns true
+                every { persistentState.blocklistEnabled } returns false
+                coEvery { appConfig.getRethinkPlusEndpoint() } returns RethinkDnsEndpoint(
+                    Constants.RETHINK_DNS_PLUS,
+                    Constants.RETHINK_BASE_URL_SKY,
+                    0,
+                    "",
+                    true,
+                    false,
+                    0,
+                    0,
+                    0L
+                )
+                coEvery { appConfig.isRethinkDnsPlusConnected() } returns true
+
+                val tunnel = mockk<Tunnel>(relaxed = true)
+                val resolver = mockk<DNSResolver>(relaxed = true)
+                val remote = mockk<RDNS>(relaxed = true)
+                every { tunnel.isConnected } returns true
+                every { tunnel.resolver } returns resolver
+                every { resolver.rdnsRemote } returns remote
+                every { remote.flagsToStamp(any(), any()) } returns "1:test"
+
+                val adapter = spyk(newAdapter(tunnel), recordPrivateCalls = true)
+                coEvery { adapter.addTransport(any()) } just Runs
+
+                adapter.setRDNS(fromInit = false)
+
+                coVerify(exactly = 1) { adapter.addTransport("pendingRdnsBlocklist") }
+            } finally {
+                remoteDir.deleteRecursively()
+            }
+        }
 }

@@ -3387,7 +3387,7 @@ object RpnProxyManager : KoinComponent {
         }
 
         if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("rpn:mobileOnly")
         }
     }
 
@@ -3429,7 +3429,7 @@ object RpnProxyManager : KoinComponent {
         }
 
         if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("rpn:ssidEnabled")
         }
     }
 
@@ -4154,7 +4154,7 @@ object RpnProxyManager : KoinComponent {
 
         if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
             // Refresh proxies to immediately pause/resume based on new SSID setting
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("rpn:ssidEnabled")
         }
     }
 
@@ -4224,7 +4224,7 @@ object RpnProxyManager : KoinComponent {
 
         if (config.isEnabled || (config.id.equals(AUTO_SERVER_ID, true) && isRelayEnabledForAnyLocation())) {
             // refresh proxies to immediately pause/resume based on new SSID setting
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("rpn:ssids")
         }
     }
 
