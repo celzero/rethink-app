@@ -94,6 +94,7 @@ class BugReportCollector(val context: Context, workerParameters: WorkerParameter
         return BugReportZipper.consoleLogFile(parent)
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun dumpLogsAndAppExits(file: File): Long {
         // use the logcat dumper to get the default info
         dumpLogcat(file)
