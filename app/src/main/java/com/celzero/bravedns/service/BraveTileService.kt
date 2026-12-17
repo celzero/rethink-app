@@ -44,10 +44,16 @@ class BraveTileService : TileService(), KoinComponent {
     // removeObserver(this::updateTile) does NOT find the observer previously
     // registered with observeForever(this::updateTile), and the observer leaks.
     private val tileObserver = Observer<Boolean> { updateTile() }
+    private val connectionStateObserver = Observer<BraveVPNService.State?> { updateTile() }
 
     override fun onCreate() {
         super.onCreate()
         Logger.v(Logger.LOG_TAG_VPN, "Tile: on create")
+    }
+
+    override fun onTileAdded() {
+        super.onTileAdded()
+        updateTile()
     }
 
     // The tile is only bound between onStartListening() and onStopListening()
@@ -58,6 +64,11 @@ class BraveTileService : TileService(), KoinComponent {
         } catch (e: Exception) {
             Logger.w(Logger.LOG_TAG_UI, "Tile: err in observing VPN state", e)
         }
+        try {
+            VpnController.connectionStatus.observeForever(connectionStateObserver)
+        } catch (e: Exception) {
+            Logger.w(Logger.LOG_TAG_UI, "Tile: err in observing connection state", e)
+        }
         updateTile()
     }
 
@@ -66,6 +77,11 @@ class BraveTileService : TileService(), KoinComponent {
             persistentState.vpnEnabledLiveData.removeObserver(tileObserver)
         } catch (e: Exception) {
             Logger.w(Logger.LOG_TAG_UI, "Tile: err in removing observer", e)
+        }
+        try {
+            VpnController.connectionStatus.removeObserver(connectionStateObserver)
+        } catch (e: Exception) {
+            Logger.w(Logger.LOG_TAG_UI, "Tile: err in removing connection observer", e)
         }
         super.onStopListening()
     }
@@ -124,7 +140,7 @@ class BraveTileService : TileService(), KoinComponent {
     override fun onClick() {
         super.onClick()
         // do not start or stop VPN if app lock is enabled
-        if (VpnController.state().activationRequested && !isAppLockEnabled()) {
+        if (isVpnActive() && !isAppLockEnabled()) {
             if (VpnController.isAlwaysOn(this)) {
                 Logger.i(Logger.LOG_TAG_VPN, "Tile: vpn is always-on, opening app instead of stop")
                 openApp()

@@ -82,7 +82,7 @@
                 android:foregroundGravity="center_vertical"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_check_circle"
-                android:tint="?attr/chipBgColorPositive"
+                android:tint="?attr/chipTextPositive"
                 android:visibility="gone"
                 tools:visibility="visible" />
 

@@ -10,6 +10,7 @@
 package com.celzero.bravedns.tv.ui.console
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,23 +21,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.celzero.bravedns.R
+import androidx.paging.LoadState
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -50,9 +55,10 @@ import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.ConsoleLogDAO
 import com.celzero.bravedns.database.ConsoleLogRepository
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
-import kotlinx.coroutines.CoroutineScope
+import com.celzero.bravedns.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,7 +85,7 @@ import java.util.Locale
 fun ConsoleLogScreen() {
     val dao = koinInject<ConsoleLogDAO>()
     val repository = koinInject<ConsoleLogRepository>()
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
 
     var minLevel by remember { mutableStateOf(LogLevelFilter.ALL) }
     // Bumping this key recreates the Pager — the Clear button uses
@@ -100,8 +106,8 @@ fun ConsoleLogScreen() {
     val items: LazyPagingItems<ConsoleLog> = pager.flow.collectAsLazyPagingItems()
 
     TvScreenScaffold(
-        title = "Console log",
-        subtitle = "App diagnostics. Useful for capturing tunnel issues without adb.",
+        title = stringResource(R.string.console_log_title),
+        subtitle = stringResource(R.string.tv_console_subtitle),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -111,18 +117,25 @@ fun ConsoleLogScreen() {
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LogLevelFilter.entries.forEach { f ->
-                    TvSelectableChip(
-                        label = f.label,
-                        selected = minLevel == f,
-                        onClick = { minLevel = f },
-                    )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LogLevelFilter.entries.forEach { f ->
+                        TvSelectableChip(
+                            label = stringResource(f.labelRes),
+                            selected = minLevel == f,
+                            onClick = { minLevel = f },
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
                 ClearButton(
                     onClick = {
-                        ioScope.launch {
-                            repository.deleteAllLogs()
+                        scope.launch {
+                            withContext(Dispatchers.IO) { repository.deleteAllLogs() }
                             refreshKey += 1
                         }
                     },
@@ -139,11 +152,11 @@ fun ConsoleLogScreen() {
  * values are the inclusive lower bound — picking `WARN` shows WARN
  * and ERROR. The DAO query uses `level >= :minLevel`.
  */
-private enum class LogLevelFilter(val label: String, val threshold: Int) {
-    ALL("All", 0),
-    INFO("Info+", 1),
-    WARN("Warn+", 2),
-    ERROR("Error only", 3),
+private enum class LogLevelFilter(@androidx.annotation.StringRes val labelRes: Int, val threshold: Int) {
+    ALL(R.string.lbl_all, Logger.LoggerLevel.VERY_VERBOSE.id.toInt()),
+    INFO(R.string.tv_console_filter_info, Logger.LoggerLevel.INFO.id.toInt()),
+    WARN(R.string.tv_console_filter_warn, Logger.LoggerLevel.WARN.id.toInt()),
+    ERROR(R.string.tv_console_filter_error, Logger.LoggerLevel.ERROR.id.toInt()),
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -152,19 +165,14 @@ private fun ClearButton(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            focusedContainerColor = MaterialTheme.colorScheme.error,
-            focusedContentColor = MaterialTheme.colorScheme.onError,
-            pressedContainerColor = MaterialTheme.colorScheme.error,
-            pressedContentColor = MaterialTheme.colorScheme.onError,
-        ),
+        colors = TvSurfaceStyles.destructiveButtonColors(),
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Text(
-                text = "Clear log",
+                text = stringResource(R.string.tv_console_clear),
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -172,7 +180,8 @@ private fun ClearButton(onClick: () -> Unit) {
 
 @Composable
 private fun LogList(items: LazyPagingItems<ConsoleLog>) {
-    if (items.itemCount == 0) {
+    val isLoading = items.loadState.refresh is LoadState.Loading
+    if (items.itemCount == 0 && !isLoading) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -180,7 +189,21 @@ private fun LogList(items: LazyPagingItems<ConsoleLog>) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "No log entries yet.",
+                text = stringResource(R.string.tv_console_empty),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+        return
+    } else if (items.itemCount == 0) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.tv_console_loading),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyLarge,
             )
@@ -201,49 +224,75 @@ private fun LogList(items: LazyPagingItems<ConsoleLog>) {
     }
 }
 
-private val LogTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+private val LogTimeFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+}
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun LogRow(log: ConsoleLog) {
     val (levelText, levelColor) = when (log.level.toInt()) {
-        in Int.MIN_VALUE..0 -> "VERB" to MaterialTheme.colorScheme.onSurfaceVariant
-        1 -> "INFO" to TvColors.Success
-        2 -> "WARN" to TvColors.Warning
-        3 -> "ERROR" to MaterialTheme.colorScheme.error
+        in Int.MIN_VALUE..Logger.LoggerLevel.VERBOSE.id.toInt() ->
+            "VERB" to MaterialTheme.colorScheme.onSurfaceVariant
+        Logger.LoggerLevel.DEBUG.id.toInt() ->
+            "DBG" to MaterialTheme.colorScheme.onSurfaceVariant
+        Logger.LoggerLevel.INFO.id.toInt() ->
+            "INFO" to TvColors.Success
+        Logger.LoggerLevel.WARN.id.toInt() ->
+            "WARN" to TvColors.Warning
+        Logger.LoggerLevel.ERROR.id.toInt(),
+        Logger.LoggerLevel.STACKTRACE.id.toInt() ->
+            "ERROR" to MaterialTheme.colorScheme.error
+        Logger.LoggerLevel.USR.id.toInt() ->
+            "USR" to TvColors.Info
         else -> "?" to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
+    Surface(
+        onClick = {},
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.rowColors(
+            container = TvColors.SurfaceContainerLow,
+            content = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = LogTimeFormat.format(Date(log.timestamp)),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            modifier = Modifier.width(110.dp),
-        )
-        Box(
+        Row(
             modifier = Modifier
-                .width(64.dp)
-                .padding(end = 8.dp)
-                .background(levelColor.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-        Text(
-            text = levelText,
-            color = levelColor,
-            style = MaterialTheme.typography.labelSmall,
-        )
+            Text(
+                text = requireNotNull(LogTimeFormat.get()).format(Date(log.timestamp)),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.width(110.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .padding(end = 8.dp)
+                    .background(levelColor.copy(alpha = 0.16f), TvShapes.ExtraSmall)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = levelText,
+                    color = levelColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                text = log.message,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth(),
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 4,
+            )
         }
-        Text(
-            text = log.message,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-            modifier = Modifier.fillMaxWidth(),
-            overflow = TextOverflow.Ellipsis,
-            maxLines = 4,
-        )
     }
 }

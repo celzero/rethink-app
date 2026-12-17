@@ -218,6 +218,16 @@ internal class SubscriptionPurchaseProcessor(
         )
 
         val purchaseDetail = validatePayloadAndFetchIfRequired(purchaseDtl)
+        if (purchaseDtl.expiryTime > 0L &&
+            purchaseDetail.expiryTime == 0L &&
+            purchaseDetail.payload.isEmpty()
+        ) {
+            logd(
+                mname,
+                "SUBS purchase confirmed expired on server for token=${purchase.purchaseToken.take(8)}; returning null"
+            )
+            return null
+        }
         return purchaseDetail
     }
 

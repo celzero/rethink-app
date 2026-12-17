@@ -222,6 +222,7 @@ class Constants {
         const val NOTIF_ACTION_DB_CORRUPTED_CLEAR = "DB_CORRUPTED_CLEAR" // clear core tables and rebuild
         const val NOTIF_ACTION_DB_CORRUPTED_DISMISS = "DB_CORRUPTED_DISMISS" // dismiss db corruption notification
         const val NOTIF_ACTION_RETHINK_BLOCK_DISMISS = "RETHINK_BLOCK_DISMISS" // dismiss rethink block notification
+        const val NOTIF_ACTION_STOP_REMOTE_SERVICE = "REMOTE_SERVICE_STOP" // stop remote service
 
         // various notification intent extra name/values used part of notification's pending-intent
         const val NOTIF_INTENT_EXTRA_ACCESSIBILITY_NAME =
@@ -233,6 +234,10 @@ class Constants {
             "NEW_APP_INSTALL_NOTIFY" // new app install value
         const val NOTIF_WG_PERMISSION_NAME = "WG_PERMISSION" // wireguard permission name
         const val NOTIF_WG_PERMISSION_VALUE = "WG_PERMISSION_NOTIFY" // wireguard permission
+        const val NOTIF_INTENT_EXTRA_REMOTE_SERVICE_NAME = "REMOTE_SERVICE" // remote service notification
+        const val NOTIF_INTENT_EXTRA_REMOTE_SERVICE_VALUE = "REMOTE_SERVICE_NOTIFY" // remote service notification
+        const val NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_NAME = "BOOTSTRAP_DNS_UNREACHABLE"
+        const val NOTIF_INTENT_EXTRA_BOOTSTRAP_DNS_VALUE = "BOOTSTRAP_DNS_UNREACHABLE_NOTIFY"
 
         // IAB purchase conflict (HTTP 409) notification tapping opens PurchaseConflictBottomSheet
         const val NOTIF_INTENT_EXTRA_IAB_CONFLICT_NAME  = "IAB_CONFLICT"

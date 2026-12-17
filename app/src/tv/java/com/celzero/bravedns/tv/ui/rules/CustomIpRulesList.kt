@@ -10,6 +10,7 @@
 package com.celzero.bravedns.tv.ui.rules
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,12 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
+import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.celzero.bravedns.database.CustomIp
 import com.celzero.bravedns.database.CustomIpDao
@@ -89,16 +93,22 @@ internal fun CustomIpRulesList(
     }
 
     val universal = uid == Constants.UID_EVERYBODY
-    val scopeLabel = if (universal) "Universal" else (appName ?: "Unknown app")
+    val scopeLabel = if (universal) {
+        stringResource(R.string.firewall_act_universal_tab)
+    } else {
+        appName ?: stringResource(R.string.tv_rules_unknown_app)
+    }
 
     if (filtered.isEmpty()) {
         EmptyRulesState(
             when {
-                rows.isEmpty() ->
-                    if (universal) "No universal custom IP rules yet."
-                    else "No custom IP rules for $scopeLabel yet."
-                else -> "No IP rules match \"$query\"."
-            }
+                rows.isEmpty() -> if (universal) {
+                    stringResource(R.string.ci_no_rules_text)
+                } else {
+                    stringResource(R.string.tv_rules_ip_empty_scope_fmt, scopeLabel)
+                }
+                else -> stringResource(R.string.tv_rules_ip_empty_search_fmt, query)
+            },
         )
         return
     }
@@ -126,16 +136,19 @@ internal fun CustomIpRulesList(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun IpRuleCard(
+internal fun IpRuleCard(
     row: IpRuleRow,
     next: IpRulesManager.IpRuleStatus,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Surface(
-        onClick = onSelect,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.rowColors(),
+    androidx.tv.material3.Surface(
+        shape = TvShapes.Medium,
+        colors = SurfaceDefaults.colors(
+            containerColor = TvColors.SurfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.cardBorder(TvShapes.Medium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -157,7 +170,7 @@ private fun IpRuleCard(
                     IpStatusPill(row.status)
                     RuleTag(label = ipFamilyLabel(row))
                     if (row.wildcard) {
-                        RuleTag(label = "Wildcard")
+                        RuleTag(label = stringResource(R.string.lbl_wildcard))
                     }
                     if (row.protocol.isNotBlank()) {
                         RuleTag(label = row.protocol.uppercase())
@@ -165,46 +178,63 @@ private fun IpRuleCard(
                 }
             }
             Spacer(Modifier.width(TvSpacing.GroupGap))
-            Text(
-                text = "Next: ${ipStatusLabel(next)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(TvSpacing.GroupGap))
-            DeleteRuleButton(onDelete = onDelete)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    onClick = onSelect,
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+                    colors = TvSurfaceStyles.rowColors(
+                        container = TvColors.SurfaceContainerHigh,
+                        content = TvColors.OnSurface,
+                    ),
+                    border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.tv_rules_set_status_fmt,
+                            stringResource(ipStatusLabelRes(next)),
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+                DeleteRuleButton(onDelete = onDelete)
+            }
         }
     }
 }
 
 @Composable
 private fun IpStatusPill(status: IpRulesManager.IpRuleStatus) {
-    // Status accent expressed through theme roles: success = good,
-    // error = bad, secondary = bypass, on-surface-variant = neutral.
     val (label, container, content) = when (status) {
         IpRulesManager.IpRuleStatus.NONE -> Triple(
-            "None",
+            stringResource(R.string.settings_notification_desc3),
+            TvColors.SurfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surface,
         )
         IpRulesManager.IpRuleStatus.BLOCK -> Triple(
-            "Block",
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.onError,
+            stringResource(R.string.block),
+            TvColors.ErrorContainer,
+            TvColors.OnErrorContainer,
         )
         IpRulesManager.IpRuleStatus.TRUST -> Triple(
-            "Trust",
-            TvColors.Success,
-            TvColors.OnSuccess,
+            stringResource(R.string.ci_trust_rule),
+            TvColors.SuccessContainer,
+            TvColors.OnSuccessContainer,
         )
         IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL -> Triple(
-            "Bypass",
-            MaterialTheme.colorScheme.secondary,
-            MaterialTheme.colorScheme.onSecondary,
+            stringResource(R.string.rpn_bypass_positive),
+            TvColors.SecondaryContainer,
+            TvColors.OnSecondaryContainer,
         )
     }
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.ExtraSmall)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         Text(
@@ -215,7 +245,7 @@ private fun IpStatusPill(status: IpRulesManager.IpRuleStatus) {
     }
 }
 
-private fun CustomIp.toRow() = IpRuleRow(
+internal fun CustomIp.toRow() = IpRuleRow(
     uid = uid,
     ipAddress = ipAddress,
     port = port,
@@ -243,7 +273,7 @@ internal fun IpRuleRow.toEntity(): CustomIp = CustomIp().apply {
     modifiedDateTime = this@toEntity.modifiedDateTime
 }
 
-private suspend fun applyIpStatus(row: IpRuleRow, next: IpRulesManager.IpRuleStatus) {
+internal suspend fun applyIpStatus(row: IpRuleRow, next: IpRulesManager.IpRuleStatus) {
     val customIp = row.toEntity()
     when (next) {
         IpRulesManager.IpRuleStatus.NONE -> IpRulesManager.updateNoRule(customIp)
@@ -255,7 +285,7 @@ private suspend fun applyIpStatus(row: IpRuleRow, next: IpRulesManager.IpRuleSta
 
 // Bypass universal is a universal-scope-only status; per-app rules
 // cycle Block -> Trust, universal rules cycle Block -> Bypass.
-private fun nextIpStatus(
+internal fun nextIpStatus(
     status: IpRulesManager.IpRuleStatus,
     universal: Boolean,
 ): IpRulesManager.IpRuleStatus = when {
@@ -273,14 +303,15 @@ private fun nextIpStatus(
     }
 }
 
-private fun ipStatusLabel(status: IpRulesManager.IpRuleStatus): String = when (status) {
-    IpRulesManager.IpRuleStatus.NONE -> "None"
-    IpRulesManager.IpRuleStatus.BLOCK -> "Block"
-    IpRulesManager.IpRuleStatus.TRUST -> "Trust"
-    IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL -> "Bypass"
+@androidx.annotation.StringRes
+private fun ipStatusLabelRes(status: IpRulesManager.IpRuleStatus): Int = when (status) {
+    IpRulesManager.IpRuleStatus.NONE -> R.string.settings_notification_desc3
+    IpRulesManager.IpRuleStatus.BLOCK -> R.string.block
+    IpRulesManager.IpRuleStatus.TRUST -> R.string.ci_trust_rule
+    IpRulesManager.IpRuleStatus.BYPASS_UNIVERSAL -> R.string.rpn_bypass_positive
 }
 
-private fun displayAddress(row: IpRuleRow): String = if (row.port > 0) {
+internal fun displayAddress(row: IpRuleRow): String = if (row.port > 0) {
     "${row.ipAddress}:${row.port}"
 } else {
     row.ipAddress

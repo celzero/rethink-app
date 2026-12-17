@@ -29,11 +29,13 @@ import android.view.animation.Animation
 import android.view.animation.RotateAnimation
 import android.widget.CompoundButton
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.SearchView
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -46,8 +48,10 @@ import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.databinding.ActivityAppListBinding
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.ui.BaseActivity
 import com.celzero.bravedns.ui.bottomsheet.FirewallAppFilterBottomSheet
+import com.celzero.bravedns.util.InstalledAppsPermission
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
@@ -64,6 +68,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
@@ -82,8 +87,19 @@ class AppListActivity :
     private var previousSort = SortOption.NAME
 
     private var showBypassToolTip = true
+    private var permBannerDismissed = false
+    private var openedSettingsForInstalledAppsPerm = false
 
     private lateinit var animation: Animation
+
+    private val requestInstalledAppsPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                refreshDatabaseForce()
+            } else {
+                showInstalledAppsSettingsDialog()
+            }
+        }
 
     companion object {
         val filters = MutableLiveData<Filters>()
@@ -241,6 +257,18 @@ class AppListActivity :
         setFirewallFilter(filters.value?.firewallFilter)
         filters.value = filters.value ?: Filters()
         b.ffaAppList.requestFocus()
+
+        val shouldRefreshAfterGrant =
+            InstalledAppsPermission.shouldRefreshOnResume(
+                this,
+                openedSettingsForInstalledAppsPerm,
+                refreshDatabase.isPackageQueryRestricted.value
+            )
+        openedSettingsForInstalledAppsPerm = false
+        if (shouldRefreshAfterGrant) {
+            refreshDatabaseForce()
+        }
+        updateInstalledAppsPermBanner()
     }
 
     private fun initObserver() {
@@ -254,6 +282,14 @@ class AppListActivity :
 
             appInfoViewModel.setFilter(it)
             updateFilterText(it)
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                refreshDatabase.isPackageQueryRestricted.collect {
+                    updateInstalledAppsPermBanner()
+                }
+            }
         }
     }
 
@@ -325,15 +361,28 @@ class AppListActivity :
     private fun setupClickListener() {
         b.ffaFilterIcon.setOnClickListener { openFilterBottomSheet() }
 
+        b.ffaPermBannerGrant.setOnClickListener { handleGrantInstalledAppsPermission() }
+
+        b.ffaPermBannerDismiss.setOnClickListener {
+            permBannerDismissed = true
+            b.ffaInstalledAppsPermBanner.visibility = View.GONE
+        }
+
         b.ffaRefreshList.setOnClickListener {
+            permBannerDismissed = false
             b.ffaRefreshList.isEnabled = false
             b.ffaRefreshList.animation = animation
             b.ffaRefreshList.startAnimation(animation)
-            refreshDatabase()
+            if (InstalledAppsPermission.isOemPermissionSupported(this)) {
+                refreshDatabaseForce()
+            } else {
+                refreshDatabase()
+            }
             Utilities.delay(REFRESH_TIMEOUT, lifecycleScope) {
                 if (!this.isFinishing) {
                     b.ffaRefreshList.isEnabled = true
                     b.ffaRefreshList.clearAnimation()
+                    updateInstalledAppsPermBanner()
                     Utilities.showToastUiCentered(
                         this, getString(R.string.refresh_complete), Toast.LENGTH_SHORT)
                 }
@@ -624,7 +673,7 @@ class AppListActivity :
     private fun colorUpChipIcon(chip: Chip) {
         val colorFilter =
             PorterDuffColorFilter(
-                ContextCompat.getColor(this, R.color.primaryText), PorterDuff.Mode.SRC_IN)
+                UIUtils.fetchColor(this, R.attr.primaryTextColor), PorterDuff.Mode.SRC_IN)
         chip.checkedIcon?.colorFilter = colorFilter
         chip.chipIcon?.colorFilter = colorFilter
     }
@@ -852,6 +901,16 @@ class AppListActivity :
         }
 
         b.ffaAppList.adapter = recyclerAdapter
+        if (!ProxyManager.isLoaded()) {
+            io {
+                ProxyManager.ensureLoaded()
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        recyclerAdapter.notifyDataSetChanged()
+                    }
+                }
+            }
+        }
         setQueryFilter()
     }
 
@@ -873,12 +932,65 @@ class AppListActivity :
         animation.duration = ANIMATION_DURATION
     }
 
+    private fun updateInstalledAppsPermBanner() {
+        val needsPrompt =
+            InstalledAppsPermission.shouldShowBanner(
+                this,
+                refreshDatabase.isPackageQueryRestricted.value,
+                permBannerDismissed
+            )
+        b.ffaInstalledAppsPermBanner.visibility = if (needsPrompt) View.VISIBLE else View.GONE
+    }
+
+    private fun handleGrantInstalledAppsPermission() {
+        when (InstalledAppsPermission.resolveGrantAction(this)) {
+            InstalledAppsPermission.GrantAction.REQUEST_RUNTIME_PERMISSION -> {
+                requestInstalledAppsPermissionLauncher.launch(
+                    InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS
+                )
+            }
+            InstalledAppsPermission.GrantAction.OPEN_SETTINGS_DIALOG -> {
+                showInstalledAppsSettingsDialog()
+            }
+        }
+    }
+
+    private fun showInstalledAppsSettingsDialog() {
+        if (isFinishing || isDestroyed) return
+        val appName =
+            if (Utilities.isAlphaBuild()) getString(R.string.app_name_alpha)
+            else getString(R.string.app_name)
+        val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        builder.setTitle(R.string.category_name_installed)
+        builder.setMessage(getString(R.string.fapps_installed_apps_perm_dialog_msg, appName))
+        builder.setPositiveButton(R.string.always_on_dialog_positive_btn) { _, _ ->
+            openedSettingsForInstalledAppsPerm = true
+            UIUtils.openAppInfo(this)
+        }
+        builder.setNegativeButton(R.string.lbl_dismiss, null)
+        val dialog = builder.create()
+        dialog.show()
+        UIUtils.capDialogWidth(dialog)
+    }
+
     private fun refreshDatabase() {
         io { refreshDatabase.refresh(RefreshDatabase.ACTION_REFRESH_INTERACTIVE) }
     }
 
+    private fun refreshDatabaseForce() {
+        io {
+            refreshDatabase.refresh(RefreshDatabase.ACTION_REFRESH_FORCE) {
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        updateInstalledAppsPermBanner()
+                    }
+                }
+            }
+        }
+    }
+
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "App list, bulk change", EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "App list, bulk change", EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) {

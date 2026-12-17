@@ -9,6 +9,9 @@
  */
 package com.celzero.bravedns.tv.ui.settings
 
+import android.widget.Toast
+import androidx.annotation.StringRes
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,15 +26,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
@@ -41,8 +48,8 @@ import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet.BlockFreeDnsMode
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
+import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastR
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -59,9 +66,10 @@ import org.koin.compose.koinInject
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun DnsBypassScreen() {
+    val context = LocalContext.current
     val persistentState = koinInject<PersistentState>()
     val eventLogger = koinInject<EventLogger>()
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
 
     var currentMode by remember {
         mutableStateOf(BlockFreeDnsMode.fromMode(persistentState.blockFreeDnsMode))
@@ -69,8 +77,8 @@ fun DnsBypassScreen() {
     val splitDnsEnabled = persistentState.splitDns
 
     TvScreenScaffold(
-        title = "DNS for bypass",
-        subtitle = "Select the DNS to use for trusted and bypassed ips and domains",
+        title = stringResource(R.string.bfdm_heading),
+        subtitle = stringResource(R.string.tv_dns_bypass_subtitle),
     ) {
         Column(
             modifier = Modifier
@@ -81,7 +89,10 @@ fun DnsBypassScreen() {
             if (!splitDnsEnabled) {
                 val defaultMode = if (isAtleastR()) BlockFreeDnsMode.AUTO else BlockFreeDnsMode.FALLBACK
                 Text(
-                    text = "Split DNS is disabled. ${modeLabel(defaultMode)}.",
+                    text = stringResource(
+                        R.string.tv_settings_split_disabled_fmt,
+                        stringResource(modeLabelRes(defaultMode)),
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(bottom = 8.dp, start = 4.dp),
@@ -89,20 +100,28 @@ fun DnsBypassScreen() {
             }
             BlockFreeDnsMode.entries.forEach { mode ->
                 ModeRow(
-                    title = modeLabel(mode),
-                    description = modeDescription(mode),
+                    title = stringResource(modeLabelRes(mode)),
+                    description = stringResource(modeDescriptionRes(mode)),
                     selected = mode == currentMode,
                     enabled = splitDnsEnabled,
                     onClick = {
+                        if (!splitDnsEnabled) {
+                            Utilities.showToastUiCentered(
+                                context,
+                                context.getString(R.string.tv_dns_bypass_enable_split_toast),
+                                Toast.LENGTH_SHORT,
+                            )
+                            return@ModeRow
+                        }
                         currentMode = mode
-                        ioScope.launch {
+                        scope.launch(Dispatchers.IO) {
                             persistentState.blockFreeDnsMode = mode.mode
                             eventLogger.log(
                                 EventType.UI_SETTING_CHANGED,
                                 Severity.LOW,
                                 "block free dns mode? $mode",
                                 EventSource.UI,
-                                false,
+                                true,
                                 "User changed block free dns mode to $mode"
                             )
                         }
@@ -115,16 +134,18 @@ fun DnsBypassScreen() {
     }
 }
 
-private fun modeLabel(mode: BlockFreeDnsMode): String = when (mode) {
-    BlockFreeDnsMode.FALLBACK -> "Use Bootstrap DNS"
-    BlockFreeDnsMode.GLOBAL -> "Use Global DNS"
-    BlockFreeDnsMode.AUTO -> "Automatic"
+@StringRes
+private fun modeLabelRes(mode: BlockFreeDnsMode): Int = when (mode) {
+    BlockFreeDnsMode.FALLBACK -> R.string.bfdm_option_bootstrap_label
+    BlockFreeDnsMode.GLOBAL -> R.string.bfdm_option_global_label
+    BlockFreeDnsMode.AUTO -> R.string.bfdm_option_auto_label
 }
 
-private fun modeDescription(mode: BlockFreeDnsMode): String = when (mode) {
-    BlockFreeDnsMode.FALLBACK -> "Use the bootstrap DNS for trusted and bypassed connections"
-    BlockFreeDnsMode.GLOBAL -> "Use the globally configured DNS for trusted and bypassed connections"
-    BlockFreeDnsMode.AUTO -> "Automatically select DNS based on other settings"
+@StringRes
+private fun modeDescriptionRes(mode: BlockFreeDnsMode): Int = when (mode) {
+    BlockFreeDnsMode.FALLBACK -> R.string.bfdm_option_bootstrap_desc
+    BlockFreeDnsMode.GLOBAL -> R.string.bfdm_option_global_desc
+    BlockFreeDnsMode.AUTO -> R.string.bfdm_option_auto_desc
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -138,29 +159,13 @@ private fun ModeRow(
 ) {
     Surface(
         onClick = onClick,
-        enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            contentColor = if (selected) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
+        colors = TvSurfaceStyles.selectableRowColors(selected = selected),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
+            .padding(vertical = 3.dp)
+            .alpha(if (enabled) 1f else 0.55f),
     ) {
         Row(
             modifier = Modifier

@@ -40,4 +40,6 @@ interface RpnProxyDao {
     @Query("select * from RpnProxy where id = :id") fun getProxyById(id: Int): RpnProxy?
 
     @Query("select * from RpnProxy") fun getAllProxies(): List<RpnProxy>
+
+    @Query("delete from RpnProxy") fun deleteAll()
 }

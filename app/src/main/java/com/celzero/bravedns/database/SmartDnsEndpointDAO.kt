@@ -44,4 +44,7 @@ interface SmartDnsEndpointDAO {
 
     @Query("UPDATE SmartDnsEndpoint SET isSelected = 1 WHERE id = :id")
     suspend fun setConnectionStatus(id: Int)
+
+    @Query("SELECT * FROM SmartDnsEndpoint WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Int): SmartDnsEndpoint?
 }

@@ -49,4 +49,8 @@ class ODoHEndpointRepository(private val endpointDao: ODoHEndpointDAO) {
     suspend fun getCount(): Int {
         return endpointDao.getCount()
     }
+
+    suspend fun getById(id: Int): ODoHEndpoint? {
+        return endpointDao.getById(id)
+    }
 }

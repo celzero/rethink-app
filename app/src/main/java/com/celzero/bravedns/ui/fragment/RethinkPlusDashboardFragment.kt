@@ -87,6 +87,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
     private var rpnResetJob: Job? = null
     /** Dialog shown while RPN reset is in progress. */
     private var rpnResetDialog: android.app.Dialog? = null
+    private var isCurrentCancelled: Boolean = false
 
     companion object {
         private const val TAG = "RPNDashFrag"
@@ -173,6 +174,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
             runCatching { RpnProxyManager.getSubscriptionData()?.purchaseDetail?.isAutoRenewing }
                 .getOrNull() == true
         val effectivelyCancelled = dbRowCancelled && !playConfirmsRenewal
+        isCurrentCancelled = state.isCancelled || effectivelyCancelled
 
         val (statusText, statusColor) = when (model) {
             is PurchaseUiModel.Loading -> getString(R.string.rpn_status_syncing) to colorDim
@@ -299,7 +301,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
             startActivity(Intent(requireContext(), PingTestActivity::class.java))
         }
         b.rowManagePurchase.setOnClickListener { showManagePurchase() }
-        b.cardGetPlus.setOnClickListener { showPurchaseScreen() }
+        b.cardGetPlus.setOnClickListener { showPurchaseScreen(false) }
         b.rowReportIssue.setOnClickListener { CustomerSupportActivity.start(requireContext()) }
         b.rowRestoreDefaults.setOnClickListener { onRestoreDefaultsClicked() }
         b.tvHeroWho.setOnClickListener { copyWhoToClipboard() }
@@ -462,11 +464,17 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
         rpnResetDialog = null
     }
 
-    private fun showPurchaseScreen() {
+    private fun showPurchaseScreen(resubscribe: Boolean = isCurrentCancelled) {
+        val args = Bundle().apply {
+            if (resubscribe) {
+                putBoolean(RethinkPlusFragment.ARG_RESUBSCRIBE_MODE, true)
+            }
+        }
         startActivity(
             FragmentHostActivity.createIntent(
                 context = requireContext(),
-                fragmentClass = RethinkPlusFragment::class.java
+                fragmentClass = RethinkPlusFragment::class.java,
+                args = args
             )
         )
     }

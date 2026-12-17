@@ -26,11 +26,9 @@ import com.celzero.bravedns.util.Utilities
  *   3. add the destination's root screen Composable to
  *      `app/src/tv/java/com/celzero/bravedns/tv/ui/<feature>/`.
  *
- * Order is the rendered order in the drawer, which is also the
- * order users will D-pad through. We follow the convention "most-used
- * first": Home, Apps, then the paid RPN destination, then the four
- * control surfaces (Proxy / DNS / Firewall / Rules), then Stats,
- * Settings, and Logs.
+ * Order in the rail is returned by [visibleTvDestinations]:
+ * Home, RPN (paid-only), DNS, Firewall (housing Apps and Rules),
+ * Proxy, Activity ([Logs], housing Logs and Stats), and Settings.
  *
  * The paid [Rpn] destination renders only on billing-capable
  * channels (see [visibleTvDestinations]); its sub-graph is contributed
@@ -50,7 +48,7 @@ enum class TvDestination(
     Rules("rules", R.string.dc_block_heading, R.drawable.tv_rail_rules),
     Stats("stats", R.string.title_statistics, R.drawable.tv_rail_stats),
     Settings("settings", R.string.title_settings, R.drawable.tv_rail_settings),
-    Logs("logs", R.string.lbl_logs, R.drawable.tv_rail_logs),
+    Logs("logs", R.string.bsct_meta_activity, R.drawable.tv_rail_logs),
 }
 
 /**
@@ -60,10 +58,35 @@ enum class TvDestination(
  * that ships billing — the fdroid channel keeps its no-billing guarantee
  * by never showing it.
  */
-fun visibleTvDestinations(): List<TvDestination> {
-    val paidVisible = TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour()
-    if (paidVisible) return TvDestination.entries.toList()
-    return TvDestination.entries.filter { it != TvDestination.Rpn }
+fun visibleTvDestinations(
+    paidVisible: Boolean = TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour(),
+): List<TvDestination> {
+    val destinations = listOfNotNull(
+        TvDestination.Home,
+        TvDestination.Rpn.takeIf { paidVisible },
+        TvDestination.Dns,
+        TvDestination.Firewall,
+        TvDestination.Proxy,
+        TvDestination.Logs,
+        TvDestination.Settings,
+    )
+    return destinations
+}
+
+internal const val TV_RPN_SERVERS_ROUTE = "rpn/servers"
+internal const val TV_RPN_CHECKOUT_PATTERN = "rpn/checkout?extend={extend}&resubscribe={resubscribe}"
+
+/**
+ * Returns true when [route] is the root screen for [dest] (including RPN's
+ * immediate hub targets).
+ */
+internal fun isDestinationRootRoute(dest: TvDestination, route: String?): Boolean {
+    if (route == null) return false
+    if (route == dest.route) return true
+    if (dest == TvDestination.Rpn) {
+        return route == TV_RPN_SERVERS_ROUTE || route == TV_RPN_CHECKOUT_PATTERN
+    }
+    return false
 }
 
 /**
@@ -74,8 +97,18 @@ fun visibleTvDestinations(): List<TvDestination> {
  */
 fun parentDestinationForRoute(route: String?): TvDestination? {
     if (route == null) return null
+    if (route.startsWith("proxy/rpn-")) return TvDestination.Rpn
+    if (route == "apps" || route.startsWith("apps/") || route == "rules" || route.startsWith("rules/")) {
+        return TvDestination.Firewall
+    }
+    if (route == "logs" || route.startsWith("logs?") || route.startsWith("logs/") ||
+        route == "stats" || route.startsWith("stats/")
+    ) {
+        return TvDestination.Logs
+    }
+    if (route.startsWith("wg/")) return TvDestination.Proxy
     TvDestination.entries.firstOrNull {
-        route == it.route || route.startsWith(it.route + "/")
+        route == it.route || route.startsWith(it.route + "/") || route.startsWith(it.route + "?")
     }?.let { return it }
-    return if (route.startsWith("wg/")) TvDestination.Proxy else null
+    return null
 }

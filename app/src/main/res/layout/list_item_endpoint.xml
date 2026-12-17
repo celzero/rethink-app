@@ -66,6 +66,17 @@
 
             </LinearLayout>
 
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/endpoint_id_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="4dp"
+                android:fontFamily="monospace"
+                android:singleLine="true"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/primaryLightColorText" />
+
         </LinearLayout>
 
         <androidx.appcompat.widget.AppCompatImageView

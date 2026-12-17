@@ -326,6 +326,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
     packaging {
         // required for Google Play developer api model classes
         resources {
@@ -358,6 +364,7 @@ android {
         }
         create("tv") {
             dimension = "releaseType"
+            minSdk = 24
             versionCode = appVersionCode
             versionName = gitVersion
             buildConfigField("int", "BASE_VERSION_CODE", appVersionCode.toString())
@@ -367,6 +374,8 @@ android {
     sourceSets {
         getByName("main").res.directories.add("src/full/res")
         getByName("full").res.directories.clear()
+        maybeCreate("testPlayTv").kotlin.directories.add("src/testTvBilling/java")
+        maybeCreate("testWebsiteTv").kotlin.directories.add("src/testTvBilling/java")
     }
     lint {
         abortOnError = true
@@ -380,14 +389,13 @@ android {
     }
 
     if (hasTvReleaseSigningConfig) {
-        val tvRelease = signingConfigs.create("tvRelease") {
+        signingConfigs.create("tvRelease") {
             keyAlias = tvKsAlias
             keyPassword = tvKsPassphrase
             storeFile = file(requireNotNull(tvKsFile))
             storePassword = tvKsStorePassphrase
         }
-        buildTypes.getByName("release").signingConfig = tvRelease
-        logger.warn("rethink-tv: TV_RELEASE_KS_* env vars detected; 'release' build type will be signed with signingConfigs.tvRelease")
+        logger.warn("rethink-tv: TV_RELEASE_KS_* env vars detected; TV release variants will be signed with signingConfigs.tvRelease")
     } else {
         logger.warn("rethink-tv: TV_RELEASE_KS_* env vars NOT set; using the configured release signing config")
     }
@@ -416,20 +424,27 @@ tasks.withType<Test>().configureEach {
 }
 
 androidComponents {
+    val tvReleaseSigningConfig =
+        if (hasTvReleaseSigningConfig) android.signingConfigs.findByName("tvRelease") else null
     onVariants(selector().all()) { variant ->
         // Billing-capable TV RPN screens shared by play/website TV (fdroidTv stays unbilled).
         if (variant.flavorName == "playTv" || variant.flavorName == "websiteTv") {
             variant.sources.java?.addStaticSourceDirectory("src/tvBilling/java")
             variant.sources.kotlin?.addStaticSourceDirectory("src/tvBilling/java")
         }
+        val isTvVariant = variant.productFlavors.any { it.second == "tv" }
+        if (isTvVariant && variant.buildType == "release" && tvReleaseSigningConfig != null) {
+            variant.signingConfig.setConfig(tvReleaseSigningConfig)
+        }
+        val tvVersionOffset = if (isTvVariant) 100_000_000 else 0
         variant.outputs.forEach { output ->
             val abi =
                 output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
             if (abi != null) {
                 // ABI-specific output: assign the correct per-ABI version code
-                // e.g. for arm64-v8a: 3 * 10000000 + versionCode
+                // e.g. for arm64-v8a: 3 * 10000000 + versionCode (+ 100000000 for TV)
                 val multiplier = abiVersionCodes[abi] ?: 0
-                val v = multiplier * 10000000 + (output.versionCode.get())
+                val v = tvVersionOffset + multiplier * 10000000 + (output.versionCode.get())
                 output.versionCode.set(v)
             } else {
                 // universal APK: preserve existing production behaviour (arm64-v8a multiplier)
@@ -437,7 +452,7 @@ androidComponents {
                 // when splits are disabled (e.g. alpha builds), firstAbi is null; fall back to
                 // the arm64-v8a multiplier (3) so versionCode arithmetic still works
                 val multiplier = abiVersionCodes.getValue("arm64-v8a")
-                val v = multiplier * 10000000 + (output.versionCode.get())
+                val v = tvVersionOffset + multiplier * 10000000 + (output.versionCode.get())
                 output.versionCode.set(v)
             }
         }
@@ -625,7 +640,7 @@ dependencies {
     "tvImplementation"(libs.androidxComposeUiUiToolingPreview)
     "tvImplementation"(libs.androidxComposeFoundationFoundation)
     "tvImplementation"(libs.androidxComposeRuntimeRuntimeLivedata)
-    "tvImplementation"(libs.androidxComposeMaterial3Material3Expressive)
+    "tvImplementation"(libs.androidxComposeMaterial3Material3)
     "tvImplementation"(libs.androidxTvTvMaterial)
     "tvImplementation"(libs.androidxActivityActivityCompose)
     "tvImplementation"(libs.androidxLifecycleLifecycleRuntimeCompose)
@@ -634,6 +649,8 @@ dependencies {
     "tvImplementation"(libs.androidxNavigationNavigationCompose)
     "tvImplementation"(libs.androidxComposeMaterialMaterialIconsExtended)
     "tvImplementation"(libs.androidxPagingPagingCompose)
+    "testTvImplementation"(platform(libs.androidxComposeComposeBomTv))
+    "testTvImplementation"(libs.androidxComposeUiUiTestJunit4)
 
     constraints {
         implementation(libs.androidxAnnotationAnnotationExperimental)

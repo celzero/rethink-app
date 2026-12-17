@@ -31,10 +31,12 @@ import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.ConsoleLogRepository
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.database.RpnLogRepository
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.service.BraveVPNService.Companion.NW_ENGINE_NOTIFICATION_ID
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.Daemons
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils.getAccentColor
@@ -42,10 +44,13 @@ import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.notifySafely
 import com.celzero.firestack.backend.LogConsumer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileDescriptor
 import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.koin.core.component.inject
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -130,23 +135,33 @@ class GoMemLogConsumer(private val appContext: Context, private val scope: Corou
     init {
         // single consumer on the processor dispatcher: all buffer processing and DB flushes
         // are serialized here in arrival order, no per-drain coroutine launches
-        scope.launch(processor) { consumeDrains() }
+        if (!scope.isActive) {
+            drains.close()
+            processor.close()
+        } else {
+            scope.launch(processor, start = CoroutineStart.ATOMIC) { consumeDrains() }
+        }
     }
 
     private suspend fun consumeDrains() {
-        for (msg in drains) {
-            when (msg) {
-                is DrainData -> {
-                    try {
-                        processBuffer(msg.buffer, msg.bytesRead)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Logger.e(LOG_TAG_BUG_REPORT, "$TAG consumeDrains: processBuffer failed: ${e.message}", e)
+        try {
+            for (msg in drains) {
+                when (msg) {
+                    is DrainData -> {
+                        try {
+                            processBuffer(msg.buffer, msg.bytesRead)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Logger.e(LOG_TAG_BUG_REPORT, "$TAG consumeDrains: processBuffer failed: ${e.message}", e)
+                        }
                     }
+                    DrainClose -> return
                 }
-                DrainClose -> return
             }
+        } finally {
+            drains.close()
+            processor.close()
         }
     }
 
@@ -292,7 +307,16 @@ class GoMemLogConsumer(private val appContext: Context, private val scope: Corou
                     String(buffer, payloadStart, payloadLength, Charsets.UTF_8)
                 else ""
                 showNwEngineNotification(msg)
-                VpnController.stop("goNotif", appContext, userInitiated = false)
+                val detail = msg.replace('\n', ' ').trim().take(200)
+                runCatching { get<EventLogger>() }.getOrNull()?.log(
+                    EventType.VPN_ERROR,
+                    Severity.CRITICAL,
+                    "firestack user alert (memLog)",
+                    EventSource.VPN,
+                    userAction = false,
+                    details = "msg: $detail"
+                )
+                VpnController.stop("goNotif(memLog): $detail", appContext, userInitiated = false)
                 return
             }
             else -> {
@@ -388,7 +412,7 @@ class GoMemLogConsumer(private val appContext: Context, private val scope: Corou
         }
         val pendingIntent = Utilities.getActivityPendingIntent(
             appContext,
-            Intent(appContext, AppLockActivity::class.java),
+            Utilities.getMainActivityIntent(appContext),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             mutable = false
         )

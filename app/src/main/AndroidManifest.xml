@@ -15,19 +15,23 @@
     <!-- Allows applications to change network connectivity state -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
-    
+
     <!-- WiFi and Location permissions required for SSID access -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:targetApi="29" />
-    
+
     <!-- Android 11 introduces changes related to package visibility. These changes affect
     apps only if they target Android 11.
     https://developer.android.com/training/package-visibility -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Chinese OEM ROMs (MIUI/HyperOS, ColorOS, MagicOS, OriginOS, etc.) gate
+         PackageManager#getInstalledPackages behind this runtime permission in
+         addition to QUERY_ALL_PACKAGES. Ignored on standard AOSP / Play devices. -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
     <!-- Allows the app to perform actions across different users on the device. -->
     <uses-permission
         android:name="android.permission.INTERACT_ACROSS_USERS"
@@ -84,6 +88,9 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
 
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
             <meta-data
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />

@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.ui.bottomsheet
 
+import android.content.DialogInterface
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -51,6 +52,12 @@ class PurchaseProcessingBottomSheet : BaseBottomSheetDialogFragment() {
      */
     var primaryActionListener: (() -> Unit)? = null
 
+    /**
+     * Optional callback invoked when the user cancels (Back press / outside tap) while the
+     * sheet is in [ProcessingState.Processing].
+     */
+    var onUserCancelled: (() -> Unit)? = null
+
     companion object {
         private const val TAG = "PurchaseProcessingBS"
         private const val ARG_STATE = "state"
@@ -77,6 +84,13 @@ class PurchaseProcessingBottomSheet : BaseBottomSheetDialogFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isCancelable = true
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        super.onCancel(dialog)
+        if (currentState == ProcessingState.Processing) {
+            onUserCancelled?.invoke()
+        }
     }
 
     override fun onCreateView(

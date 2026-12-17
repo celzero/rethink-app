@@ -475,7 +475,7 @@ class FirewallAppListAdapter(
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "App list, rule change", EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "App list, rule change", EventSource.UI, true, details)
     }
 
     private suspend fun uiCtx(f: suspend () -> Unit) {

@@ -180,6 +180,10 @@ class RethinkListFragment : Fragment(R.layout.fragment_rethink_list) {
         )
 
         recyclerAdapter = RethinkEndpointAdapter(requireContext(), get())
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val globalEndpoints = appConfig.getGlobalRethinkEndpoints()
+            uiCtx { recyclerAdapter?.setGlobalEndpoints(globalEndpoints) }
+        }
         viewModel.setFilter(uid)
         viewModel.rethinkEndpointList.observe(viewLifecycleOwner) {
             recyclerAdapter!!.submitData(viewLifecycleOwner.lifecycle, it)

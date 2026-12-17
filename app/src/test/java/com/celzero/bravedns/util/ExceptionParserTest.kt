@@ -678,4 +678,263 @@ class ExceptionParserTest {
             parsed.createdBy
         )
     }
+
+    // -- Crashlytics v74 grouping regressions --------------------------------------
+
+    @Test
+    fun `parses bare runtime stack before goroutine without using asm frame as title`() {
+        val rawA = """
+             runtime stack:
+            runtime.throw({0x709c2d4abc?, 0x21046508001?})
+            	runtime/panic.go:1243 +0x38 fp=0x709a33d8d0 sp=0x709a33d8a0 pc=0x709ca46898
+            runtime.(*unwinder).next(0x709a33d9a0)
+            	runtime/traceback.go:475 +0x2ac fp=0x709a33d960 sp=0x709a33d8d0 pc=0x709ca3079c
+            runtime.scanstack(0x704aa9ba40, 0x704aa51a60)
+            	runtime/mgcmark.go:977 +0x2a4 fp=0x709a33da80 sp=0x709a33d960 pc=0x709c9f1b24
+            runtime.systemstack(0x0)
+            	runtime/asm_arm64.s:379 +0x68 fp=0x709a33dc50 sp=0x709a33dc40 pc=0x709ca4bed8
+
+            goroutine 40 gp=0x704aa83500 m=5 mp=0x704aa50008 [GC worker (active)]:
+            runtime.systemstack_switch()
+            	runtime/asm_arm64.s:327 +0x8 fp=0x704a782f60 sp=0x704a782f50 pc=0x709ca4be58
+            runtime.gcBgMarkWorker(0x704a0be850)
+            	runtime/mgc.go:1863 +0x1b4 fp=0x704a782fb0 sp=0x704a782f60 pc=0x709c9ee764
+            created by runtime.gcBgMarkStartWorkers in goroutine 1
+            	runtime/mgc.go:1711 +0x140 fp=0x704a782fe0 sp=0x704a782fd0 pc=0x709c9ee530
+        """.trimIndent()
+
+        val rawB = rawA
+            .replace("0x709a33dc50", "0x734f57dc50")
+            .replace("0x709ca4bed8", "0x73f1a46618")
+
+        val parsedA = ExceptionParser.parse(rawA)
+        val parsedB = ExceptionParser.parse(rawB)
+
+        assertEquals(ExceptionParser.TraceType.GO, parsedA.type)
+        assertEquals("runtime.throw: runtime.(*unwinder).next", parsedA.message)
+        assertEquals(parsedA.message, parsedB.message)
+        assertEquals("runtime/mgc.go:1711", parsedA.createdBy)
+        // Both `runtime stack:` frames and the following goroutine's frames are preserved
+        assertEquals("runtime.throw", parsedA.frames[0].function)
+        assertEquals("runtime.(*unwinder).next", parsedA.frames[1].function)
+        assertEquals("runtime.scanstack", parsedA.frames[2].function)
+        assertEquals("runtime.systemstack", parsedA.frames[3].function)
+        assertEquals("runtime.systemstack_switch", parsedA.frames[4].function)
+        assertEquals("runtime.gcBgMarkWorker", parsedA.frames[5].function)
+
+        val tA = parsedA.toThrowable(context = "GoCrash gocrash_1.txt")
+        val tB = parsedB.toThrowable(context = "GoCrash gocrash_2.txt")
+        assertEquals("go-panic: runtime.throw: runtime.(*unwinder).next", tA.stackTrace[0].className)
+        assertEquals(tA.stackTrace[0].className, tB.stackTrace[0].className)
+    }
+
+    @Test
+    fun `parses fatal error with signal and runtime stack`() {
+        val raw = """
+            04 November 2026, 18:22:00
+            Token: abcdef1234567890
+            fatal error: unexpected signal during runtime execution
+            [signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x709ca46898]
+
+            runtime stack:
+            runtime.throw({0x709c2d4abc?, 0x31?})
+            	runtime/panic.go:1243 +0x38
+            runtime.sigpanic()
+            	runtime/signal_unix.go:900 +0x12
+
+            goroutine 12 [running]:
+            main.work()
+            	/app/work.go:50 +0x10
+        """.trimIndent()
+
+        val parsed = ExceptionParser.parse(raw)
+
+        assertEquals(ExceptionParser.TraceType.GO, parsed.type)
+        assertEquals("fatal error: unexpected signal during runtime execution", parsed.message)
+        assertEquals(3, parsed.frames.size)
+        assertEquals("runtime.throw", parsed.frames[0].function)
+        assertEquals("main.work", parsed.frames[2].function)
+    }
+
+    @Test
+    fun `parses SIGSEGV dump ignoring volatile PC summary line`() {
+        val rawA = """
+            SIGSEGV: segmentation violation
+            PC=0x7097be8824 m=10 sigcode=1 addr=0x63a1a6be5c08fa3c
+
+            goroutine 0 gp=0x704ea2a000 m=10 mp=0x704e807008 [idle]:
+            runtime.stackcache_clear(0x710a5f02f8)
+            	runtime/stack.go:328 +0xa4 fp=0x703f9e9b20 sp=0x703f9e9ad0 pc=0x7097be8824
+
+            goroutine 40 gp=0x704aa83500 m=5 mp=0x704aa50008 [GC worker (active)]:
+            runtime.gcBgMarkWorker(0x704a0be850)
+            	runtime/mgc.go:1863 +0x1b4
+            created by runtime.gcBgMarkStartWorkers in goroutine 1
+            	runtime/mgc.go:1711 +0x140
+        """.trimIndent()
+
+        val rawB = rawA
+            .replace("0x7097be8824", "0x7123456789")
+            .replace("m=10", "m=4")
+            .replace("0x63a1a6be5c08fa3c", "0x1111222233334444")
+
+        val parsedA = ExceptionParser.parse(rawA)
+        val parsedB = ExceptionParser.parse(rawB)
+
+        assertEquals(ExceptionParser.TraceType.GO, parsedA.type)
+        assertEquals("SIGSEGV: segmentation violation", parsedA.message)
+        assertEquals(parsedA.message, parsedB.message)
+        assertEquals("go-panic: SIGSEGV: segmentation violation", parsedA.toThrowable().stackTrace[0].className)
+        assertEquals("runtime/mgc.go:1711", parsedA.createdBy)
+    }
+
+    @Test
+    fun `parses bracketed signal headline stripping volatile code addr pc`() {
+        val raw = """
+            [signal SIGBUS: bus error code=0x2 addr=0x7d5f677740 pc=0x7d5f677740]
+
+            goroutine 5 [running]:
+            main.mmapRead()
+            	/app/mmap.go:12 +0x8
+        """.trimIndent()
+
+        val parsed = ExceptionParser.parse(raw)
+
+        assertEquals(ExceptionParser.TraceType.GO, parsed.type)
+        assertEquals("SIGBUS: bus error", parsed.message)
+    }
+
+    @Test
+    fun `skips standalone timestamp and Token headers and falls back to crashing frame`() {
+        val rawA = """
+            04 November 2026, 18:22:00:
+            goroutine 520 [running]:
+            github.com/celzero/firestack/intra/log.(*simpleLogger).Stack(0x0?)
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/log/logger.go:451 +0x15c
+            github.com/celzero/firestack/intra/log.C({0x1})
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/log/log.go:155 +0x8c
+            github.com/celzero/firestack/intra/core.trace({0x1})
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/dontpanic.go:101 +0x10
+            github.com/celzero/firestack/intra/core.Recover(0x0, {0x1})
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/dontpanic.go:74 +0x128
+            panic({0x1?, 0x2?})
+            	runtime/panic.go:792 +0x120
+            github.com/miekg/dns.(*Msg).IsEdns0(0x0)
+            	github.com/miekg/dns@v1.1.66/defaults.go:152 +0x20
+            created by github.com/celzero/firestack/intra/core.Grx in goroutine 98
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/async.go:77 +0x78
+        """.trimIndent()
+
+        val rawB = """
+            17 November 2026, 00:46:13
+            Token: deadbeef12345678
+            goroutine 999 [running]:
+            github.com/celzero/firestack/intra/log.(*simpleLogger).Stack(0x0?)
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/log/logger.go:451 +0x15c
+            github.com/celzero/firestack/intra/core.Recover(0x0, {0x1})
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/dontpanic.go:74 +0x128
+            panic({0x1?, 0x2?})
+            	runtime/panic.go:792 +0x120
+            github.com/miekg/dns.(*Msg).IsEdns0(0x0)
+            	github.com/miekg/dns@v1.1.66/defaults.go:152 +0x20
+            created by github.com/celzero/firestack/intra/core.Grx in goroutine 98
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/async.go:77 +0x78
+        """.trimIndent()
+
+        val parsedA = ExceptionParser.parse(rawA)
+        val parsedB = ExceptionParser.parse(rawB)
+
+        assertEquals(ExceptionParser.TraceType.GO, parsedA.type)
+        assertEquals("github.com/miekg/dns.(*Msg).IsEdns0", parsedA.message)
+        assertEquals(parsedA.message, parsedB.message)
+        assertEquals(
+            "go-panic: github.com/miekg/dns.(*Msg).IsEdns0",
+            parsedA.toThrowable().stackTrace[0].className
+        )
+    }
+
+    @Test
+    fun `parses headless goroutine dump instead of falling back to UNKNOWN`() {
+        val raw = """
+
+            goroutine 12397 gp=0x350f0c763c0 m=34 mp=0x350f0c55008 [running]:
+            runtime.fatal({0x7b3eb42ee542, 0x2e})
+            	runtime/panic.go:1267 +0x76 fp=0x350f1af1b30 sp=0x350f1af1af0 pc=0x7b3eb4a2e8b6
+            runtime.selectgo(0x350f1af1cb0, 0x350f1af1ca0, 0x350f1af1cd8?, 0x1, 0x350f0932420?, 0x0)
+            	runtime/select.go:181 +0x135 fp=0x350f1af1c70 sp=0x350f1af1b30 pc=0x7b3eb4a43d55
+            github.com/celzero/firestack/intra/core.(*p2).Add(0x350f0932420?, 0x350f0932420?)
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/p2est.go:81 +0x70
+            created by github.com/celzero/firestack/intra/core.Go in goroutine 12396
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/async.go:38 +0x1ab
+        """.trimIndent()
+
+        val parsed = ExceptionParser.parse(raw)
+
+        assertEquals(ExceptionParser.TraceType.GO, parsed.type)
+        assertEquals("runtime.fatal: runtime.selectgo", parsed.message)
+        assertEquals(3, parsed.frames.size)
+        assertEquals("runtime.fatal", parsed.frames[0].function)
+        assertEquals(
+            "celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/async.go:38",
+            parsed.createdBy
+        )
+        assertEquals(
+            "go-panic: runtime.fatal: runtime.selectgo",
+            parsed.toThrowable(context = "GoCrash gocrash_1795786711383.txt").stackTrace[0].className
+        )
+    }
+
+    @Test
+    fun `normalizes volatile connection ids timestamps domains and addresses for grouping`() {
+        val dumpTail = """
+            <===>
+            goroutine 520 [running]:
+            github.com/celzero/firestack/intra.forward(0x0)
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/common.go:58 +0x10
+            created by github.com/celzero/firestack/intra/core.Go in goroutine 1
+            	github.com/celzero/firestack@v0.0.0-00010101000000-000000000000/intra/core/async.go:48 +0x10
+        """.trimIndent()
+
+        val tcpA = ExceptionParser.parse(
+            "tcp.forward:523d9e812e7113ea [11] close of closed channel\n (#0)\n$dumpTail"
+        )
+        val tcpB = ExceptionParser.parse(
+            "tcp.forward:82822fa1b6ec8b85 [11] close of closed channel\n (#0)\n$dumpTail"
+        )
+        assertEquals("tcp.forward:<id> [11] close of closed channel", tcpA.message)
+        assertEquals(tcpA.message, tcpB.message)
+        assertEquals(tcpA.toThrowable().stackTrace[0].className, tcpB.toThrowable().stackTrace[0].className)
+        // Original connection ID is preserved intact in raw for Crashlytics log()
+        assertTrue(tcpA.raw.contains("523d9e812e7113ea"))
+
+        val upload = ExceptionParser.parse(
+            "c.upload: 437105fdfd0c7cb6 [11] close of closed channel\n$dumpTail"
+        )
+        assertEquals("c.upload: <id> [11] close of closed channel", upload.message)
+
+        val reply = ExceptionParser.parse(
+            "r.reply.do.104e004c247ca8c7 [11] runtime error: invalid memory address or nil pointer dereference\n$dumpTail"
+        )
+        assertEquals(
+            "r.reply.do.<id> [11] runtime error: invalid memory address or nil pointer dereference",
+            reply.message
+        )
+
+        val algA = ExceptionParser.parse(
+            "17 November 2026, 00:46:13: alg.qs.firebaselogging.googleapis.com. [11] runtime error: nil pointer\n$dumpTail"
+        )
+        val algB = ExceptionParser.parse(
+            "25 November 2026, 09:11:02: alg.qs.example.org. [11] runtime error: nil pointer\n$dumpTail"
+        )
+        assertEquals("alg.qs.<domain> [11] runtime error: nil pointer", algA.message)
+        assertEquals(algA.message, algB.message)
+
+        val runtimeMsg = ExceptionParser.parse(
+            "runtime: g 40: unexpected return pc for runtime.foo called from 0x709a33dc50\n$dumpTail"
+        )
+        assertEquals(
+            "runtime: g <n>: unexpected return pc for runtime.foo called from <addr>",
+            runtimeMsg.message
+        )
+    }
 }

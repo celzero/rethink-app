@@ -119,19 +119,17 @@ class WgIncludeAppsAdapter(
                 val proxyIdsForApp =
                     ProxyManager.getProxyIdsForApp(mapping.uid, mapping.packageName)
                 val isIncludedInCurrent = proxyIdsForApp.contains(itemProxyId)
-                // wireguard configs and socks5 share one app assignment; an app routed via
-                // another of them is shown grayed out with the owner's name
-                val ownerName =
-                    if (!isIncludedInCurrent && ProxyManager.isExclusiveProxyId(itemProxyId)) {
-                        ProxyManager.getExclusiveOwner(itemUid, itemProxyId)
-                            ?.let { ProxyManager.proxyDisplayName(it) }
-                    } else {
-                        null
-                    }
+                val otherProxiesSummary =
+                    proxyIdsForApp
+                        .filter { it != itemProxyId }
+                        .map { ProxyManager.proxyDisplayName(it) }
+                        .distinct()
+                        .joinToString(", ")
+                        .takeIf { it.isNotEmpty() }
                 val isProxyExcluded = FirewallManager.isAppExcludedFromProxy(itemUid)
                 val hasInternetPerm = mapping.hasInternetPermission(packageManager)
                 val iconDrawable = getIcon(context, itemPackageName, itemAppName)
-                Logger.d(LOG_TAG_PROXY, "include(${mapping.appName}): $isIncludedInCurrent, $isProxyExcluded, $proxyName, $proxyId, $proxyIdsForApp, $isIncludedInCurrent")
+                Logger.d(LOG_TAG_PROXY, "include(${mapping.appName}): $isIncludedInCurrent, $isProxyExcluded, $proxyName, $proxyId, $proxyIdsForApp")
                 uiCtx {
                     // Update UI synchronously on the main thread
                     // enable/disable UI based on exclusion
@@ -154,19 +152,11 @@ class WgIncludeAppsAdapter(
                         return@uiCtx
                     }
 
-                    val isOwnedByOther = ownerName != null
                     if (isProxyExcluded) {
                         b.wgIncludeAppListContainer.isEnabled = false
                         b.wgIncludeAppListCheckbox.isChecked = false
                         b.wgIncludeCard.isClickable = false
                         b.wgIncludeCard.isFocusable = false
-                        b.wgIncludeAppListCheckbox.isClickable = false
-                        b.wgIncludeAppListCheckbox.isFocusable = false
-                    } else if (isOwnedByOther) {
-                        // card stays clickable to explain why the app cannot be selected
-                        b.wgIncludeAppListContainer.isEnabled = false
-                        b.wgIncludeCard.isClickable = true
-                        b.wgIncludeCard.isFocusable = true
                         b.wgIncludeAppListCheckbox.isClickable = false
                         b.wgIncludeAppListCheckbox.isFocusable = false
                     } else {
@@ -176,15 +166,15 @@ class WgIncludeAppsAdapter(
                         b.wgIncludeAppListCheckbox.isClickable = true
                         b.wgIncludeAppListCheckbox.isFocusable = true
                     }
-                    b.wgIncludeAppListCheckbox.isEnabled = !isOwnedByOther
-                    b.wgIncludeAppListContainer.alpha = if (isOwnedByOther) 0.5f else 1.0f
+                    b.wgIncludeAppListCheckbox.isEnabled = !isProxyExcluded
+                    b.wgIncludeAppListContainer.alpha = if (isProxyExcluded) 0.5f else 1.0f
 
                     b.wgIncludeAppListApkLabelTv.text = itemAppName
                     b.wgIncludeAppListApkLabelTv.alpha = if (hasInternetPerm) 1.0f else 0.4f
 
-                    if (isOwnedByOther) {
+                    if (otherProxiesSummary != null) {
                         b.wgIncludeAppAppDescTv.text =
-                            context.getString(R.string.proxy_app_routed_via, ownerName)
+                            context.getString(R.string.proxy_app_routed_via, otherProxiesSummary)
                         b.wgIncludeAppAppDescTv.visibility = View.VISIBLE
                     } else {
                         b.wgIncludeAppAppDescTv.visibility = View.GONE
@@ -194,24 +184,9 @@ class WgIncludeAppsAdapter(
                     b.wgIncludeAppListCheckbox.isChecked = isIncludedInCurrent && !isProxyExcluded
                     setCardBackground(isIncludedInCurrent && !isProxyExcluded)
 
-                    if (isOwnedByOther) {
-                        setupOwnedClickListener(itemAppName, ownerName)
-                    } else {
-                        setupClickListeners(mapping, isProxyExcluded)
-                    }
+                    setupClickListeners(mapping, isProxyExcluded)
                     displayIcon(iconDrawable)
                 }
-            }
-        }
-
-        private fun setupOwnedClickListener(appName: String, ownerName: String?) {
-            b.wgIncludeAppListCheckbox.setOnClickListener(null)
-            b.wgIncludeCard.setOnClickListener {
-                showToastUiCentered(
-                    context,
-                    context.getString(R.string.proxy_app_owned_by_other_toast, appName, ownerName),
-                    Toast.LENGTH_SHORT
-                )
             }
         }
 

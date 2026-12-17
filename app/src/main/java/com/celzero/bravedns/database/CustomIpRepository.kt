@@ -27,8 +27,20 @@ class CustomIpRepository(private val customIpDao: CustomIpDao) {
         customIpDao.insert(customIp)
     }
 
+    suspend fun replaceRulesInChunks(
+        toDelete: List<CustomIp>,
+        toInsert: List<CustomIp>,
+        chunkSize: Int = 2_500
+    ) {
+        customIpDao.replaceRulesInChunks(toDelete, toInsert, chunkSize)
+    }
+
     suspend fun updateUid(uid: Int, newUid: Int) {
         customIpDao.updateUid(uid, newUid)
+    }
+
+    suspend fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        customIpDao.remapUids(pairs, tempBase)
     }
 
     suspend fun getIpRules(): List<CustomIp> {

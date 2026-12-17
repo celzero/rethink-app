@@ -26,6 +26,7 @@ import android.os.Bundle
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.format.DateUtils
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -165,8 +166,6 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
         } else {
             b.dnsMessage.text = log?.msg.orEmpty()
         }
-
-        displayConnId(isLogLvlDebugOrBelow)
 
         val region = log?.region.orEmpty()
         if (region.isNotEmpty()) {
@@ -367,10 +366,7 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
         b.bsdlRuleRowApp.setOnClickListener { cycleAppRule() }
         b.bsdlRuleRowGlobal.setOnClickListener { cycleGlobalRule() }
 
-        b.dnsCid.setOnClickListener {
-            val cid = connId() ?: return@setOnClickListener
-            openConnIdLogs(cid)
-        }
+        setupConnIdClick()
     }
 
     /**
@@ -759,21 +755,45 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
         return msg.substringBefore("; ").ifBlank { null }
     }
 
-    private fun displayConnId(isLogLvlDebugOrBelow: Boolean) {
+    private fun setupConnIdClick() {
+        val msgText = b.dnsMessage.text?.toString().orEmpty()
+        if (msgText.isNotBlank()) {
+            b.dnsMessage.setOnLongClickListener {
+                val copied = UIUtils.clipboardCopy(requireContext(), msgText, getString(R.string.copy_clipboard_label))
+                val toastMsg = getString(if (copied) R.string.copied_clipboard else R.string.copy_failed_toast)
+                showToastUiCentered(requireContext(), toastMsg, Toast.LENGTH_SHORT)
+                true
+            }
+        } else {
+            b.dnsMessage.setOnLongClickListener(null)
+            b.dnsMessage.isLongClickable = false
+        }
+
         val cid = connId()
-        if (cid.isNullOrEmpty() || !isLogLvlDebugOrBelow) {
-            b.dnsCid.visibility = View.GONE
+        if (cid.isNullOrEmpty()) {
+            b.dnsMessage.background = null
+            b.dnsMessage.setOnClickListener(null)
+            b.dnsMessage.isClickable = false
             return
         }
-        b.dnsCid.text = cid
-        b.dnsCid.visibility = View.VISIBLE
+        val typedValue = TypedValue()
+        if (
+            b.dnsMessage.context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackground,
+                typedValue,
+                true
+            ) && typedValue.resourceId != 0
+        ) {
+            b.dnsMessage.setBackgroundResource(typedValue.resourceId)
+        }
+        b.dnsMessage.setOnClickListener { openConnIdLogs(cid) }
     }
 
     private fun openConnIdLogs(cid: String) {
-        this.dismiss()
         val intent = Intent(requireContext(), ConnIdLogsActivity::class.java)
         intent.putExtra(ConnIdLogsActivity.EXTRA_CONN_ID, cid)
         requireContext().startActivity(intent)
+        this.dismiss()
     }
 
     private fun showBlocklistDialog(groupNames: Multimap<String, String>) {
@@ -1056,7 +1076,7 @@ class DnsBlocklistBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) {

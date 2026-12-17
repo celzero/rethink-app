@@ -42,7 +42,51 @@ class GlobalExceptionHandler private constructor(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val persistentState by inject<PersistentState>()
     companion object {
+        private const val MAX_CAUSE_DEPTH = 5
+        private const val BYTES_PER_MB = 1024L * 1024L
         private var instance: GlobalExceptionHandler? = null
+
+        internal data class OomSnapshot(
+            val heapUsedMb: Long,
+            val heapTotalMb: Long,
+            val heapMaxMb: Long,
+            val activeThreads: Int
+        ) {
+            fun formatLine(): String =
+                "OOM diagnostics: heapUsedMB=$heapUsedMb, heapTotalMB=$heapTotalMb, heapMaxMB=$heapMaxMb, activeThreads=$activeThreads"
+        }
+
+        internal fun isOutOfMemoryError(throwable: Throwable?): Boolean {
+            var cur = throwable
+            var depth = 0
+            while (cur != null && depth <= MAX_CAUSE_DEPTH) {
+                if (cur is OutOfMemoryError) return true
+                cur = cur.cause
+                depth++
+            }
+            return false
+        }
+
+        internal fun collectOomSnapshot(throwable: Throwable): OomSnapshot? {
+            if (!isOutOfMemoryError(throwable)) return null
+            return try {
+                val rt = Runtime.getRuntime()
+                val totalMem = rt.totalMemory()
+                val freeMem = rt.freeMemory()
+                val maxMem = rt.maxMemory()
+                OomSnapshot(
+                    heapUsedMb = (totalMem - freeMem) / BYTES_PER_MB,
+                    heapTotalMb = totalMem / BYTES_PER_MB,
+                    heapMaxMb = maxMem / BYTES_PER_MB,
+                    activeThreads = Thread.activeCount()
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        internal fun collectOomDiagnostics(throwable: Throwable): String? =
+            collectOomSnapshot(throwable)?.formatLine()
 
         /**
          * Initialize the global exception handler
@@ -69,17 +113,23 @@ class GlobalExceptionHandler private constructor(
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
         try {
+            val oomSnapshot = collectOomSnapshot(throwable)
+            val oomDiag = oomSnapshot?.formatLine()
             val exception = Logger.throwableToException(throwable)
             Logger.e(LOG_TAG_APP, "uncaught exception in thread ${thread.name}", exception)
 
             // Report to Firebase if available
-            reportToFirebase(exception)
+            reportToFirebase(exception, oomSnapshot)
 
             // Add some custom context information
-            logExceptionContext(thread, exception)
+            logExceptionContext(thread, exception, oomDiag)
 
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_APP, "err while handling uncaught exception", e)
+        } catch (t: Throwable) {
+            try {
+                Logger.e(LOG_TAG_APP, "err while handling uncaught exception", Logger.throwableToException(t))
+            } catch (_: Throwable) {
+                // Best-effort under OOM; defaultHandler must still execute in finally.
+            }
         } finally {
             // Call the default handler to ensure proper app termination
             defaultHandler?.uncaughtException(thread, throwable) ?: run {
@@ -93,21 +143,32 @@ class GlobalExceptionHandler private constructor(
     /**
      * Report the uncaught exception to Firebase
      */
-    private fun reportToFirebase(exception: Exception) {
+    private fun reportToFirebase(exception: Exception, oomSnapshot: OomSnapshot?) {
         if (isFdroidFlavour()) return
 
         try {
+            if (oomSnapshot != null) {
+                try {
+                    FirebaseErrorReporting.setCustomKey("oom_heap_used_mb", oomSnapshot.heapUsedMb.toString())
+                    FirebaseErrorReporting.setCustomKey("oom_heap_total_mb", oomSnapshot.heapTotalMb.toString())
+                    FirebaseErrorReporting.setCustomKey("oom_heap_max_mb", oomSnapshot.heapMaxMb.toString())
+                    FirebaseErrorReporting.setCustomKey("oom_active_threads", oomSnapshot.activeThreads.toString())
+                    FirebaseErrorReporting.log(oomSnapshot.formatLine())
+                } catch (_: Throwable) {
+                    // Best-effort diagnostics; never block recording the exception.
+                }
+            }
             FirebaseErrorReporting.recordException(exception)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             // Firebase might not be available in all build variants (e.g., fdroid)
-            Logger.w(LOG_TAG_APP, "crashlytics reporting not available: ${e.message}")
+            Logger.w(LOG_TAG_APP, "crashlytics reporting not available: ${t.message}")
         }
     }
 
     /**
      * Log additional context information about the exception
      */
-    private fun logExceptionContext(thread: Thread, exception: Throwable) {
+    private fun logExceptionContext(thread: Thread, exception: Throwable, oomDiag: String?) {
         try {
             val stackTrace = exception.stackTraceToString()
             val threadInfo = "Thread: ${thread.name} (State: ${thread.state})"
@@ -120,6 +181,9 @@ class GlobalExceptionHandler private constructor(
             stringBuilder.appendLine("Exception Type: ${exception.javaClass.name}")
             stringBuilder.appendLine("Exception Message: ${exception.message}")
             stringBuilder.appendLine(threadInfo)
+            if (oomDiag != null) {
+                stringBuilder.appendLine(oomDiag)
+            }
             stringBuilder.appendLine("Stack Trace:")
             stringBuilder.appendLine(stackTrace)
             stringBuilder.appendLine("--------------------------------------------")

@@ -52,4 +52,8 @@ class DnsCryptEndpointRepository(private val dnsCryptEndpointDAO: DnsCryptEndpoi
     suspend fun getCount(): Int {
         return dnsCryptEndpointDAO.getCount()
     }
+
+    suspend fun getById(id: Int): DnsCryptEndpoint? {
+        return dnsCryptEndpointDAO.getEndpointById(id)
+    }
 }

@@ -18,10 +18,8 @@ package com.celzero.bravedns.ui.bottomsheet
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
@@ -36,6 +34,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.work.BackoffPolicy
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -51,7 +50,9 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_PA
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_URI
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_URI
-import com.celzero.bravedns.backup.BackupHelper.Companion.INTENT_RESTART_APP
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_ERROR_REASON
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_INCLUDE_LOGS
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_LOGS_SKIPPED
 import com.celzero.bravedns.backup.BackupHelper.Companion.INTENT_TYPE_OCTET
 import com.celzero.bravedns.backup.BackupHelper.Companion.INTENT_TYPE_XZIP
 import com.celzero.bravedns.backup.BackupHelper.Companion.getBackupExportDir
@@ -85,6 +86,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     val persistentState by inject<PersistentState>()
     private lateinit var backupActivityResult: ActivityResultLauncher<Intent>
     private lateinit var restoreActivityResult: ActivityResultLauncher<Intent>
+    private var restoreRestartScheduled: Boolean = false
 
     override fun getTheme(): Int =
         Themes.getBottomSheetCurrentTheme(isDarkThemeOn(), persistentState.theme)
@@ -120,8 +122,42 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     private fun init() {
         showVersion()
         b.brbsBackup.setOnClickListener { showBackupDialog() }
-
         b.brbsRestore.setOnClickListener { showRestoreDialog() }
+        b.brbsIncludeLogsRow.setOnClickListener { b.brbsIncludeLogsSwitch.toggle() }
+        reconnectActiveWorkIfNeeded()
+    }
+
+    private fun reconnectActiveWorkIfNeeded() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val active = BackupHelper.getActiveWorkInfo(requireContext()) ?: return@launch
+            if (_binding == null) return@launch
+            when {
+                active.tags.contains(RestoreAgent.TAG) -> {
+                    isCancelable = false
+                    setWorkInProgressUi(true, getString(R.string.brbs_restore_in_progress))
+                    observeRestoreWorker(active.id)
+                }
+                active.tags.contains(BackupAgent.TAG) -> {
+                    setWorkInProgressUi(true, getString(R.string.brbs_backup_in_progress))
+                    observeBackupWorker(active.id)
+                }
+            }
+        }
+    }
+
+    private fun setWorkInProgressUi(inProgress: Boolean, statusText: String = "") {
+        if (_binding == null) return
+        b.brbsProgressContainer.visibility = if (inProgress) View.VISIBLE else View.GONE
+        b.brbsProgressText.text = statusText
+        val enabled = !inProgress
+        val rowAlpha = if (inProgress) 0.5f else 1.0f
+        b.brbsBackup.isEnabled = enabled
+        b.brbsBackup.alpha = rowAlpha
+        b.brbsRestore.isEnabled = enabled
+        b.brbsRestore.alpha = rowAlpha
+        b.brbsIncludeLogsRow.isEnabled = enabled
+        b.brbsIncludeLogsRow.alpha = rowAlpha
+        b.brbsIncludeLogsSwitch.isEnabled = enabled
     }
 
     private fun showVersion() {
@@ -227,11 +263,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             )
             when (workInfo.state) {
                 WorkInfo.State.SUCCEEDED -> {
-                    showBackupSuccessUi()
+                    setWorkInProgressUi(false)
+                    val logsSkipped = workInfo.outputData.getBoolean(DATA_LOGS_SKIPPED, false)
+                    showBackupSuccessUi(logsSkipped)
                     workManager.pruneWork()
                 }
                 WorkInfo.State.CANCELLED, WorkInfo.State.FAILED -> {
-                    showBackupFailureDialog()
+                    setWorkInProgressUi(false)
+                    val reason = workInfo.outputData.getString(DATA_ERROR_REASON)
+                    showBackupFailureDialog(reason)
                     workManager.pruneWork()
                 }
                 else -> {
@@ -253,11 +293,19 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             )
             when (workInfo.state) {
                 WorkInfo.State.SUCCEEDED -> {
-                    showRestoreSuccessUi()
+                    isCancelable = false
+                    setWorkInProgressUi(false)
+                    val logsSkipped = workInfo.outputData.getBoolean(DATA_LOGS_SKIPPED, false)
+                    if (!BackupHelper.isRestoreRestartScheduled && !restoreRestartScheduled) {
+                        showRestoreSuccessUi(logsSkipped)
+                    }
                     workManager.pruneWork()
                 }
                 WorkInfo.State.CANCELLED, WorkInfo.State.FAILED -> {
-                    showRestoreFailureDialog()
+                    isCancelable = true
+                    setWorkInProgressUi(false)
+                    val reason = workInfo.outputData.getString(DATA_ERROR_REASON)
+                    showRestoreFailureDialog(reason)
                     workManager.pruneWork()
                 }
                 else -> {
@@ -355,7 +403,10 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             .setTitle(R.string.brbs_restore_pick_file_title)
             .setSingleChoiceItems(fileNames, -1) { dialog, which ->
                 dialog.dismiss()
-                startRestoreProcess(fileUri = null, filePath = backupFiles[which].absolutePath)
+                val selectedPath = backupFiles[which].absolutePath
+                viewLifecycleOwner.lifecycleScope.launch {
+                    startRestoreProcess(fileUri = null, filePath = selectedPath)
+                }
             }
             .setNegativeButton(getString(R.string.lbl_cancel)) { _, _ ->
                 // no-op
@@ -379,10 +430,12 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                             "activity result for restore process with uri: $fileUri"
                         )
                         persistUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        startRestoreProcess(fileUri)
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            startRestoreProcess(fileUri)
+                        }
                     }
                     Activity.RESULT_CANCELED -> {
-                        showRestoreFailureDialog()
+                        Logger.d(LOG_TAG_BACKUP_RESTORE, "restore file picker canceled by user")
                     }
                     else -> {
                         showRestoreFailureDialog()
@@ -406,7 +459,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                         viewLifecycleOwner.lifecycleScope.launch { startBackupProcess(backupFileUri) }
                     }
                     Activity.RESULT_CANCELED -> {
-                        showBackupFailureDialog()
+                        Logger.d(LOG_TAG_BACKUP_RESTORE, "backup file picker canceled by user")
                     }
                     else -> {
                         showBackupFailureDialog()
@@ -424,7 +477,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
         }
     }
 
-    private fun startRestoreProcess(fileUri: Uri?, filePath: String? = null) {
+    private suspend fun startRestoreProcess(fileUri: Uri?, filePath: String? = null) {
         if (fileUri == null && filePath == null) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
@@ -434,10 +487,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             return
         }
 
-        if (BackupHelper.isBackupRestoreActive(requireContext())) {
+        val appContext = context?.applicationContext ?: return
+        val active = withContext(Dispatchers.IO) {
+            BackupHelper.isBackupRestoreActive(appContext)
+        }
+        if (!isAdded || _binding == null) return
+        if (active) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup/restore already active, dropping restore")
             Utilities.showToastUiCentered(
-                requireContext(),
+                appContext,
                 getString(R.string.brbs_backup_restore_in_progress),
                 Toast.LENGTH_SHORT
             )
@@ -446,21 +504,33 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
 
         // Validate that the selected file matches the expected extension for this build type.
         // Alpha builds require .rbka files; regular builds require .rbk files.
+        // Opaque SAF URIs with blank display names or .zip/.bin wrappers fall through so
+        // RestoreAgent can validate the ZIP structure directly.
         val expectedExtension =
             if (Utilities.isAlphaBuild()) BACKUP_FILE_EXTN_ALPHA else BACKUP_FILE_EXTN
+        val otherExtension =
+            if (Utilities.isAlphaBuild()) BACKUP_FILE_EXTN else BACKUP_FILE_EXTN_ALPHA
         val fileName =
             if (fileUri != null) {
-                getBackupFileNameFromUri(requireContext(), fileUri)
+                getBackupFileNameFromUri(appContext, fileUri)
             } else {
                 getFileNameFromPath(filePath ?: "")
             }
-        if (!fileName.endsWith(expectedExtension)) {
+        val matchesExpected = fileName.endsWith(expectedExtension, ignoreCase = true)
+        val matchesAllowedContainer =
+            fileName.endsWith(".zip", ignoreCase = true) ||
+                fileName.endsWith(".bin", ignoreCase = true)
+        if (
+            fileName.isNotBlank() &&
+                !matchesExpected &&
+                (fileName.endsWith(otherExtension, ignoreCase = true) || !matchesAllowedContainer)
+        ) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
                 "invalid backup file selected: $fileName, expected extension: $expectedExtension"
             )
             Utilities.showToastUiCentered(
-                requireContext(),
+                appContext,
                 getString(R.string.brbs_restore_invalid_file, expectedExtension),
                 Toast.LENGTH_LONG
             )
@@ -485,13 +555,12 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                 )
                 .addTag(RestoreAgent.TAG)
                 .build()
-        // unique work shared with backup: a concurrent backup or restore (double-tap or
-        // the other entry point) would close/copy the same database files and corrupt them
-        WorkManager.getInstance(requireContext()).enqueueUniqueWork(
-            BackupHelper.BACKUP_RESTORE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
-            importWorker
-        )
+        if (!enqueueUniqueBackupRestoreWork(importWorker)) {
+            return
+        }
+        if (!isAdded || _binding == null) return
+        isCancelable = false
+        setWorkInProgressUi(true, getString(R.string.brbs_restore_in_progress))
         observeRestoreWorker(importWorker.id)
     }
 
@@ -507,21 +576,25 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             return false
         }
 
-        if (BackupHelper.isBackupRestoreActive(requireContext())) {
+        val appContext = context?.applicationContext ?: return false
+        val active = withContext(Dispatchers.IO) {
+            BackupHelper.isBackupRestoreActive(appContext)
+        }
+        if (!isAdded || _binding == null) return false
+        if (active) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup/restore already active, dropping backup")
             Utilities.showToastUiCentered(
-                requireContext(),
+                appContext,
                 getString(R.string.brbs_backup_restore_in_progress),
                 Toast.LENGTH_SHORT
             )
             return false
         }
 
-        // stop vpn before beginning the backup process
-        BackupHelper.stopVpn(requireContext())
-
         Logger.i(LOG_TAG_BACKUP_RESTORE, "invoke worker to initiate the backup process")
+        val includeLogs = _binding?.brbsIncludeLogsSwitch?.isChecked ?: false
         val data = Data.Builder()
+        data.putBoolean(DATA_INCLUDE_LOGS, includeLogs)
 
         if (backupUri != null) {
             data.putString(DATA_BUILDER_BACKUP_URI, backupUri.toString())
@@ -538,48 +611,59 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                 )
                 .addTag(BackupAgent.TAG)
                 .build()
-        // unique work shared with restore (see startRestoreProcess)
-        WorkManager.getInstance(requireContext()).enqueueUniqueWork(
+        if (!enqueueUniqueBackupRestoreWork(downloadWatcher)) {
+            return false
+        }
+        if (!isAdded || _binding == null) return false
+        setWorkInProgressUi(true, getString(R.string.brbs_backup_in_progress))
+        observeBackupWorker(downloadWatcher.id)
+        return true
+    }
+
+    private suspend fun enqueueUniqueBackupRestoreWork(request: OneTimeWorkRequest): Boolean {
+        val appContext = context?.applicationContext ?: return false
+        val workManager = WorkManager.getInstance(appContext)
+        // unique work shared by backup and restore so concurrent runs never touch the same DBs
+        workManager.enqueueUniqueWork(
             BackupHelper.BACKUP_RESTORE_WORK_NAME,
             ExistingWorkPolicy.KEEP,
-            downloadWatcher
+            request
         )
         // KEEP silently drops the request when unfinished unique work exists;
-        // confirm this request was enqueued before reporting success
-        val workManager = WorkManager.getInstance(requireContext().applicationContext)
+        // confirm this request was enqueued before reporting progress
         val accepted = try {
             withContext(Dispatchers.IO) {
                 workManager.getWorkInfosForUniqueWork(BackupHelper.BACKUP_RESTORE_WORK_NAME)
                     .get()
-                    .any { it.id == downloadWatcher.id }
+                    .any { it.id == request.id }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // fail-open like BackupHelper.isBackupRestoreActive
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "err verifying backup enqueue: ${e.message}")
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "err verifying backup/restore enqueue: ${e.message}")
             true
         }
         if (!accepted) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
-                "backup request kept out by existing work, reporting in-progress"
+                "request kept out by existing work, reporting in-progress"
             )
-            Utilities.showToastUiCentered(
-                requireContext(),
-                getString(R.string.brbs_backup_restore_in_progress),
-                Toast.LENGTH_SHORT
-            )
-            return false
+            if (isAdded) {
+                Utilities.showToastUiCentered(
+                    appContext,
+                    getString(R.string.brbs_backup_restore_in_progress),
+                    Toast.LENGTH_SHORT
+                )
+            }
         }
-        observeBackupWorker(downloadWatcher.id)
-        return true
+        return accepted && isAdded && _binding != null
     }
 
-    private fun showBackupFailureDialog() {
+    private fun showBackupFailureDialog(reason: String? = null) {
+        if (!isAdded) return
         val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.brbs_backup_dialog_failure_title)
-        builder.setMessage(R.string.brbs_backup_dialog_failure_message)
+        builder.setMessage(BackupHelper.resolveBackupErrorMessageRes(reason))
         builder.setPositiveButton(getString(R.string.brbs_backup_dialog_failure_positive)) { _, _
             ->
             backup()
@@ -592,43 +676,40 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
         builder.create().show()
     }
 
-    private fun showBackupSuccessUi() {
+    private fun showBackupSuccessUi(logsSkipped: Boolean = false) {
+        val msgRes =
+            if (logsSkipped) R.string.brbs_backup_complete_logs_skipped_toast
+            else R.string.brbs_backup_complete_toast
         Utilities.showToastUiCentered(
             requireContext(),
-            getString(R.string.brbs_backup_complete_toast),
-            Toast.LENGTH_SHORT
+            getString(msgRes),
+            if (logsSkipped) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
         )
     }
 
-    private fun showRestoreSuccessUi() {
+    private fun showRestoreSuccessUi(logsSkipped: Boolean = false) {
+        if (BackupHelper.isRestoreRestartScheduled || restoreRestartScheduled) return
+        BackupHelper.isRestoreRestartScheduled = true
+        restoreRestartScheduled = true
+        val appContext = context?.applicationContext ?: return
+        val msgRes =
+            if (logsSkipped) R.string.brbs_restore_complete_logs_skipped_toast
+            else R.string.brbs_restore_complete_toast
         Utilities.showToastUiCentered(
-            requireContext(),
-            getString(R.string.brbs_restore_complete_toast),
+            appContext,
+            getString(msgRes),
             Toast.LENGTH_LONG
         )
-        delay(TimeUnit.MILLISECONDS.toMillis(1000), lifecycleScope) { restartApp(requireContext()) }
+        delay(TimeUnit.MILLISECONDS.toMillis(1000), lifecycleScope) {
+            BackupHelper.restartApp(appContext)
+        }
     }
 
-    // do a force restart of app, sometimes the database which is restored is throws exception
-    // with error code 1032 (DBMOVED), trying to change the moved database to writeable state
-    // is also not helping but restarting the app does solve this issue.
-    // https://issuetracker.google.com/issues/37047677
-    // SQLITE_READONLY_DBMOVED error code indicates that a database cannot be modified because the
-    // database file has been moved since it was opened
-    private fun restartApp(context: Context) {
-        val packageManager: PackageManager = context.packageManager
-        val intent = packageManager.getLaunchIntentForPackage(context.packageName)
-        val componentName = intent!!.component
-        val mainIntent = Intent.makeRestartActivityTask(componentName)
-        mainIntent.putExtra(INTENT_RESTART_APP, true)
-        context.startActivity(mainIntent)
-        Runtime.getRuntime().exit(0)
-    }
-
-    private fun showRestoreFailureDialog() {
+    private fun showRestoreFailureDialog(reason: String? = null) {
+        if (!isAdded) return
         val builder = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.brbs_restore_dialog_failure_title)
-        builder.setMessage(R.string.brbs_restore_dialog_failure_message)
+        builder.setMessage(BackupHelper.resolveRestoreErrorMessageRes(reason))
         builder.setPositiveButton(getString(R.string.brbs_restore_dialog_failure_positive)) { _, _
             ->
             restore()

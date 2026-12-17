@@ -11,10 +11,12 @@ package com.celzero.bravedns.service
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.IpPrefix
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.net.TransportInfo
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -22,6 +24,7 @@ import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.InternetProtocol
+import java.net.InetAddress
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -33,6 +36,7 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -254,7 +258,20 @@ class ConnectionMonitorTest {
         val started = monitor.onVpnStart(context)
 
         assertFalse(started)
+        val reason = monitor.lastRegistrationFailureReason
+        assertNotNull(reason)
+        assertTrue("Expected onVpnStart in failure reason, got: $reason", reason!!.contains("onVpnStart"))
+        assertTrue("Expected RuntimeException in failure reason, got: $reason", reason.contains("RuntimeException: register failed"))
         coVerify(exactly = 1) { networkListener.onNetworkRegistrationFailed() }
+
+        // A subsequent successful start clears the previous failure reason.
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>())
+        } just Runs
+        val recovered = monitor.onVpnStart(context)
+        assertTrue(recovered)
+        assertNull(monitor.lastRegistrationFailureReason)
+        monitor.onVpnStop()
     }
 
     @Test
@@ -359,6 +376,7 @@ class ConnectionMonitorTest {
         hasValidated: Boolean = false,
         hasWifi: Boolean = false,
         hasCellular: Boolean = false,
+        hasEthernet: Boolean = false,
         hasVpn: Boolean = false,
         transportInfo: TransportInfo? = null
     ): NetworkCapabilities {
@@ -366,9 +384,10 @@ class ConnectionMonitorTest {
         every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } returns hasInternet
         every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } returns hasValidated
         every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) } returns false
-        every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns true
+        every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns !hasCellular
         every { cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns hasWifi
         every { cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) } returns hasCellular
+        every { cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } returns hasEthernet
         every { cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } returns hasVpn
         if (NetworkCapabilities::class.java.methods.any { it.name == "getTransportInfo" }) {
             every { cap.transportInfo } returns transportInfo
@@ -679,11 +698,171 @@ class ConnectionMonitorTest {
 
         val monitor = newMonitor()
         assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
 
         monitor.onVpnStop()
         advanceUntilIdle()
 
+        verify(atLeast = 1) { cm.unregisterNetworkCallback(callbackSlot.captured) }
         coVerify(atLeast = 1) { networkListener.onNetworkChange(any()) }
+    }
+
+    @Test
+    fun `onPolicyChanged unregisters active callback and triggers fresh network change`() = runTest(scheduler) {
+        val registeredCallbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(registeredCallbacks))
+        } just Runs
+
+        val testNetwork = mockNetwork(1002L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+        every { cm.activeNetwork } returns testNetwork
+        every { cm.getNetworkCapabilities(testNetwork) } returns cap
+        every { cm.getLinkProperties(testNetwork) } returns LinkProperties()
+
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
+
+        val initialCount = registeredCallbacks.size
+        assertEquals(1, initialCount)
+
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.RELAXED.ordinal
+        monitor.onPolicyChanged()
+        advanceUntilIdle()
+
+        verify(exactly = 1) { cm.unregisterNetworkCallback(registeredCallbacks[0]) }
+        assertEquals(2, registeredCallbacks.size)
+        coVerify(atLeast = 2) { networkListener.onNetworkChange(any()) }
+    }
+
+    @Test
+    fun `determineVpnProtos accumulates ipv4 and ipv6 across multiple routes`() = runTest(scheduler) {
+        val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+        } just Runs
+
+        val vpnNw = mockNetwork(2001L)
+        val vpnCap = mockNetworkCapabilities(hasVpn = true, hasInternet = true)
+        val v4Route = mockk<RouteInfo>()
+        val v4Prefix = mockk<IpPrefix>()
+        every { v4Route.isDefaultRoute } returns true
+        every { v4Route.destination } returns v4Prefix
+        every { v4Prefix.address } returns InetAddress.getByName("0.0.0.0")
+
+        val v6Route = mockk<RouteInfo>()
+        val v6Prefix = mockk<IpPrefix>()
+        every { v6Route.isDefaultRoute } returns true
+        every { v6Route.destination } returns v6Prefix
+        every { v6Prefix.address } returns InetAddress.getByName("::")
+
+        val vpnLp = mockk<LinkProperties>(relaxed = true)
+        every { vpnLp.routes } returns listOf(v4Route, v6Route)
+
+        every { cm.activeNetwork } returns null
+        every { cm.getNetworkCapabilities(vpnNw) } returns vpnCap
+        every { cm.getLinkProperties(vpnNw) } returns vpnLp
+
+        val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        callbackSlot.captured.onAvailable(vpnNw)
+        advanceUntilIdle()
+
+        assertTrue(changes.any { it.vpnRoutes == Pair(true, true) })
+    }
+
+    @Test
+    fun `captive portal active network skips reachability probes and uses default routes`() = runTest(scheduler) {
+        mockkObject(ConnectivityCheckHelper)
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns true
+        every { persistentState.performAutoNetworkConnectivityChecks } returns true
+
+        val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+        } just Runs
+
+        val captiveNw = mockNetwork(3001L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        every { cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) } returns true
+
+        val v4Route = mockk<RouteInfo>()
+        val v4Prefix = mockk<IpPrefix>()
+        every { v4Route.isDefaultRoute } returns true
+        every { v4Route.destination } returns v4Prefix
+        every { v4Prefix.address } returns InetAddress.getByName("0.0.0.0")
+        val lp = mockk<LinkProperties>(relaxed = true)
+        every { lp.routes } returns listOf(v4Route)
+
+        every { cm.activeNetwork } returns captiveNw
+        every { cm.getNetworkCapabilities(captiveNw) } returns cap
+        every { cm.getLinkProperties(captiveNw) } returns lp
+
+        val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        callbackSlot.captured.onAvailable(captiveNw)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) {
+            ConnectivityCheckHelper.probeConnectivityInAutoMode(any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) {
+            ConnectivityCheckHelper.probeConnectivityInManualMode(any(), any(), any())
+        }
+        assertTrue(changes.any { it.isActiveNetworkCaptive && it.ipv4Net.size == 1 })
+    }
+
+    @Test
+    fun `redoReachabilityIfNeeded informs listener immediately before retry delay`() = runTest(scheduler) {
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), any<ConnectivityManager.NetworkCallback>())
+        } just Runs
+        every { cm.activeNetwork } returns null
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+
+        // Run only initial handling (no 10s retry delay has elapsed)
+        scheduler.advanceTimeBy(100L)
+        scheduler.runCurrent()
+
+        coVerify(exactly = 1) { networkListener.onNetworkChange(any()) }
+
+        monitor.onVpnStop()
+        advanceUntilIdle()
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `pre-S internetValidatedCallback ignores onAvailable and onLost outside VALIDATED_NETWORKS`() = runTest(scheduler) {
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.SENSITIVE.ordinal
+        val monitor = newMonitor()
+        val cb = monitor.internetValidatedCallback()
+        val nw = mockNetwork(4001L)
+
+        cb.onAvailable(nw)
+        cb.onLost(nw)
+        advanceUntilIdle()
+
+        val networkSetField = monitor.javaClass.getDeclaredField("networkSet").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val set = networkSetField.get(monitor) as MutableSet<ConnectionMonitor.NetworkAndSsid>
+        assertTrue(set.isEmpty())
+    }
+
+    @Test
+    fun `networkType labels Ethernet networks`() {
+        val ethCap = mockNetworkCapabilities(hasEthernet = true)
+        assertEquals("Ethernet", ConnectionMonitor.networkType(ethCap))
     }
 
     @Test
@@ -775,4 +954,426 @@ class ConnectionMonitorTest {
         assertTrue(alwaysResult.ipv4Net.isNotEmpty())
         assertTrue(alwaysResult.ipv6Net.isNotEmpty())
     }
+
+    @Test
+    @Config(sdk = [31])
+    fun `processActiveNetwork does not leak background wifi ssid when active network is cellular`() =
+        runTest(scheduler) {
+            every { persistentState.connectivityChecks } returns false
+            every { persistentState.useMultipleNetworks } returns false
+            every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val wifiInfo = mockk<WifiInfo>()
+            every { wifiInfo.ssid } returns "\"BgWifi\""
+            val wifiNw = mockNetwork(8101L)
+            val wifiCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasValidated = true,
+                hasWifi = true,
+                transportInfo = wifiInfo
+            )
+            val v4Route = mockk<RouteInfo>().apply {
+                every { isDefaultRoute } returns true
+                every { destination } returns mockk<IpPrefix>().apply {
+                    every { address } returns InetAddress.getByName("0.0.0.0")
+                }
+            }
+            val wifiLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+
+            val cellNw = mockNetwork(8102L)
+            val cellCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasValidated = true,
+                hasCellular = true
+            )
+            val cellLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+
+            every { cm.activeNetwork } returns cellNw
+            every { cm.getNetworkCapabilities(wifiNw) } returns wifiCap
+            every { cm.getLinkProperties(wifiNw) } returns wifiLp
+            every { cm.getNetworkCapabilities(cellNw) } returns cellCap
+            every { cm.getLinkProperties(cellNw) } returns cellLp
+
+            val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+
+            val cb = callbackSlot.captured
+            cb.onCapabilitiesChanged(wifiNw, wifiCap)
+            cb.onAvailable(cellNw)
+            advanceUntilIdle()
+
+            val last = changes.last()
+            assertTrue(last.isActiveNetworkCellular)
+            assertNull(last.activeSsid)
+        }
+
+    @Test
+    @Config(sdk = [31])
+    fun `processAllNetworks treats vpn active network with wifi and cellular as non-cellular when wifi leads`() =
+        runTest(scheduler) {
+            every { persistentState.connectivityChecks } returns false
+            every { persistentState.useMultipleNetworks } returns true
+            every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val wifiInfo = mockk<WifiInfo>()
+            every { wifiInfo.ssid } returns "\"HomeWifi\""
+            val wifiNw = mockNetwork(8201L)
+            val wifiCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasValidated = true,
+                hasWifi = true,
+                transportInfo = wifiInfo
+            )
+            val v4Route = mockk<RouteInfo>().apply {
+                every { isDefaultRoute } returns true
+                every { destination } returns mockk<IpPrefix>().apply {
+                    every { address } returns InetAddress.getByName("0.0.0.0")
+                }
+            }
+            val wifiLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+
+            val cellNw = mockNetwork(8202L)
+            val cellCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasValidated = true,
+                hasCellular = true
+            )
+            val cellLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+
+            val vpnNw = mockNetwork(8299L)
+            val vpnCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasWifi = true,
+                hasCellular = true,
+                hasVpn = true
+            )
+            val vpnLp = mockk<LinkProperties>(relaxed = true)
+
+            every { cm.activeNetwork } returns vpnNw
+            every { cm.getNetworkCapabilities(vpnNw) } returns vpnCap
+            every { cm.getLinkProperties(vpnNw) } returns vpnLp
+            every { cm.getNetworkCapabilities(wifiNw) } returns wifiCap
+            every { cm.getLinkProperties(wifiNw) } returns wifiLp
+            every { cm.getNetworkCapabilities(cellNw) } returns cellCap
+            every { cm.getLinkProperties(cellNw) } returns cellLp
+
+            val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+
+            val cb = callbackSlot.captured
+            cb.onCapabilitiesChanged(wifiNw, wifiCap)
+            cb.onAvailable(cellNw)
+            advanceUntilIdle()
+
+            val last = changes.last()
+            assertFalse(last.isActiveNetworkCellular)
+            assertEquals("HomeWifi", last.activeSsid)
+        }
+
+    @Test
+    @Config(sdk = [30])
+    fun `processAllNetworks recovers using cached capabilities and linkProperties when getNetworkCapabilities throws SecurityException`() =
+        runTest(scheduler) {
+            every { persistentState.connectivityChecks } returns false
+            every { persistentState.useMultipleNetworks } returns true
+            every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val wifiNw = mockNetwork(8301L)
+            val wifiCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasValidated = true,
+                hasWifi = true
+            )
+            val v4Route = mockk<RouteInfo>().apply {
+                every { isDefaultRoute } returns true
+                every { destination } returns mockk<IpPrefix>().apply {
+                    every { address } returns InetAddress.getByName("0.0.0.0")
+                }
+            }
+            val wifiLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+
+            every { cm.activeNetwork } returns wifiNw
+            every { cm.getNetworkCapabilities(wifiNw) } returns wifiCap
+            every { cm.getLinkProperties(wifiNw) } returns wifiLp
+
+            val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+
+            val cb = callbackSlot.captured
+            cb.onCapabilitiesChanged(wifiNw, wifiCap)
+            cb.onLinkPropertiesChanged(wifiNw, wifiLp)
+            advanceUntilIdle()
+
+            // Simulate Android 11 ConnectivityService SecurityException on subsequent polls
+            every { cm.getNetworkCapabilities(any()) } throws
+                SecurityException("Package android does not belong to 10311")
+            every { cm.getLinkProperties(any()) } throws
+                SecurityException("Package android does not belong to 10311")
+            every { cm.activeNetwork } throws
+                SecurityException("Package android does not belong to 10311")
+            every { cm.isActiveNetworkMetered } throws
+                SecurityException("Package android does not belong to 10311")
+
+            monitor.onUserPreferenceChanged()
+            advanceUntilIdle()
+
+            val last = changes.last()
+            assertEquals(1, last.ipv4Net.size)
+            assertEquals(wifiNw, last.ipv4Net.first().network)
+            assertEquals(wifiCap, last.ipv4Net.first().capabilities)
+            assertEquals(wifiLp, last.ipv4Net.first().linkProperties)
+        }
+
+    @Test
+    @Config(sdk = [30])
+    fun `SecurityException in getNetworkCapabilities without cache does not crash or kill channel loop`() =
+        runTest(scheduler) {
+            every { persistentState.connectivityChecks } returns false
+            every { persistentState.useMultipleNetworks } returns true
+            every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val badNw = mockNetwork(8401L)
+            every { cm.activeNetwork } returns badNw
+            @Suppress("DEPRECATION")
+            every { cm.allNetworks } returns arrayOf(badNw)
+            every { cm.getNetworkCapabilities(badNw) } throws
+                SecurityException("Package android does not belong to 10311")
+
+            val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+            advanceUntilIdle()
+
+            assertTrue(changes.isNotEmpty())
+            assertTrue(changes.last().ipv4Net.isEmpty())
+
+            // Channel consumer must remain alive for subsequent valid network events
+            val goodNw = mockNetwork(8402L)
+            val goodCap = mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasWifi = true)
+            val v4Route = mockk<RouteInfo>().apply {
+                every { isDefaultRoute } returns true
+                every { destination } returns mockk<IpPrefix>().apply {
+                    every { address } returns InetAddress.getByName("0.0.0.0")
+                }
+            }
+            val goodLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+            every { cm.activeNetwork } returns goodNw
+            every { cm.getNetworkCapabilities(goodNw) } returns goodCap
+            every { cm.getLinkProperties(goodNw) } returns goodLp
+
+            val cb = callbackSlot.captured
+            cb.onAvailable(goodNw)
+            cb.onCapabilitiesChanged(goodNw, goodCap)
+            cb.onLinkPropertiesChanged(goodNw, goodLp)
+            advanceUntilIdle()
+
+            assertTrue(changes.last().ipv4Net.any { it.network == goodNw })
+        }
+
+    @Test
+    @Config(sdk = [30])
+    fun `SecurityException in activeNetwork, allNetworks, getLinkProperties, and isActiveNetworkMetered does not crash`() =
+        runTest(scheduler) {
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val nw = mockNetwork(8501L)
+            every { cm.activeNetwork } throws SecurityException("Package android does not belong to 10311")
+            @Suppress("DEPRECATION")
+            every { cm.allNetworks } throws SecurityException("Package android does not belong to 10311")
+            every { cm.getNetworkCapabilities(any()) } throws
+                SecurityException("Package android does not belong to 10311")
+            every { cm.getLinkProperties(any()) } throws
+                SecurityException("Package android does not belong to 10311")
+            every { cm.isActiveNetworkMetered } throws
+                SecurityException("Package android does not belong to 10311")
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+
+            val cb = callbackSlot.captured
+            cb.onAvailable(nw)
+            cb.onLost(nw)
+            monitor.onUserPreferenceChanged()
+            advanceUntilIdle()
+
+            coVerify(atLeast = 1) { networkListener.onNetworkChange(any()) }
+        }
+
+    @Test
+    @Config(sdk = [30])
+    fun `UnderlyingNetworks refreshActiveFlagsIfStale handles SecurityException by preserving metered flag and falling back to tracked capabilities`() {
+        val cellNw = mockNetwork(8601L)
+        val cellCap = mockNetworkCapabilities(hasInternet = true, hasCellular = true)
+        val prop = ConnectionMonitor.NetworkProperties(
+            network = cellNw,
+            capabilities = cellCap,
+            linkProperties = null,
+            networkType = "Cellular",
+            ssid = null
+        )
+        val underlying = ConnectionMonitor.UnderlyingNetworks(
+            ipv4Net = listOf(prop),
+            ipv6Net = emptyList(),
+            vpnRoutes = null,
+            useActive = true,
+            minMtu = 1500,
+            isActiveNetworkMetered = true,
+            isActiveNetworkCellular = false,
+            activeSsid = null,
+            lastUpdated = 0L,
+            dnsServers = emptyMap(),
+            lastActiveCheckMs = 0L
+        )
+
+        every { cm.isActiveNetworkMetered } throws
+            SecurityException("Package android does not belong to 10311")
+        every { cm.activeNetwork } throws
+            SecurityException("Package android does not belong to 10311")
+        every { cm.getNetworkCapabilities(any()) } throws
+            SecurityException("Package android does not belong to 10311")
+
+        underlying.refreshActiveFlagsIfStale(
+            cm,
+            nowMs = 61_000L,
+            nowNanos = 61_000_000_000L
+        )
+
+        assertTrue(underlying.isActiveNetworkMetered)
+        assertTrue(underlying.isActiveNetworkCellular)
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun `transportCallback onCapabilitiesChanged does not crash when activeNetwork throws Samsung NullPointerException`() =
+        runTest(scheduler) {
+            every { persistentState.connectivityChecks } returns false
+            every { persistentState.useMultipleNetworks } returns false
+            every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val wifiNw = mockNetwork(8701L)
+            val captiveCap = mockNetworkCapabilities(
+                hasInternet = true,
+                hasValidated = false,
+                hasWifi = true
+            ).apply {
+                every { hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) } returns true
+            }
+            val v4Route = mockk<RouteInfo>().apply {
+                every { isDefaultRoute } returns true
+                every { destination } returns mockk<IpPrefix>().apply {
+                    every { address } returns InetAddress.getByName("0.0.0.0")
+                }
+            }
+            val wifiLp = mockk<LinkProperties>(relaxed = true).apply {
+                every { routes } returns listOf(v4Route)
+            }
+
+            every { cm.activeNetwork } throws NullPointerException(
+                "Attempt to invoke virtual method 'java.lang.String com.samsung.android.feature.SemCscFeature.getString(java.lang.String)' on a null object reference"
+            )
+            every { cm.getNetworkCapabilities(wifiNw) } returns captiveCap
+            every { cm.getLinkProperties(wifiNw) } returns wifiLp
+
+            val changes = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(changes)) } just Runs
+
+            val uncaught = mutableListOf<Throwable>()
+            val monitoredScope = CoroutineScope(
+                SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, throwable ->
+                    uncaught.add(throwable)
+                }
+            )
+            try {
+                val monitor = ConnectionMonitor(
+                    context,
+                    networkListener,
+                    dispatcher as CoroutineDispatcher,
+                    monitoredScope
+                )
+                assertTrue(monitor.onVpnStart(context))
+
+                val cb = callbackSlot.captured
+                cb.onCapabilitiesChanged(wifiNw, captiveCap)
+                advanceUntilIdle()
+
+                assertTrue("Expected no uncaught exceptions, got $uncaught", uncaught.isEmpty())
+                assertTrue(changes.isNotEmpty())
+                assertTrue(changes.last().ipv4Net.any { it.network == wifiNw })
+
+                // Monitor must remain healthy when activeNetwork recovers on a later capability update.
+                val validatedCap = mockNetworkCapabilities(
+                    hasInternet = true,
+                    hasValidated = true,
+                    hasWifi = true
+                )
+                every { cm.activeNetwork } returns wifiNw
+                every { cm.getNetworkCapabilities(wifiNw) } returns captiveCap
+                cb.onCapabilitiesChanged(wifiNw, captiveCap)
+                advanceUntilIdle()
+                assertTrue(changes.last().isActiveNetworkCaptive)
+
+                every { cm.getNetworkCapabilities(wifiNw) } returns validatedCap
+                cb.onCapabilitiesChanged(wifiNw, validatedCap)
+                advanceUntilIdle()
+
+                assertTrue("Expected no uncaught exceptions, got $uncaught", uncaught.isEmpty())
+                assertFalse(changes.last().isActiveNetworkCaptive)
+                assertTrue(changes.last().ipv4Net.any { it.network == wifiNw })
+                monitor.onVpnStop()
+                advanceUntilIdle()
+            } finally {
+                monitoredScope.cancel()
+            }
+        }
 }

@@ -38,6 +38,7 @@ class ConnectionTrackerViewModel(private val connectionTrackerDAO: ConnectionTra
     private val filterString: LiveData<String> = _filterString
     private val filterRules: MutableSet<String> = mutableSetOf()
     private var filterType: TopLevelFilter = TopLevelFilter.ALL
+    private var proxyIdFilter: String? = null
 
     enum class TopLevelFilter(val id: Int) {
         ALL(0),
@@ -76,6 +77,7 @@ class ConnectionTrackerViewModel(private val connectionTrackerDAO: ConnectionTra
         filterString.switchMap { input -> fetchMergedNetworkLogs(input) }
 
     fun setFilter(searchString: String, filter: Set<String>, type: TopLevelFilter) {
+        proxyIdFilter = null
         filterRules.clear()
 
         filterRules.addAll(filter)
@@ -84,7 +86,23 @@ class ConnectionTrackerViewModel(private val connectionTrackerDAO: ConnectionTra
         _filterString.value = searchString
     }
 
+    fun setProxyFilter(proxyId: String) {
+        val cleanId = proxyId.trim()
+        proxyIdFilter = cleanId
+        filterRules.clear()
+        filterType = TopLevelFilter.ALL
+        _filterString.value = cleanId
+    }
+
     private fun fetchNetworkLogs(input: String): LiveData<PagingData<ConnectionTracker>> {
+        val pid = proxyIdFilter
+        if (!pid.isNullOrBlank()) {
+            return Pager(pagingConfig) {
+                    connectionTrackerDAO.getConnectionsByProxyId(pid, "%,$pid,%")
+                }
+                .liveData
+                .cachedIn(viewModelScope)
+        }
         // spl case: treat input with P:UDP, P:TCP, P:ICMP as protocol filter
         val protocolPrefix = ConnectionTrackerFragment.PROTOCOL_FILTER_PREFIX.lowercase()
         val s = input.trim().lowercase()
@@ -119,6 +137,14 @@ class ConnectionTrackerViewModel(private val connectionTrackerDAO: ConnectionTra
     }
 
     private fun fetchMergedNetworkLogs(input: String): LiveData<PagingData<MergedConnectionLog>> {
+        val pid = proxyIdFilter
+        if (!pid.isNullOrBlank()) {
+            return Pager(mergedPagingConfig) {
+                    connectionTrackerDAO.getMergedConnectionsByProxyId(pid, "%,$pid,%")
+                }
+                .liveData
+                .cachedIn(viewModelScope)
+        }
         val protocolPrefix = ConnectionTrackerFragment.PROTOCOL_FILTER_PREFIX.lowercase()
         val s = input.trim().lowercase()
         if (s.startsWith(protocolPrefix)) {

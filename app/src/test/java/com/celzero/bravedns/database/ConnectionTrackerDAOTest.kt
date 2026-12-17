@@ -115,4 +115,73 @@ class ConnectionTrackerDAOTest {
         assertEquals(150L, usage[0].uploadBytes)
         assertEquals(250L, usage[0].downloadBytes)
     }
+
+    // Issue #4 (Crashlytics 4f9df64d): SQL GROUP BY aggregation avoids CursorWindow overflow
+    @Test
+    fun `getBlockedUniversalRulesCount aggregates per rule and excludes non-universal rules`() {
+        val rows = buildList {
+            repeat(250) { idx ->
+                add(
+                    ConnectionTracker().apply {
+                        connId = "udp-$idx"
+                        uid = 1000
+                        isBlocked = true
+                        blockedByRule = "Rule #6"
+                    }
+                )
+            }
+            repeat(3) { idx ->
+                add(
+                    ConnectionTracker().apply {
+                        connId = "lock-$idx"
+                        uid = 1000
+                        isBlocked = true
+                        blockedByRule = "Rule #3"
+                    }
+                )
+            }
+            add(
+                ConnectionTracker().apply {
+                    connId = "http-1"
+                    uid = 1000
+                    isBlocked = true
+                    blockedByRule = "Http block"
+                }
+            )
+            add(
+                ConnectionTracker().apply {
+                    connId = "lockdown-1"
+                    uid = 1000
+                    isBlocked = true
+                    blockedByRule = "Universal Lockdown"
+                }
+            )
+            // Non-universal rules must not appear in the result
+            add(
+                ConnectionTracker().apply {
+                    connId = "app-block-1"
+                    uid = 1000
+                    isBlocked = true
+                    blockedByRule = "Rule #1"
+                }
+            )
+            add(
+                ConnectionTracker().apply {
+                    connId = "allowed-1"
+                    uid = 1000
+                    isBlocked = false
+                    blockedByRule = "No Rule"
+                }
+            )
+        }
+        dao.insertBatch(rows)
+
+        val aggregated = dao.getBlockedUniversalRulesCount()
+        assertEquals(4, aggregated.size)
+        val countsByRule = aggregated.associate { it.blockedByRule to it.count }
+        assertEquals(250, countsByRule["Rule #6"])
+        assertEquals(3, countsByRule["Rule #3"])
+        assertEquals(1, countsByRule["Http block"])
+        assertEquals(1, countsByRule["Universal Lockdown"])
+    }
 }

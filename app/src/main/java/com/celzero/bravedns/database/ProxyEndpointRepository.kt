@@ -28,6 +28,38 @@ class ProxyEndpointRepository(private val proxyEndpointDAO: ProxyEndpointDAO) {
         proxyEndpointDAO.insert(proxyEndpoint)
     }
 
+    suspend fun insertAndReturnId(proxyEndpoint: ProxyEndpoint): Long {
+        return proxyEndpointDAO.insertAndReturnId(proxyEndpoint)
+    }
+
+    suspend fun delete(proxyEndpoint: ProxyEndpoint) {
+        proxyEndpointDAO.delete(proxyEndpoint)
+    }
+
+    suspend fun deleteById(id: Int) {
+        proxyEndpointDAO.deleteById(id)
+    }
+
+    suspend fun getById(id: Int): ProxyEndpoint? {
+        return proxyEndpointDAO.getById(id)
+    }
+
+    fun getEndpointsByModeLiveData(mode: Int): LiveData<List<ProxyEndpoint>> {
+        return proxyEndpointDAO.getEndpointsByModeLiveData(mode)
+    }
+
+    suspend fun getEndpointsByMode(mode: Int): List<ProxyEndpoint> {
+        return proxyEndpointDAO.getEndpointsByMode(mode)
+    }
+
+    suspend fun clearSelectionForMode(mode: Int) {
+        proxyEndpointDAO.clearSelectionForMode(mode)
+    }
+
+    suspend fun selectEndpoint(id: Int, mode: Int) {
+        proxyEndpointDAO.selectEndpoint(id, mode)
+    }
+
     suspend fun removeConnectionStatus() {
         proxyEndpointDAO.removeConnectionStatus()
     }

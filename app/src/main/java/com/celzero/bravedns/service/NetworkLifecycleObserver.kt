@@ -26,6 +26,7 @@ import android.net.wifi.WifiManager
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_CONNECTION
 import com.celzero.bravedns.util.Utilities.isAtleastS
+import com.celzero.bravedns.util.safeGetNetworkCapabilities
 
 /**
  * A lightweight network observer that forwards raw network lifecycle events for
@@ -164,7 +165,7 @@ class NetworkLifecycleObserver(
             notify(network, eventType, null, transportLabel(capabilities))
             return
         }
-        val cap = capabilities ?: connectivityManager?.getNetworkCapabilities(network)
+        val cap = capabilities ?: connectivityManager?.safeGetNetworkCapabilities(network)
         notify(network, eventType, getNetworkSSID(network, cap), transportLabel(cap))
     }
 

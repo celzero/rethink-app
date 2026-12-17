@@ -20,7 +20,6 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_DNS
 import com.celzero.bravedns.util.Logger.LOG_TAG_FIREWALL
 import android.content.Context
 import android.os.SystemClock.elapsedRealtime
-import android.util.Patterns
 import androidx.lifecycle.LiveData
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
@@ -30,9 +29,11 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Utilities.isAtleastR
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RadixTree
+import inet.ipaddr.IPAddressString
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.net.MalformedURLException
+import java.net.IDN
+import java.net.URI
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -49,15 +50,25 @@ object DomainRulesManager : KoinComponent {
     // even though we have trustedMap, we need to keep the trie for wildcard matching
     private val trustedTrie: RadixTree by lazy { Backend.newRadixTree() }
 
-    // regex to check if url is valid wildcard domain
-    // valid wildcard domain: *.eu, *.com, *.example.com, *.example.co.in, *.do-main.com
-    // RFC 1035: https://tools.ietf.org/html/rfc1035#section-2.3.4
-    // Updated to support top-level domain wildcards (*.eu, *.ru, etc.)
-    private val wcRegex = Pattern.compile("^(\\*\\.)?([a-zA-Z0-9-]+\\.)*[a-zA-Z0-9-]+$")
+    // Regexes strictly enforce ASCII RFC 1035/1123 hostnames (max 63 chars/label, at least one ASCII
+    // letter in the final TLD label of 2+ chars) so numeric IP wildcards, non-ASCII lookalikes,
+    // and unencoded Unicode labels are never accepted into the RadixTree.
+    private val domainRegex =
+        Pattern.compile(
+            "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+(?:(?=[a-zA-Z0-9-]*[a-zA-Z])[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9]))$"
+        )
 
-    private val selectedCCs: MutableSet<String> = mutableSetOf()
+    private val wcRegex =
+        Pattern.compile(
+            "^\\*\\.(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)*(?:(?=[a-zA-Z0-9-]*[a-zA-Z])[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9]))$"
+        )
+
+    private val selectedCCs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private const val KV_SEP = ":"
+    private const val BULK_CHUNK_SIZE = 2_500
+    private const val TEMP_REMAP_UID_BASE = -100_000_000
+    @Volatile private var loaded = false
 
     enum class Status(val id: Int) {
         NONE(0),
@@ -87,6 +98,21 @@ object DomainRulesManager : KoinComponent {
                 }
             }
         }
+    }
+
+    sealed interface DomainValidationResult {
+        data class Valid(val normalizedDomain: String, val wasIdnConverted: Boolean) :
+            DomainValidationResult
+
+        data object InvalidNonAscii : DomainValidationResult
+        data object InvalidDomain : DomainValidationResult
+        data object InvalidWildcard : DomainValidationResult
+    }
+
+    sealed interface DomainInputFeedback {
+        data object None : DomainInputFeedback
+        data class IdnConverted(val punycodeDomain: String) : DomainInputFeedback
+        data object InvalidNonAscii : DomainInputFeedback
     }
 
     enum class DomainType(val id: Int) {
@@ -132,10 +158,17 @@ object DomainRulesManager : KoinComponent {
         return ("${status}$KV_SEP${proxyId}$KV_SEP${proxyCC}")
     }
 
+    suspend fun ensureLoaded() {
+        if (!loaded) {
+            load()
+        }
+    }
+
     suspend fun load(): Long {
         trie.clear()
         trustedTrie.clear()
         trustedMap.clear()
+        selectedCCs.clear()
         db.getAllCustomDomains().forEach { cd ->
             // adding as part of defensive programming, even adding these rules to cache will
             // not cause any issues, but to avoid unnecessary entries in the trie, skipping these
@@ -150,6 +183,7 @@ object DomainRulesManager : KoinComponent {
             maybeAddToTrustedMap(cd)
             if (cd.proxyCC.isNotEmpty()) selectedCCs.add(cd.proxyCC)
         }
+        loaded = true
         val trieLen = trie.len()
         Logger.i(LOG_TAG_DNS, "DomainRulesManager: loaded $trieLen rules from db")
         return trieLen
@@ -375,7 +409,7 @@ object DomainRulesManager : KoinComponent {
         val cd = mkCustomDomain(d, uid, "", type, status.id)
         dbInsertOrUpdate(cd)
         updateTrie(cd)
-        maybeUpdateTrustedMap(uid, d, status)
+        maybeUpdateTrustedMap(uid, cd.domain, status)
     }
 
     private fun maybeUpdateTrustedMap(uid: Int, domain: String, status: Status) {
@@ -396,7 +430,7 @@ object DomainRulesManager : KoinComponent {
         if (result == null) {
             trustedTrie.del(key)
         } else {
-            trustedTrie.set(key, status.id.toString())
+            trustedTrie.set(key, Status.TRUST.id.toString())
         }
     }
 
@@ -406,12 +440,22 @@ object DomainRulesManager : KoinComponent {
         type: DomainType,
         prevDomain: CustomDomain
     ) {
-        val cd = mkCustomDomain(d, prevDomain.uid, "", type, status.id)
+        val cd = mkCustomDomain(
+            d,
+            prevDomain.uid,
+            prevDomain.ips,
+            type,
+            status.id,
+            prevDomain.proxyId,
+            prevDomain.proxyCC
+        )
         dbUpdate(prevDomain, cd)
-        removeFromTrie(prevDomain)
+        if (!prevDomain.domain.equals(cd.domain, ignoreCase = true) || prevDomain.uid != cd.uid) {
+            removeFromTrie(prevDomain)
+        }
         removeIfInTrustedMap(prevDomain.uid, prevDomain.domain)
         updateTrie(cd)
-        maybeUpdateTrustedMap(cd.uid, cd.domain, Status.BLOCK)
+        maybeUpdateTrustedMap(cd.uid, cd.domain, status)
     }
 
     private suspend fun dbInsertOrUpdate(cd: CustomDomain) {
@@ -461,9 +505,12 @@ object DomainRulesManager : KoinComponent {
     }
 
     suspend fun deleteRulesByUid(uid: Int) {
+        val existing = db.getDomainsByUID(uid)
+        existing.forEach { cd ->
+            removeFromTrie(cd)
+        }
         db.deleteRulesByUid(uid)
-        val rulesDeleted = trie.delAll(uid.toString())
-        Logger.i(LOG_TAG_DNS, "rules deleted from trie for $uid: $rulesDeleted")
+        Logger.i(LOG_TAG_DNS, "rules deleted from trie for $uid: ${existing.size}")
         clearTrustedMap(uid)
     }
 
@@ -499,24 +546,113 @@ object DomainRulesManager : KoinComponent {
         return db.getRulesCountByCC(cc)
     }
 
-    fun isValidDomain(url: String): Boolean {
+    suspend fun getDomainsByUid(uid: Int): List<CustomDomain> {
+        return db.getDomainsByUID(uid)
+    }
+
+    suspend fun bulkUpsertDomains(
+        domains: List<CustomDomain>,
+        legacyRowsToDelete: List<CustomDomain> = emptyList()
+    ) {
+        if (domains.isEmpty() && legacyRowsToDelete.isEmpty()) return
+        db.replaceRulesInChunks(legacyRowsToDelete, domains, BULK_CHUNK_SIZE)
+        legacyRowsToDelete.forEach { cd ->
+            removeFromTrie(cd)
+            removeIfInTrustedMap(cd.uid, cd.domain)
+        }
+        // Process longer domains first to preserve radix-tree prefix ordering (see rehydrateFromDB)
+        domains.sortedByDescending { it.domain.length }.forEach { cd ->
+            updateTrie(cd)
+            maybeUpdateTrustedMap(cd.uid, cd.domain, Status.getStatus(cd.status))
+            if (cd.proxyCC.isNotEmpty()) selectedCCs.add(cd.proxyCC)
+        }
+    }
+
+    /**
+     * Returns true when [input] is a single IPv4 or IPv6 literal (including IPv6 zone suffixes
+     * such as `fe80::1%lo0`). Bare IP literals must never be stored in the domain [RadixTree].
+     */
+    fun isIpLiteral(input: String): Boolean {
+        val cleaned = input.trim().removeSurrounding("[", "]").substringBefore('%')
+        if (cleaned.isEmpty() || cleaned.contains('/')) return false
         return try {
-            Patterns.WEB_URL.matcher(url).matches() || Patterns.DOMAIN_NAME.matcher(url).matches()
-        } catch (_: MalformedURLException) {
+            val parsed = IPAddressString(cleaned)
+            val addr = parsed.address
+            parsed.isIPAddress && addr != null && !addr.isMultiple
+        } catch (_: Exception) {
             false
         }
     }
 
-    suspend fun updateUids(uids: List<Int>, newUids: List<Int>) {
-        val dms = db.getAllCustomDomains()
-        for (i in uids.indices) {
-            val uid = uids[i]
-            val newUid = newUids[i]
-            if (dms.any { it.uid == uid }) {
-                updateUid(uid, newUid)
-            }
+    fun containsNonAscii(input: String): Boolean {
+        return input.any { it.code > 0x7F }
+    }
+
+    private fun isAllowedIdnNonAsciiCodePoint(cp: Int): Boolean {
+        // Reject fullwidth/halfwidth ASCII and CJK compatibility punctuation lookalikes (e.g. ＊, ．, ｡)
+        if (cp in 0xFF01..0xFF64) return false
+        // Allow IDNA2008 joiners used in scripts such as Arabic, Persian, and Indic languages
+        if (cp == 0x200C || cp == 0x200D) return true
+        return when (Character.getType(cp).toByte()) {
+            Character.UPPERCASE_LETTER,
+            Character.LOWERCASE_LETTER,
+            Character.TITLECASE_LETTER,
+            Character.MODIFIER_LETTER,
+            Character.OTHER_LETTER,
+            Character.NON_SPACING_MARK,
+            Character.COMBINING_SPACING_MARK -> true
+            else -> false
         }
-        Logger.i(LOG_TAG_FIREWALL, "domain rules updated")
+    }
+
+    private fun hasDisallowedNonAscii(input: String): Boolean {
+        var i = 0
+        while (i < input.length) {
+            val cp = Character.codePointAt(input, i)
+            if (cp > 0x7F && !isAllowedIdnNonAsciiCodePoint(cp)) {
+                return true
+            }
+            i += Character.charCount(cp)
+        }
+        return false
+    }
+
+    fun isValidDomain(url: String): Boolean {
+        val cleaned = url.trim().trimEnd('.')
+        if (cleaned.isEmpty() ||
+            cleaned.length > 253 ||
+            cleaned.contains('/') ||
+            cleaned.contains(':') ||
+            cleaned.contains(',') ||
+            cleaned.contains(' ') ||
+            containsNonAscii(cleaned)
+        ) {
+            return false
+        }
+        if (isIpLiteral(cleaned)) return false
+        return domainRegex.matcher(cleaned).matches()
+    }
+
+    suspend fun updateUids(uids: List<Int>, newUids: List<Int>) {
+        val pairs =
+            uids.zip(newUids)
+                .filter { (oldUid, newUid) ->
+                    oldUid != newUid &&
+                        oldUid != Constants.UID_EVERYBODY &&
+                        newUid != Constants.UID_EVERYBODY
+                }
+                .distinct()
+        if (pairs.isEmpty()) return
+
+        val dms = db.getAllCustomDomains()
+        val activePairs = pairs.filter { (oldUid, _) -> dms.any { it.uid == oldUid } }
+        if (activePairs.isEmpty()) return
+
+        // Two-phase atomic remapping prevents rule clobbering or orphaned negative UIDs on crash
+        // when two apps swap or chain UIDs (e.g. 10100 -> 10101 and 10101 -> 10100).
+        db.remapUids(activePairs, TEMP_REMAP_UID_BASE)
+        load()
+        Logger.i(LOG_TAG_FIREWALL, "domain rules updated (${activePairs.size} uid mappings)")
     }
 
     suspend fun updateUid(uid: Int, newUid: Int) {
@@ -545,8 +681,10 @@ object DomainRulesManager : KoinComponent {
         }
     }
 
-    private fun clearTrie(uid: Int) {
-        trie.delAll(uid.toString())
+    private suspend fun clearTrie(uid: Int) {
+        db.getDomainsByUID(uid).forEach { cd ->
+            removeFromTrie(cd)
+        }
     }
 
     suspend fun setCC(cd: CustomDomain, cc: String) {
@@ -582,62 +720,221 @@ object DomainRulesManager : KoinComponent {
 
 
     fun isWildCardEntry(url: String): Boolean {
-        return wcRegex.matcher(url).matches()
+        val cleaned = url.trim().trimEnd('.')
+        if (cleaned.isEmpty() || cleaned.length > 255 || containsNonAscii(cleaned)) {
+            return false
+        }
+        return wcRegex.matcher(cleaned).matches()
     }
 
-    /**
-     * Extracts and validates the host from various input formats
-     * Handles wildcards, URLs with schemas, and plain domains
-     *
-     * @param input The domain input string (e.g., "*.example.com", "https://example.com", "example.com")
-     * @return The extracted host string, or null if invalid
-     *
-     * Supported formats:
-     * - Wildcard domains: *.example.com, *.eu
-     * - URLs with schema: https://www.example.com → example.com
-     * - Plain domains: example.com
-     *
-     * Invalid formats:
-     * - Wildcards with schema: https:// *.example.com
-     */
-    fun extractHost(input: String): String? {
-        val trimmedInput = input.trim()
+    private fun parseUriHost(uriString: String): String? {
+        return try {
+            val uri = URI(uriString)
+            val host = uri.host ?: uri.rawAuthority?.let { auth ->
+                val withoutUserInfo = auth.substringAfterLast('@')
+                if (withoutUserInfo.startsWith("[")) {
+                    withoutUserInfo
+                } else {
+                    val lastColon = withoutUserInfo.lastIndexOf(':')
+                    val firstColon = withoutUserInfo.indexOf(':')
+                    if (lastColon > 0 && lastColon == firstColon) {
+                        val portPart = withoutUserInfo.substring(lastColon + 1)
+                        if (portPart.isNotEmpty() && portPart.all { it.isDigit() }) {
+                            withoutUserInfo.substring(0, lastColon)
+                        } else {
+                            withoutUserInfo
+                        }
+                    } else {
+                        withoutUserInfo
+                    }
+                }
+            }
+            host?.let { if (it.startsWith("www.", ignoreCase = true)) it.drop(4) else it }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
-        return when {
-            // case: valid wildcard input without schema, eg., *.example.com, *.eu
-            trimmedInput.startsWith("*.") && !trimmedInput.contains("://") -> {
+    private fun extractRawHost(input: String): String? {
+        val trimmedInput = input.trim()
+        if (trimmedInput.isEmpty()) return null
+
+        val rawHost = when {
+            // Invalid: wildcards cannot carry URL schemes or paths
+            trimmedInput.contains("*") && (trimmedInput.contains("://") || trimmedInput.contains("/")) -> {
+                null
+            }
+
+            // Valid wildcard candidate without scheme/path, e.g., *.example.com, *.eu
+            trimmedInput.startsWith("*.") -> {
                 trimmedInput
             }
 
-            // case: invalid wildcard with schema, eg., https://*.example.com
-            trimmedInput.contains("://") && trimmedInput.contains("*") -> {
-                null // Invalid: Wildcards shouldn't appear in URLs
+            // Standard URL input with scheme, e.g., https://www.example.com/path
+            trimmedInput.contains("://") -> {
+                parseUriHost(trimmedInput)
             }
 
-            // case: standard URL input, eg., https://www.example.com
-            trimmedInput.contains("://") -> {
-                try {
-                    // return the host part of the URL
-                    // only www. is the common prefix you'd want to strip for cosmetic or
-                    // standardization reasons (like www.google.com → google.com). Other subdomains
-                    // (e.g., mail., api., m.) are actually part of the valid hostname and
-                    // should not be removed
-                    val uri = java.net.URI(trimmedInput)
-                    uri.host?.removePrefix("www.") // remove 'www.' prefix if present
-                } catch (e: Exception) {
-                    null
+            // Unschemed URL with path, e.g., test.com/test (advertised in cd_dialog_desc)
+            trimmedInput.contains("/") -> {
+                parseUriHost("https://$trimmedInput")
+            }
+
+            // Plain domain candidate
+            else -> trimmedInput
+        } ?: return null
+
+        val normalized = rawHost.trimEnd('.')
+        if (normalized.isEmpty() || normalized == "*") return null
+        return normalized
+    }
+
+    private enum class AsciiConversionStatus {
+        OK,
+        INVALID_NON_ASCII,
+        INVALID_SYNTAX
+    }
+
+    private fun toAsciiCandidate(rawHost: String): Pair<AsciiConversionStatus, String?> {
+        if (!containsNonAscii(rawHost)) {
+            return AsciiConversionStatus.OK to rawHost.trimEnd('.').lowercase(Locale.ROOT)
+        }
+        val hasWcPrefix = rawHost.startsWith("*.")
+        val hostBody = if (hasWcPrefix) rawHost.removePrefix("*.") else rawHost
+        // Check disallowed non-ASCII characters (including lookalike asterisks/dots) before IDN.toASCII,
+        // because Java's IDNA2003 implementation silently punycode-encodes math symbols like '∗' (U+2217).
+        if (hasDisallowedNonAscii(hostBody)) {
+            return AsciiConversionStatus.INVALID_NON_ASCII to null
+        }
+        if (hostBody.isEmpty() ||
+            hostBody.startsWith('.') ||
+            hostBody.contains("..") ||
+            hostBody.any { it == '/' || it == ':' || it == ',' || it == '*' || it.isWhitespace() }
+        ) {
+            return AsciiConversionStatus.INVALID_SYNTAX to null
+        }
+        val asciiBody = try {
+            IDN.toASCII(hostBody, IDN.USE_STD3_ASCII_RULES)
+        } catch (_: Exception) {
+            null
+        }
+        if (asciiBody.isNullOrBlank() || containsNonAscii(asciiBody)) {
+            return AsciiConversionStatus.INVALID_NON_ASCII to null
+        }
+        val asciiCandidate = (if (hasWcPrefix) "*." else "") + asciiBody.trimEnd('.').lowercase(Locale.ROOT)
+        return AsciiConversionStatus.OK to asciiCandidate
+    }
+
+    fun validateDomainInput(input: String, selectedType: DomainType): DomainValidationResult {
+        val trimmed = input.trim()
+        val syntaxFailure = if (selectedType == DomainType.WILDCARD) {
+            DomainValidationResult.InvalidWildcard
+        } else {
+            DomainValidationResult.InvalidDomain
+        }
+        if (trimmed.isEmpty()) return syntaxFailure
+
+        val rawHost = extractRawHost(trimmed)
+            ?: return if (hasDisallowedNonAscii(trimmed)) {
+                DomainValidationResult.InvalidNonAscii
+            } else {
+                syntaxFailure
+            }
+
+        val hadNonAsciiHost = containsNonAscii(rawHost)
+        val (status, asciiCandidate) = toAsciiCandidate(rawHost)
+        if (status == AsciiConversionStatus.INVALID_NON_ASCII) {
+            return DomainValidationResult.InvalidNonAscii
+        }
+        if (status == AsciiConversionStatus.INVALID_SYNTAX || asciiCandidate.isNullOrEmpty()) {
+            return syntaxFailure
+        }
+
+        val isValid = when (selectedType) {
+            DomainType.WILDCARD -> isWildCardEntry(asciiCandidate)
+            DomainType.DOMAIN -> isValidDomain(asciiCandidate)
+        }
+        return if (isValid) {
+            DomainValidationResult.Valid(asciiCandidate, wasIdnConverted = hadNonAsciiHost)
+        } else {
+            syntaxFailure
+        }
+    }
+
+    fun validateDomainOrWildcard(input: String): DomainValidationResult {
+        val selectedType = if (input.trim().startsWith("*.")) {
+            DomainType.WILDCARD
+        } else {
+            DomainType.DOMAIN
+        }
+        return validateDomainInput(input, selectedType)
+    }
+
+    fun previewDomainInput(input: String, selectedType: DomainType): DomainInputFeedback {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || !containsNonAscii(trimmed)) {
+            return DomainInputFeedback.None
+        }
+
+        val rawHost = extractRawHost(trimmed)
+            ?: return if (hasDisallowedNonAscii(trimmed)) {
+                DomainInputFeedback.InvalidNonAscii
+            } else {
+                DomainInputFeedback.None
+            }
+
+        if (!containsNonAscii(rawHost)) {
+            return DomainInputFeedback.None
+        }
+
+        val hostBody = if (rawHost.startsWith("*.")) rawHost.removePrefix("*.") else rawHost
+        if (hasDisallowedNonAscii(hostBody)) {
+            return DomainInputFeedback.InvalidNonAscii
+        }
+
+        return when (val validation = validateDomainInput(trimmed, selectedType)) {
+            is DomainValidationResult.Valid -> {
+                if (validation.wasIdnConverted) {
+                    DomainInputFeedback.IdnConverted(validation.normalizedDomain)
+                } else {
+                    DomainInputFeedback.None
                 }
             }
-
-            // case: plain domain (no schema, no wildcard), eg., example.com
-            else -> trimmedInput
+            DomainValidationResult.InvalidNonAscii -> DomainInputFeedback.InvalidNonAscii
+            DomainValidationResult.InvalidDomain,
+            DomainValidationResult.InvalidWildcard -> DomainInputFeedback.None
         }
+    }
+
+    /**
+     * Extracts and normalizes the host from various input formats, converting valid IDNs to
+     * lowercase ASCII Punycode (`xn--...`) while rejecting non-ASCII lookalike symbols.
+     */
+    fun extractHost(input: String): String? {
+        val rawHost = extractRawHost(input) ?: return null
+        val (status, asciiCandidate) = toAsciiCandidate(rawHost)
+        if (status != AsciiConversionStatus.OK || asciiCandidate.isNullOrEmpty() || asciiCandidate == "*") {
+            return null
+        }
+        return asciiCandidate
     }
 
     // this is to create a custom domain entry where user want to add proxy without any
     // rules set, this is created for the new ui, should be made generic
     fun makeCustomDomain(uid: Int, domain: String): CustomDomain {
         return mkCustomDomain(domain, uid, "", DomainType.DOMAIN, Status.NONE.id)
+    }
+
+    fun buildCustomDomain(
+        domain: String,
+        uid: Int,
+        ips: String = "",
+        type: DomainType,
+        status: Status,
+        proxyId: String = "",
+        proxyCC: String = ""
+    ): CustomDomain {
+        return mkCustomDomain(domain, uid, ips, type, status.id, proxyId, proxyCC)
     }
 
     private fun mkCustomDomain(
@@ -649,8 +946,9 @@ object DomainRulesManager : KoinComponent {
         proxyId: String = "",
         proxyCC: String = ""
     ): CustomDomain {
+        val normalizedDomain = domain.trim().trimEnd('.').lowercase(Locale.ROOT)
         return CustomDomain(
-            domain,
+            normalizedDomain,
             uid,
             ips,
             type.id,

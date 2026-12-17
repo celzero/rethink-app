@@ -24,6 +24,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.celzero.bravedns.data.AppConnection
+import com.celzero.bravedns.data.BlockedRuleCount
 import com.celzero.bravedns.data.DataUsage
 import com.celzero.bravedns.data.DataUsageSummary
 import com.celzero.bravedns.data.RpnConnStatsSummary
@@ -34,6 +35,8 @@ private const val RLOG_COLUMNS =
     "id, 'rethink' as source, appName, uid, 'com.celzero.bravedns' as packageName, usrId, ipAddress, port, protocol, isBlocked, blockedByRule, blocklists, proxyDetails, flag, dnsQuery, timeStamp, connId, downloadBytes, uploadBytes, duration, synack, rpid, message, connType"
 private const val SEARCH_PREDICATE =
     "(appName like :query or ipAddress like :query or dnsQuery like :query or flag like :query or proxyDetails like :query or connId like :query)"
+private const val PROXY_ID_PREDICATE =
+    "(proxyDetails = :proxyId or (',' || proxyDetails || ',') like :csvToken)"
 private const val MERGED_ORDER_BY = "order by timeStamp desc, id desc, source asc"
 
 // Per-arm row cap for merged (UNION ALL) queries. A compound `order by
@@ -244,6 +247,14 @@ interface ConnectionTrackerDAO {
     ): PagingSource<Int, ConnectionTracker>
 
     @Query(
+        "select * from ConnectionTracker where $PROXY_ID_PREDICATE order by id desc"
+    )
+    fun getConnectionsByProxyId(
+        proxyId: String,
+        csvToken: String
+    ): PagingSource<Int, ConnectionTracker>
+
+    @Query(
         "select * from ConnectionTracker where blockedByRule in (:filter) and isBlocked = 1 and (appName like :query or ipAddress like :query or dnsQuery like :query or flag like :query or proxyDetails like :query or connId like :query) order by id desc"
     )
     fun getBlockedConnectionsFiltered(
@@ -351,6 +362,16 @@ interface ConnectionTrackerDAO {
     )
     fun getMergedConnectionTrackerByName(query: String): PagingSource<Int, MergedConnectionLog>
 
+    @Query(
+        "select * from (select $CT_COLUMNS from ConnectionTracker where $PROXY_ID_PREDICATE order by id desc limit $MERGE_SCAN_LIMIT) " +
+            "union all select * from (select $RLOG_COLUMNS from RethinkLog where $PROXY_ID_PREDICATE order by id desc limit $MERGE_SCAN_LIMIT) " +
+            "$MERGED_ORDER_BY"
+    )
+    fun getMergedConnectionsByProxyId(
+        proxyId: String,
+        csvToken: String
+    ): PagingSource<Int, MergedConnectionLog>
+
     @Query("delete from ConnectionTracker") fun clearAllData()
 
     @Query("delete from ConnectionTracker where uid = :uid") fun clearLogsByUid(uid: Int)
@@ -423,8 +444,10 @@ interface ConnectionTrackerDAO {
     )
     fun getTotalUsages(to: Long, meteredTxt: String): DataUsageSummary
 
-    @Query("select blockedByRule from ConnectionTracker where blockedByRule in ('Rule #1B', 'Rule #1F', 'Rule #3', 'Rule #4', 'Rule #5', 'Rule #6', 'Rule #7', 'Http block', 'Universal Lockdown')")
-    fun getBlockedUniversalRulesCount(): List<String>
+    @Query(
+        "select blockedByRule, count(*) as count from ConnectionTracker where blockedByRule in ('Rule #1B', 'Rule #1F', 'Rule #3', 'Rule #4', 'Rule #5', 'Rule #6', 'Rule #7', 'Http block', 'Universal Lockdown') group by blockedByRule"
+    )
+    fun getBlockedUniversalRulesCount(): List<BlockedRuleCount>
 
     @Query("SELECT uid AS uid, '' AS ipAddress, 0 AS port, COUNT(id) AS count, flag AS flag, 0 AS blocked, appName AS appOrDnsName, SUM(downloadBytes) AS downloadBytes, SUM(uploadBytes) AS uploadBytes, SUM(uploadBytes + downloadBytes) AS totalBytes FROM ConnectionTracker WHERE proxyDetails like :wgId AND timeStamp > :to GROUP BY appName ORDER BY totalBytes DESC")
     fun getWgAppNetworkActivity(wgId: String, to: Long): PagingSource<Int, AppConnection>
@@ -545,6 +568,20 @@ interface ConnectionTrackerDAO {
     @Query(
         "SELECT uid, MAX(timeStamp) AS lastBlocked, COUNT(*) AS count FROM ConnectionTracker WHERE isBlocked = 1 and timeStamp > :time GROUP BY uid ORDER BY lastBlocked DESC"
     )
+    suspend fun getAllRecentlyBlockedApps(time: Long): List<BlockedAppResult>
+
+    @Query(
+        "SELECT uid, dnsQuery AS domain, MAX(timeStamp) AS lastBlocked, COUNT(*) AS count " +
+            "FROM ConnectionTracker " +
+            "WHERE isBlocked = 1 AND timeStamp > :time AND dnsQuery IS NOT NULL AND dnsQuery != '' " +
+            "GROUP BY uid, dnsQuery " +
+            "ORDER BY lastBlocked DESC"
+    )
+    suspend fun getAllRecentlyBlockedDomains(time: Long): List<BlockedDomainResult>
+
+    @Query(
+        "SELECT uid, MAX(timeStamp) AS lastBlocked, COUNT(*) AS count FROM ConnectionTracker WHERE isBlocked = 1 and timeStamp > :time GROUP BY uid ORDER BY lastBlocked DESC"
+    )
     fun getRecentlyBlockedAppsPaged(time: Long): PagingSource<Int, BlockedAppResult>
 
     @Query(
@@ -560,6 +597,13 @@ interface ConnectionTrackerDAO {
 
 data class BlockedAppResult(
     val uid: Int,
+    val lastBlocked: Long,
+    val count: Int
+)
+
+data class BlockedDomainResult(
+    val uid: Int,
+    val domain: String,
     val lastBlocked: Long,
     val count: Int
 )

@@ -193,6 +193,15 @@ class WgConfigAdapter(private val context: Context, private val listener: DnsSta
             updateAmneziaChip(config)
             updateHoppingChip(config.id)
             io {
+                ProxyManager.ensureLoaded()
+                val loadedAppsCount = ProxyManager.getAppCountForProxy(ID_WG_BASE + config.id)
+                if (loadedAppsCount != appsCount) {
+                    uiCtx {
+                        if (boundConfig?.id == config.id) {
+                            updateUi(config, loadedAppsCount)
+                        }
+                    }
+                }
                 updateFlag(null, config.id)
             }
         }
@@ -823,7 +832,7 @@ class WgConfigAdapter(private val context: Context, private val listener: DnsSta
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
     private suspend fun uiCtx(f: suspend () -> Unit) {

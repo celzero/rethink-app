@@ -9,62 +9,29 @@
  */
 package com.celzero.bravedns.tv.ui.theme
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 
 /**
- * Tasteful tonal transitions for expressive surfaces.
+ * Flat solid-color surface brushes retained for API compatibility.
  *
- * Deliberately low-contrast washes that read as material depth on the
- * deep base — not decoration, and never neon. Layered use (a tonal
- * base, an indigo bloom, a teal counterweight) is what gives the Home
- * hero its expressive feel; individual washes stay quiet on purpose.
- * Reserve these for the largest content on a screen (home hero,
- * dashboards) — not every card.
+ * Gradients and radial glows are intentionally omitted on TV surfaces to
+ * prevent color banding and visual clutter across television display panels.
  */
 object TvGradients {
-    /** Diagonal indigo-to-card wash for hero panels. */
-    fun hero(): Brush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to TvColors.HeroGradientStart,
-            1f to TvColors.HeroGradientEnd,
-        ),
-    )
+    private val heroBrush: Brush = SolidColor(TvColors.SurfaceContainerHigh)
+    private val transparentBrush: Brush = SolidColor(Color.Transparent)
 
-    /**
-     * Expressive primary tonal layer: an indigo bloom fading to
-     * transparent, anchored to the hero's top-right corner. Layer it
-     * over [hero] inside the hero shape.
-     */
-    fun heroAccent(): Brush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to TvColors.HeroAccentStart,
-            1f to androidx.compose.ui.graphics.Color.Transparent,
-        ),
-        start = Offset(1f, 0f),
-        end = Offset(0f, 1f),
-    )
+    /** Flat elevated graphite fill for hero panels. */
+    fun hero(): Brush = heroBrush
 
-    /**
-     * Secondary tonal layer: a teal wash fading to transparent,
-     * anchored to the hero's bottom-left corner — offset from
-     * [heroAccent] so the two overlapping fades read as depth rather
-     * than two flat colors.
-     */
-    fun tealAccent(): Brush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to TvColors.TealAccentStart,
-            1f to androidx.compose.ui.graphics.Color.Transparent,
-        ),
-        start = Offset(0f, 1f),
-        end = Offset(1f, 0f),
-    )
+    /** Transparent no-op retained for call-site compatibility. */
+    fun heroAccent(): Brush = transparentBrush
 
-    /** Gentle vertical wash for full-screen headers. */
-    fun header(): Brush = Brush.verticalGradient(
-        colorStops = arrayOf(
-            0f to TvColors.HeroGradientStart.copy(alpha = 0.7f),
-            1f to TvColors.HeroGradientEnd.copy(alpha = 0f),
-        ),
-    )
+    /** Transparent no-op retained for call-site compatibility. */
+    fun tealAccent(): Brush = transparentBrush
+
+    /** Transparent no-op retained for call-site compatibility. */
+    fun header(): Brush = transparentBrush
 }

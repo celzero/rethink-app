@@ -19,6 +19,7 @@ import android.content.Context
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.RemoteBlocklistPacksMap
 import com.celzero.bravedns.database.RemoteBlocklistPacksMapDao
+import com.celzero.bravedns.database.RethinkRemoteFileTagDao
 import com.celzero.bravedns.download.AppDownloadManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.RethinkBlocklistManager
@@ -40,6 +41,7 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
     private val persistentState by inject<PersistentState>()
     private val appDownloadManager by inject<AppDownloadManager>()
     private val remoteBlocklistPacksMapDao by inject<RemoteBlocklistPacksMapDao>()
+    private val remoteFileTagDao by inject<RethinkRemoteFileTagDao>()
     private val applicationContext by inject<Context>()
 
     fun hasBlocklists(): Boolean {
@@ -65,28 +67,43 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
         return remoteBlocklistPacksMapDao.getTagsList()
     }
 
-    // Entry-point selection: DB flags once they exist (authoritative after
-    // the first toggle or a pending apply), else decoded from the RDNS Plus
-    // endpoint URL stamp. Returns null when the selection cannot be
-    // determined (no endpoint, or the Go resolver is down and a nonempty
-    // stamp decodes as empty); empty set means a genuinely empty stamp.
+    // Pending edits are authoritative; otherwise the endpoint is authoritative.
+    // Never interpret an undecodable nonempty stamp as an empty selection.
     suspend fun initialTags(): Set<Int>? {
         val dbTags = RethinkBlocklistManager.getSelectedFileTagsRemote().toSet()
-        // rows exist: the persisted selection is authoritative even when empty
-        if (RethinkBlocklistManager.hasRemoteFileTags()) return dbTags
+        if (persistentState.rdnsPlusApplyPending) {
+            return resolveRdnsInitialTags(dbTags, null, true, emptySet())
+        }
         val endpoint = appConfig.getRethinkPlusEndpoint() ?: return null
         val stamp = Utilities.getRemoteBlocklistStamp(endpoint.url)
-        if (stamp.isEmpty()) return emptySet()
-        val tags = RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE)
-        if (tags.isEmpty()) return null
-        // DB is empty here, so sync the endpoint selection into it before
-        // any toggle read-back; keeps toggles from dropping stamp-only tags.
-        RethinkBlocklistManager.updateFiletagsRemote(tags, 1)
+        val decoded = if (stamp.isEmpty()) emptySet() else {
+            RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE)
+                .ifEmpty { null }
+        }
+        val available = remoteFileTagDao.getAllTags().map { it.value }.toSet()
+        val tags = resolveRdnsInitialTags(dbTags, decoded, false, available) ?: return null
+        if (dbTags != tags) restoreTags(tags)
         return tags
+    }
+
+    internal fun resolveRdnsInitialTags(
+        stored: Set<Int>,
+        endpoint: Set<Int>?,
+        pending: Boolean,
+        available: Set<Int>,
+    ): Set<Int>? {
+        if (pending) return stored
+        return endpoint?.takeIf { available.containsAll(it) }
     }
 
     // Persists the pack's tags, then returns the re-read selection set
     // (DB is the source of truth after the first toggle, same as phone).
+    suspend fun ensureRethinkPlusActive() {
+        if (!appConfig.isRethinkDnsPlusConnected()) {
+            appConfig.enableRethinkDnsPlus()
+        }
+    }
+
     suspend fun toggle(tagIds: List<Int>, selected: Boolean): Set<Int> {
         RethinkBlocklistManager.updateFiletagsRemote(tagIds.toSet(), if (selected) 1 else 0)
         return RethinkBlocklistManager.getSelectedFileTagsRemote().toSet()
@@ -97,7 +114,10 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
     // Returns false when the stamp cannot be encoded (RDNS/Go resolver
     // unavailable, e.g. VPN stopped); the selection stays persisted and a
     // later apply succeeds. An empty selection yields the bare base URL.
-    suspend fun apply(tags: Set<Int>): Boolean {
+    suspend fun apply(tags: Set<Int>, activateEndpoint: Boolean = true): Boolean {
+        if (activateEndpoint || appConfig.isRethinkDnsPlusConnected()) {
+            ensureRethinkPlusActive()
+        }
         val endpoint = appConfig.getRethinkPlusEndpoint() ?: return false
         val stamp = RethinkBlocklistManager.getStamp(tags, RethinkBlocklistType.REMOTE)
         if (stamp.isEmpty() && tags.isNotEmpty()) return false
@@ -107,9 +127,63 @@ internal object RdnsPlusBlocklistStore : KoinComponent {
         } else {
             Constants.RETHINK_BASE_URL_SKY
         }
-        val count = RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE).size
+        val count = if (stamp.isEmpty()) {
+            0
+        } else {
+            RethinkBlocklistManager.getTagsFromStamp(stamp, RethinkBlocklistType.REMOTE)
+                .size
+                .takeIf { it > 0 } ?: tags.size
+        }
         appConfig.updateRethinkEndpoint(Constants.RETHINK_DNS_PLUS, baseUrl + stamp, count)
-        appConfig.enableRethinkDnsPlus()
+        if (activateEndpoint || appConfig.isRethinkDnsPlusConnected()) {
+            appConfig.enableRethinkDnsPlus()
+        }
         return true
+    }
+
+    // -- D5: blocklist update check / update / re-download --
+
+    fun versionLabel(): String? {
+        val ts = persistentState.remoteBlocklistTimestamp
+        return if (ts == Constants.INIT_TIME_MS) {
+            null
+        } else {
+            Utilities.convertLongToTime(ts, Constants.TIME_FORMAT_2)
+        }
+    }
+
+    fun updateAvailable(): Boolean {
+        val newest = persistentState.newestRemoteBlocklistTimestamp
+        return newest != Constants.INIT_TIME_MS &&
+            newest > persistentState.remoteBlocklistTimestamp
+    }
+
+    suspend fun checkUpdate() {
+        appDownloadManager.isDownloadRequired(RethinkBlocklistManager.DownloadType.REMOTE)
+    }
+
+    suspend fun download(update: Boolean): Boolean {
+        return appDownloadManager.downloadRemoteBlocklist(
+            persistentState.remoteBlocklistTimestamp,
+            isRedownload = !update,
+        )
+    }
+
+    // -- D8/D9: advanced per-blocklist helpers --
+
+    suspend fun setTag(value: Int, on: Boolean) {
+        ensureRethinkPlusActive()
+        RethinkBlocklistManager.updateFiletagsRemote(setOf(value), if (on) 1 else 0)
+    }
+
+    suspend fun selectedTags(): Set<Int> = RethinkBlocklistManager.getSelectedFileTagsRemote().toSet()
+
+    suspend fun clearSelection() {
+        RethinkBlocklistManager.clearTagsSelectionRemote()
+    }
+
+    suspend fun restoreTags(tags: Set<Int>) {
+        RethinkBlocklistManager.clearTagsSelectionRemote()
+        RethinkBlocklistManager.updateFiletagsRemote(tags, 1)
     }
 }

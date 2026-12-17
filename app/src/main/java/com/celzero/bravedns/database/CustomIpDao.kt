@@ -36,9 +36,25 @@ interface CustomIpDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun insert(customIp: CustomIp)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun insertAll(customIps: List<CustomIp>)
+
     @Delete fun delete(customIp: CustomIp)
 
     @Delete fun deleteAll(customIp: List<CustomIp>)
+
+    @Transaction
+    fun replaceRulesInChunks(
+        toDelete: List<CustomIp>,
+        toInsert: List<CustomIp>,
+        chunkSize: Int = 2_500
+    ) {
+        if (toDelete.isNotEmpty()) {
+            toDelete.chunked(chunkSize).forEach { deleteAll(it) }
+        }
+        if (toInsert.isNotEmpty()) {
+            toInsert.chunked(chunkSize).forEach { insertAll(it) }
+        }
+    }
 
     @Transaction
     @Query("select * from CustomIp order by uid")
@@ -83,6 +99,9 @@ interface CustomIpDao {
     )
     fun observeRulesByUid(uid: Int): Flow<List<CustomIp>>
 
+    @Query("select * from CustomIp where isActive = 1 order by modifiedDateTime desc")
+    fun observeAllActiveRules(): Flow<List<CustomIp>>
+
     @Query("select count(*) from CustomIp where uid = $UID_EVERYBODY and isActive = 1")
     fun getBlockedConnectionsCount(): Int
 
@@ -118,6 +137,18 @@ interface CustomIpDao {
         insertOrReplaceWithNewUid(uid, newUid)
         // Then delete the original entries
         deleteRulesByUid(uid)
+    }
+
+    @Transaction
+    fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        pairs.forEachIndexed { index, (oldUid, _) ->
+            val tempUid = tempBase - index
+            updateUid(oldUid, tempUid)
+        }
+        pairs.forEachIndexed { index, (_, newUid) ->
+            val tempUid = tempBase - index
+            updateUid(tempUid, newUid)
+        }
     }
 
     @Query("""

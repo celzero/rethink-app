@@ -763,6 +763,7 @@ class VpnServerAdapter(
                     key, ROUTED_APP_STACK_SIZE
                 )
                 val config = RpnProxyManager.getCountryConfigByKey(group.key)
+                ProxyManager.ensureLoaded()
                 val apps = ProxyManager.getAppCountForProxy(Backend.RpnWin + group.key)
 
                 val iconEntries = recents.map { ct ->
@@ -902,6 +903,7 @@ class VpnServerAdapter(
             b.appsActionContainer.visibility = View.INVISIBLE
             io {
                 val config = RpnProxyManager.getCountryConfigByKey(group.key)
+                ProxyManager.ensureLoaded()
                 val apps = ProxyManager.getAppCountForProxy(Backend.RpnWin + group.key)
                 uiCtx {
                     if (!b.root.isAttachedToWindow) return@uiCtx

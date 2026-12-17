@@ -19,18 +19,31 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteFullException
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SimpleSQLiteQuery
-import androidx.work.Worker
+import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.CREATED_TIME
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_ERROR_REASON
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_INCLUDE_LOGS
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_LOGS_SKIPPED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_BACKUP_DB_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_BACKUP_WRITE_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_BACKUP_ZIP_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_INVALID_INPUT
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_PREFS_FAILED
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_STORAGE_FULL
+import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_UNKNOWN
 import com.celzero.bravedns.backup.BackupHelper.Companion.METADATA_FILENAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.PACKAGE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FILE_NAME
@@ -39,13 +52,16 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
 import com.celzero.bravedns.backup.BackupHelper.Companion.deleteResidue
 import com.celzero.bravedns.backup.BackupHelper.Companion.getFileNameFromPath
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
-import com.celzero.bravedns.backup.BackupHelper.Companion.startVpn
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
+import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.WireguardConfigFileManager
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.util.Utilities
-import com.celzero.bravedns.util.Utilities.copyWithStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.BufferedInputStream
@@ -54,70 +70,75 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
 import java.io.ObjectOutputStream
-import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 // ref:
 // https://gavingt.medium.com/refactoring-my-backup-and-restore-feature-to-comply-with-scoped-storage-e2b6c792c3b
 class BackupAgent(val context: Context, workerParams: WorkerParameters) :
-    Worker(context, workerParams), KoinComponent {
+    CoroutineWorker(context, workerParams), KoinComponent {
 
     var filesPathToZip: MutableList<String> = ArrayList()
     private val persistentState by inject<PersistentState>()
     private val appDatabase by inject<AppDatabase>()
     private val logDatabase by inject<LogDatabase>()
+    private var errorReason: String = ERR_UNKNOWN
+    private var logsSkipped: Boolean = false
 
     companion object {
         const val TAG = "BackupExport"
 
         // buffer size for zipping backup files
         private const val BUFFER_SIZE = 80000
+        private const val CHECKPOINT_RETRY_COUNT = 3
+        private const val CHECKPOINT_RETRY_DELAY_MS = 100L
     }
 
-    override fun doWork(): Result {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val backupFileUri = inputData.getString(DATA_BUILDER_BACKUP_URI)?.toUri()
         val backupFilePath = inputData.getString(DATA_BUILDER_BACKUP_PATH)
+        val includeLogs = inputData.getBoolean(DATA_INCLUDE_LOGS, false)
         if (backupFileUri == null && backupFilePath == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup file uri and path are null, return failure")
-            return Result.failure()
+            return@withContext Result.failure(workDataOf(DATA_ERROR_REASON to ERR_INVALID_INPUT))
         }
 
         Logger.d(
             LOG_TAG_BACKUP_RESTORE,
-            "begin backup process with file uri: $backupFileUri, path: $backupFilePath"
+            "begin backup process with file uri: $backupFileUri, path: $backupFilePath, includeLogs: $includeLogs"
         )
-        val isBackupSucceed = startBackupProcess(backupFileUri, backupFilePath)
+        val isBackupSucceed = startBackupProcess(backupFileUri, backupFilePath, includeLogs)
 
         Logger.i(
             LOG_TAG_BACKUP_RESTORE,
-            "completed backup process, is backup successful? $isBackupSucceed"
+            "completed backup process, is backup successful? $isBackupSucceed, logsSkipped? $logsSkipped"
         )
         // the vpn was never stopped and the databases were never closed during the
-        // backup, so there is no state to restore here
-        startVpn(context)
-        return if (isBackupSucceed) {
-            Result.success()
+        // backup, so leave the tunnel in whatever state the user had it
+        if (isBackupSucceed) {
+            Result.success(workDataOf(DATA_LOGS_SKIPPED to logsSkipped))
         } else {
-            Result.failure()
+            Result.failure(workDataOf(DATA_ERROR_REASON to errorReason))
         }
     }
 
-    private fun startBackupProcess(backupFileUri: Uri?, backupFilePath: String? = null): Boolean {
+    private suspend fun startBackupProcess(
+        backupFileUri: Uri?,
+        backupFilePath: String? = null,
+        includeLogs: Boolean = false
+    ): Boolean {
         var processCompleted: Boolean
+        val tempDir = getTempDir(context)
         try {
             // note: the vpn is NOT stopped and the Room instances are NOT closed for a
             // backup; snapshotDatabase() takes a consistent copy of the live databases.
-            val tempDir = getTempDir(context)
-
             val prefsBackupFile = File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME)
 
             Logger.d(
-                    LOG_TAG_BACKUP_RESTORE,
-                    "backup process, temp file dir: ${tempDir.path}, prefs backup file: ${prefsBackupFile.path}"
-                )
+                LOG_TAG_BACKUP_RESTORE,
+                "backup process, temp file dir: ${tempDir.path}, prefs backup file: ${prefsBackupFile.path}"
+            )
             processCompleted = saveSharedPreferencesToFile(context, prefsBackupFile)
 
             if (processCompleted) {
@@ -127,10 +148,11 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                     LOG_TAG_BACKUP_RESTORE,
                     "failed to add shared pref to temp backup dir, return failure"
                 )
+                errorReason = ERR_PREFS_FAILED
                 return false
             }
 
-            processCompleted = saveDatabasesToFile(tempDir.path)
+            processCompleted = saveDatabasesToFile(tempDir.path, includeLogs)
 
             if (processCompleted) {
                 Logger.d(LOG_TAG_BACKUP_RESTORE, "database backup is added to the temp dir")
@@ -152,11 +174,15 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 Logger.d(LOG_TAG_BACKUP_RESTORE, "metadata is added to the temp dir")
             } else {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create metadata file, return failure")
+                if (errorReason == ERR_UNKNOWN) errorReason = ERR_BACKUP_WRITE_FAILED
                 return false
             }
 
             return zipAndCopyToDestination(tempDir, backupFileUri, backupFilePath)
         } catch (e: Exception) {
+            if (isStorageFullError(e)) {
+                errorReason = ERR_STORAGE_FULL
+            }
             Logger.crash(
                 LOG_TAG_BACKUP_RESTORE,
                 "exception during backup process, reason? ${e.message}",
@@ -168,15 +194,15 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 val file = File(filePath)
                 deleteResidue(file)
             }
+            Utilities.deleteRecursive(File(tempDir, BACKUP_WG_DIR))
             filesPathToZip.clear()
         }
     }
 
-    private fun backupWireGuardConfig(tempDir: File): Boolean {
-        // get all the wireguard config from the database,
-        // loop through them and get the path from the database
-        // create a copy of a encrypted file to normal file in the temp dir
-        // add the file to the zip list
+    private suspend fun backupWireGuardConfig(tempDir: File): Boolean {
+        // get all the wireguard config from cache or database,
+        // copy plaintext configs (decrypting legacy encrypted configs if needed) into temp dir,
+        // and add them to the zip list
 
         Logger.d(LOG_TAG_BACKUP_RESTORE, "init backup wireguard configs")
         val dir = File(tempDir, BACKUP_WG_DIR)
@@ -186,24 +212,39 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
 
         try {
-            val mappings = WireguardManager.getAllMappings()
-            mappings.forEach { m ->
-                val file = File(m.configPath)
+            val mappings = WireguardManager.getAllMappings().map { it.id to it.configPath }
+                .ifEmpty {
+                    appDatabase.wgConfigFilesDAO().getWgConfigs().map { it.id to it.configPath }
+                }
+            mappings.forEach { (id, configPath) ->
+                val file = File(configPath)
                 if (!file.exists()) {
-                    Logger.w(LOG_TAG_BACKUP_RESTORE, "wg config file missing for ${m.id}, ${m.configPath}")
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "wg config file missing for $id, $configPath")
                     return@forEach
                 }
-                val content = file.readText(Charsets.UTF_8)
+                val content = if (WireguardConfigFileManager.isPlaintextConfig(file)) {
+                    file.readText(Charsets.UTF_8)
+                } else {
+                    try {
+                        EncryptedFileManager.readByteArray(context, file).toString(Charsets.UTF_8)
+                    } catch (e: Exception) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "cannot decrypt wg config $id; omitting from backup: ${e.message}"
+                        )
+                        return@forEach
+                    }
+                }
                 if (content.isNotEmpty()) {
-                    val tmpWgFile = File(dir, "${m.id}.conf")
-                    tmpWgFile.writer().use { writer ->
+                    val tmpWgFile = File(dir, "$id.conf")
+                    tmpWgFile.writer(Charsets.UTF_8).use { writer ->
                         writer.write(content)
                         writer.flush()
                     }
                     filesPathToZip.add(tmpWgFile.absolutePath)
-                    Logger.v(LOG_TAG_BACKUP_RESTORE, "wg ${m.id}.conf added to backup, path: ${tmpWgFile.path}")
+                    Logger.v(LOG_TAG_BACKUP_RESTORE, "wg $id.conf added to backup, path: ${tmpWgFile.path}")
                 } else {
-                    Logger.w(LOG_TAG_BACKUP_RESTORE, "empty config for ${m.id}, ${m.configPath}")
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "empty config for $id, $configPath")
                 }
             }
             return true
@@ -243,7 +284,8 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
     }
 
     private fun backupMetadata(): String {
-        return "$VERSION:${persistentState.appVersion}|$PACKAGE_NAME:${context.packageName}|$CREATED_TIME:${SystemClock.elapsedRealtime()}"
+        val version = persistentState.appVersion.takeIf { it > 0 } ?: BuildConfig.BASE_VERSION_CODE
+        return "$VERSION:$version|$PACKAGE_NAME:${context.packageName}|$CREATED_TIME:${SystemClock.elapsedRealtime()}"
     }
 
     private fun zipAndCopyToDestination(tempDir: File, destUri: Uri?, destPath: String?): Boolean {
@@ -256,6 +298,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
 
         if (!bZipSucceeded) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup zip failed, do not proceed")
+            if (errorReason == ERR_UNKNOWN) errorReason = ERR_BACKUP_ZIP_FAILED
             return false
         }
 
@@ -263,58 +306,82 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         try {
             // file-path fallback: destination is an app-accessible plain file, no SAF
             if (destPath != null) {
-                val copySucceeded = FileInputStream(tempZipFile).use { input ->
-                    FileOutputStream(File(destPath)).use { output -> copyWithStream(input, output) }
+                FileInputStream(tempZipFile).use { input ->
+                    FileOutputStream(File(destPath)).use { output ->
+                        input.copyTo(output, BUFFER_SIZE)
+                    }
                 }
-                return if (copySucceeded) {
-                    Logger.i(
-                        LOG_TAG_BACKUP_RESTORE,
-                        "Copy completed, delete the temp dir ${tempZipFile.path}"
-                    )
-                    true
-                } else {
-                    Logger.w(LOG_TAG_BACKUP_RESTORE, "copy failed to destination file, path: $destPath")
-                    false
-                }
-            }
-
-            val dest = destUri ?: return false
-            val zipFileUri: Uri = Uri.fromFile(tempZipFile)
-            val inputStream: InputStream =
-                context.contentResolver.openInputStream(zipFileUri) ?: return false
-            val outputStream: OutputStream =
-                context.contentResolver.openOutputStream(dest) ?: return false
-
-            // streams, not files: no write access to the destination dir
-            val copySucceeded: Boolean = copyWithStream(inputStream, outputStream)
-            return if (copySucceeded) {
                 Logger.i(
                     LOG_TAG_BACKUP_RESTORE,
                     "Copy completed, delete the temp dir ${tempZipFile.path}"
                 )
-                true
-            } else {
-                Logger.w(
-                    LOG_TAG_BACKUP_RESTORE,
-                    "copy failed to destination dir, path: ${zipFileUri.path}"
-                )
-                false
+                return true
             }
+
+            val dest = destUri ?: run {
+                errorReason = ERR_INVALID_INPUT
+                return false
+            }
+            val outputStream = context.contentResolver.openOutputStream(dest) ?: run {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to open output stream for $dest")
+                errorReason = ERR_BACKUP_WRITE_FAILED
+                return false
+            }
+            FileInputStream(tempZipFile).use { input ->
+                outputStream.use { output ->
+                    input.copyTo(output, BUFFER_SIZE)
+                }
+            }
+            Logger.i(
+                LOG_TAG_BACKUP_RESTORE,
+                "Copy completed, delete the temp dir ${tempZipFile.path}"
+            )
+            return true
+        } catch (e: Exception) {
+            errorReason = if (isStorageFullError(e)) ERR_STORAGE_FULL else ERR_BACKUP_WRITE_FAILED
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "copy failed to destination ($destUri / $destPath): ${e.message}",
+                e
+            )
+            return false
         } finally {
             deleteResidue(tempZipFile)
         }
     }
 
-    private fun saveDatabasesToFile(path: String): Boolean {
+    private suspend fun saveDatabasesToFile(path: String, includeLogs: Boolean): Boolean {
+        val tempDir = File(path)
         // snapshot the live databases without ever closing them
-        if (!snapshotDatabase(appDatabase, AppDatabase.DATABASE_NAME, File(path))) return false
-        if (!snapshotDatabase(logDatabase, LogDatabase.LOGS_DATABASE_NAME, File(path))) return false
+        if (!snapshotDatabase(appDatabase, AppDatabase.DATABASE_NAME, tempDir, isOptional = false)) {
+            if (errorReason == ERR_UNKNOWN) errorReason = ERR_BACKUP_DB_FAILED
+            return false
+        }
+        if (includeLogs) {
+            if (!snapshotDatabase(logDatabase, LogDatabase.LOGS_DATABASE_NAME, tempDir, isOptional = true)) {
+                logsSkipped = true
+                deleteResidue(File(tempDir, LogDatabase.LOGS_DATABASE_NAME))
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "log database snapshot failed; skipping logs so settings backup still succeeds"
+                )
+            }
+        }
         return true
     }
 
     // VACUUM INTO (sqlite >= 3.27, first shipped in Android 10 / API 29) writes a
     // consistent, fully checkpointed snapshot of the live database to a new file
-    private fun snapshotDatabase(db: RoomDatabase, dbName: String, tempDir: File): Boolean {
+    private suspend fun snapshotDatabase(
+        db: RoomDatabase,
+        dbName: String,
+        tempDir: File,
+        isOptional: Boolean
+    ): Boolean {
+        if (!tempDir.exists() && !tempDir.mkdirs()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create snapshot temp dir: ${tempDir.path}")
+            return false
+        }
         val dest = File(tempDir, dbName)
         if (dest.exists() && !dest.delete()) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to delete stale snapshot: ${dest.path}")
@@ -322,13 +389,21 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
         try {
             db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(dest.path))
-            Logger.i(
-                LOG_TAG_BACKUP_RESTORE,
-                "$dbName snapshotted via VACUUM INTO, size: ${dest.length()}"
-            )
-            filesPathToZip.add(dest.absolutePath)
-            return true
+            if (dest.exists() && AppDatabase.isValidSQLiteFile(dest)) {
+                Logger.i(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "$dbName snapshotted via VACUUM INTO, size: ${dest.length()}"
+                )
+                filesPathToZip.add(dest.absolutePath)
+                return true
+            }
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "VACUUM INTO produced invalid file for $dbName")
+            deleteResidue(dest)
         } catch (e: Exception) {
+            if (!isOptional && isStorageFullError(e)) {
+                errorReason = ERR_STORAGE_FULL
+            }
+            deleteResidue(dest)
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
                 "VACUUM INTO failed for $dbName, falling back to checkpoint+copy: ${e.message}",
@@ -336,11 +411,24 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             )
         }
         return try {
-            db.openHelper.writableDatabase
-                .query(SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)"))
-                .use { it.moveToFirst() }
+            var checkpointClean = checkpointWal(db, "TRUNCATE")
+            if (!checkpointClean && !isOptional) {
+                checkpointClean = checkpointWal(db, "FULL")
+            }
+            if (!checkpointClean) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "wal_checkpoint remained busy for $dbName; refusing partial copy"
+                )
+                return false
+            }
             if (!Utilities.copy(context.getDatabasePath(dbName).path, dest.path)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to copy $dbName after checkpoint")
+                deleteResidue(dest)
+                false
+            } else if (!AppDatabase.isValidSQLiteFile(dest)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "copied snapshot for $dbName is not valid SQLite")
+                deleteResidue(dest)
                 false
             } else {
                 Logger.i(
@@ -351,9 +439,44 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 true
             }
         } catch (e: Exception) {
+            if (!isOptional && isStorageFullError(e)) {
+                errorReason = ERR_STORAGE_FULL
+            }
+            deleteResidue(dest)
             Logger.w(LOG_TAG_BACKUP_RESTORE, "checkpoint+copy failed for $dbName: ${e.message}", e)
             false
         }
+    }
+
+    private suspend fun checkpointWal(db: RoomDatabase, mode: String): Boolean {
+        repeat(CHECKPOINT_RETRY_COUNT) { attempt ->
+            val busy = db.openHelper.writableDatabase
+                .query(SimpleSQLiteQuery("PRAGMA wal_checkpoint($mode)"))
+                .use { cursor ->
+                    if (cursor.moveToFirst() && cursor.columnCount > 0) cursor.getInt(0) else 0
+                }
+            if (busy == 0) return true
+            if (attempt < CHECKPOINT_RETRY_COUNT - 1) {
+                delay(CHECKPOINT_RETRY_DELAY_MS)
+            }
+        }
+        return false
+    }
+
+    private fun isStorageFullError(e: Throwable?): Boolean {
+        var current = e
+        while (current != null) {
+            if (current is SQLiteFullException) return true
+            val msg = current.message.orEmpty()
+            if (msg.contains("ENOSPC", ignoreCase = true) ||
+                msg.contains("No space left", ignoreCase = true) ||
+                msg.contains("database or disk is full", ignoreCase = true)
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     private fun zip(files: List<String>, zipDirectory: String): Boolean {
@@ -376,6 +499,9 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             Logger.i(LOG_TAG_BACKUP_RESTORE, "zipped ${files.size} files to $outputFileName")
             true
         } catch (e: Exception) {
+            if (isStorageFullError(e)) {
+                errorReason = ERR_STORAGE_FULL
+            }
             Logger.e(LOG_TAG_BACKUP_RESTORE, "error while adding files to zip dir, ${e.message}", e)
             false
         }
@@ -389,8 +515,17 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
 
         try {
             output = ObjectOutputStream(FileOutputStream(prefFile))
-            val allPrefs = sharedPrefs.all
-            output.writeObject(allPrefs)
+            val exportablePrefs =
+                HashMap(
+                    sharedPrefs.all.filterKeys { key ->
+                        !key.contains("androidx.security", ignoreCase = true) &&
+                            !key.contains("keyset", ignoreCase = true) &&
+                            !key.contains("master_key", ignoreCase = true) &&
+                            key !in RestoreAgent.DEVICE_LOCAL_PREF_KEYS &&
+                            key != BackupHelper.PREF_PENDING_POST_RESTORE
+                    }
+                )
+            output.writeObject(exportablePrefs)
         } catch (e: Exception) {
             Logger.crash(LOG_TAG_BACKUP_RESTORE, "exception during shared pref backup, ${e.message}", e)
             return false

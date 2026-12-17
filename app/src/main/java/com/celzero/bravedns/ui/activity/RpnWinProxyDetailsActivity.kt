@@ -92,6 +92,7 @@ class RpnWinProxyDetailsActivity: BaseActivity(R.layout.activity_rpn_win_proxy_d
         // get ips which are part of this proxy
         // get domains which are part of this proxy
         io {
+            ProxyManager.ensureLoaded()
             val apps = ProxyManager.getAppsCountForProxy(cc)
             val ipCount = IpRulesManager.getRulesCountByCC(cc)
             val domainCount = DomainRulesManager.getRulesCountByCC(cc)

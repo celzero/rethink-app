@@ -1,10 +1,13 @@
 package com.celzero.bravedns.database
 
+import com.celzero.bravedns.data.BlockedRuleCount
 import com.celzero.bravedns.data.ConnectionSummary
 import com.celzero.bravedns.service.PersistentState
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.koin.core.context.startKoin
@@ -79,5 +82,17 @@ class ConnectionTrackerRepositoryTest {
         coVerify {
             connectionTrackerDAO.updateSummary("1", "p1", "r1", 100, 50, 10, 5, "msg")
         }
+    }
+
+    @Test
+    fun `getBlockedUniversalRulesCount maps DAO aggregates by rule id`() = runBlocking {
+        every { connectionTrackerDAO.getBlockedUniversalRulesCount() } returns listOf(
+            BlockedRuleCount("Rule #3", 12),
+            BlockedRuleCount("Http block", 5)
+        )
+
+        val result = repository.getBlockedUniversalRulesCount()
+
+        assertEquals(mapOf("Rule #3" to 12, "Http block" to 5), result)
     }
 }

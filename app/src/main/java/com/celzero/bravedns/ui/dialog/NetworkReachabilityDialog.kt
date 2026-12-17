@@ -430,7 +430,7 @@ class NetworkReachabilityDialog(activity: Activity,
 
     private fun selectToggleBtnUi(mb: MaterialButton) {
         mb.backgroundTintList = ColorStateList.valueOf(UIUtils.fetchToggleBtnColors(context, R.color.accentGood))
-        mb.setTextColor(UIUtils.fetchColor(context, R.attr.homeScreenHeaderTextColor))
+        mb.setTextColor(UIUtils.fetchColor(context, R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(mb: MaterialButton) {

@@ -44,23 +44,6 @@ import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.database.SubscriptionStatus
-import com.celzero.bravedns.iab.InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
-import com.celzero.bravedns.iab.InAppBillingHandler.ONE_TIME_PRODUCT_5YRS
-import com.celzero.bravedns.iab.InAppBillingHandler.UNACK_ESCALATION_THRESHOLD
-import com.celzero.bravedns.iab.InAppBillingHandler.cancelPlaySubscription
-import com.celzero.bravedns.iab.InAppBillingHandler.getObfuscatedDeviceId
-import com.celzero.bravedns.iab.InAppBillingHandler.getRemainingDaysForInApp
-import com.celzero.bravedns.iab.InAppBillingHandler.getRemainingDaysForInAppSuspend
-import com.celzero.bravedns.iab.InAppBillingHandler.handleConflict409
-import com.celzero.bravedns.iab.InAppBillingHandler.handlePurchase
-import com.celzero.bravedns.iab.InAppBillingHandler.purchasesLiveData
-import com.celzero.bravedns.iab.InAppBillingHandler.queryProductDetails
-import com.celzero.bravedns.iab.InAppBillingHandler.queryUtils
-import com.celzero.bravedns.iab.InAppBillingHandler.registerDevice
-import com.celzero.bravedns.iab.InAppBillingHandler.revokeSubscription
-import com.celzero.bravedns.iab.InAppBillingHandler.serverApiErrorLiveData
-import com.celzero.bravedns.iab.InAppBillingHandler.startStateObserver
-import com.celzero.bravedns.iab.InAppBillingHandler.updateUIForState
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.getEntitlementDetails
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.getExpiryFromPayload
@@ -76,6 +59,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -98,6 +82,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -260,8 +245,15 @@ object InAppBillingHandler : KoinComponent {
      * Active transitions that occur during extend-mode purchases where the subscription state
      * does not change.
      */
-    private val _oneTimePurchaseCompletedFlow = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    private val _oneTimePurchaseCompletedFlow = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
     val oneTimePurchaseCompletedFlow: SharedFlow<Unit> = _oneTimePurchaseCompletedFlow.asSharedFlow()
+
+    /**
+     * Emits when an unacknowledged INAPP (one-time) purchase is recorded as pending below
+     * the server-ack escalation threshold so extend-mode observers start Play status polling.
+     */
+    private val _oneTimePurchasePendingFlow = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    val oneTimePurchasePendingFlow: SharedFlow<Unit> = _oneTimePurchasePendingFlow.asSharedFlow()
 
     private val subscriptionStateMachine: SubscriptionStateMachineV2 by inject()
 
@@ -271,6 +263,51 @@ object InAppBillingHandler : KoinComponent {
         }
     )
     private val purchaseFlowTimeoutJob = AtomicReference<Job?>(null)
+    private val preFlightPurchaseLaunchCount = AtomicInteger(0)
+
+    /**
+     * True while a coroutine is actively preparing to launch Play's billing sheet
+     * (product fetch / identity resolution / `launchBillingFlow`).
+     */
+    fun isPreFlightPurchaseLaunchActive(): Boolean = preFlightPurchaseLaunchCount.get() > 0
+
+    /**
+     * Reconciles a potentially abandoned [SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated]
+     * state (for example when Play's billing sheet dropped `onPurchasesUpdated`).
+     *
+     * Queries Google Play first so any completed or pending purchase is never lost; only
+     * reverts the state machine via [SubscriptionStateMachineV2.purchaseFlowCancelled] if
+     * the state is still [SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated]
+     * and no pre-flight purchase launch coroutine is active.
+     *
+     * @return `true` if a stale `PurchaseInitiated` state was reverted, `false` otherwise.
+     */
+    suspend fun reconcileStalePurchaseInitiated(): Boolean {
+        val mname = "reconcileStalePurchaseInitiated"
+        if (subscriptionStateMachine.currentMachineState() !is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated) {
+            return false
+        }
+        if (isPreFlightPurchaseLaunchActive()) {
+            return false
+        }
+        refreshPurchasesAwait(listOf(ProductType.SUBS, ProductType.INAPP), timeoutMs = 5_000L)
+        if (isPreFlightPurchaseLaunchActive()) {
+            return false
+        }
+        if (subscriptionStateMachine.currentMachineState() !is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated) {
+            return false
+        }
+        log(mname, "PurchaseInitiated remained stale after Play refresh; reverting state")
+        withContext(NonCancellable) {
+            try {
+                subscriptionStateMachine.purchaseFlowCancelled()
+            } catch (e: Exception) {
+                loge(mname, "err cancelling stale PurchaseInitiated: ${e.message}", e)
+            }
+        }
+        cancelPurchaseFlowTimeout()
+        return true
+    }
 
     private fun schedulePurchaseFlowTimeout() {
         purchaseFlowTimeoutJob.getAndSet(billingScope.launch {
@@ -769,13 +806,6 @@ object InAppBillingHandler : KoinComponent {
                                 "completed",
                                 "count=${purchasesList?.size ?: 0}"
                             )
-
-                            // Emit so extend-mode observers can detect INAPP purchase success
-                            // even when the subscription state machine stays in Active (no StateFlow
-                            // re-emission for same-state Active → Active transitions).
-                            if (purchasesList?.any { getProductType(it) == ProductType.INAPP } == true) {
-                                _oneTimePurchaseCompletedFlow.tryEmit(Unit)
-                            }
                         }
 
                         response.isAlreadyOwned -> {
@@ -785,12 +815,17 @@ object InAppBillingHandler : KoinComponent {
                             // silent no-op feedback.
                             _itemAlreadyOwnedFlow.tryEmit(Unit)
                             logPurchaseFunnelEvent("item_already_owned")
-                            purchasesList?.forEach { purchase ->
-                                try {
-                                    val purchaseDetail = createPurchaseDetailFromPurchase(purchase) ?: return@forEach
-                                    subscriptionStateMachine.restoreSubscription(purchaseDetail)
-                                } catch (e: Exception) {
-                                    loge(mname, "err restoring purchase: ${e.message}", e)
+                            if (purchasesList.isNullOrEmpty()) {
+                                log(mname, "item already owned with empty purchase list; querying Play to restore")
+                                fetchPurchases(listOf(ProductType.SUBS, ProductType.INAPP))
+                            } else {
+                                purchasesList.forEach { purchase ->
+                                    try {
+                                        val purchaseDetail = createPurchaseDetailFromPurchase(purchase) ?: return@forEach
+                                        subscriptionStateMachine.restoreSubscription(purchaseDetail)
+                                    } catch (e: Exception) {
+                                        loge(mname, "err restoring purchase: ${e.message}", e)
+                                    }
                                 }
                             }
                         }
@@ -903,10 +938,18 @@ object InAppBillingHandler : KoinComponent {
         purchasesList: List<Purchase>?,
         queriedProductType: String? = null
     ) {
+        handlePurchaseWithRetry(purchasesList, queriedProductType, retryOnEmpty = true)
+    }
+
+    private suspend fun handlePurchaseWithRetry(
+        purchasesList: List<Purchase>?,
+        queriedProductType: String? = null,
+        retryOnEmpty: Boolean
+    ) {
         // play may deliver the same purchase twice in one callback
         val normalized = purchasesList?.distinctBy { it.purchaseToken } ?: emptyList()
         if (normalized.isEmpty()) {
-            handlePurchaseInternal(normalized, queriedProductType)
+            handlePurchaseInternal(normalized, queriedProductType, retryOnEmpty)
             return
         }
         val claimed = normalized.filter { purchasesInFlight.add(it.purchaseToken) }
@@ -918,7 +961,7 @@ object InAppBillingHandler : KoinComponent {
             unackedSeenCount.keys.retainAll(claimed.map { it.purchaseToken }.toSet())
         }
         try {
-            handlePurchaseInternal(claimed, queriedProductType)
+            handlePurchaseInternal(claimed, queriedProductType, retryOnEmpty)
         } finally {
             claimed.forEach { purchasesInFlight.remove(it.purchaseToken) }
         }
@@ -926,7 +969,8 @@ object InAppBillingHandler : KoinComponent {
 
     private suspend fun handlePurchaseInternal(
         purchasesList: List<Purchase>?,
-        queriedProductType: String? = null
+        queriedProductType: String? = null,
+        retryOnEmpty: Boolean = true
     ) {
         val mname = "handlePurchase"
         val normalized = purchasesList ?: emptyList()
@@ -964,7 +1008,9 @@ object InAppBillingHandler : KoinComponent {
                 consecutiveEmptyInAppQueries++
                 if (consecutiveEmptyInAppQueries < EMPTY_QUERY_THRESHOLD) {
                     logd(mname, "INAPP, empty purchase, ignoring (consecutive=$consecutiveEmptyInAppQueries/$EMPTY_QUERY_THRESHOLD)")
-                    queryPurchases(queriedProductType, false, purchaseRefreshGeneration.get())
+                    if (retryOnEmpty) {
+                        queryPurchases(queriedProductType, false, 0L)
+                    }
                     return
                 }
                 logd(mname, "INAPP query returned empty, threshold reached ($consecutiveEmptyInAppQueries/$EMPTY_QUERY_THRESHOLD), confirm with server...")
@@ -973,7 +1019,11 @@ object InAppBillingHandler : KoinComponent {
 
                 val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
                 val candidateRowVersions = activeInAppRows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-                val validation = validateInAppRowsMissingFromPlay(activeInAppRows, candidateRowVersions)
+                val validation = validateInAppRowsMissingFromPlay(
+                    activeInAppRows,
+                    candidateRowVersions,
+                    requireConfirmedExpiry = true
+                )
                 val preservedRowIds = validation.preservedRowIds
                 val preservedTokens = activeInAppRows
                     .filter { it.id in preservedRowIds && it.purchaseToken.isNotBlank() }
@@ -1208,12 +1258,24 @@ object InAppBillingHandler : KoinComponent {
                     loge(mname, "err processing one-time purchase ${purchase.purchaseToken.take(8)}: ${e.message}", e)
                 }
             }
+
+            // Expire any DB rows that are past their access window or absent from Play.
+            // Consumed one-time tokens are not returned by Play on a new device, so
+            // validate absent rows with the server before allowing the sweep to expire them.
             val oneTimePlayTokens = oneTimePurchases.map { it.purchaseToken }.toSet()
             val activeInAppRows = readActiveInAppRowsBeforeExpiry(mname) ?: return
-            val candidateRowVersions = activeInAppRows.associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
-            val missingRows = activeInAppRows.filter { it.purchaseToken !in oneTimePlayTokens }
-            // Consumed/restored tokens can be absent from Play. Only a server expiry
-            // confirmation allows expiring an omitted row, even after its local window.
+            val missingRows = activeInAppRows.filter { sub ->
+                sub.purchaseToken !in oneTimePlayTokens &&
+                    sub.status in listOf(
+                        SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+                        SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,
+                        SubscriptionStatus.SubscriptionState.STATE_PURCHASED.id,
+                        SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
+                    )
+            }
+            val candidateRowVersions = (missingRows + activeInAppRows
+                .filter { it.purchaseToken in oneTimePlayTokens })
+                .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
             val validation = validateInAppRowsMissingFromPlay(missingRows, candidateRowVersions, requireConfirmedExpiry = true)
             val preservedRowIds = validation.preservedRowIds
             try {
@@ -1383,7 +1445,7 @@ object InAppBillingHandler : KoinComponent {
                             updatedDetail.expiryTime != Long.MAX_VALUE && updatedDetail.expiryTime <= now
                         val confirmedFuture = tunnelExpiry > now || serverBillingExpiryFuture
                         val shouldPreserve = confirmedFuture ||
-                            (requireConfirmedExpiry && !serverBillingExpiryPast) || !billingKnownExpired
+                            (!serverBillingExpiryPast && (requireConfirmedExpiry || !billingKnownExpired))
                         if (confirmedFuture) confirmedValidRowIds.add(sub.id)
                         if (shouldPreserve) {
                             preserve(sub)
@@ -1489,7 +1551,21 @@ object InAppBillingHandler : KoinComponent {
             },
             onAckSuccess = onInAppAckSuccessFn,
             reconcileCidDid = ::reconcileCidDidFromPurchase,
-            validatePayloadAndFetchIfRequired = ::validatePayloadAndFetchIfRequired
+            validatePayloadAndFetchIfRequired = ::validatePayloadAndFetchIfRequired,
+            onPurchaseSucceeded = { _oneTimePurchaseCompletedFlow.tryEmit(Unit) },
+            onPurchasePending = { _oneTimePurchasePendingFlow.tryEmit(Unit) },
+            onAckFailed = { _, reason ->
+                val title = appContext?.getString(com.celzero.bravedns.R.string.purchase_failed)
+                    ?: "Purchase failed"
+                setAckFailureState(
+                    AckFailureInfo(
+                        title = title,
+                        message = reason,
+                        canRetry = true,
+                        refundInitiated = false
+                    )
+                )
+            }
         )
         logd("setupProcessors", "SubscriptionPurchaseProcessor and InAppPurchaseProcessor created")
     }
@@ -1665,10 +1741,16 @@ object InAppBillingHandler : KoinComponent {
             }
         } else if (didResult.errorCode == 401) {
             // recover the identity without posting the sticky auth error from background paths
-            try {
+            val outcome = try {
                 billingBackendClient.recoverIdentityAfterAuthFailure(cid)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logw(caller, "identity recovery after 401 failed: ${e.message}")
+                null
+            }
+            if (outcome == IdentityRecoveryOutcome.CID_REJECTED) {
+                rebindIdentityToPrimaryPurchase(cid)
             }
         } else if (isDefinitiveDidFailure(didResult.errorCode)) {
             scheduleAckRetryAndAlert(cid, alert = false)
@@ -2245,6 +2327,7 @@ object InAppBillingHandler : KoinComponent {
 
     /** Completes waiters whose refresh generation is covered by [generation]. */
     private fun signalPurchaseRefreshComplete(generation: Long) {
+        if (generation <= 0L) return
         purchaseRefreshWaiters.removeAll { (waiterGen, deferred) ->
             if (waiterGen <= generation) {
                 deferred.complete(Unit)
@@ -2311,7 +2394,11 @@ object InAppBillingHandler : KoinComponent {
                 billingScope.launch {
                     try {
                         logv(mname, "processing($pt) ${purchases.size} purchases")
-                        handlePurchase(purchases, pt)
+                        handlePurchaseWithRetry(
+                            purchases,
+                            pt,
+                            retryOnEmpty = !(pt == ProductType.INAPP && hasBoth)
+                        )
                     } catch (e: Exception) {
                         loge(mname, "err processing($pt) purchases: ${e.message}", e)
                     }
@@ -2743,6 +2830,10 @@ object InAppBillingHandler : KoinComponent {
                     }
                     return
                 }
+            } catch (e: CancellationException) {
+                log(mname, "purchase start cancelled; reverting purchase initiation: ${e.message}")
+                revertPurchaseInitiatedOnCancellation(mname)
+                throw e
             } catch (e: Exception) {
                 loge(mname, "err starting purchase in state machine: ${e.message}", e)
                 billingListener?.purchaseRejected()
@@ -2750,61 +2841,78 @@ object InAppBillingHandler : KoinComponent {
             }
         }
 
-        log(mname, "looking for product: $productId, plan: $planId")
-        var pd = storeProductDetails.find {
-            it.productDetail.productId == productId &&
-            it.productDetail.planId == planId &&
-            it.productDetail.productType == ProductType.SUBS
-        }
-
-        // storeProductDetails may be empty when purchaseSubs is reached without the RethinkPlus
-        // screen having been opened first (e.g. directly from ResubscribeBottomSheet on a cold
-        // start). Fetch product details on-demand and retry the lookup once before giving up.
-        if (pd == null) {
-            log(mname, "product not found in cache (size=${storeProductDetails.size}), fetching on-demand and retrying")
-            try {
-                withTimeoutOrNull(10_000.milliseconds) { queryProductDetails() }
-            } catch (e: Exception) {
-                loge(mname, "on-demand product details fetch failed: ${e.message}", e)
-            }
-            pd = storeProductDetails.find {
+        preFlightPurchaseLaunchCount.incrementAndGet()
+        try {
+            log(mname, "looking for product: $productId, plan: $planId")
+            var pd = storeProductDetails.find {
                 it.productDetail.productId == productId &&
                 it.productDetail.planId == planId &&
                 it.productDetail.productType == ProductType.SUBS
             }
-        }
 
-        if (pd == null) {
-            val errorMsg = "No product details found for productId: $productId, planId: $planId"
-            loge(mname, errorMsg)
+            // storeProductDetails may be empty when purchaseSubs is reached without the RethinkPlus
+            // screen having been opened first (e.g. directly from ResubscribeBottomSheet on a cold
+            // start). Fetch product details on-demand and retry the lookup once before giving up.
+            if (pd == null) {
+                log(mname, "product not found in cache (size=${storeProductDetails.size}), fetching on-demand and retrying")
+                try {
+                    withTimeoutOrNull(10_000.milliseconds) { queryProductDetails() }
+                } catch (e: CancellationException) {
+                    log(mname, "on-demand product details fetch cancelled; reverting purchase initiation: ${e.message}")
+                    revertPurchaseInitiatedOnCancellation(mname)
+                    throw e
+                } catch (e: Exception) {
+                    loge(mname, "on-demand product details fetch failed: ${e.message}", e)
+                }
+                pd = storeProductDetails.find {
+                    it.productDetail.productId == productId &&
+                    it.productDetail.planId == planId &&
+                    it.productDetail.productType == ProductType.SUBS
+                }
+            }
+
+            if (pd == null) {
+                val errorMsg = "No product details found for productId: $productId, planId: $planId"
+                loge(mname, errorMsg)
+
+                withContext(NonCancellable) {
+                    try {
+                        subscriptionStateMachine.purchaseFailed(errorMsg, null)
+                    } catch (e: Exception) {
+                        loge(mname, "err notifying state machine: ${e.message}", e)
+                    }
+                }
+
+                billingListener?.purchasesResult(false, emptyList())
+                return
+            }
 
             try {
-                subscriptionStateMachine.purchaseFailed(errorMsg, null)
+                launchFlow(
+                    activity = activity,
+                    pd.productDetails,
+                    offerToken = pd.offerDetails?.offerToken
+                )
+            } catch (e: CancellationException) {
+                log(mname, "purchase flow cancelled; reverting purchase initiation: ${e.message}")
+                revertPurchaseInitiatedOnCancellation(mname)
+                throw e
             } catch (e: Exception) {
-                loge(mname, "err notifying state machine: ${e.message}", e)
+                val errorMsg = "Failed to launch purchase flow: ${e.message}"
+                loge(mname, errorMsg, e)
+
+                withContext(NonCancellable) {
+                    try {
+                        subscriptionStateMachine.purchaseFailed(errorMsg, null)
+                    } catch (stateMachineError: Exception) {
+                        loge(mname, "err notifying state machine: ${stateMachineError.message}", stateMachineError)
+                    }
+                }
+
+                billingListener?.purchasesResult(false, emptyList())
             }
-
-            billingListener?.purchasesResult(false, emptyList())
-            return
-        }
-
-        try {
-            launchFlow(
-                activity = activity,
-                pd.productDetails,
-                offerToken = pd.offerDetails?.offerToken
-            )
-        } catch (e: Exception) {
-            val errorMsg = "Failed to launch purchase flow: ${e.message}"
-            loge(mname, errorMsg, e)
-
-            try {
-                subscriptionStateMachine.purchaseFailed(errorMsg, null)
-            } catch (stateMachineError: Exception) {
-                loge(mname, "err notifying state machine: ${stateMachineError.message}", stateMachineError)
-            }
-
-            billingListener?.purchasesResult(false, emptyList())
+        } finally {
+            preFlightPurchaseLaunchCount.decrementAndGet()
         }
     }
 
@@ -2838,6 +2946,10 @@ object InAppBillingHandler : KoinComponent {
                     }
                     return
                 }
+            } catch (e: CancellationException) {
+                log(mname, "one-time purchase start cancelled; reverting purchase initiation: ${e.message}")
+                revertPurchaseInitiatedOnCancellation(mname)
+                throw e
             } catch (e: Exception) {
                 loge(mname, "err starting one-time purchase in state machine: ${e.message}", e)
                 billingListener?.purchaseRejected()
@@ -2845,49 +2957,76 @@ object InAppBillingHandler : KoinComponent {
             }
         }
 
-        var queryProductDetail = storeProductDetails.find {
-            it.productDetail.productId == productId &&
-                    it.productDetail.productType == ProductType.INAPP &&
-                    it.productDetail.planId == planId
-        }
-
-        if (queryProductDetail == null) {
-            log(mname, "one-time product not found in cache (size=${storeProductDetails.size}), fetching on-demand and retrying")
-            try {
-                withTimeoutOrNull(10_000.milliseconds) { queryProductDetails() }
-            } catch (e: Exception) {
-                loge(mname, "on-demand product details fetch failed: ${e.message}", e)
-            }
-            queryProductDetail = storeProductDetails.find {
+        preFlightPurchaseLaunchCount.incrementAndGet()
+        try {
+            var queryProductDetail = storeProductDetails.find {
                 it.productDetail.productId == productId &&
                         it.productDetail.productType == ProductType.INAPP &&
                         it.productDetail.planId == planId
             }
-        }
 
-        if (queryProductDetail == null) {
-            val errorMsg = "No one-time product details found for productId: $productId, planId: $planId"
-            loge(mname, errorMsg)
-            try { subscriptionStateMachine.purchaseFailed(errorMsg, null) } catch (_: Exception) {}
-            billingListener?.purchasesResult(false, emptyList())
-            return
-        }
+            if (queryProductDetail == null) {
+                log(mname, "one-time product not found in cache (size=${storeProductDetails.size}), fetching on-demand and retrying")
+                try {
+                    withTimeoutOrNull(10_000.milliseconds) { queryProductDetails() }
+                } catch (e: CancellationException) {
+                    log(mname, "one-time product details fetch cancelled; reverting purchase initiation: ${e.message}")
+                    revertPurchaseInitiatedOnCancellation(mname)
+                    throw e
+                } catch (e: Exception) {
+                    loge(mname, "on-demand product details fetch failed: ${e.message}", e)
+                }
+                queryProductDetail = storeProductDetails.find {
+                    it.productDetail.productId == productId &&
+                            it.productDetail.productType == ProductType.INAPP &&
+                            it.productDetail.planId == planId
+                }
+            }
 
-        try {
-            val offerToken = queryProductDetail.oneTimeOfferDetails?.offerToken
-            launchFlow(activity = activity, pds = queryProductDetail.productDetails, offerToken = offerToken)
-            logv(mname, "one-time purchase flow launched for productId: $productId, offerToken: $offerToken")
-        } catch (e: Exception) {
-            val errorMsg = "Failed to launch one-time purchase flow: ${e.message}"
-            loge(mname, errorMsg, e)
-            try { subscriptionStateMachine.purchaseFailed(errorMsg, null) } catch (_: Exception) {}
-            billingListener?.purchasesResult(false, emptyList())
+            if (queryProductDetail == null) {
+                val errorMsg = "No one-time product details found for productId: $productId, planId: $planId"
+                loge(mname, errorMsg)
+                withContext(NonCancellable) {
+                    try { subscriptionStateMachine.purchaseFailed(errorMsg, null) } catch (_: Exception) {}
+                }
+                billingListener?.purchasesResult(false, emptyList())
+                return
+            }
+
+            try {
+                val offerToken = queryProductDetail.oneTimeOfferDetails?.offerToken
+                launchFlow(activity = activity, pds = queryProductDetail.productDetails, offerToken = offerToken)
+                logv(mname, "one-time purchase flow launched for productId: $productId, offerToken: $offerToken")
+            } catch (e: CancellationException) {
+                log(mname, "one-time purchase flow cancelled; reverting purchase initiation: ${e.message}")
+                revertPurchaseInitiatedOnCancellation(mname)
+                throw e
+            } catch (e: Exception) {
+                val errorMsg = "Failed to launch one-time purchase flow: ${e.message}"
+                loge(mname, errorMsg, e)
+                withContext(NonCancellable) {
+                    try { subscriptionStateMachine.purchaseFailed(errorMsg, null) } catch (_: Exception) {}
+                }
+                billingListener?.purchasesResult(false, emptyList())
+            }
+        } finally {
+            preFlightPurchaseLaunchCount.decrementAndGet()
         }
     }
 
     private fun isDuplicatePurchaseAttempt(responseCode: Int, debugMessage: String): Boolean =
         responseCode == BillingResponseCode.DEVELOPER_ERROR &&
             debugMessage.contains("Duplicate purchase attempted in quick succession", ignoreCase = true)
+
+    private suspend fun revertPurchaseInitiatedOnCancellation(mname: String) {
+        withContext(NonCancellable) {
+            try {
+                subscriptionStateMachine.purchaseFlowCancelled()
+            } catch (smErr: Exception) {
+                loge(mname, "err reverting PurchaseInitiated on cancellation: ${smErr.message}", smErr)
+            }
+        }
+    }
 
     private suspend fun launchFlow(
         activity: Activity,
@@ -2898,10 +3037,12 @@ object InAppBillingHandler : KoinComponent {
 
         if (pds == null) {
             loge(mname, "no product details available, cannot launch purchase flow")
-            try {
-                subscriptionStateMachine.purchaseFailed("No product details found", null)
-            } catch (e: Exception) {
-                loge(mname, "err notifying state machine: ${e.message}", e)
+            withContext(NonCancellable) {
+                try {
+                    subscriptionStateMachine.purchaseFailed("No product details found", null)
+                } catch (e: Exception) {
+                    loge(mname, "err notifying state machine: ${e.message}", e)
+                }
             }
             billingListener?.purchasesResult(false, emptyList())
             return
@@ -2911,22 +3052,31 @@ object InAppBillingHandler : KoinComponent {
 
         val (accountId, resolvedDeviceId) = try {
             fetchOrEnsureCustomerIds()
+        } catch (e: CancellationException) {
+            log(mname, "fetchOrEnsureCustomerIds cancelled: ${e.message}")
+            throw e
         } catch (e: Exception) {
             loge(mname, "fetchOrEnsureCustomerIds threw unexpectedly; aborting: ${e.message}", e)
-            try { subscriptionStateMachine.purchaseFailed("ID resolution error: ${e.message}", null) } catch (_: Exception) {}
+            withContext(NonCancellable) {
+                try { subscriptionStateMachine.purchaseFailed("ID resolution error: ${e.message}", null) } catch (_: Exception) {}
+            }
             billingListener?.purchasesResult(false, emptyList())
             return
         }
 
         if (accountId.isBlank()) {
             loge(mname, "accountId is blank after resolution; aborting purchase flow")
-            try { subscriptionStateMachine.purchaseFailed("accountId unavailable", null) } catch (_: Exception) {}
+            withContext(NonCancellable) {
+                try { subscriptionStateMachine.purchaseFailed("accountId unavailable", null) } catch (_: Exception) {}
+            }
             billingListener?.purchasesResult(false, emptyList())
             return
         }
         if (resolvedDeviceId.isBlank()) {
             loge(mname, "deviceId is blank after resolution; aborting purchase flow")
-            try { subscriptionStateMachine.purchaseFailed("deviceId unavailable", null) } catch (_: Exception) {}
+            withContext(NonCancellable) {
+                try { subscriptionStateMachine.purchaseFailed("deviceId unavailable", null) } catch (_: Exception) {}
+            }
             billingListener?.purchasesResult(false, emptyList())
             return
         }
@@ -2951,7 +3101,16 @@ object InAppBillingHandler : KoinComponent {
 
         if (!billingClient.isReady) {
             loge(mname, "billing client no longer ready; aborting launchBillingFlow to avoid ProxyBillingActivity NPE")
-            try { subscriptionStateMachine.purchaseFailed("Billing client disconnected before launch", null) } catch (_: Exception) {}
+            withContext(NonCancellable) {
+                try { subscriptionStateMachine.purchaseFailed("Billing client disconnected before launch", null) } catch (_: Exception) {}
+            }
+            billingListener?.purchasesResult(false, emptyList())
+            return
+        }
+
+        if (activity.isFinishing || activity.isDestroyed) {
+            log(mname, "activity finishing/destroyed before launchBillingFlow; reverting purchase initiation")
+            revertPurchaseInitiatedOnCancellation(mname)
             billingListener?.purchasesResult(false, emptyList())
             return
         }
@@ -2971,11 +3130,13 @@ object InAppBillingHandler : KoinComponent {
             loge(mname, "err launch billing flow: ${billingResult.responseCode}")
             logPurchaseFunnelEvent("failed", "launch=${billingResult.responseCode}")
             transactionErrorLiveData.postValue(billingResult)
-            try {
-                subscriptionStateMachine.purchaseFailed(
-                    "launch=${billingResult.responseCode}", billingResult.responseCode)
-            } catch (e: Exception) {
-                loge(mname, "purchaseFailed after launch error: ${e.message}")
+            withContext(NonCancellable) {
+                try {
+                    subscriptionStateMachine.purchaseFailed(
+                        "launch=${billingResult.responseCode}", billingResult.responseCode)
+                } catch (e: Exception) {
+                    loge(mname, "purchaseFailed after launch error: ${e.message}")
+                }
             }
         }
     }
@@ -3051,6 +3212,11 @@ object InAppBillingHandler : KoinComponent {
             return ""
         }
         return billingBackendClient.didForCid(accountId, mintIfMissing = true).deviceId
+    }
+
+    suspend fun getStoredDeviceIdForCid(accountId: String): String {
+        if (accountId.isBlank()) return ""
+        return billingBackendClient.getDeviceIdForCid(accountId)
     }
 
     /**
@@ -3736,9 +3902,17 @@ object InAppBillingHandler : KoinComponent {
                 result.purchase
             }
             is QueryEntitlementResult.Expired -> {
-                // Server has authoritatively confirmed the subscription is expired.
-                // treat this as an expired entitlement rather than re-storing the old one.
+                // Server has authoritatively confirmed the subscription/entitlement is expired.
+                // Transition the local state machine for this token so RPN stops retrying
+                // registration and the UI reflects the expired state immediately.
                 loge(mname, "queryEntitlement server confirmed subscription expired for token=${pt.take(8)}; expiring local purchase")
+                try {
+                    subscriptionStateMachine.subscriptionExpired(pt)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    loge(mname, "err expiring purchase token=${pt.take(8)} on state machine: ${e.message}", e)
+                }
                 result.purchase.copy(expiryTime = 0L, payload = "")
             }
             is QueryEntitlementResult.Transient -> {

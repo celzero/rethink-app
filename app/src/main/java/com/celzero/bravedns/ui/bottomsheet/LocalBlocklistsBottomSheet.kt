@@ -169,7 +169,13 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun init() {
-        if (persistentState.localBlocklistTimestamp == INIT_TIME_MS) {
+        if (
+            persistentState.localBlocklistTimestamp == INIT_TIME_MS ||
+                !Utilities.hasLocalBlocklists(
+                    requireContext(),
+                    persistentState.localBlocklistTimestamp
+                )
+        ) {
             b.lbbsDownloadLl.visibility = View.GONE
             showCheckUpdateUi()
             return

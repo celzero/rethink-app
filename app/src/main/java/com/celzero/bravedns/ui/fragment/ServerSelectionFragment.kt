@@ -50,7 +50,6 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.SearchView
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -62,7 +61,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.celzero.bravedns.R
-import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.AppInfoRepository
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import com.celzero.bravedns.database.CountryConfig
@@ -72,7 +70,7 @@ import com.celzero.bravedns.database.RethinkLogDao
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusDao
 import com.celzero.bravedns.databinding.FragmentServerSelectionBinding
-import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.MAX_WIN_SERVERS
@@ -81,18 +79,14 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.RpnBypassAppsActivity
+import com.celzero.bravedns.ui.activity.RpnRemoteServiceActivity
 import com.celzero.bravedns.ui.adapter.CountryServerAdapter
 import com.celzero.bravedns.ui.adapter.VpnServerAdapter
 import com.celzero.bravedns.ui.bottomsheet.RpnLogActivityIntervalBottomSheet
-import com.celzero.bravedns.ui.bottomsheet.RpnRemoteServiceBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.RpnStatsBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerRemovalNotificationBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.ServerSettingsBottomSheet
 import com.celzero.bravedns.ui.custom.EmbeddedDolphinContent
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.ERROR_DOLPHIN_BOB_HALF_MS
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_HEATMAP_ROWS_PER_HOUR
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_HEATMAP_SLOTS
-import com.celzero.bravedns.ui.fragment.ServerSelectionFragment.Companion.RPN_ONBOARDING_READY_TIMEOUT_MS
 import com.celzero.bravedns.ui.tour.RpnOnboardingManager
 import com.celzero.bravedns.ui.tour.TourOverlayController
 import com.celzero.bravedns.util.Logger
@@ -418,10 +412,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         setupRpnHeatmapClicks()
         setupSwipeToRefresh()
         loadRpnHeatmap()
-        // Center the QS pill row once its real (measured) width is known.
-        b.quickSettingsPills.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            alignQuickSettingsPills()
-        }
 
         // Show the correct FAB immediately (no animation on first load).
         if (isProxyStopped) {
@@ -694,7 +684,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         loadRpnHeatmap()
         // Same for the Stats chip: connections logged while away.
         refreshStatsChipState()
-        // DEBUG-only laptop tile: the service may have been started/stopped elsewhere.
+        // Remote service tile: the service may have been started/stopped elsewhere.
         refreshRemoteServiceTileState()
     }
 
@@ -1353,8 +1343,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
             ConnectionUiState.CONNECTING -> {
                 b.tvConnectionStatus.text = getString(R.string.lbl_connecting)
-                b.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
-                b.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                val warningColor = resolveAttrColor(R.attr.accentWarning)
+                b.tvConnectionStatus.setTextColor(warningColor)
+                b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
                 stopStatusBlink()
                 // Pulse animation to indicate in-progress state
                 b.statusIndicator.animate().scaleX(1.2f).scaleY(1.2f).setDuration(600).withEndAction {
@@ -1365,8 +1356,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             }
             ConnectionUiState.REGISTERING -> {
                 b.tvConnectionStatus.text = getString(R.string.rpn_restore_dialog_status_registering)
-                b.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
-                b.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                val warningColor = resolveAttrColor(R.attr.accentWarning)
+                b.tvConnectionStatus.setTextColor(warningColor)
+                b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
                 b.tvActiveDuration.alpha = 1f
                 startStatusBlink()
             }
@@ -1872,53 +1864,58 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
     }
 
     private fun setupRemoteServiceTile() {
-        if (!DEBUG) return
         b.qsRemoteServiceTile.isVisible = true
-        b.qsRemoteServiceTile.setOnClickListener { showRemoteServiceSheet() }
-        revealRemoteServiceTile()
+        b.qsRemoteServiceTile.setOnClickListener { openRemoteServiceScreen() }
         refreshRemoteServiceTileState()
     }
 
     private fun refreshRemoteServiceTileState() {
-        if (!DEBUG) return
         io {
-            val statuses = GoVpnAdapter.RemoteServiceType.entries.map { type ->
-                try {
-                    VpnController.remoteServiceStatus(type)
-                } catch (e: Exception) {
-                    Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
-                    null
-                }
+            val activeServerCount = try {
+                VpnController.getActiveRemoteServices().keys
+                    .map { RemoteServiceConfig.normalizeServerKey(it.serverKey) }
+                    .distinct()
+                    .size
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_UI, "$TAG.refreshRemoteServiceTileState: ${e.message}")
+                0
             }
-            val anyRunning = statuses.any {
-                it == GoVpnAdapter.SVC_OK || it == GoVpnAdapter.SVC_NOT_OK
-            }
+            val anyRunning = activeServerCount > 0
             uiCtx {
                 if (!isAdded) return@uiCtx
-                b.qsRemoteServiceState.text =
-                    if (anyRunning) getString(R.string.lbl_on) else getString(R.string.lbl_off)
-                val color = resolveAttrColor(
-                    if (anyRunning) R.attr.chipTextPositive else R.attr.primaryLightColorText
+                b.qsRemoteServiceState.text = when {
+                    activeServerCount > 1 -> getString(
+                        R.string.two_argument_parenthesis,
+                        getString(R.string.lbl_on),
+                        activeServerCount.toString()
+                    )
+                    anyRunning -> getString(R.string.lbl_on)
+                    else -> getString(R.string.lbl_off)
+                }
+                b.qsRemoteServiceTile.setBackgroundResource(
+                    if (anyRunning) R.drawable.bg_qs_dock_tile_active else R.drawable.bg_qs_dock_tile
                 )
-                b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(color)
-                b.qsRemoteServiceIcon.alpha = if (anyRunning) 1f else 0.5f
-                b.qsRemoteServiceLabel.setTextColor(color)
-                b.qsRemoteServiceState.setTextColor(color)
+                if (anyRunning) {
+                    val onColor = resolveAttrColor(R.attr.chipTextPositive)
+                    b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(onColor)
+                    b.qsRemoteServiceIcon.alpha = 1f
+                    b.qsRemoteServiceLabel.setTextColor(onColor)
+                    b.qsRemoteServiceState.setTextColor(onColor)
+                } else {
+                    val offColor = resolveAttrColor(R.attr.primaryLightColorText)
+                    val valueColor = resolveAttrColor(R.attr.primaryTextColor)
+                    b.qsRemoteServiceIcon.imageTintList = ColorStateList.valueOf(offColor)
+                    b.qsRemoteServiceIcon.alpha = 0.75f
+                    b.qsRemoteServiceLabel.setTextColor(offColor)
+                    b.qsRemoteServiceState.setTextColor(valueColor)
+                }
             }
         }
     }
 
-    private fun revealRemoteServiceTile() {
-        b.quickSettingsRow.post {
-            val overflow = b.quickSettingsPills.measuredWidth - b.quickSettingsRow.width
-            if (overflow > 0) b.quickSettingsRow.smoothScrollTo(overflow, 0)
-        }
-    }
-
-    private fun showRemoteServiceSheet() {
-        if (!isAdded || isStateSaved) return
-        if (parentFragmentManager.findFragmentByTag(RpnRemoteServiceBottomSheet.TAG) != null) return
-        RpnRemoteServiceBottomSheet.newInstance().show(parentFragmentManager, RpnRemoteServiceBottomSheet.TAG)
+    private fun openRemoteServiceScreen() {
+        if (!isAdded) return
+        startActivity(Intent(requireContext(), RpnRemoteServiceActivity::class.java))
     }
 
     private fun setupStatsChip() {
@@ -1932,22 +1929,6 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (parentFragmentManager.findFragmentByTag(RpnStatsBottomSheet.TAG) != null) return
         RpnStatsBottomSheet.newInstance(PULSE_STATS_WINDOW_MS)
             .show(parentFragmentManager, RpnStatsBottomSheet.TAG)
-    }
-
-    /**
-     * Center the pills when they fit; start-align when they overflow so the
-     * scroll view can still reach the first pill.
-     */
-    private fun alignQuickSettingsPills() {
-        val row = b.quickSettingsRow
-        val pills = b.quickSettingsPills
-        val lp = pills.layoutParams as? FrameLayout.LayoutParams ?: return
-        val fits = pills.measuredWidth in 1..row.width
-        val gravity = if (fits) Gravity.CENTER_HORIZONTAL else Gravity.START
-        if (lp.gravity != gravity) {
-            lp.gravity = gravity
-            pills.layoutParams = lp
-        }
     }
 
     /** Compact RPN connection count for the Stats chip (e.g. "812", "2.4K"). */
@@ -2059,6 +2040,9 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         }
         lastRelayCaption = caption
         val allOn = totalCount > 0 && relayOnCount == totalCount
+        b.qsRelayTile.setBackgroundResource(
+            if (allOn) R.drawable.bg_qs_dock_tile_active else R.drawable.bg_qs_dock_tile
+        )
         if (allOn) {
             val onColor = resolveAttrColor(R.attr.chipTextPositive)
             b.qsRelayIcon.imageTintList = ColorStateList.valueOf(onColor)
@@ -2068,11 +2052,12 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
             b.qsRelayState.setTextColor(onColor)
         } else {
             val offColor = resolveAttrColor(R.attr.primaryLightColorText)
+            val valueColor = resolveAttrColor(R.attr.primaryTextColor)
             b.qsRelayIcon.imageTintList = ColorStateList.valueOf(offColor)
             // match the resting alpha of the other quick-setting tile icons
-            b.qsRelayIcon.alpha = 0.5f
+            b.qsRelayIcon.alpha = 0.75f
             b.qsRelayLabel.setTextColor(offColor)
-            b.qsRelayState.setTextColor(offColor)
+            b.qsRelayState.setTextColor(valueColor)
         }
     }
 
@@ -2213,7 +2198,7 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         val alpha = if (enabled) 1f else 0.5f
         b.quickSettingsRow.alpha = alpha
-        listOf(b.qsRelayTile, b.qsBypassAppsTile).forEach { tile ->
+        listOf(b.qsRelayTile, b.qsBypassAppsTile, b.qsRemoteServiceTile).forEach { tile ->
             tile.isEnabled = enabled
         }
     }
@@ -2433,12 +2418,10 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
 
         b.tvConnectionStatus.text = getString(R.string.server_settings_proxy_stopped)
-        b.tvConnectionStatus.setTextColor(
-            ContextCompat.getColor(requireContext(), R.color.colorAmber_900)
-        )
+        val warningColor = resolveAttrColor(R.attr.accentWarning)
+        b.tvConnectionStatus.setTextColor(warningColor)
         stopStatusBlink()
-        b.statusIndicator.backgroundTintList =
-            ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+        b.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
 
         // Hero summary: stopped state, no avatars, no duration.
         b.tvActiveDuration.text = ""
@@ -2798,8 +2781,8 @@ class ServerSelectionFragment : Fragment(R.layout.fragment_server_selection),
         if (!isAdded) return
         Logger.i(LOG_TAG_UI, "$TAG.startRethinkFromErrorCard: requesting VPN start")
         errorTunnelWaitJob?.cancel()
-        // user-initiated: never pass autoAttempt=true, it drops the start
-        // request when the service is alive without a tunnel
+        // Use the interactive path so a stale running service can receive a
+        // recovery intent when its tunnel is absent.
         VpnController.start(requireContext())
 
         b.errorRetryBtn.isEnabled = false

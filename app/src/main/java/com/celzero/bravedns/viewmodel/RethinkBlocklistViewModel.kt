@@ -98,7 +98,17 @@ class RethinkBlocklistViewModel(
         this.remoteUrl = url
         this.modifiedStamp = getInitialStamp()
         viewModelScope.launch(Dispatchers.IO) {
-            val tags = RethinkBlocklistManager.getTagsFromStamp(modifiedStamp, type)
+            val decoded = RethinkBlocklistManager.getTagsFromStamp(modifiedStamp, type)
+            val tags = if (decoded.isEmpty() && modifiedStamp.isNotEmpty()) {
+                val fallback = if (type.isLocal()) {
+                    RethinkBlocklistManager.getSelectedFileTagsLocal()
+                } else {
+                    RethinkBlocklistManager.getSelectedFileTagsRemote()
+                }
+                fallback.toSet()
+            } else {
+                decoded
+            }
             updateSelectedFileTags(tags.toMutableSet())
         }
     }

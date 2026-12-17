@@ -419,51 +419,65 @@ class ProxyManagerTest : KoinTest {
     // ========================================================================
 
     @Test
-    fun `app routed via one WG tunnel cannot be added to another`() = runBlocking {
+    fun `app routed via one WG tunnel can also be added to another WG tunnel`() = runBlocking {
         loadMappings(pam(uid1, pkg1, ""))
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
-        assertFalse(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId1, "T1"))
-        assertEquals(setOf(wgProxyId0), ProxyManager.getProxyIdsForApp(uid1))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId1, "T1"))
+        assertEquals(setOf(wgProxyId0, wgProxyId1), ProxyManager.getProxyIdsForApp(uid1))
     }
 
     @Test
-    fun `WG and custom socks5 share one exclusive app assignment`() = runBlocking {
+    fun `app can be assigned simultaneously to WG, SOCKS5, HTTP, Orbot, and RPN`() = runBlocking {
         val s5 = ProxyManager.ID_S5_BASE
+        val http = ProxyManager.ID_HTTP_BASE
+        val orbot = ProxyManager.ID_ORBOT_BASE
         loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""))
-        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
-        assertTrue(ProxyManager.addProxyToApp(uid2, pkg2, s5, "SOCKS5"))
+        assertFalse(ProxyManager.isExclusiveProxyId(wgProxyId0))
+        assertFalse(ProxyManager.isExclusiveProxyId(s5))
+        assertFalse(ProxyManager.isExclusiveProxyId(http))
+        assertFalse(ProxyManager.isExclusiveProxyId(orbot))
 
-        assertFalse(ProxyManager.addProxyToApp(uid1, pkg1, s5, "SOCKS5"))
-        assertFalse(ProxyManager.addProxyToApp(uid2, pkg2, wgProxyId0, "T0"))
-        assertEquals(wgProxyId0, ProxyManager.getExclusiveOwner(uid1, s5))
-        assertEquals(s5, ProxyManager.getExclusiveOwner(uid2, wgProxyId1))
-        assertTrue(ProxyManager.isAppRoutedViaSocks5(uid2))
-        assertFalse(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, s5, "SOCKS5"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, http, "HTTP"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, orbot, "Orbot"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, rpnProxyId, rpnServerKey))
+
+        assertEquals(null, ProxyManager.getExclusiveOwner(uid1, s5))
+        assertTrue(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertTrue(ProxyManager.isAppRoutedViaHttp(uid1))
+        assertTrue(ProxyManager.isAppRoutedViaOrbot(uid1))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5(uid2))
+        assertFalse(ProxyManager.isAppRoutedViaHttp(uid2))
+        assertFalse(ProxyManager.isAppRoutedViaOrbot(uid2))
+        assertEquals(
+            setOf(wgProxyId0, s5, http, orbot, rpnProxyId),
+            ProxyManager.getProxyIdsForApp(uid1)
+        )
     }
 
     @Test
-    fun `packages sharing a uid share one exclusive owner`() = runBlocking {
+    fun `packages sharing a uid can each be assigned to multiple proxies`() = runBlocking {
         val s5 = ProxyManager.ID_S5_BASE
         val sharedPkg = "com.example.shared"
         loadMappings(pam(uid1, pkg1, ""), pam(uid1, sharedPkg, ""))
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
-
-        // the other package of the uid would be routed via wg0 anyway
-        assertFalse(ProxyManager.addProxyToApp(uid1, sharedPkg, s5, "SOCKS5"))
-        assertEquals(wgProxyId0, ProxyManager.getExclusiveOwner(uid1, s5))
-        assertFalse(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertTrue(ProxyManager.addProxyToApp(uid1, sharedPkg, s5, "SOCKS5"))
+        assertTrue(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertEquals(setOf(wgProxyId0, s5), ProxyManager.getProxyIdsForApp(uid1))
     }
 
     @Test
-    fun `exclusive owner is released when the app is removed from it`() = runBlocking {
+    fun `removing one proxy from multi-proxy app keeps remaining proxies intact`() = runBlocking {
         loadMappings(pam(uid1, pkg1, ""))
         ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0")
+        ProxyManager.addProxyToApp(uid1, pkg1, ProxyManager.ID_S5_BASE, "SOCKS5")
         ProxyManager.removeProxyFromApp(uid1, pkg1, wgProxyId0)
-        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, ProxyManager.ID_S5_BASE, "SOCKS5"))
+        assertEquals(setOf(ProxyManager.ID_S5_BASE), ProxyManager.getProxyIdsForApp(uid1))
     }
 
     @Test
-    fun `rpn still chains with an exclusive WG assignment`() = runBlocking {
+    fun `rpn chains with WG and local proxies simultaneously`() = runBlocking {
         loadMappings(pam(uid1, pkg1, ""))
         ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0")
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, rpnProxyId, rpnServerKey))
@@ -471,7 +485,7 @@ class ProxyManagerTest : KoinTest {
     }
 
     @Test
-    fun `setProxyIdForAllApps skips apps owned by another exclusive proxy`() = runBlocking {
+    fun `setProxyIdForAllApps includes apps already assigned to other proxies`() = runBlocking {
         val s5 = ProxyManager.ID_S5_BASE
         loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""), pam(uid1, pkg1, wgProxyId0))
         coEvery { FirewallManager.getAllApps() } returns
@@ -481,7 +495,7 @@ class ProxyManagerTest : KoinTest {
 
         ProxyManager.setProxyIdForAllApps(s5, "SOCKS5")
 
-        assertFalse(ProxyManager.getProxyIdsForApp(uid1).contains(s5))
+        assertTrue(ProxyManager.getProxyIdsForApp(uid1).containsAll(listOf(wgProxyId0, s5)))
         assertTrue(ProxyManager.getProxyIdsForApp(uid2).contains(s5))
     }
 
@@ -1385,6 +1399,35 @@ class ProxyManagerTest : KoinTest {
         assertEquals("Tunnel0", captured[0].proxyName)
         assertEquals(rpnProxyId, captured[1].proxyId)
         assertEquals(rpnServerKey, captured[1].proxyName)
+    }
+
+    @Test
+    fun `per-profile SOCKS5 and HTTP proxy IDs isolate app routing and resolve display names`() = runBlocking {
+        val s5Profile1 = ProxyManager.s5ProxyId(1)
+        val s5Profile2 = ProxyManager.s5ProxyId(2)
+        val httpProfile5 = ProxyManager.httpProxyId(5)
+
+        assertTrue(ProxyManager.isS5ProxyId(s5Profile1))
+        assertTrue(ProxyManager.isS5ProxyId(ProxyManager.ID_S5_BASE))
+        assertFalse(ProxyManager.isS5ProxyId(httpProfile5))
+        assertTrue(ProxyManager.isHttpProxyId(httpProfile5))
+        assertTrue(ProxyManager.isHttpProxyId(ProxyManager.ID_HTTP_BASE))
+        assertFalse(ProxyManager.isHttpProxyId(s5Profile1))
+
+        loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, s5Profile1, "Home SOCKS"))
+        assertTrue(ProxyManager.addProxyToApp(uid2, pkg2, httpProfile5, "Work HTTP"))
+
+        assertTrue(ProxyManager.isAppRoutedViaSocks5Profile(uid1, 1))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5Profile(uid1, 2))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5Profile(uid2, 1))
+
+        assertTrue(ProxyManager.isAppRoutedViaHttpProfile(uid2, 5))
+        assertFalse(ProxyManager.isAppRoutedViaHttpProfile(uid1, 5))
+
+        assertEquals("SOCKS5 (Home SOCKS)", ProxyManager.proxyDisplayName(s5Profile1))
+        assertEquals("HTTP (Work HTTP)", ProxyManager.proxyDisplayName(httpProfile5))
+        assertEquals("SOCKS5", ProxyManager.proxyDisplayName(s5Profile2))
     }
 
     // --- helper -------------------------------------------------------------------------

@@ -53,4 +53,8 @@ class DoHEndpointRepository(private val doHEndpointDAO: DoHEndpointDAO) {
     suspend fun getAllDefaultDoHEndpoints(): List<DoHEndpoint> {
         return doHEndpointDAO.getAllDefaultDoHEndpoints()
     }
+
+    suspend fun getById(id: Int): DoHEndpoint? {
+        return doHEndpointDAO.getById(id)
+    }
 }

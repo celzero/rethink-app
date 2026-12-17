@@ -39,6 +39,7 @@ import com.celzero.bravedns.shadows.ShadowBackend
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RpnEntitlement
 import io.mockk.Runs
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -51,7 +52,6 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -79,7 +79,7 @@ class RpnProxyManagerTest : KoinTest {
     private lateinit var context: Context
     private val mockRpnProxyDb: RpnProxyRepository = mockk(relaxed = true)
     private val mockCountryConfigRepo: CountryConfigRepository = mockk(relaxed = true)
-    private val mockPersistentState: PersistentState = mockk(relaxed = true)
+    private lateinit var mockPersistentState: PersistentState
     private val mockBillingBackendClient: BillingBackendClient = mockk(relaxed = true)
     private val mockSubscriptionStatusDb: SubscriptionStatusRepository = mockk(relaxed = true)
     private val mockAppConfig: AppConfig = mockk(relaxed = true)
@@ -89,6 +89,7 @@ class RpnProxyManagerTest : KoinTest {
 
     @Before
     fun setUp() {
+        mockPersistentState = mockk(relaxed = true)
         mockStateMachine = mockk(relaxed = true)
         context = ApplicationProvider.getApplicationContext()
         try { stopKoin() } catch (_: Exception) {}
@@ -120,13 +121,15 @@ class RpnProxyManagerTest : KoinTest {
         // Mock properties correctly for a relaxed mock
         every { mockStateMachine.currentState } returns stateFlow
 
-        // RpnProxyManager is a Kotlin object whose `by inject()` delegates are STATIC
-        // Lazies initialized on first access — they would cache the first test's
-        // Koin-resolved mocks forever. Swap in the current test's mocks.
+        // RpnProxyManager is a Kotlin object whose `by inject()` delegates are static.
+        // Replace the delegates, then keep the exact PersistentState instance its getter resolves.
         setStaticFinalField(RpnProxyManager::class.java, "applicationContext\$delegate", lazyOf(context))
         setStaticFinalField(RpnProxyManager::class.java, "db\$delegate", lazyOf(mockRpnProxyDb))
         setStaticFinalField(RpnProxyManager::class.java, "countryConfigRepo\$delegate", lazyOf(mockCountryConfigRepo))
         setStaticFinalField(RpnProxyManager::class.java, "persistentState\$delegate", lazyOf(mockPersistentState))
+        mockPersistentState = getManagerPersistentState()
+        clearMocks(mockPersistentState)
+        every { mockPersistentState.rpnMode } returns RpnProxyManager.RpnMode.ANTI_CENSORSHIP.id
         setStaticFinalField(RpnProxyManager::class.java, "billingBackendClient\$delegate", lazyOf(mockBillingBackendClient))
         setStaticFinalField(RpnProxyManager::class.java, "subscriptionStatusRepository\$delegate", lazyOf(mockSubscriptionStatusDb))
         setStaticFinalField(RpnProxyManager::class.java, "subscriptionStateMachine\$delegate", lazyOf(mockStateMachine))
@@ -174,6 +177,13 @@ class RpnProxyManagerTest : KoinTest {
         val field: Field = obj.javaClass.getDeclaredField(fieldName)
         field.isAccessible = true
         return field.get(obj) as T
+    }
+
+    @Suppress("DiscouragedPrivateApi", "PrivateApi")
+    private fun getManagerPersistentState(): PersistentState {
+        val getter = RpnProxyManager::class.java.getDeclaredMethod("getPersistentState")
+        getter.isAccessible = true
+        return getter.invoke(RpnProxyManager) as PersistentState
     }
 
     // =========================================================================
@@ -242,6 +252,7 @@ class RpnProxyManagerTest : KoinTest {
 
         every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
         every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken(any()) } returns null
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns SubscriptionStatus().apply {
             developerPayload = "{\"ws\":{\"sessiontoken\":\"db-token\"}}"
         }
@@ -1031,6 +1042,28 @@ class RpnProxyManagerTest : KoinTest {
     }
 
     @Test
+    fun `auto app mapping routes through win and honors auto lockdown`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = false,
+            lockdown = true
+        )
+        val other = CountryConfig(id = "c2", cc = "IN", key = "other", isEnabled = true, catchAll = true)
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").addAll(listOf(auto, other))
+        every { ProxyManager.getProxyIdsForApp(100) } returns
+            setOf(Backend.RpnWin + RpnProxyManager.AUTO_SERVER_ID)
+        val win = mockk<com.celzero.firestack.backend.Proxy>()
+        every { win.id() } returns Backend.RpnWin
+        coEvery { VpnController.getWinByKey("") } returns win
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
+        assertEquals(listOf(Backend.RpnWin), ids)
+    }
+
+    @Test
     fun `getAllPossibleConfigIdsForApp lockdown blocks all configs`() = runTest {
         val lockdownConfig = CountryConfig(id = "c1", cc = "US", key = "lockdown-key", isEnabled = true, lockdown = true)
         val catchAllConfig = CountryConfig(id = "c2", cc = "IN", key = "catchall-key", isEnabled = true, catchAll = true)
@@ -1040,15 +1073,76 @@ class RpnProxyManagerTest : KoinTest {
 
         val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
 
-        // NOTE: the lockdown early-return in isAnyProxyLockdown currently does NOT match
-        // prefixed proxy ids ("wgyrpn<key>" vs cache key "<key>"), so catch-all configs
-        // are still appended. This asserts the CURRENT behavior; if isAnyProxyLockdown is
-        // fixed to strip the prefix (as canUseConfig does), tighten this to expect the
-        // app-specific id only.
+        // Lockdown early-return strips the Backend.RpnWin prefix so only the lockdown
+        // app-specific config id is returned without appending catch-all configs.
         assertEquals(
-            setOf(Backend.RpnWin + "lockdown-key", Backend.RpnWin + "catchall-key"),
+            setOf(Backend.RpnWin + "lockdown-key"),
             ids.toSet()
         )
+    }
+
+    @Test
+    fun `processRpnPurchase with autoEnableRpn false stores entitlement without re-enabling stopped RPN`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = "{\"ws\":{\"sessiontoken\":\"sess-manual-stop\"}}"
+        val purchase = makePurchaseDetail(
+            "standard.tier",
+            purchaseToken = "tok-manual-stop",
+            payload = validPayload
+        ).copy(expiryTime = futureExpiry)
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = futureExpiry
+            billingExpiry = futureExpiry
+            developerPayload = validPayload
+        }
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
+        every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns mockk {
+            coEvery { token() } returns "sess-manual-stop"
+        }
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub, autoEnableRpn = false)
+
+        assertTrue(result)
+        coVerify(exactly = 1) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
+        verify(exactly = 0) { mockPersistentState.rpnState = RpnProxyManager.RpnState.ENABLED.id }
+        coVerify(exactly = 0) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `option A - RPN not-equal only SSID rule stays eligible on mobile and ethernet and fails closed on unknown wifi`() = runTest {
+        val exclJson = """[{"name":"HomeWiFi","type":"notequal_exact"}]"""
+        val cfg = CountryConfig(
+            id = "US-NYC", cc = "US", key = "us-nyc", isEnabled = true, catchAll = true,
+            mobileOnly = false, ssidBased = true, ssids = exclJson
+        )
+        every { ProxyManager.getProxyIdsForApp(any()) } returns emptySet()
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").add(cfg)
+
+        val mobileIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = true, ssid = "",
+            isWifiActive = false, hasActiveNetwork = true
+        )
+        assertTrue(mobileIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val ethernetIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "",
+            isWifiActive = false, hasActiveNetwork = true
+        )
+        assertTrue(ethernetIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val unknownWifiIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "",
+            isWifiActive = true, hasActiveNetwork = true
+        )
+        assertFalse(unknownWifiIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val homeWifiIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "HomeWiFi",
+            isWifiActive = true, hasActiveNetwork = true
+        )
+        assertFalse(homeWifiIds.contains(Backend.RpnWin + "us-nyc"))
     }
 
     // =========================================================================
@@ -2029,6 +2123,29 @@ class RpnProxyManagerTest : KoinTest {
         coVerify(exactly = 0) { InAppBillingHandler.resolveDidForServerCalls(any(), any(), any()) }
         coVerify(exactly = 0) { VpnController.registerAndFetchWinConfig(any(), any(), any()) }
         verify(exactly = 1) { InAppBillingHandler.postDeviceNotRegisteredError(any(), any()) }
+    }
+
+    @Test
+    fun `processRpnPurchase server confirmed expired deactivates RPN and skips DB fallback`() = runTest {
+        val purchase = makePurchaseDetail("standard.tier", purchaseToken = "tok-exp", payload = "")
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = 0L
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+            developerPayload = "{\"ws\":{\"sessiontoken\":\"stale-db-token\"}}"
+        }
+        val zeroedExpired = purchase.copy(expiryTime = 0L, payload = "")
+
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.ENABLED.id
+        every { mockStateMachine.hasValidSubscription() } returns false
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc", any(), false) } returns "did-1"
+        coEvery { InAppBillingHandler.queryEntitlementFromServer("acc", "did-1", any()) } returns zeroedExpired
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub)
+
+        assertFalse(result)
+        verify(exactly = 1) { mockPersistentState.rpnState = RpnProxyManager.RpnState.DISABLED.id }
+        coVerify { VpnController.unregisterWin() }
+        coVerify(exactly = 0) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
     }
 
     // =========================================================================

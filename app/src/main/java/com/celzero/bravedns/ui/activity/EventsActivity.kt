@@ -335,6 +335,7 @@ class EventsActivity : BaseActivity(R.layout.activity_events), SearchView.OnQuer
             EventSource.WORKER -> "Worker"
             EventSource.MANAGER -> "Manager"
             EventSource.PROXY -> "Proxy"
+            EventSource.AUTOMATION -> "Automation"
         }
         chip.isCheckedIconVisible = true
         chip.tag = source
@@ -361,7 +362,7 @@ class EventsActivity : BaseActivity(R.layout.activity_events), SearchView.OnQuer
             if (filterSources.isEmpty()) {
                 viewModel.setFilter(filterQuery, emptySet(), null)
             } else {
-                viewModel.setFilter(filterQuery, filterSources, null)
+                viewModel.setFilter(filterQuery, filterSources.toSet(), null)
             }
         } else {
             filterSeverity = when (tagString) {
@@ -416,7 +417,7 @@ class EventsActivity : BaseActivity(R.layout.activity_events), SearchView.OnQuer
         } else {
             filterType = TopLevelFilter.SOURCE
             filterSeverity = null
-            viewModel.setFilter(filterQuery, filterSources, null)
+            viewModel.setFilter(filterQuery, filterSources.toSet(), null)
         }
     }
 
@@ -428,7 +429,7 @@ class EventsActivity : BaseActivity(R.layout.activity_events), SearchView.OnQuer
                 .distinctUntilChanged()
                 .collect { query ->
                     filterQuery = query
-                    viewModel.setFilter(query, filterSources, filterSeverity)
+                    viewModel.setFilter(query, filterSources.toSet(), filterSeverity)
                 }
         }
     }
@@ -450,7 +451,7 @@ class EventsActivity : BaseActivity(R.layout.activity_events), SearchView.OnQuer
             b.eventsRefreshIcon.isEnabled = false
             b.eventsRefreshIcon.animation = animation
             b.eventsRefreshIcon.startAnimation(animation)
-            viewModel.setFilter(filterQuery, filterSources, filterSeverity)
+            viewModel.setFilter(filterQuery, filterSources.toSet(), filterSeverity)
             delay(REFRESH_TIMEOUT, lifecycleScope) {
                 if (isFinishing) return@delay
 

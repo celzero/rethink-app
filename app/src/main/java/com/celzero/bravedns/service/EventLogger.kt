@@ -80,7 +80,7 @@ class EventLogger(private val eventDao: EventDao) {
         severity: Severity = Severity.LOW,
         message: String,
         source: EventSource,
-        userAction: Boolean = false,
+        userAction: Boolean = (source == EventSource.UI),
         details: String? = null
     ) {
         scope.launch {
@@ -110,7 +110,7 @@ class EventLogger(private val eventDao: EventDao) {
         type: EventType,
         message: String,
         source: EventSource,
-        userAction: Boolean = false,
+        userAction: Boolean = (source == EventSource.UI),
         details: String? = null
     ) {
         log(type, Severity.LOW, message, source, userAction, details)
@@ -124,7 +124,7 @@ class EventLogger(private val eventDao: EventDao) {
         type: EventType,
         message: String,
         source: EventSource,
-        userAction: Boolean = false,
+        userAction: Boolean = (source == EventSource.UI),
         details: String? = null
     ) {
         log(type, Severity.MEDIUM, message, source, userAction, details)
@@ -138,7 +138,7 @@ class EventLogger(private val eventDao: EventDao) {
         type: EventType,
         message: String,
         source: EventSource,
-        userAction: Boolean = false,
+        userAction: Boolean = (source == EventSource.UI),
         details: String? = null
     ) {
         log(type, Severity.HIGH, message, source, userAction, details)
@@ -154,7 +154,7 @@ class EventLogger(private val eventDao: EventDao) {
         source: EventSource,
         details: String? = null
     ) {
-        log(type, Severity.CRITICAL, message, source, false, details)
+        log(type, Severity.CRITICAL, message, source, source == EventSource.UI, details)
     }
 
     /**

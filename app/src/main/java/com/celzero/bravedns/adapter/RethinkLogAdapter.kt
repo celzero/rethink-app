@@ -24,7 +24,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -220,7 +219,7 @@ class RethinkLogAdapter(private val context: Context) :
                         )
                     } else {
                         b.connectionStatusIndicator.setBackgroundColor(
-                            ContextCompat.getColor(context, R.color.colorRed_A400)
+                            UIUtils.fetchColor(context, R.attr.accentBad)
                         )
                     }
                 }
@@ -228,7 +227,7 @@ class RethinkLogAdapter(private val context: Context) :
                 (FirewallRuleset.shouldShowHint(ruleName)) -> {
                     b.connectionStatusIndicator.visibility = View.VISIBLE
                     b.connectionStatusIndicator.setBackgroundColor(
-                        ContextCompat.getColor(context, R.color.primaryLightColorText)
+                        UIUtils.fetchColor(context, R.attr.primaryLightColorText)
                     )
                 }
                 // no hints, otherwise

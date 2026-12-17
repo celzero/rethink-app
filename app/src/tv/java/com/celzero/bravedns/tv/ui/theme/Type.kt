@@ -32,14 +32,14 @@ object TvType {
     )
     val DisplayMedium = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 48.sp,
-        lineHeight = 56.sp,
+        fontSize = 40.sp,
+        lineHeight = 48.sp,
         letterSpacing = (-0.2).sp,
     )
     val DisplaySmall = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 40.sp,
-        lineHeight = 48.sp,
+        fontSize = 34.sp,
+        lineHeight = 42.sp,
         letterSpacing = (-0.15).sp,
     )
     val HeadlineLarge = TextStyle(
@@ -89,27 +89,27 @@ object TvType {
     )
     val BodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.3.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.25.sp,
     )
     val LabelLarge = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        letterSpacing = 0.6.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.15.sp,
     )
     val LabelMedium = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.5.sp,
+        letterSpacing = 0.35.sp,
     )
     val LabelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.35.sp,
     )
 }
 

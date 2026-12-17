@@ -96,6 +96,9 @@ object InAppBillingHandler {
 
     suspend fun getObfuscatedDeviceId(): String = ""
 
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun getStoredDeviceIdForCid(accountId: String): String = ""
+
     /** Stub: no billing server in this build; a did can never be linked to a cid. */
     @Suppress("UNUSED_PARAMETER")
     suspend fun getObfuscatedDeviceId(accountId: String): String = ""
@@ -200,8 +203,13 @@ object InAppBillingHandler {
 
     /** Returns an empty byte array: F-Droid build has no test purchase payload. */
     fun getTestPurchasePayloadBytes(): ByteArray = ByteArray(0)
-}
 
+    /** No-op: F-Droid build has no active pre-flight purchase launch. */
+    fun isPreFlightPurchaseLaunchActive(): Boolean = false
+
+    /** No-op: F-Droid build has no Play purchase state to reconcile. */
+    suspend fun reconcileStalePurchaseInitiated(): Boolean = false
+}
 
 
 

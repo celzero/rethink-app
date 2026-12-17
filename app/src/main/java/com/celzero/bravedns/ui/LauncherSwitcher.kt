@@ -17,6 +17,7 @@ package com.celzero.bravedns.ui
 
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import com.celzero.bravedns.util.Utilities.isTvFlavour
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -37,6 +38,8 @@ object LauncherSwitcher {
      * @param fromAlias Fully qualified name of the current launcher alias to disable
      */
     fun switchLauncherAlias(context: Context, toAlias: String, fromAlias: String) {
+        // tv builds launch TvHomeActivity directly; the phone aliases stay as declared
+        if (isTvFlavour()) return
         val pm = context.packageManager
 
         Logger.v(LOG_TAG_UI, "$TAG switching launcher alias from $fromAlias to $toAlias")

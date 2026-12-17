@@ -20,6 +20,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.database.ProxyAppMappingRepository
+import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.database.ProxyApplicationMapping
 import com.celzero.bravedns.util.UIUtils.getRelativeTimeSpan
 import com.celzero.firestack.backend.Backend
@@ -28,6 +29,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 
 object ProxyManager : KoinComponent {
@@ -36,6 +38,7 @@ object ProxyManager : KoinComponent {
     private val appConfig: AppConfig by inject()
 
     const val ID_ORBOT_BASE = "ORBOT"
+    const val ID_ORBOT_HTTP = "ORBOT_HTTP"
     const val ID_WG_BASE = "wg"
     const val ID_TCP_BASE = "TCP"
     const val ID_S5_BASE = "S5"
@@ -94,6 +97,7 @@ object ProxyManager : KoinComponent {
     }
 
     private val pamSet = CopyOnWriteArraySet<ProxyAppMapTuple>()
+    private val proxyNamesMap = ConcurrentHashMap<String, String>()
 
     // mutex protecting all proxy-app mapping mutations and refresh maintenance from
     // concurrent updates
@@ -109,6 +113,8 @@ object ProxyManager : KoinComponent {
     }
 
     // loads the cache once per process; call before reading it from ui
+    fun isLoaded(): Boolean = loaded
+
     suspend fun ensureLoaded() {
         if (loaded) return
         pamMutex.withLock { ensureLoadedLocked() }
@@ -119,10 +125,35 @@ object ProxyManager : KoinComponent {
     }
 
     private suspend fun loadLocked(): Int {
-        val a = db.getApps()
+        var a = db.getApps()
+        if (a.any { it.proxyId == Backend.RpnWin }) {
+            db.migrateProxyId(Backend.RpnWin, Backend.RpnWin + RpnProxyManager.AUTO_SERVER_ID)
+            a = db.getApps()
+        }
+        val cfg = runCatching { getKoin().getOrNull<AppConfig>() }.getOrNull()
+        if (cfg != null && a.any { it.proxyId == ID_S5_BASE }) {
+            val s5Id = runCatching { cfg.getSocks5ProxyDetails()?.id }.getOrNull()
+            if (s5Id != null && s5Id > 0) {
+                db.migrateProxyId(ID_S5_BASE, s5ProxyId(s5Id))
+                a = db.getApps()
+            }
+        }
+        if (cfg != null && a.any { it.proxyId == ID_HTTP_BASE }) {
+            val httpId = runCatching { cfg.getHttpProxyDetails()?.id }.getOrNull()
+            if (httpId != null && httpId > 0) {
+                db.migrateProxyId(ID_HTTP_BASE, httpProxyId(httpId))
+                a = db.getApps()
+            }
+        }
         val entries = a.map { ProxyAppMapTuple(it.uid, it.packageName, it.proxyId) }
         pamSet.clear()
         pamSet.addAll(entries)
+        proxyNamesMap.clear()
+        a.forEach {
+            if (it.proxyId.isNotEmpty() && it.proxyName.isNotBlank()) {
+                proxyNamesMap[it.proxyId] = it.proxyName
+            }
+        }
         loaded = true
         return a.size
     }
@@ -137,29 +168,78 @@ object ProxyManager : KoinComponent {
         return pids
     }
 
-    // wireguard configs and the custom socks5 proxy share one app assignment: an app routed via
-    // one of them cannot be assigned to another. rpn, orbot, http and tcp are not part of it.
-    fun isExclusiveProxyId(pid: String): Boolean {
-        return pid == ID_S5_BASE || WireguardManager.isWgProxyId(pid)
+    // apps can be assigned to multiple proxies simultaneously (WireGuard, SOCKS5, HTTP, Orbot, RPN)
+    fun isExclusiveProxyId(@Suppress("UNUSED_PARAMETER") pid: String): Boolean {
+        return false
     }
 
-    // returns the exclusive proxy (other than exceptPid) the app is already routed via, if any.
-    // routing is per uid, so a mapping on any package sharing the uid counts
-    fun getExclusiveOwner(uid: Int, exceptPid: String): String? {
-        return pamSet.firstOrNull {
-            it.uid == uid &&
-                it.proxyId != exceptPid &&
-                isExclusiveProxyId(it.proxyId)
-        }?.proxyId
+    fun getExclusiveOwner(
+        @Suppress("UNUSED_PARAMETER") uid: Int,
+        @Suppress("UNUSED_PARAMETER") exceptPid: String
+    ): String? {
+        return null
+    }
+
+    fun s5ProxyId(endpointId: Int): String = "$ID_S5_BASE$endpointId"
+
+    fun httpProxyId(endpointId: Int): String = "$ID_HTTP_BASE$endpointId"
+
+    fun customProxyId(mode: Int, endpointId: Int): String =
+        if (mode == ProxyMode.HTTP.value) httpProxyId(endpointId) else s5ProxyId(endpointId)
+
+    fun isS5ProxyId(pid: String): Boolean {
+        return pid == ID_S5_BASE ||
+            (pid.startsWith(ID_S5_BASE) && pid.removePrefix(ID_S5_BASE).toIntOrNull() != null)
+    }
+
+    fun isHttpProxyId(pid: String): Boolean {
+        return pid == ID_HTTP_BASE ||
+            (pid.startsWith(ID_HTTP_BASE) && pid.removePrefix(ID_HTTP_BASE).toIntOrNull() != null)
     }
 
     fun isAppRoutedViaSocks5(uid: Int): Boolean {
         return pamSet.any { it.uid == uid && it.proxyId == ID_S5_BASE }
     }
 
-    // user-facing name for a proxy id: wireguard config name, or the proxy type
+    fun isAppRoutedViaSocks5Profile(uid: Int, endpointId: Int): Boolean {
+        val pid = s5ProxyId(endpointId)
+        return pamSet.any { it.uid == uid && (it.proxyId == pid || it.proxyId == ID_S5_BASE) }
+    }
+
+    fun isAppRoutedViaHttp(uid: Int): Boolean {
+        return pamSet.any { it.uid == uid && it.proxyId == ID_HTTP_BASE }
+    }
+
+    fun isAppRoutedViaHttpProfile(uid: Int, endpointId: Int): Boolean {
+        val pid = httpProxyId(endpointId)
+        return pamSet.any { it.uid == uid && (it.proxyId == pid || it.proxyId == ID_HTTP_BASE) }
+    }
+
+    fun isAppRoutedViaOrbot(uid: Int): Boolean {
+        return pamSet.any { it.uid == uid && it.proxyId == ID_ORBOT_BASE }
+    }
+
+    // user-facing name for a proxy id: wireguard config name, custom profile name, or proxy type
     fun proxyDisplayName(pid: String): String {
         if (pid == ID_S5_BASE) return AppConfig.ProxyType.SOCKS5.name
+        if (pid == ID_HTTP_BASE) return AppConfig.ProxyType.HTTP.name
+        if (isS5ProxyId(pid)) {
+            val name = proxyNamesMap[pid]
+            return if (!name.isNullOrBlank() && !name.equals(AppConfig.ProxyType.SOCKS5.name, true)) {
+                "${AppConfig.ProxyType.SOCKS5.name} ($name)"
+            } else {
+                AppConfig.ProxyType.SOCKS5.name
+            }
+        }
+        if (isHttpProxyId(pid)) {
+            val name = proxyNamesMap[pid]
+            return if (!name.isNullOrBlank() && !name.equals(AppConfig.ProxyType.HTTP.name, true)) {
+                "${AppConfig.ProxyType.HTTP.name} ($name)"
+            } else {
+                AppConfig.ProxyType.HTTP.name
+            }
+        }
+        if (pid == ID_ORBOT_BASE || pid == ID_ORBOT_HTTP) return ORBOT_PROXY_NAME
         if (WireguardManager.isWgProxyId(pid)) {
             val id = pid.removePrefix(ID_WG_BASE).toIntOrNull() ?: return pid
             return WireguardManager.getConfigFilesById(id)?.name ?: pid
@@ -168,7 +248,7 @@ object ProxyManager : KoinComponent {
     }
 
     suspend fun migrateCustomSocks5IfNeeded() {
-        appConfig.migrateCustomSocks5IfNeeded()
+        appConfig.migrateMultiProxyIfNeeded()
     }
 
     fun trackedApps(): MutableSet<FirewallManager.AppInfoTuple> {
@@ -226,7 +306,9 @@ object ProxyManager : KoinComponent {
     }
 
     suspend fun updateProxyNameForProxyId(proxyId: String, proxyName: String) {
-        // pamSet does not store proxy-name, so nothing to update there
+        if (proxyName.isNotBlank()) {
+            proxyNamesMap[proxyId] = proxyName
+        }
         db.updateProxyNameForProxyId(proxyId, proxyName)
     }
 
@@ -538,11 +620,13 @@ object ProxyManager : KoinComponent {
             add(Backend.Exit)
             add(Backend.Base)
 
-            when {
-                appConfig.isOrbotProxyEnabled() -> add(ID_ORBOT_BASE)
-                appConfig.isCustomHttpProxyEnabled() -> add(ID_HTTP_BASE)
+            if (appConfig.isOrbotProxyEnabled()) {
+                add(ID_ORBOT_BASE)
+                if (AppConfig.ProxyType.of(appConfig.getOrbotProxyType()).isProxyTypeHttpSocks5()) {
+                    add(ID_ORBOT_HTTP)
+                }
             }
-            // custom socks5 runs alongside the provider above
+            if (appConfig.isCustomHttpProxyEnabled()) add(ID_HTTP_BASE)
             if (appConfig.isCustomSocks5Enabled()) add(ID_S5_BASE)
         }
         proxies.forEach {
@@ -555,8 +639,16 @@ object ProxyManager : KoinComponent {
             sb.append("   addr: ${stats?.addr ?: "N/A"}\n\n")
         }
 
+        val s5Id = runCatching { appConfig.getSocks5ProxyDetails()?.id }.getOrNull()
+        val httpId = runCatching { appConfig.getHttpProxyDetails()?.id }.getOrNull()
+        val s5Count = s5Id?.takeIf { it > 0 }?.let { getAppCountForProxy(s5ProxyId(it)) }
+            ?: getAppCountForProxy(ID_S5_BASE)
+        val httpCount = httpId?.takeIf { it > 0 }?.let { getAppCountForProxy(httpProxyId(it)) }
+            ?: getAppCountForProxy(ID_HTTP_BASE)
         sb.append("apps: ${pamSet.size}\n")
-        sb.append("socks5 apps: ${getAppCountForProxy(ID_S5_BASE)}\n")
+        sb.append("socks5 apps: $s5Count\n")
+        sb.append("http apps: $httpCount\n")
+        sb.append("orbot apps: ${getAppCountForProxy(ID_ORBOT_BASE)}\n")
         sb.append("added wg:${WireguardManager.getNumberOfMappings()}\n")
         sb.append("active wgs: ${WireguardManager.getActiveWgCount()}\n")
         sb.append("isOneWgActive: ${WireguardManager.oneWireGuardEnabled()}\n")
@@ -595,6 +687,9 @@ object ProxyManager : KoinComponent {
                 }
             }
             pamSet.add(tuple)
+            if (proxyName.isNotBlank()) {
+                proxyNamesMap[proxyId] = proxyName
+            }
             val appName = FirewallManager.getAppInfoByPackage(packageName)?.appName.orEmpty()
             val pam = ProxyApplicationMapping(uid, packageName, appName, proxyName, true, proxyId)
             db.insert(pam)

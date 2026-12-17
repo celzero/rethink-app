@@ -16,6 +16,7 @@
 package com.celzero.bravedns.ui.activity
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
@@ -73,6 +74,8 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
     private val eventLogger by inject<EventLogger>()
 
     companion object {
+        const val EXTRA_OPEN_BOOTSTRAP_DNS = "open_bootstrap_dns"
+
         // Time conversion constants
         private const val SECONDS_PER_MINUTE = 60
         private const val SECONDS_PER_HOUR = 3600
@@ -124,6 +127,24 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
 
         initView()
         setupClickListeners()
+        handleOpenBootstrapDnsIntentIfNeeded(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenBootstrapDnsIntentIfNeeded(intent)
+    }
+
+    private fun handleOpenBootstrapDnsIntentIfNeeded(launchIntent: Intent?) {
+        if (launchIntent?.getBooleanExtra(EXTRA_OPEN_BOOTSTRAP_DNS, false) == true) {
+            launchIntent.removeExtra(EXTRA_OPEN_BOOTSTRAP_DNS)
+            b.root.post {
+                if (!isFinishing && !isDestroyed) {
+                    showDefaultDnsDialog()
+                }
+            }
+        }
     }
 
     /** Returns true when the system is in dark mode. */
@@ -149,6 +170,8 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
         b.settingsActivityAllNetworkSwitch.isChecked = persistentState.useMultipleNetworks
         // route lan traffic
         b.settingsActivityLanTrafficSwitch.isChecked = persistentState.privateIps
+        // do not route the carrier's wi-fi calling ips
+        b.settingsActivityCarrierIpsSwitch.isChecked = persistentState.excludeCarrierIps
         // allow apps to bypass the tunnel
         b.settingsActivityAllowBypassSwitch.isChecked = persistentState.allowBypass
         b.settingsActivityAllowBypassProgress.visibility = View.GONE
@@ -381,6 +404,26 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
             logEvent(
                 "route lan traffic",
                 "Route LAN traffic: $checked"
+            )
+        }
+
+        b.settingsActivityCarrierIpsRl.setOnClickListener {
+            b.settingsActivityCarrierIpsSwitch.isChecked =
+                !b.settingsActivityCarrierIpsSwitch.isChecked
+        }
+
+        b.settingsActivityCarrierIpsSwitch.setOnCheckedChangeListener {
+                _: CompoundButton,
+                checked: Boolean ->
+            persistentState.excludeCarrierIps = checked
+            b.settingsActivityCarrierIpsSwitch.isEnabled = false
+
+            Utilities.delay(TimeUnit.SECONDS.toMillis(1L), lifecycleScope) {
+                b.settingsActivityCarrierIpsSwitch.isEnabled = true
+            }
+            logEvent(
+                "exclude carrier ips",
+                "Exclude carrier IPs: $checked"
             )
         }
 
@@ -1327,7 +1370,6 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
 
     private fun disableConflictingOptions(checks: List<LockdownCheckItem>) {
         io {
-            var proxiesRemoved = false
             for (check in checks) {
                 if (!check.hasConflict) continue
                 when (check.type) {
@@ -1342,21 +1384,12 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                         appConfig.enableRethinkDnsPlus()
                     }
                     CheckType.ORBOT -> {
-                        if (!proxiesRemoved) {
-                            appConfig.removeAllProxies()
-                            proxiesRemoved = true
-                        }
+                        appConfig.removeProxy(AppConfig.ProxyType.NONE, AppConfig.ProxyProvider.ORBOT)
                     }
                     CheckType.HTTP_PROXY -> {
-                        if (!proxiesRemoved) {
-                            val pt = AppConfig.ProxyType.valueOf(appConfig.getProxyType())
-                            val pp = AppConfig.ProxyProvider.valueOf(appConfig.getProxyProvider())
-                            appConfig.removeProxy(pt, pp)
-                            proxiesRemoved = true
-                        }
+                        appConfig.removeProxy(AppConfig.ProxyType.HTTP, AppConfig.ProxyProvider.CUSTOM)
                     }
                     CheckType.SOCKS5 -> {
-                        // custom socks5 is independent of the provider slot, turn off only it
                         appConfig.removeProxy(AppConfig.ProxyType.SOCKS5, AppConfig.ProxyProvider.CUSTOM)
                     }
                     CheckType.ANTI_CENSORSHIP -> {
@@ -1410,6 +1443,10 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                 b.settingsActivityLanTrafficRl.alpha = ALPHA_DISABLED
                 b.settingsActivityLanTrafficSwitch.isEnabled = false
                 b.settingsActivityLanTrafficRl.isEnabled = false
+
+                b.settingsActivityCarrierIpsRl.alpha = ALPHA_DISABLED
+                b.settingsActivityCarrierIpsSwitch.isEnabled = false
+                b.settingsActivityCarrierIpsRl.isEnabled = false
             }
             isProxyLockdown -> {
                 b.settingsActivityExcludeProxyAppsRl.alpha = ALPHA_DISABLED
@@ -1423,6 +1460,10 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                 b.settingsActivityLanTrafficRl.alpha = ALPHA_ENABLED
                 b.settingsActivityLanTrafficSwitch.isEnabled = true
                 b.settingsActivityLanTrafficRl.isEnabled = true
+
+                b.settingsActivityCarrierIpsRl.alpha = ALPHA_ENABLED
+                b.settingsActivityCarrierIpsSwitch.isEnabled = true
+                b.settingsActivityCarrierIpsRl.isEnabled = true
             }
             else -> {
                 b.settingsActivityExcludeProxyAppsRl.alpha = ALPHA_ENABLED
@@ -1436,12 +1477,16 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
                 b.settingsActivityLanTrafficRl.alpha = ALPHA_ENABLED
                 b.settingsActivityLanTrafficSwitch.isEnabled = true
                 b.settingsActivityLanTrafficRl.isEnabled = true
+
+                b.settingsActivityCarrierIpsRl.alpha = ALPHA_ENABLED
+                b.settingsActivityCarrierIpsSwitch.isEnabled = true
+                b.settingsActivityCarrierIpsRl.isEnabled = true
             }
         }
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.TUN_ESTABLISHED, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.UI_SETTING_CHANGED, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) {

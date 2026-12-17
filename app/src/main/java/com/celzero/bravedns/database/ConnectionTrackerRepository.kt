@@ -96,8 +96,9 @@ class ConnectionTrackerRepository(private val connectionTrackerDAO: ConnectionTr
         return connectionTrackerDAO.getDataUsage(before, current)
     }
 
-    suspend fun getBlockedUniversalRulesCount(): List<String> {
+    suspend fun getBlockedUniversalRulesCount(): Map<String, Int> {
         return connectionTrackerDAO.getBlockedUniversalRulesCount()
+            .associate { it.blockedByRule to it.count }
     }
 
     suspend fun getRecentRoutedAppsForProxy(proxyId: String, limit: Int = 3): List<ConnectionTracker> {
@@ -233,5 +234,17 @@ class ConnectionTrackerRepository(private val connectionTrackerDAO: ConnectionTr
         val since = System.currentTimeMillis() - BLOCKED_WINDOW_MS
 
         return connectionTrackerDAO.getBlockedConnectionsCountLiveData(since)
+    }
+
+    suspend fun getRecentlyBlockedApps(sinceTime: Long): List<BlockedAppResult> {
+        return connectionTrackerDAO.getRecentlyBlockedApps(sinceTime)
+    }
+
+    suspend fun getAllRecentlyBlockedApps(sinceTime: Long): List<BlockedAppResult> {
+        return connectionTrackerDAO.getAllRecentlyBlockedApps(sinceTime)
+    }
+
+    suspend fun getAllRecentlyBlockedDomains(sinceTime: Long): List<BlockedDomainResult> {
+        return connectionTrackerDAO.getAllRecentlyBlockedDomains(sinceTime)
     }
 }

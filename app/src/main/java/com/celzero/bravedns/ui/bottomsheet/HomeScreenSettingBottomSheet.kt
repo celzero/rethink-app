@@ -201,8 +201,13 @@ class HomeScreenSettingBottomSheet : BaseBottomSheetDialogFragment() {
             } else if (RpnProxyManager.isRpnActive()) {
                 openProxySettings(SCREEN_PROXY)
             } else if (appConfig.isProxyEnabled()) {
-                // show proxy settings
-                if (appConfig.isWireGuardEnabled()) {
+                // open WireGuard directly only when no other proxy is running alongside it
+                val onlyWg =
+                    appConfig.isWireGuardEnabled() &&
+                        !appConfig.isCustomSocks5Enabled() &&
+                        !appConfig.isCustomHttpProxyEnabled() &&
+                        !appConfig.isOrbotProxyEnabled()
+                if (onlyWg) {
                     openProxySettings(SCREEN_WG)
                 } else {
                     openProxySettings(SCREEN_PROXY)
@@ -378,7 +383,7 @@ class HomeScreenSettingBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.UI_SETTING_CHANGED, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.UI_SETTING_CHANGED, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
     private fun ui(f: suspend () -> Unit) {

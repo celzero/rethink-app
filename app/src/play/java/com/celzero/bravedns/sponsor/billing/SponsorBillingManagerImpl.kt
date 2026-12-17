@@ -29,6 +29,7 @@ import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.celzero.bravedns.util.Logger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,15 +55,14 @@ class SponsorBillingManagerImpl(context: Context) : SponsorBillingManager {
     private val _isBillingReady = MutableStateFlow(false)
     override val isBillingReady: Flow<Boolean> = _isBillingReady.asStateFlow()
 
-    private var isInitialized = false
+    private val isInitialized = AtomicBoolean(false)
 
     private val purchaseListener = PurchasesUpdatedListener { billingResult, purchases ->
         onPurchasesUpdated(billingResult, purchases)
     }
 
     override fun initialize() {
-        if (isInitialized) return
-        isInitialized = true
+        if (!isInitialized.compareAndSet(false, true)) return
         setupBillingClient()
     }
 
@@ -209,7 +209,8 @@ class SponsorBillingManagerImpl(context: Context) : SponsorBillingManager {
     override fun destroy() {
         try { billingClient?.endConnection() } catch (_: Exception) { }
         billingClient = null
-        isInitialized = false
+        _isBillingReady.value = false
+        isInitialized.set(false)
     }
 
     private fun onPurchasesUpdated(billingResult: BillingResult, purchases: MutableList<Purchase>?) {

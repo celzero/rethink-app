@@ -19,6 +19,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_GO_LOGGER
 import com.celzero.bravedns.util.Logger.LOG_TAG_BUG_REPORT
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -27,8 +28,10 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.service.BraveVPNService.Companion.NW_ENGINE_NOTIFICATION_ID
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities
@@ -56,6 +59,7 @@ import java.io.InputStreamReader
 class GoLogFileDescriptorReader(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val eventLogger: EventLogger? = null,
 ) {
     private var appContext: Context? = null
 
@@ -140,8 +144,17 @@ class GoLogFileDescriptorReader(
                 return
             }
             showNwEngineNotification(ctx, line)
+            val detail = payload.ifBlank { line }.replace('\n', ' ').trim().take(200)
+            eventLogger?.log(
+                EventType.VPN_ERROR,
+                Severity.CRITICAL,
+                "firestack user alert (logFd)",
+                EventSource.VPN,
+                userAction = false,
+                details = "msg: $detail"
+            )
             // consider all the notifications from go as failure and stop the service
-            VpnController.stop("goNotif", ctx, userInitiated = false)
+            VpnController.stop("goNotif(logFd): $detail", ctx, userInitiated = false)
         } else {
             Logger.goLog2(payload, level)
         }
@@ -154,10 +167,19 @@ class GoLogFileDescriptorReader(
         }
 
         val notificationManager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Utilities.isAtleastO()) {
+            val name = ctx.getString(R.string.notif_channel_vpn_failure)
+            val channel =
+                NotificationChannel(WARNING_CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        description = ctx.getString(R.string.notif_channel_desc_vpn_failure)
+                    }
+            notificationManager.createNotificationChannel(channel)
+        }
         val pendingIntent =
             Utilities.getActivityPendingIntent(
                 ctx,
-                Intent(ctx, AppLockActivity::class.java),
+                Utilities.getMainActivityIntent(ctx),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 mutable = false
             )

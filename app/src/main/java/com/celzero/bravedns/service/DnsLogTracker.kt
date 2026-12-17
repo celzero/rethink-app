@@ -36,11 +36,16 @@ import com.celzero.bravedns.util.Utilities.normalizeIp
 import com.celzero.bravedns.tunnel.TunDnsManager
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.DNSSummary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DnsLogTracker
 internal constructor(
@@ -48,6 +53,12 @@ internal constructor(
     private val persistentState: PersistentState,
     private val context: Context
 ) {
+
+    private val favIconDispatcher = Dispatchers.IO.limitedParallelism(FAVICON_MAX_CONCURRENCY)
+    private val favIconScope = CoroutineScope(SupervisorJob() + favIconDispatcher)
+    private val favIconQueue =
+        Channel<DnsLog>(capacity = FAVICON_QUEUE_CAPACITY, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val favIconWorkersStarted = AtomicBoolean(false)
 
     companion object {
 
@@ -57,6 +68,8 @@ internal constructor(
         val DNS_TTL_GRACE_SEC = TimeUnit.MINUTES.toSeconds(5L)
         private const val RDATA_MAX_LENGTH = 100
         private const val EMPTY_RESPONSE = "--"
+        private const val FAVICON_MAX_CONCURRENCY = 2
+        private const val FAVICON_QUEUE_CAPACITY = 64
 
         /**
          * Arrival-time blocked classification for a dns answer, derived from the
@@ -245,7 +258,7 @@ internal constructor(
 
         if (persistentState.fetchFavIcon) {
             if (!dnsLog.groundedQuery()) {
-                io { fetchFavIcon(context, dnsLog) }
+                enqueueFavIcon(dnsLog)
             }
         }
 
@@ -289,7 +302,22 @@ internal constructor(
         dnsLogRepository.insertBatch(dnsLogs)
     }
 
-    private fun io(f: suspend () -> Unit) {
-        CoroutineScope(Dispatchers.IO).launch { f() }
+    private fun enqueueFavIcon(dnsLog: DnsLog) {
+        if (favIconWorkersStarted.compareAndSet(false, true)) {
+            repeat(FAVICON_MAX_CONCURRENCY) {
+                favIconScope.launch {
+                    for (item in favIconQueue) {
+                        try {
+                            fetchFavIcon(context, item)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Logger.v(LOG_TAG_VPN, "err fetching favicon: ${e.message}")
+                        }
+                    }
+                }
+            }
+        }
+        favIconQueue.trySend(dnsLog)
     }
 }

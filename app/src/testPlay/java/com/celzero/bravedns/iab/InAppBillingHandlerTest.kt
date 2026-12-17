@@ -43,8 +43,11 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlin.coroutines.Continuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -152,6 +155,10 @@ class InAppBillingHandlerTest : KoinTest {
         @Suppress("UNCHECKED_CAST")
         val initFlag = getPrivateField<java.util.concurrent.atomic.AtomicBoolean>(InAppBillingHandler, "isInitialized")
         initFlag.set(false)
+        getPrivateField<java.util.concurrent.atomic.AtomicInteger>(
+            InAppBillingHandler,
+            "preFlightPurchaseLaunchCount"
+        ).set(0)
     }
 
     @After
@@ -922,6 +929,7 @@ class InAppBillingHandlerTest : KoinTest {
 
         assertEquals(0L, result.expiryTime)
         assertEquals("", result.payload)
+        coVerify(exactly = 1) { mockStateMachine.subscriptionExpired(purchase.purchaseToken) }
     }
 
     @Test
@@ -1458,7 +1466,7 @@ class InAppBillingHandlerTest : KoinTest {
             BillingClient.ProductType.INAPP
         )
 
-        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(emptySet(), setOf(52), mapOf(missingRow.id to SubscriptionStateMachineV2.InAppRowVersion(missingRow)), setOf(52)) }
+        coVerify(exactly = 1) { mockStateMachine.expireStaleInAppFromDb(setOf("tok-missing"), setOf(51, 52), mapOf(missingRow.id to SubscriptionStateMachineV2.InAppRowVersion(missingRow)), setOf(52)) }
     }
 
     @Test
@@ -1785,6 +1793,41 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify(exactly = 0) { mockStateMachine.refreshReconciledInAppPurchase(any(), any(), any()) }
     }
 
+    @Test
+    fun `Play omitted row with future local estimate expires when server Success reports past expiry`() = runTest {
+        val now = System.currentTimeMillis()
+        val row = SubscriptionStatus().apply {
+            id = 107
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-past-server-expiry"
+            accountId = "cid-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = now + 86_400_000L
+            developerPayload = "old-payload"
+        }
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-1") } returns "did-1"
+        coEvery { RpnProxyManager.getExpiryFromPayload(any()) } returns now - 100L
+        coEvery { mockBillingBackendClient.queryEntitlement("cid-1", "did-1", any(), row.purchaseToken) } answers {
+            QueryEntitlementResult.Success(thirdArg<PurchaseDetail>().copy(
+                payload = "old-payload",
+                expiryTime = now - 100L
+            ))
+        }
+
+        handleOneTimePlaySnapshot()
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf("tok-play"),
+                emptySet(),
+                mapOf(row.id to SubscriptionStateMachineV2.InAppRowVersion(row)),
+                emptySet()
+            )
+        }
+        coVerify(exactly = 0) { mockStateMachine.refreshReconciledInAppPurchase(any(), any(), any()) }
+    }
+
     private suspend fun handleOneTimePlaySnapshot() {
         val playPurchase = mockMockPurchase(InAppBillingHandler.ONE_TIME_PRODUCT_2YRS, token = "tok-play")
         every { playPurchase.purchaseTime } returns System.currentTimeMillis()
@@ -1880,6 +1923,23 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify(timeout = 5000) { mockStateMachine.restoreSubscription(any()) }
     }
 
+    @Test
+    fun `purchasesUpdatedListener queries Play when already owned has null purchase list`() = runTest {
+        val alreadyOwnedResult = BillingResult.newBuilder()
+            .setResponseCode(BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED)
+            .build()
+        every { mockBillingClient.isReady } returns true
+
+        val listener = getPrivateField<com.android.billingclient.api.PurchasesUpdatedListener>(
+            InAppBillingHandler, "purchasesUpdatedListener"
+        )
+        listener.onPurchasesUpdated(alreadyOwnedResult, null)
+
+        verify(timeout = 5000, atLeast = 1) {
+            mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+        }
+    }
+
     // =========================================================================
     // 12. Purchase Flow - purchaseSubs
     // =========================================================================
@@ -1933,6 +1993,166 @@ class InAppBillingHandlerTest : KoinTest {
         coVerify(exactly = 1) { mockStateMachine.startPurchase() }
         coVerify(exactly = 0) { mockStateMachine.purchaseFailed(any(), any()) }
     }
+
+    @Test
+    fun `purchaseSubs cancellation during resolveIdentity reverts PurchaseInitiated under NonCancellable`() =
+        runTest {
+            every { mockStateMachine.canMakePurchase() } returns true
+            coEvery { mockStateMachine.startPurchase() } returns true
+
+            val resolveEntered = CompletableDeferred<Unit>()
+            var revertedViaNonCancellable = false
+            coEvery { mockBillingBackendClient.resolveIdentity() } coAnswers {
+                resolveEntered.complete(Unit)
+                awaitCancellation()
+            }
+            coEvery { mockStateMachine.purchaseFlowCancelled() } coAnswers {
+                // Suspend inside the mock so a missing withContext(NonCancellable) fails immediately.
+                kotlinx.coroutines.yield()
+                revertedViaNonCancellable = true
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val storeList =
+                getPrivateField<java.util.concurrent.CopyOnWriteArrayList<QueryProductDetail>>(
+                    InAppBillingHandler,
+                    "storeProductDetails"
+                )
+            val mockOffer = mockk<ProductDetails.SubscriptionOfferDetails>(relaxed = true).apply {
+                every { offerToken } returns "offer-tok-cancel"
+            }
+            storeList.add(
+                QueryProductDetail(
+                    productDetail = ProductDetail(
+                        productId = InAppBillingHandler.STD_PRODUCT_ID,
+                        planId = "plan-cancel",
+                        productTitle = "Monthly",
+                        productType = BillingClient.ProductType.SUBS,
+                        pricingDetails = emptyList()
+                    ),
+                    productDetails = mockk(relaxed = true),
+                    offerDetails = mockOffer,
+                    oneTimeOfferDetails = null
+                )
+            )
+            try {
+                val mockActivity = mockk<Activity>(relaxed = true)
+                val job = launch {
+                    InAppBillingHandler.purchaseSubs(
+                        mockActivity,
+                        InAppBillingHandler.STD_PRODUCT_ID,
+                        "plan-cancel"
+                    )
+                }
+                resolveEntered.await()
+                job.cancelAndJoin()
+
+                assertTrue(job.isCancelled)
+                assertTrue(revertedViaNonCancellable)
+                coVerify(exactly = 1) { mockStateMachine.purchaseFlowCancelled() }
+                coVerify(exactly = 0) { mockStateMachine.purchaseFailed(any(), any()) }
+            } finally {
+                storeList.clear()
+            }
+        }
+
+    @Test
+    fun `purchaseSubs cancellation during startPurchase reverts PurchaseInitiated under NonCancellable`() =
+        runTest {
+            every { mockStateMachine.canMakePurchase() } returns true
+            val startEntered = CompletableDeferred<Unit>()
+            var revertedViaNonCancellable = false
+            coEvery { mockStateMachine.startPurchase() } coAnswers {
+                startEntered.complete(Unit)
+                awaitCancellation()
+            }
+            coEvery { mockStateMachine.purchaseFlowCancelled() } coAnswers {
+                kotlinx.coroutines.yield()
+                revertedViaNonCancellable = true
+            }
+
+            val mockActivity = mockk<Activity>(relaxed = true)
+            val job = launch {
+                InAppBillingHandler.purchaseSubs(
+                    mockActivity,
+                    InAppBillingHandler.STD_PRODUCT_ID,
+                    "plan-start-cancel"
+                )
+            }
+            startEntered.await()
+            job.cancelAndJoin()
+
+            assertTrue(job.isCancelled)
+            assertTrue(revertedViaNonCancellable)
+            coVerify(exactly = 1) { mockStateMachine.purchaseFlowCancelled() }
+            coVerify(exactly = 0) { mockStateMachine.purchaseFailed(any(), any()) }
+        }
+
+    @Test
+    fun `reconcileStalePurchaseInitiated queries Play and reverts PurchaseInitiated when Play returns no purchases`() =
+        runTest {
+            val state = SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated
+            every { mockStateMachine.currentMachineState() } returns state
+            val listenerSlot = slot<PurchasesResponseListener>()
+            every {
+                mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), capture(listenerSlot))
+            } just Runs
+            val okResult = BillingResult.newBuilder()
+                .setResponseCode(BillingClient.BillingResponseCode.OK)
+                .build()
+
+            var result: Boolean? = null
+            val job = launch(Dispatchers.IO) {
+                result = InAppBillingHandler.reconcileStalePurchaseInitiated()
+            }
+
+            awaitUntil { listenerSlot.isCaptured }
+            val inappListener = listenerSlot.captured
+            inappListener.onQueryPurchasesResponse(okResult, emptyList())
+            awaitUntil { listenerSlot.captured !== inappListener }
+            listenerSlot.captured.onQueryPurchasesResponse(okResult, emptyList())
+
+            awaitUntil { result != null }
+            assertTrue(job.isCompleted)
+            assertEquals(true, result)
+            coVerify(exactly = 1) { mockStateMachine.purchaseFlowCancelled() }
+        }
+
+    @Test
+    fun `reconcileStalePurchaseInitiated returns false without querying Play when state is not PurchaseInitiated`() =
+        runTest {
+            every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+
+            val result = InAppBillingHandler.reconcileStalePurchaseInitiated()
+
+            assertFalse(result)
+            verify(exactly = 0) {
+                mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+            }
+            coVerify(exactly = 0) { mockStateMachine.purchaseFlowCancelled() }
+        }
+
+    @Test
+    fun `reconcileStalePurchaseInitiated returns false without reverting when pre-flight launch is active`() =
+        runTest {
+            every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated
+            val counter = getPrivateField<java.util.concurrent.atomic.AtomicInteger>(
+                InAppBillingHandler,
+                "preFlightPurchaseLaunchCount"
+            )
+            counter.incrementAndGet()
+            try {
+                assertTrue(InAppBillingHandler.isPreFlightPurchaseLaunchActive())
+                val result = InAppBillingHandler.reconcileStalePurchaseInitiated()
+                assertFalse(result)
+                verify(exactly = 0) {
+                    mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any())
+                }
+                coVerify(exactly = 0) { mockStateMachine.purchaseFlowCancelled() }
+            } finally {
+                counter.decrementAndGet()
+            }
+        }
 
     // =========================================================================
     // 13. Purchase Flow - purchaseOneTime
@@ -2477,6 +2697,192 @@ class InAppBillingHandlerTest : KoinTest {
 
         assertTrue("past window expected", expiry < System.currentTimeMillis())
         assertTrue("real expiry expected", expiry in 1 until Long.MAX_VALUE)
+    }
+
+    @Test
+    fun `oneTimePurchaseCompletedFlow has zero replay so late collectors do not see stale completions`() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        val backingFlow = getPrivateField<kotlinx.coroutines.flow.MutableSharedFlow<Unit>>(
+            InAppBillingHandler,
+            "_oneTimePurchaseCompletedFlow"
+        )
+        val liveEvents = mutableListOf<Unit>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchaseCompletedFlow.collect { liveEvents.add(it) }
+        }
+
+        assertTrue(backingFlow.tryEmit(Unit))
+        assertEquals(1, liveEvents.size)
+        assertTrue(InAppBillingHandler.oneTimePurchaseCompletedFlow.replayCache.isEmpty())
+
+        val lateEvents = mutableListOf<Unit>()
+        val lateJob = launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchaseCompletedFlow.collect { lateEvents.add(it) }
+        }
+        assertTrue(lateEvents.isEmpty())
+
+        job.cancel()
+        lateJob.cancel()
+    }
+
+    @Test
+    fun `oneTimePurchasePendingFlow has zero replay and emits to active collectors without replaying to late ones`() = runTest {
+        var observedCount = 0
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchasePendingFlow.collect { observedCount++ }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val flow = getPrivateField<kotlinx.coroutines.flow.MutableSharedFlow<Unit>>(
+            InAppBillingHandler, "_oneTimePurchasePendingFlow"
+        )
+        flow.emit(Unit)
+
+        assertEquals(1, observedCount)
+
+        // Late subscriber arriving after emit must NOT receive a stale replay (replay = 0),
+        // preventing extend mode from spuriously starting pending polling.
+        var lateCount = 0
+        val lateJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            InAppBillingHandler.oneTimePurchasePendingFlow.collect { lateCount++ }
+        }
+        assertEquals(0, lateCount)
+
+        job.cancel()
+        lateJob.cancel()
+    }
+
+    @Test
+    fun `wrongly consumed local DB master INAPP row with future expiry stays preserved across empty Play snapshots`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 30L * 86_400_000L
+        val consumedMasterRow = SubscriptionStatus().apply {
+            id = 91
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-consumed-local-master"
+            accountId = "cid-master"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = futureExpiry
+            developerPayload = "master-payload"
+        }
+        val snapshotVersion = SubscriptionStateMachineV2.InAppRowVersion(consumedMasterRow)
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(consumedMasterRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-master") } returns "did-master"
+        coEvery {
+            mockBillingBackendClient.queryEntitlement(
+                "cid-master",
+                "did-master",
+                any(),
+                consumedMasterRow.purchaseToken
+            )
+        } answers {
+            QueryEntitlementResult.Transient(thirdArg())
+        }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf(consumedMasterRow.purchaseToken),
+                setOf(consumedMasterRow.id),
+                mapOf(consumedMasterRow.id to snapshotVersion),
+                emptySet()
+            )
+        }
+    }
+
+    @Test
+    fun `wrongly consumed local DB master INAPP row confirmed valid on server stays preserved across empty Play snapshots`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 60L * 86_400_000L
+        val consumedMasterRow = SubscriptionStatus().apply {
+            id = 92
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-consumed-server-valid"
+            accountId = "cid-master"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = futureExpiry
+            developerPayload = "master-payload"
+        }
+        val snapshotVersion = SubscriptionStateMachineV2.InAppRowVersion(consumedMasterRow)
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(consumedMasterRow)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-master") } returns "did-master"
+        coEvery { RpnProxyManager.getExpiryFromPayload(any()) } returns futureExpiry
+        coEvery {
+            mockBillingBackendClient.queryEntitlement(
+                "cid-master",
+                "did-master",
+                any(),
+                consumedMasterRow.purchaseToken
+            )
+        } answers {
+            QueryEntitlementResult.Success(thirdArg<PurchaseDetail>().copy(expiryTime = futureExpiry))
+        }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf(consumedMasterRow.purchaseToken),
+                setOf(consumedMasterRow.id),
+                mapOf(consumedMasterRow.id to snapshotVersion),
+                setOf(consumedMasterRow.id)
+            )
+        }
+    }
+
+    @Test
+    fun `empty INAPP snapshot requires server expiry confirmation for locally expired rows`() = runTest {
+        val pastExpiry = System.currentTimeMillis() - 60_000L
+        val row = SubscriptionStatus().apply {
+            id = 93
+            productId = InAppBillingHandler.ONE_TIME_PRODUCT_2YRS
+            purchaseToken = "tok-past-local"
+            accountId = "cid-local"
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            billingExpiry = pastExpiry
+            developerPayload = "payload"
+        }
+        val snapshotVersion = SubscriptionStateMachineV2.InAppRowVersion(row)
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Initial
+        coEvery { mockStateMachine.getActiveInAppPurchase() } returns listOf(row)
+        coEvery { mockBillingBackendClient.getDeviceIdForCid("cid-local") } returns "did-local"
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-local", "did-local", any(), row.purchaseToken)
+        } answers { QueryEntitlementResult.Transient(thirdArg()) }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                setOf(row.purchaseToken),
+                setOf(row.id),
+                mapOf(row.id to snapshotVersion),
+                emptySet()
+            )
+        }
+
+        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 2)
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("cid-local", "did-local", any(), row.purchaseToken)
+        } answers { QueryEntitlementResult.Expired(thirdArg()) }
+
+        callPrivateSuspendListStringArg("handlePurchase", emptyList(), BillingClient.ProductType.INAPP)
+
+        coVerify {
+            mockStateMachine.expireStaleInAppFromDb(
+                emptySet(),
+                emptySet(),
+                mapOf(row.id to snapshotVersion),
+                emptySet()
+            )
+        }
     }
 
     /** Invokes the private, non-suspend calculateExpiryTimeInline via reflection. */

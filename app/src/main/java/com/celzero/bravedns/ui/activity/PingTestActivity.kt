@@ -28,7 +28,6 @@ import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -211,7 +210,7 @@ class PingTestActivity : BaseActivity(R.layout.activity_ping_test) {
         animateSuccess()
 
         b.statusIcon.setImageResource(R.drawable.ic_tick)
-        b.statusIcon.setColorFilter(ContextCompat.getColor(this, R.color.accentGood))
+        b.statusIcon.setColorFilter(UIUtils.fetchColor(this, R.attr.accentGood))
         b.statusTitle.text = getString(R.string.ping_success_title)
         b.statusDescription.text = getString(R.string.ping_success_desc)
         b.pingButton.text = getString(R.string.ping_test_again)
@@ -249,7 +248,7 @@ class PingTestActivity : BaseActivity(R.layout.activity_ping_test) {
         animateFailure()
 
         b.statusIcon.setImageResource(R.drawable.ic_cross_accent)
-        b.statusIcon.setColorFilter(ContextCompat.getColor(this, R.color.accentBad))
+        b.statusIcon.setColorFilter(UIUtils.fetchColor(this, R.attr.accentBad))
         b.statusTitle.text = getString(R.string.ping_failure_title)
         b.statusDescription.text = getString(R.string.ping_failure_desc)
         b.pingButton.text = getString(R.string.ping_test_again)
@@ -266,7 +265,7 @@ class PingTestActivity : BaseActivity(R.layout.activity_ping_test) {
         stopDolphinSwim()
 
         b.statusIcon.setImageResource(R.drawable.ic_cross_accent)
-        b.statusIcon.setColorFilter(ContextCompat.getColor(this, R.color.accentBad))
+        b.statusIcon.setColorFilter(UIUtils.fetchColor(this, R.attr.accentBad))
         b.statusTitle.text = getString(R.string.ping_no_proxy_title)
         b.statusDescription.text = getString(R.string.ping_reach_rpn_disabled)
         b.pingButton.text = getString(R.string.ping_test_again)

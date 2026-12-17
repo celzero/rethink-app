@@ -10,8 +10,6 @@
 package com.celzero.bravedns.tv.ui.rules
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,11 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SurfaceDefaults
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
@@ -50,6 +51,7 @@ internal sealed interface PendingRuleDelete {
     data class IpRule(val row: IpRuleRow) : PendingRuleDelete
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun RuleFormField(
     label: String,
@@ -62,18 +64,27 @@ internal fun RuleFormField(
 ) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        M3Text(
+        Text(
             text = label,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { M3Text(hint, style = MaterialTheme.typography.bodyMedium) },
+            placeholder = {
+                Text(
+                    text = hint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
             singleLine = true,
             keyboardOptions = keyboardOptions,
+            colors = TvSurfaceStyles.outlinedTextFieldColors(),
+            shape = TvShapes.Small,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
@@ -89,17 +100,20 @@ internal fun RuleSegmentedChoice(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        M3Text(
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
             text = label,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
             options.forEachIndexed { index, option ->
+                val isSelected = index == selectedIndex
                 Surface(
                     onClick = { onSelect(index) },
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                    colors = TvSurfaceStyles.railItemColors(selected = index == selectedIndex),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+                    colors = TvSurfaceStyles.chipColors(selected = isSelected),
+                    border = TvSurfaceStyles.chipBorder(selected = isSelected, shape = TvShapes.Small),
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text(
@@ -125,30 +139,13 @@ internal fun RulePrimaryButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
         colors = if (destructive) {
-            ClickableSurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError,
-                focusedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                focusedContentColor = MaterialTheme.colorScheme.onErrorContainer,
-                pressedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                pressedContentColor = MaterialTheme.colorScheme.onErrorContainer,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            )
+            TvSurfaceStyles.destructiveButtonColors()
         } else {
-            ClickableSurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            )
+            TvSurfaceStyles.primaryButtonColors()
         },
+        border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
         modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
@@ -166,15 +163,9 @@ internal fun RuleSecondaryButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.secondaryButtonColors(),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
         modifier = modifier,
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
@@ -196,48 +187,65 @@ internal fun RulesConfirmDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    neutralLabel: String? = null,
+    onNeutral: (() -> Unit)? = null,
+    dismissLabel: String? = null,
+    confirmDestructive: Boolean = true,
 ) {
     val confirmFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { confirmFocus.requestFocus() } }
+    val dismissFocus = remember { FocusRequester() }
+    LaunchedEffect(confirmDestructive) {
+        runCatching {
+            if (confirmDestructive) dismissFocus.requestFocus() else confirmFocus.requestFocus()
+        }
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TvColors.Scrim.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            shape = TvShapes.Medium,
-            colors = SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-            modifier = Modifier.fillMaxWidth(0.5f),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TvColors.Scrim.copy(alpha = 0.76f))
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+            androidx.tv.material3.Surface(
+                shape = TvShapes.ExtraLarge,
+                colors = SurfaceDefaults.colors(
+                    containerColor = TvColors.SurfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
+                modifier = Modifier.fillMaxWidth(0.52f),
             ) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
-                    RulePrimaryButton(
-                        label = confirmLabel,
-                        destructive = true,
-                        onClick = onConfirm,
-                        modifier = Modifier.focusRequester(confirmFocus),
+                Column(
+                    modifier = Modifier.padding(28.dp),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
+                ) {
+                    Text(text = title, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    RuleSecondaryButton(label = "Cancel", onClick = onDismiss)
+                    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
+                        RulePrimaryButton(
+                            label = confirmLabel,
+                            destructive = confirmDestructive,
+                            onClick = onConfirm,
+                            modifier = Modifier.focusRequester(confirmFocus),
+                        )
+                        if (neutralLabel != null && onNeutral != null) {
+                            RuleSecondaryButton(label = neutralLabel, onClick = onNeutral)
+                        }
+                        RuleSecondaryButton(
+                            label = dismissLabel ?: stringResource(R.string.lbl_cancel),
+                            onClick = onDismiss,
+                            modifier = Modifier.focusRequester(dismissFocus),
+                        )
+                    }
                 }
             }
         }

@@ -22,7 +22,6 @@ import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusRepository
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.PurchaseDetail
-import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2Test.Companion.MACHINE_INIT_WAIT_MS
 import com.celzero.bravedns.service.PersistentState
 import io.mockk.Runs
 import io.mockk.clearAllMocks
@@ -128,6 +127,7 @@ class SubscriptionStateMachineV2Test : KoinTest {
         coEvery { RpnProxyManager.activateRpn(any(), any()) }        just Runs
         coEvery { RpnProxyManager.deactivateRpn(any()) }             just Runs
         coEvery { RpnProxyManager.processRpnPurchase(any(), any()) } returns true
+        coEvery { RpnProxyManager.processRpnPurchase(any(), any(), any()) } returns true
 
         startKoin {
             modules(module {
@@ -336,8 +336,9 @@ class SubscriptionStateMachineV2Test : KoinTest {
         machine.paymentSuccessful(pd)
         delay(100)
 
-        // All fields already current → no DB write
+        // All fields already current → no DB write, and dedup refresh preserves manual RPN stop
         coVerify(exactly = 0) { mockRepository.upsert(any()) }
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) { RpnProxyManager.processRpnPurchase(any(), any(), false) }
         assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
     }
 
@@ -1273,6 +1274,66 @@ class SubscriptionStateMachineV2Test : KoinTest {
 
         coVerify(exactly = 0) { mockRepository.upsert(any()) }
         assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, newlyCommitted.status)
+    }
+
+    @Test
+    fun `wrongly consumed local DB master INAPP row stays Active when Play snapshot is empty and preserved`() = runBlocking {
+        val machine = createMachine()
+        transitionToActive(machine)
+
+        val now = System.currentTimeMillis()
+        val consumedInApp = makeActiveSub(purchaseToken = "tok-wrongly-consumed", productId = INAPP_2YRS).apply {
+            id = 41
+            billingExpiry = now + 365L * 24 * 60 * 60 * 1000L
+        }
+        val versions = mapOf(consumedInApp.id to SubscriptionStateMachineV2.InAppRowVersion(consumedInApp))
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(consumedInApp)
+
+        // Play returns empty snapshot (playTokens = emptySet()), while server validation preserves the local DB row.
+        machine.expireStaleInAppFromDb(
+            playTokens = emptySet(),
+            preservedRowIds = setOf(consumedInApp.id),
+            candidateRowVersions = versions,
+            confirmedValidRowIds = emptySet()
+        )
+
+        coVerify(exactly = 0) { mockRepository.upsert(match { it.id == consumedInApp.id }) }
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, consumedInApp.status)
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+    }
+
+    @Test
+    fun `extending wrongly consumed INAPP purchase with new INAPP token preserves both active rows`() = runBlocking {
+        val machine = createMachine()
+        transitionToActive(machine)
+
+        val now = System.currentTimeMillis()
+        val oldConsumed = makeActiveSub(purchaseToken = "tok-old-consumed", productId = INAPP_2YRS).apply {
+            id = 42
+            billingExpiry = now + 180L * 24 * 60 * 60 * 1000L
+        }
+        val newExtend = makeActiveSub(purchaseToken = "tok-new-extend", productId = INAPP_2YRS).apply {
+            id = 43
+            billingExpiry = now + 2L * 365 * 24 * 60 * 60 * 1000L
+        }
+        val versions = listOf(oldConsumed, newExtend)
+            .associate { it.id to SubscriptionStateMachineV2.InAppRowVersion(it) }
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(oldConsumed, newExtend)
+
+        // Play returns only the new unconsumed extend token while server preserves the old wrongly-consumed token.
+        machine.expireStaleInAppFromDb(
+            playTokens = setOf("tok-new-extend"),
+            preservedRowIds = setOf(oldConsumed.id),
+            candidateRowVersions = versions,
+            confirmedValidRowIds = setOf(oldConsumed.id)
+        )
+
+        coVerify(exactly = 0) {
+            mockRepository.upsert(match { it.id == oldConsumed.id || it.id == newExtend.id })
+        }
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, oldConsumed.status)
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id, newExtend.status)
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
     }
 
     @Test
@@ -2547,5 +2608,91 @@ class SubscriptionStateMachineV2Test : KoinTest {
         machine.paymentSuccessful(pd)
         delay(100)
         sub.status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+    }
+
+    @Test
+    fun `subscriptionExpired on current SUBS token falls back to surviving valid INAPP row`() = runBlocking {
+        val machine = createMachine()
+        val now = System.currentTimeMillis()
+        val subsRow = makeActiveSub(purchaseToken = "tok-subs-expiring", productId = STD_PRODUCT).apply {
+            id = 10
+            billingExpiry = now + 1_800_000L
+        }
+        val consumedInAppRow = makeActiveSub(purchaseToken = "tok-consumed-inapp", productId = INAPP_2YRS).apply {
+            id = 11
+            billingExpiry = now + 365L * 24 * 60 * 60 * 1000L
+            developerPayload = "{\"ws\":{\"sessiontoken\":\"inapp-token\"}}"
+        }
+        transitionToActiveWithData(machine, subsRow)
+        clearMocks(RpnProxyManager, answers = false)
+        coEvery { mockRepository.getCurrentSubscription() } returns subsRow
+        coEvery { mockRepository.getByPurchaseToken("tok-subs-expiring") } returns subsRow
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(subsRow, consumedInAppRow)
+        coEvery { mockRepository.upsert(any()) } returns 1L
+
+        machine.subscriptionExpired("tok-subs-expiring")
+        delay(SIDE_EFFECT_WAIT_MS)
+
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+        assertEquals("tok-consumed-inapp", machine.getSubscriptionData()?.subscriptionStatus?.purchaseToken)
+        coVerify {
+            mockRepository.upsert(match {
+                it.purchaseToken == "tok-subs-expiring" &&
+                    it.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id &&
+                    it.billingExpiry <= System.currentTimeMillis()
+            })
+        }
+        coVerify(exactly = 0) { RpnProxyManager.deactivateRpn(any()) }
+        coVerify(atLeast = 1) {
+            RpnProxyManager.activateRpn(match { it.purchaseToken == "tok-consumed-inapp" }, any())
+        }
+    }
+
+    @Test
+    fun `reconcileWithPlayBilling refuses to resurrect already expired SUBS token from stale Play cache`() = runBlocking {
+        val machine = createMachine()
+        val purchaseTime = System.currentTimeMillis() - 600_000L
+        val subsRow = makeActiveSub(purchaseToken = "tok-stale-subs", productId = STD_PRODUCT).apply {
+            id = 20
+            this.purchaseTime = purchaseTime
+            billingExpiry = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L
+        }
+        transitionToActiveWithData(machine, subsRow)
+        coEvery { mockRepository.getCurrentSubscription() } returns subsRow
+        coEvery { mockRepository.getByPurchaseToken("tok-stale-subs") } returns subsRow
+
+        machine.subscriptionExpired("tok-stale-subs")
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Expired, machine.currentMachineState())
+
+        val expiredDbRow = subsRow.also {
+            it.status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+            it.billingExpiry = System.currentTimeMillis()
+        }
+        clearMocks(mockRepository, answers = false)
+        coEvery { mockRepository.getByPurchaseToken("tok-stale-subs") } returns expiredDbRow
+        coEvery { mockRepository.getCurrentSubscription() } returns expiredDbRow
+
+        val stalePlayPurchase = makeMockPurchase(
+            productId = STD_PRODUCT,
+            purchaseToken = "tok-stale-subs",
+            purchaseState = Purchase.PurchaseState.PURCHASED,
+            isAcknowledged = true,
+            isAutoRenewing = true
+        ).also {
+            every { it.purchaseTime } returns purchaseTime
+        }
+
+        machine.reconcileWithPlayBilling(
+            purchases = listOf(stalePlayPurchase),
+            purchaseExpiryMap = mapOf("tok-stale-subs" to System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L),
+            queriedProductType = BillingClient.ProductType.SUBS
+        )
+        delay(100)
+
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Expired, machine.currentMachineState())
+        assertFalse(machine.hasValidSubscription())
+        coVerify(exactly = 0) {
+            mockRepository.upsert(match { it.status == SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id })
+        }
     }
 }

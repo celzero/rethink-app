@@ -996,19 +996,6 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
                 return@io
             }
 
-            if (enabled && WireguardManager.isSocks5AllAppsOn()) {
-                Logger.i(LOG_TAG_PROXY, "socks5 routes all apps, cannot enable catch-all")
-                uiCtx {
-                    b.catchAllCheck.isChecked = false
-                    Utilities.showToastUiCentered(
-                        this,
-                        getString(R.string.wireguard_socks5_all_apps_conflict),
-                        Toast.LENGTH_LONG
-                    )
-                }
-                return@io
-            }
-
             val config = WireguardManager.getConfigFilesById(configId)
             if (config == null) {
                 Logger.e(LOG_TAG_PROXY, "updateCatchAll: config not found for $configId")
@@ -1510,6 +1497,6 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, true, details)
     }
 }

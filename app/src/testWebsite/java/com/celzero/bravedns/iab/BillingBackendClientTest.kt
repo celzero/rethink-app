@@ -21,9 +21,18 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.spyk
 import io.mockk.unmockkAll
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -180,6 +189,31 @@ class BillingBackendClientTest : KoinTest {
             .message("Unauthorized")
             .body("""{"error":"did verification failed"}""".toResponseBody("application/json".toMediaType()))
             .build()
+
+    /**
+     * Builds an [OkHttpClient] spy whose [OkHttpClient.newBuilder] preserves interceptors added by
+     * [BillingBackendClient] (fallback and session interceptors) and appends [onRequest] as the
+     * terminal transport interceptor so session/token headers are observable without network I/O.
+     */
+    private fun fakeTransportClient(onRequest: (Request) -> Response): OkHttpClient {
+        val baseClient = spyk(OkHttpClient())
+        every { baseClient.newBuilder() } answers {
+            val interceptors = mutableListOf<Interceptor>()
+            val builder = spyk(OkHttpClient.Builder())
+            every { builder.addInterceptor(any<Interceptor>()) } answers {
+                interceptors.add(firstArg())
+                builder
+            }
+            every { builder.build() } answers {
+                OkHttpClient.Builder().apply {
+                    interceptors.forEach { addInterceptor(it) }
+                    addInterceptor(Interceptor { chain -> onRequest(chain.request()) })
+                }.build()
+            }
+            builder
+        }
+        return baseClient
+    }
 
     /**
      * R1: recvCid differs from stored cid; the stored did is never sent, a single
@@ -650,5 +684,315 @@ class BillingBackendClientTest : KoinTest {
             storedDid == "did-foreign-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv") {
             "a failed claim must restore the prior pair, got ($storedCid, $storedDid)"
         }
+    }
+
+    @Test
+    fun `API cache reuses instance across repeated calls in the same mode`() = runTest {
+        val directBuilds = AtomicInteger(0)
+        val rinrBuilds = AtomicInteger(0)
+        every { RetrofitManager.okHttpClient(false) } answers {
+            directBuilds.incrementAndGet()
+            fakeTransportClient { request -> okResponse(request, """{"cid":"cid-reuse"}""") }
+        }
+        every { RetrofitManager.okHttpClient(true) } answers {
+            rinrBuilds.incrementAndGet()
+            fakeTransportClient { request -> okResponse(request, """{"cid":"cid-rinr"}""") }
+        }
+
+        repeat(3) {
+            val res = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+            check(res.isSuccess && res.accountId == "cid-reuse") {
+                "expected cached direct cid on call #$it, got $res"
+            }
+        }
+
+        check(directBuilds.get() == 1) { "expected direct API to build once, got ${directBuilds.get()}" }
+        check(rinrBuilds.get() == 0) { "unused RinR API must never be built, got ${rinrBuilds.get()}" }
+    }
+
+    @Test
+    fun `API cache switches cleanly when routeRethinkInRethink toggles`() = runTest {
+        var rinrActive = false
+        every { mockPersistentState.routeRethinkInRethink } answers { rinrActive }
+
+        val directBuilds = AtomicInteger(0)
+        val rinrBuilds = AtomicInteger(0)
+        val observedTransports = CopyOnWriteArrayList<String>()
+
+        every { RetrofitManager.okHttpClient(false) } answers {
+            directBuilds.incrementAndGet()
+            fakeTransportClient { request ->
+                observedTransports.add("direct")
+                okResponse(request, """{"cid":"cid-direct"}""")
+            }
+        }
+        every { RetrofitManager.okHttpClient(true) } answers {
+            rinrBuilds.incrementAndGet()
+            fakeTransportClient { request ->
+                observedTransports.add("rinr")
+                okResponse(request, """{"cid":"cid-rinr"}""")
+            }
+        }
+
+        rinrActive = false
+        val r1 = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+        rinrActive = true
+        val r2 = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+        rinrActive = true
+        val r3 = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+        rinrActive = false
+        val r4 = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+
+        check(r1.accountId == "cid-direct" && r2.accountId == "cid-rinr" &&
+            r3.accountId == "cid-rinr" && r4.accountId == "cid-direct") {
+            "unexpected CIDs across toggle: $r1, $r2, $r3, $r4"
+        }
+        check(observedTransports == listOf("direct", "rinr", "rinr", "direct")) {
+            "unexpected transport sequence: $observedTransports"
+        }
+        check(directBuilds.get() == 1) { "expected 1 direct build across toggles, got ${directBuilds.get()}" }
+        check(rinrBuilds.get() == 1) { "expected 1 RinR build across toggles, got ${rinrBuilds.get()}" }
+    }
+
+    @Test
+    fun `API cache isolates prod and test environments and session state`() = runTest {
+        val directBuilds = AtomicInteger(0)
+        val rinrBuilds = AtomicInteger(0)
+        val prodRequests = CopyOnWriteArrayList<Request>()
+        val testRequests = CopyOnWriteArrayList<Request>()
+
+        storedCid = "cid-prod-isolated-11111111111111111111111111111111"
+        storedDid = "did-prod-isolated-11111111111111111111111111111111"
+        testStoredCid = "cid-test-isolated-22222222222222222222222222222222"
+        testStoredDid = "did-test-isolated-22222222222222222222222222222222"
+
+        every { RetrofitManager.okHttpClient(false) } answers {
+            directBuilds.incrementAndGet()
+            fakeTransportClient { request ->
+                if (request.url.queryParameterNames.contains("test")) {
+                    testRequests.add(request)
+                    okResponse(request, """{"orderId":"ord-test"}""")
+                        .newBuilder()
+                        .header("x-db-rpn-test-session", "test-bm-1")
+                        .header("x-rethink-app-did-token", "test-tok-1")
+                        .build()
+                } else {
+                    prodRequests.add(request)
+                    okResponse(request, """{"orderId":"ord-prod"}""")
+                        .newBuilder()
+                        .header("x-db-rpn-session", "prod-bm-1")
+                        .header("x-rethink-app-did-token", "prod-tok-1")
+                        .build()
+                }
+            }
+        }
+        every { RetrofitManager.okHttpClient(true) } answers {
+            rinrBuilds.incrementAndGet()
+            fakeTransportClient { request -> okResponse(request, "{}") }
+        }
+
+        val p1 = client.fetchPurchaseHistory(storedCid!!, storedDid!!, "tok-prod", 1)
+        val t1 = client.fetchPurchaseHistory(testStoredCid!!, testStoredDid!!, "tok-test", 1)
+        val p2 = client.fetchPurchaseHistory(storedCid!!, storedDid!!, "tok-prod", 1)
+        val t2 = client.fetchPurchaseHistory(testStoredCid!!, testStoredDid!!, "tok-test", 1)
+
+        check(p1 is FetchOrdersRawResult.Success && p2 is FetchOrdersRawResult.Success) {
+            "expected prod fetchPurchaseHistory success, got $p1 / $p2"
+        }
+        check(t1 is FetchOrdersRawResult.Success && t2 is FetchOrdersRawResult.Success) {
+            "expected test fetchPurchaseHistory success, got $t1 / $t2"
+        }
+        check(directBuilds.get() == 2) {
+            "expected 2 direct builds (1 prod, 1 test), got ${directBuilds.get()}"
+        }
+        check(rinrBuilds.get() == 0) { "unused RinR API must never be built, got ${rinrBuilds.get()}" }
+        check(prodRequests.size == 2 && testRequests.size == 2) {
+            "expected 2 prod and 2 test requests, got ${prodRequests.size} and ${testRequests.size}"
+        }
+
+        val secondProd = prodRequests[1]
+        check(secondProd.header("x-rethink-db-rpn-session") == "prod-bm-1") {
+            "2nd prod call must send prod bookmark, got ${secondProd.header("x-rethink-db-rpn-session")}"
+        }
+        check(secondProd.header("x-rethink-app-did-token") == "prod-tok-1") {
+            "2nd prod call must send prod DID token, got ${secondProd.header("x-rethink-app-did-token")}"
+        }
+        check(secondProd.header("x-rethink-db-rpn-test-session") == null) {
+            "prod call must not carry test session header"
+        }
+
+        val secondTest = testRequests[1]
+        check(secondTest.header("x-rethink-db-rpn-test-session") == "test-bm-1") {
+            "2nd test call must send test bookmark, got ${secondTest.header("x-rethink-db-rpn-test-session")}"
+        }
+        check(secondTest.header("x-rethink-app-did-token") == "test-tok-1") {
+            "2nd test call must send test DID token, got ${secondTest.header("x-rethink-app-did-token")}"
+        }
+        check(secondTest.header("x-rethink-db-rpn-session") == null) {
+            "test call must not carry prod session header"
+        }
+    }
+
+    @Test
+    fun `API cache initializes once under concurrent cold-start calls`() = runBlocking {
+        val directBuilds = AtomicInteger(0)
+        val requestCount = AtomicInteger(0)
+        every { RetrofitManager.okHttpClient(false) } answers {
+            directBuilds.incrementAndGet()
+            Thread.sleep(20)
+            fakeTransportClient { request ->
+                requestCount.incrementAndGet()
+                okResponse(request, """{"cid":"cid-concurrent"}""")
+            }
+        }
+
+        val concurrency = 8
+        val gate = CountDownLatch(1)
+        val results = (1..concurrency).map {
+            async(Dispatchers.IO) {
+                gate.await()
+                client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+            }
+        }
+        gate.countDown()
+        val resolved = results.awaitAll()
+
+        check(resolved.all { it.isSuccess && it.accountId == "cid-concurrent" }) {
+            "all concurrent callers must succeed, got $resolved"
+        }
+        check(requestCount.get() == concurrency) {
+            "expected $concurrency requests, got ${requestCount.get()}"
+        }
+        check(directBuilds.get() == 1) {
+            "expected exactly 1 lazy initialization under contention, got ${directBuilds.get()}"
+        }
+    }
+
+    @Test
+    fun `API cache retries initialization after a transient build exception`() = runTest {
+        val attempts = AtomicInteger(0)
+        every { RetrofitManager.okHttpClient(false) } answers {
+            if (attempts.incrementAndGet() == 1) {
+                throw RuntimeException("transient init failure")
+            }
+            fakeTransportClient { request ->
+                okResponse(request, """{"cid":"cid-recovered"}""")
+            }
+        }
+
+        val first = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+        val second = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+        val third = client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD)
+
+        check(!first.isSuccess) { "first call must fail when builder throws, got $first" }
+        check(second.isSuccess && second.accountId == "cid-recovered") {
+            "second call must retry and succeed, got $second"
+        }
+        check(third.isSuccess && third.accountId == "cid-recovered") {
+            "third call must reuse cached instance, got $third"
+        }
+        check(attempts.get() == 2) {
+            "expected 1 failed attempt + 1 cached build, got ${attempts.get()}"
+        }
+    }
+
+    @Test
+    fun `Session bookmark and DID token carry over across routeRethinkInRethink toggle`() = runTest {
+        var rinrActive = false
+        every { mockPersistentState.routeRethinkInRethink } answers { rinrActive }
+
+        storedCid = "cid-toggle-session-33333333333333333333333333333333"
+        storedDid = "did-toggle-session-33333333333333333333333333333333"
+
+        val recorded = CopyOnWriteArrayList<Pair<String, Request>>()
+        fun handleTransport(transport: String, request: Request): Response {
+            recorded.add(transport to request)
+            return when (request.url.encodedPath) {
+                "/g/tx" -> okResponse(request, """{"orderId":"ord-1"}""")
+                    .newBuilder()
+                    .header("x-db-rpn-session", "bm-1")
+                    .apply {
+                        if (transport == "direct") {
+                            header("x-rethink-app-did-token", "tok-1")
+                        }
+                    }
+                    .build()
+                "/d/reg" -> okResponse(request, """{"did":"did-toggle-session-fresh"}""")
+                else -> error("unexpected path ${request.url.encodedPath}")
+            }
+        }
+
+        every { RetrofitManager.okHttpClient(false) } answers {
+            fakeTransportClient { request -> handleTransport("direct", request) }
+        }
+        every { RetrofitManager.okHttpClient(true) } answers {
+            fakeTransportClient { request -> handleTransport("rinr", request) }
+        }
+
+        rinrActive = false
+        val firstFetch = client.fetchPurchaseHistory(storedCid!!, storedDid!!, "tok-1", 1)
+        check(firstFetch is FetchOrdersRawResult.Success) { "expected first fetch success, got $firstFetch" }
+
+        rinrActive = true
+        val secondFetch = client.fetchPurchaseHistory(storedCid!!, storedDid!!, "tok-1", 1)
+        check(secondFetch is FetchOrdersRawResult.Success) { "expected second fetch success, got $secondFetch" }
+
+        val (secondTransport, secondReq) = recorded[1]
+        check(secondTransport == "rinr") { "expected RinR transport after toggle, got $secondTransport" }
+        check(secondReq.header("x-rethink-db-rpn-session") == "bm-1") {
+            "bookmark must carry over across RinR toggle, got ${secondReq.header("x-rethink-db-rpn-session")}"
+        }
+        check(secondReq.header("x-rethink-app-did-token") == "tok-1") {
+            "DID token must carry over across RinR toggle, got ${secondReq.header("x-rethink-app-did-token")}"
+        }
+
+        val recovered = client.recoverIdentityAfterAuthFailure(storedCid!!)
+        check(recovered == IdentityRecoveryOutcome.RECOVERED) {
+            "expected recovery to succeed, got $recovered"
+        }
+
+        val thirdFetch = client.fetchPurchaseHistory(storedCid!!, storedDid!!, "tok-1", 1)
+        check(thirdFetch is FetchOrdersRawResult.Success) { "expected third fetch success, got $thirdFetch" }
+
+        val (lastTransport, lastReq) = recorded.last()
+        check(lastTransport == "rinr") { "expected RinR transport after recovery, got $lastTransport" }
+        check(lastReq.header("x-rethink-db-rpn-session") == "bm-1") {
+            "bookmark must remain intact after DID recovery, got ${lastReq.header("x-rethink-db-rpn-session")}"
+        }
+        check(lastReq.header("x-rethink-app-did-token") == null) {
+            "cleared didTokenProd must not be sent after recovery, got ${lastReq.header("x-rethink-app-did-token")}"
+        }
+    }
+
+    @Test
+    fun `buildFallbackInterceptor does not retry fallback URL when call is cancelled`() {
+        val method = BillingBackendClient::class.java.getDeclaredMethod(
+            "buildFallbackInterceptor",
+            String::class.java,
+            String::class.java
+        ).apply { isAccessible = true }
+        val interceptor = method.invoke(
+            client,
+            "https://primary.example/",
+            "https://fallback.example/"
+        ) as Interceptor
+
+        val request = Request.Builder().url("https://primary.example/d/acc").build()
+        val mockCall = mockk<okhttp3.Call>()
+        every { mockCall.isCanceled() } returns true
+        val mockChain = mockk<Interceptor.Chain>()
+        every { mockChain.request() } returns request
+        every { mockChain.call() } returns mockCall
+        every { mockChain.proceed(any()) } throws java.io.IOException("Canceled")
+
+        var caught: java.io.IOException? = null
+        try {
+            interceptor.intercept(mockChain)
+        } catch (e: java.io.IOException) {
+            caught = e
+        }
+
+        check(caught != null) { "expected cancelled IOException to be rethrown" }
+        verify(exactly = 1) { mockChain.proceed(any()) }
     }
 }

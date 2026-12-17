@@ -20,6 +20,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import com.celzero.bravedns.util.Logger.LOG_TAG_APP
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Guards against the MIUI floating-toolbar crash on secondary-user installs
@@ -38,7 +39,7 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_APP
 object TextSelectionGuard {
 
     /** Logs the one-time diagnostic so bug reports explain why select is disabled. */
-    private var loggedOnce = false
+    private val loggedOnce = AtomicBoolean(false)
 
     /**
      * Clears [TextView.setTextIsSelectable] across the view tree rooted at [root].
@@ -64,10 +65,8 @@ object TextSelectionGuard {
         }
     }
 
-    @Synchronized
     private fun logGuardActive() {
-        if (loggedOnce) return
-        loggedOnce = true
+        if (!loggedOnce.compareAndSet(false, true)) return
         Logger.i(
             LOG_TAG_APP,
             "miui secondary-user install detected; text-selection toolbar suppressed to avoid floating-toolbar crash"

@@ -10,51 +10,51 @@
 package com.celzero.bravedns.tv.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Shapes
 
 /**
- * Expressive roundness progression for the TV flavor.
+ * Restrained architectural corner radius scale for the TV flavor.
  *
- * Uses a steeper curve than the tv-material defaults — large panels
- * get distinctly generous radii (the M3 Expressive "extra-round"
- * direction) while chips/labels stay modest. The full-pill shape is
- * reserved for the nav rail and status pills.
+ * Uses crisp, uniform radii aligned to component hierarchy (inline tags,
+ * interactive controls, list rows/cards, hero panels/dialogs) without
+ * exaggerated pill capsules or focus/press corner morphing.
  */
 object TvShapes {
-    val ExtraSmall = RoundedCornerShape(8.dp)
-    val Small = RoundedCornerShape(12.dp)
-    val Medium = RoundedCornerShape(16.dp)
-    val Large = RoundedCornerShape(24.dp)
-    val ExtraLarge = RoundedCornerShape(32.dp)
+    val ExtraSmall = RoundedCornerShape(6.dp)
+    val Small = RoundedCornerShape(8.dp)
+    val Medium = RoundedCornerShape(12.dp)
+    val Large = RoundedCornerShape(14.dp)
+    val ExtraLarge = RoundedCornerShape(16.dp)
 
-    /** Full-round, for rail items and pill chips. */
+    // Focus & press shapes intentionally match resting shapes for visual steadiness.
+    val ExtraSmallFocused = ExtraSmall
+    val ExtraSmallPressed = ExtraSmall
+    val SmallFocused = Small
+    val SmallPressed = Small
+    val MediumFocused = Medium
+    val MediumPressed = Medium
+    val LargeFocused = Large
+    val LargePressed = Large
+
+    /** Full-round, reserved strictly for circular dots and status check badges. */
     val Pill = RoundedCornerShape(50)
 
-    /**
-     * Asymmetric hero container — the M3 Expressive "organic squircle"
-     * feel. Large opposite corners (44.dp) counter-weighted by small
-     * ones (20.dp) make the biggest surface on a screen read as a
-     * shaped object rather than a rectangle. Used by the Home
-     * protection hero.
-     */
-    val Hero = RoundedCornerShape(
-        topStart = 44.dp,
-        topEnd = 20.dp,
-        bottomEnd = 44.dp,
-        bottomStart = 20.dp,
-    )
+    /** Uniform corner token for hero panels. */
+    val Hero = RoundedCornerShape(16.dp)
 
-    /**
-     * Asymmetric section panel — a softer sibling of [Hero] for
-     * activity/section panels (network activity chart, event lists).
-     */
-    val Panel = RoundedCornerShape(
-        topStart = 28.dp,
-        topEnd = 12.dp,
-        bottomEnd = 28.dp,
-        bottomStart = 12.dp,
-    )
+    /** Uniform corner token for section panels and grouped surfaces. */
+    val Panel = RoundedCornerShape(12.dp)
+
+    val PanelFocused = Panel
+    val PanelPressed = Panel
+
+    /** Preserves resting corner geometry on focus. */
+    fun morphedFocusShape(resting: Shape): Shape = resting
+
+    /** Preserves resting corner geometry on press. */
+    fun morphedPressShape(resting: Shape): Shape = resting
 
     /** Wired into [androidx.tv.material3.MaterialTheme]. */
     val ThemeShapes = Shapes(

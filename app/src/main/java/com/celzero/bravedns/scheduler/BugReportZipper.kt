@@ -91,12 +91,16 @@ object BugReportZipper {
 
         val zipFile = getZipFile(dir) ?: return constructFileName(filePath, null)
         zipFile.use { zf ->
-            val nextFileNumber = zf.entries().toList().count()
+            val reportEntries =
+                zf.entries().toList().filter { it.name.startsWith(BUG_REPORT_FILE_NAME) }
+            val nextFileNumber = reportEntries.size
 
             if (nextFileNumber >= BUG_REPORT_MAX_FILES_ALLOWED) {
-                val f = File(getOldestEntry(zf))
-                val fileName = Files.getNameWithoutExtension(f.name)
-                return constructFileName(filePath, fileName)
+                val oldestName = reportEntries.minByOrNull { it.time }?.name
+                if (oldestName != null) {
+                    val fileName = Files.getNameWithoutExtension(File(oldestName).name)
+                    return constructFileName(filePath, fileName)
+                }
             }
             return constructFileName(filePath, BUG_REPORT_FILE_NAME + nextFileNumber)
         }
@@ -156,7 +160,8 @@ object BugReportZipper {
     fun getOldestEntry(directory: ZipFile?): String {
         if (directory?.entries() == null) return ""
 
-        val entries = directory.entries().toList().sortedBy { it.lastModifiedTime.toMillis() }
+        val entries =
+            directory.entries().toList().sortedBy { it.lastModifiedTime?.toMillis() ?: 0L }
         if (entries.isEmpty()) return ""
         return entries.firstOrNull()?.name.orEmpty()
     }
@@ -174,28 +179,36 @@ object BugReportZipper {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    fun rezipAll(dir: File, file: File) {
+    fun rezipAll(dir: File, file: File): Boolean {
         if (!file.exists()) {
             Logger.w(LOG_TAG_BUG_REPORT, "file to zip does not exist: ${file.absolutePath}")
-            return
+            return false
         }
 
-        if (file.length() <= 0) {
-            Logger.w(LOG_TAG_BUG_REPORT, "empty file, skipping: ${file.absolutePath}")
-            return
+        val fileLen = file.length()
+        if (fileLen <= 0L || fileLen > MAX_ZIP_SIZE_BYTES) {
+            Logger.w(
+                LOG_TAG_BUG_REPORT,
+                "invalid file size ($fileLen), skipping: ${file.absolutePath}"
+            )
+            return false
         }
 
         val curZip = getZipFile(dir)
         val zipFile = File(getZipFileName(dir))
         val tempFile = File(getTempZipFileName(dir))
+        var entryAdded = false
 
         try {
             if (curZip == null) {
                 // create new zip file
                 FileOutputStream(zipFile).use { fos ->
                     ZipOutputStream(fos).use { zos ->
-                        addNewZipEntry(zos, file)
+                        entryAdded = addNewZipEntry(zos, file)
                     }
+                }
+                if (!entryAdded && zipFile.exists()) {
+                    zipFile.delete()
                 }
             } else {
                 // create temp zip with existing content + new file
@@ -208,7 +221,7 @@ object BugReportZipper {
                             if (currentSize > MAX_ZIP_SIZE_BYTES) {
                                 // If zip is too large, keep only recent entries
                                 val recentEntries = czf.entries().toList()
-                                    .sortedByDescending { it.lastModifiedTime.toMillis() }
+                                    .sortedByDescending { it.lastModifiedTime?.toMillis() ?: 0L }
                                     .take(MAX_RECENT_ENTRIES_LARGE_ZIP)
                                     .map { it.name }
 
@@ -221,7 +234,7 @@ object BugReportZipper {
                                 handleOlderFiles(zos, czf, file.name)
                             }
 
-                            addNewZipEntry(zos, file)
+                            entryAdded = addNewZipEntry(zos, file)
                         }
                     }
                 }
@@ -229,7 +242,7 @@ object BugReportZipper {
                 // Atomic replacement using file rename
                 if (zipFile.exists() && !zipFile.delete()) {
                     Logger.e(LOG_TAG_BUG_REPORT, "failed to delete old zip file")
-                    return
+                    return false
                 }
 
                 if (!tempFile.renameTo(zipFile)) {
@@ -243,8 +256,10 @@ object BugReportZipper {
                     tempFile.delete()
                 }
             }
+            return entryAdded && zipFile.exists() && zipFile.length() > 0L
         } catch (e: Exception) {
             Logger.w(LOG_TAG_BUG_REPORT, "err while updating zip file ${e.message}")
+            return false
         } finally {
             // Clean up temp file if it exists
             if (tempFile.exists()) {
@@ -424,27 +439,27 @@ object BugReportZipper {
         }
     }
 
-    private fun addNewZipEntry(zo: ZipOutputStream, file: File) {
+    private fun addNewZipEntry(zo: ZipOutputStream, file: File): Boolean {
         if (!file.exists()) {
             Logger.w(LOG_TAG_BUG_REPORT, "file does not exist: ${file.absolutePath}")
-            return
+            return false
         }
 
         if (file.isDirectory) {
             Logger.w(LOG_TAG_BUG_REPORT, "dir cannot be added: ${file.absolutePath}")
-            return
+            return false
         }
 
         // skip empty files or files that exceed reasonable size
         if (file.length() == 0L) {
             Logger.w(LOG_TAG_BUG_REPORT, "empty file skipped: ${file.name}")
-            return
+            return false
         } else if (file.length() > MAX_ZIP_SIZE_BYTES) {
             Logger.w(LOG_TAG_BUG_REPORT, "file too large (${file.length()} bytes): ${file.name}")
-            return
+            return false
         }
 
-        try {
+        return try {
             val entry = ZipEntry(file.name)
             zo.putNextEntry(entry)
             FileInputStream(file).use { input ->
@@ -456,8 +471,10 @@ object BugReportZipper {
             }
             zo.closeEntry()
             Logger.i(LOG_TAG_BUG_REPORT, "added new file to zip: ${file.name}")
+            true
         } catch (e: Exception) {
             Logger.e(LOG_TAG_BUG_REPORT, "err adding file to zip: ${file.name}", e)
+            false
         }
     }
 
@@ -476,7 +493,7 @@ object BugReportZipper {
             Logger.i(LOG_TAG_BUG_REPORT, "Zip file size exceeds 10MB, keeping only recent entries")
 
             val entryList = zipFile.entries().toList().sortedByDescending {
-                it.lastModifiedTime.toMillis()
+                it.lastModifiedTime?.toMillis() ?: 0L
             }
             // keep only the last 5 entries or less if there are not enough entries
             val keepEntries = entryList.take(MAX_RECENT_ENTRIES_CLEANUP).map { it.name }
@@ -511,13 +528,32 @@ object BugReportZipper {
         }
     }
 
-    fun fileWrite(inputStream: InputStream?, file: File) {
+    fun fileWrite(
+        inputStream: InputStream?,
+        file: File,
+        maxTotalFileBytes: Long = MAX_ZIP_SIZE_BYTES,
+    ) {
         if (inputStream == null) return
+        val remaining = maxTotalFileBytes - file.length()
+        if (remaining <= 0L) return
 
         try {
             FileOutputStream(file, true).use { outputStream ->
-                copy(inputStream, outputStream)
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var left = remaining
+                while (left > 0L) {
+                    val toRead = minOf(buffer.size.toLong(), left).toInt()
+                    val bytesRead = inputStream.read(buffer, 0, toRead)
+                    if (bytesRead == -1) break
+                    outputStream.write(buffer, 0, bytesRead)
+                    left -= bytesRead
+                }
+                outputStream.flush()
             }
+        } catch (e: OutOfMemoryError) {
+            Logger.e(LOG_TAG_BUG_REPORT, "out of memory while copying file, ${e.message}")
+        } catch (e: SecurityException) {
+            Logger.e(LOG_TAG_BUG_REPORT, "security exception while copying file", e)
         } catch (e: Exception) {
             Logger.w(LOG_TAG_BUG_REPORT, "err writing to file: ${file.name}", e)
         }
@@ -530,6 +566,11 @@ object BugReportZipper {
                 "${aei.packageUid}, reason: ${aei.reason}, desc: ${aei.description}, imp: ${aei.importance}, pss: ${aei.pss}, rss: ${aei.rss},${
                     Utilities.convertLongToTime(aei.timestamp, Constants.TIME_FORMAT_3)
                 }\n"
+            val detailsBytes = reportDetails.toByteArray(Charsets.UTF_8)
+            if (file.length() + detailsBytes.size > MAX_ZIP_SIZE_BYTES) {
+                Logger.w(LOG_TAG_BUG_REPORT, "skipping app exit info; report file reached size cap")
+                return
+            }
             file.appendText(reportDetails)
 
             if (Utilities.isAtleastS()) {
@@ -547,19 +588,50 @@ object BugReportZipper {
         }
     }
 
+    internal fun sanitizePrefEntryForBugReport(key: String, value: Any?): String {
+        val sensitiveMarkers = listOf(
+            "password",
+            "token",
+            "secret",
+            "keyset",
+            "master_key",
+            "androidx.security",
+            "remote_svc_socks5_user",
+            "remote_svc_http_user"
+        )
+        if (sensitiveMarkers.any { key.contains(it, ignoreCase = true) }) {
+            return "[REDACTED]"
+        }
+        val raw = value?.toString() ?: return "null"
+        return raw.replace(Regex("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#@\\s]*@"), "$1")
+    }
+
     suspend fun dumpPrefs(prefs: SharedPreferences, file: File) {
         val separator = "--------------------------------------------\n"
-        val prefsMap = prefs.all
-        val prefsDetails = StringBuilder()
-        prefsMap.forEach { (key, value) -> prefsDetails.append("\n$key=$value") }
-        file.appendText(prefsDetails.toString())
-        file.appendText(separator)
-        val buildBasic = Intra.build(false)
-        file.appendText(buildBasic)
-        file.appendText(separator)
-        val build = Intra.build(true)
-        file.appendText(build)
-        file.appendText(separator)
+        try {
+            val prefsMap = prefs.all
+            val prefsDetails = StringBuilder()
+            prefsMap.forEach { (key, value) ->
+                prefsDetails.append("\n$key=${sanitizePrefEntryForBugReport(key, value)}")
+            }
+            file.appendText(prefsDetails.toString())
+            file.appendText(separator)
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_BUG_REPORT, "err writing shared prefs to report: ${e.message}", e)
+            return
+        }
+        try {
+            val buildBasic = Intra.build(false)
+            file.appendText(buildBasic)
+            file.appendText(separator)
+            val build = Intra.build(true)
+            file.appendText(build)
+            file.appendText(separator)
+        } catch (e: LinkageError) {
+            Logger.w(LOG_TAG_BUG_REPORT, "err fetching native build info: ${e.message}")
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_BUG_REPORT, "err writing build info to report: ${e.message}", e)
+        }
     }
 
     private fun copy(input: InputStream, output: OutputStream) {

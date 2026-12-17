@@ -17,6 +17,8 @@ package com.celzero.bravedns.shadows
 
 import com.celzero.firestack.backend.DNSOpts
 import com.celzero.firestack.backend.DNSSummary
+import com.celzero.firestack.backend.ServerSummary
+import com.celzero.firestack.backend.Tab
 import com.celzero.firestack.intra.Mark
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -114,4 +116,128 @@ class ShadowMark {
         @JvmStatic
         fun __New(): Int = 0
     }
+}
+
+@Implements(Tab::class)
+class ShadowTab {
+    companion object {
+        @Implementation
+        @JvmStatic
+        fun __staticInitializer__() {}
+
+        @Implementation
+        @JvmStatic
+        fun __New(): Int = 0
+    }
+
+    private var cid: String = ""
+    private var block: Boolean = false
+
+    @Implementation
+    fun getCID(): String = cid
+
+    @Implementation
+    fun setCID(value: String?) {
+        cid = value.orEmpty()
+    }
+
+    @Implementation
+    fun getBlock(): Boolean = block
+
+    @Implementation
+    fun setBlock(value: Boolean) {
+        block = value
+    }
+
+    @Implementation
+    fun incRefnum(): Int = 0
+}
+
+@Implements(ServerSummary::class)
+class ShadowServerSummary {
+    companion object {
+        @Implementation
+        @JvmStatic
+        fun __staticInitializer__() {}
+
+        @Implementation
+        @JvmStatic
+        fun __New(): Int = 0
+    }
+
+    private var type: String = ""
+    private var sid: String = ""
+    private var pid: String = ""
+    private var cid: String = ""
+    private var tx: Long = 0L
+    private var rx: Long = 0L
+    private var duration: Long = 0L
+    private var msg: String = ""
+
+    @Implementation
+    fun getType(): String = type
+
+    @Implementation
+    fun setType(value: String?) {
+        type = value.orEmpty()
+    }
+
+    @Implementation
+    fun getSID(): String = sid
+
+    @Implementation
+    fun setSID(value: String?) {
+        sid = value.orEmpty()
+    }
+
+    @Implementation
+    fun getPID(): String = pid
+
+    @Implementation
+    fun setPID(value: String?) {
+        pid = value.orEmpty()
+    }
+
+    @Implementation
+    fun getCID(): String = cid
+
+    @Implementation
+    fun setCID(value: String?) {
+        cid = value.orEmpty()
+    }
+
+    @Implementation
+    fun getTx(): Long = tx
+
+    @Implementation
+    fun setTx(value: Long) {
+        tx = value
+    }
+
+    @Implementation
+    fun getRx(): Long = rx
+
+    @Implementation
+    fun setRx(value: Long) {
+        rx = value
+    }
+
+    @Implementation
+    fun getDuration(): Long = duration
+
+    @Implementation
+    fun setDuration(value: Long) {
+        duration = value
+    }
+
+    @Implementation
+    fun getMsg(): String = msg
+
+    @Implementation
+    fun setMsg(value: String?) {
+        msg = value.orEmpty()
+    }
+
+    @Implementation
+    fun incRefnum(): Int = 0
 }

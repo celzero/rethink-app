@@ -68,4 +68,6 @@ interface ODoHEndpointDAO {
 
     @Query("select * from ODoHEndpoint order by name asc")
     fun getAll(): List<ODoHEndpoint>
+
+    @Query("select * from ODoHEndpoint where id = :id") fun getById(id: Int): ODoHEndpoint?
 }

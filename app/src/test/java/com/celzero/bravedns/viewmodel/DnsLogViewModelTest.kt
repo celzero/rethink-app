@@ -69,4 +69,22 @@ class DnsLogViewModelTest {
 
         verify(timeout = 5000) { dnsLogDAO.getAllowedDnsLogsByName("%example%") }
     }
+
+    @Test
+    fun `setIsProxyLogs HTTP queries exact proxy ID`() {
+        viewModel.dnsLogsList.observeForever {}
+
+        viewModel.setIsProxyLogs(true, "HTTP")
+
+        verify(timeout = 5000) { dnsLogDAO.getDnsLogsForProxy("HTTP", "%,HTTP,%") }
+    }
+
+    @Test
+    fun `setIsProxyLogs S5 queries exact proxy ID`() {
+        viewModel.dnsLogsList.observeForever {}
+
+        viewModel.setIsProxyLogs(true, "S5")
+
+        verify(timeout = 5000) { dnsLogDAO.getDnsLogsForProxy("S5", "%,S5,%") }
+    }
 }

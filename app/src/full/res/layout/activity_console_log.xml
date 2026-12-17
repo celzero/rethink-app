@@ -104,7 +104,7 @@
         android:textAlignment="center"
         android:gravity="center"
         android:layout_marginBottom="16dp"
-        android:textColor="?attr/homeScreenHeaderTextColor"
+        android:textColor="?attr/invertedPrimaryTextColor"
         app:backgroundTint="?attr/buttonBackground"
         android:text="@string/about_email" />
 

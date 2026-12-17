@@ -44,7 +44,7 @@ import org.robolectric.annotation.Config
  *  - a blocked channel or disabled notifications never post
  *
  * Note: this repo's Robolectric setup does not package Android resources
- * (see TaskerAutomationBottomSheetTest), so the actual post path cannot run
+ * (see AutomationActivityTest), so the actual post path cannot run
  * here; these tests cover everything around it. The never-stacks guarantee
  * itself is structural: every post uses the single fixed
  * ([WgAutomationNotifier.NOTIF_TAG], [WgAutomationNotifier.NOTIF_ID]) key and

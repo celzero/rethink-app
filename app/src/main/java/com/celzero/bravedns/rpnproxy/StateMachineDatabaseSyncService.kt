@@ -268,8 +268,9 @@ class StateMachineDatabaseSyncService : KoinComponent {
                 val hasIncomingExpiry = purchaseDetail.expiryTime > 0L &&
                         purchaseDetail.expiryTime != Long.MAX_VALUE
                 val authoritativeInAppExpiry = isInApp && purchaseDetail.isPlanIdServerConfirmed
+                val existingFiniteExpiry = existing.billingExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
                 if (hasIncomingExpiry &&
-                    (authoritativeInAppExpiry || existing.billingExpiry < purchaseDetail.expiryTime)
+                    (authoritativeInAppExpiry || existingFiniteExpiry < purchaseDetail.expiryTime)
                 ) {
                     existing.billingExpiry = purchaseDetail.expiryTime
                     existing.accountExpiry = purchaseDetail.expiryTime
@@ -400,8 +401,8 @@ class StateMachineDatabaseSyncService : KoinComponent {
 
             // Fetch INAPP rows that are locally expired BEFORE the SQL update so we can
             // record history for each one.  markExpiredSubscriptions only touches INAPP rows
-            // (productId LIKE '%onetime%' / '%inapp%' / 'test_product') that have a real
-            // billingExpiry < now and are not already expired/revoked (status NOT IN (3,10)).
+            // (productId LIKE '%onetime%' / '%inapp%' / 'proxy-yearly-%' / 'test_product') that have a real
+            // billingExpiry < now and are not already expired/revoked (status NOT IN (3,7)).
             val activeStatuses = listOf(
                 SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
                 SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id,

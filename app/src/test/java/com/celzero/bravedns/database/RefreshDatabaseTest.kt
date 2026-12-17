@@ -2,7 +2,9 @@ package com.celzero.bravedns.database
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.DomainRulesManager
@@ -12,11 +14,14 @@ import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.wireguard.WgHopManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.ProxyManager
+import com.celzero.bravedns.util.InstalledAppsPermission
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.shadows.ShadowBackend
 import io.mockk.*
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +37,7 @@ class RefreshDatabaseTest {
     private val connTrackerRepository = mockk<ConnectionTrackerRepository>(relaxed = true)
     private val dnsLogRepository = mockk<DnsLogRepository>(relaxed = true)
     private val rethinkLogRepository = mockk<RethinkLogRepository>(relaxed = true)
+    private val remoteServiceLogRepository = mockk<RemoteServiceLogRepository>(relaxed = true)
     private val persistentState = mockk<PersistentState>(relaxed = true)
     private val eventLogger = mockk<EventLogger>(relaxed = true)
     private val packageManager = mockk<PackageManager>(relaxed = true)
@@ -61,6 +67,7 @@ class RefreshDatabaseTest {
         mockkObject(RpnProxyManager)
         mockkObject(Utilities)
         every { context.packageManager } returns packageManager
+        every { context.packageName } returns "com.celzero.bravedns"
         // RefreshDatabase posts notifications for batch new-app detection; the
         // relaxed Context mock would fail the cast to NotificationManager
         every {
@@ -78,6 +85,7 @@ class RefreshDatabaseTest {
         coEvery { ProxyManager.load() } returns 0
         coEvery { ProxyManager.migrateCustomSocks5IfNeeded() } just Runs
         coEvery { WireguardManager.load(any()) } returns 0
+        coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } just Runs
         coEvery { WgHopManager.load(any()) } returns 0
         coEvery { RpnProxyManager.load() } returns 0
         refreshDatabase = RefreshDatabase(
@@ -85,6 +93,7 @@ class RefreshDatabaseTest {
             connTrackerRepository,
             dnsLogRepository,
             rethinkLogRepository,
+            remoteServiceLogRepository,
             persistentState,
             eventLogger
         )
@@ -190,5 +199,144 @@ class RefreshDatabaseTest {
         refreshDatabase.process(action)
         
         coVerify { FirewallManager.tombstoneApp(trackedUid, trackedPackage, any()) }
+        assertFalse(refreshDatabase.isPackageQueryRestricted.value)
+    }
+
+    @Test
+    fun `process ACTION_REFRESH_AUTO skips tombstone and delete when OEM GET_INSTALLED_APPS is denied`() = runTest {
+        val trackedUid = 10555
+        val trackedPackage = "com.user.hidden"
+        val systemPkg = PackageInfo().apply {
+            packageName = "com.android.systemui"
+            applicationInfo = ApplicationInfo().apply {
+                packageName = "com.android.systemui"
+                uid = 1000
+                flags = ApplicationInfo.FLAG_SYSTEM
+            }
+        }
+        val trackedApps = setOf(
+            FirewallManager.AppInfoTuple(1000, "com.android.systemui"),
+            FirewallManager.AppInfoTuple(trackedUid, trackedPackage)
+        )
+
+        mockOemPermission(granted = false)
+        every { persistentState.tombstoneApps } returns false
+        coEvery { FirewallManager.getAllApps() } returns trackedApps
+        stubInstalledPackages(listOf(systemPkg))
+
+        val trackedAppInfo = mockk<AppInfo>(relaxed = true)
+        every { trackedAppInfo.tombstoneTs } returns 0L
+        every { trackedAppInfo.uid } returns trackedUid
+        coEvery { FirewallManager.getAppInfoByPackage(trackedPackage) } returns trackedAppInfo
+
+        refreshDatabase.process(RefreshDatabase.Action(RefreshDatabase.ACTION_REFRESH_FORCE))
+
+        assertTrue(refreshDatabase.isPackageQueryRestricted.value)
+        coVerify(exactly = 0) { FirewallManager.tombstoneApp(any(), any(), any()) }
+        coVerify(exactly = 0) { FirewallManager.deletePackage(any(), any()) }
+        coVerify(exactly = 0) { IpRulesManager.deleteRulesByUid(any()) }
+        coVerify(exactly = 0) { DomainRulesManager.deleteRulesByUid(any()) }
+        coVerify(exactly = 0) { ProxyManager.deleteApp(any(), any()) }
+    }
+
+    @Test
+    fun `process ACTION_REFRESH_RESTORE skips delete when OEM GET_INSTALLED_APPS hides user apps`() = runTest {
+        val trackedUid = 10556
+        val trackedPackage = "com.user.restored"
+        val selfPkg = PackageInfo().apply {
+            packageName = "com.celzero.bravedns"
+            applicationInfo = ApplicationInfo().apply {
+                packageName = "com.celzero.bravedns"
+                uid = 10200
+                flags = 0
+            }
+        }
+        val trackedApps = setOf(
+            FirewallManager.AppInfoTuple(10200, "com.celzero.bravedns"),
+            FirewallManager.AppInfoTuple(trackedUid, trackedPackage)
+        )
+
+        // Simulate MIUI/HyperOS where runtime check returns granted, yet only self+system are visible
+        mockOemPermission(granted = true)
+        every { persistentState.tombstoneApps } returns true
+        coEvery { FirewallManager.getAllApps() } returns trackedApps
+        stubInstalledPackages(listOf(selfPkg))
+
+        val trackedAppInfo = mockk<AppInfo>(relaxed = true)
+        every { trackedAppInfo.tombstoneTs } returns 0L
+        every { trackedAppInfo.uid } returns trackedUid
+        coEvery { FirewallManager.getAppInfoByPackage(trackedPackage) } returns trackedAppInfo
+
+        refreshDatabase.process(RefreshDatabase.Action(RefreshDatabase.ACTION_REFRESH_RESTORE))
+
+        assertTrue(refreshDatabase.isPackageQueryRestricted.value)
+        coVerify(exactly = 0) { FirewallManager.deletePackage(any(), any()) }
+        coVerify(exactly = 0) { IpRulesManager.deleteRulesByUid(any()) }
+    }
+
+    @Test
+    fun `process ACTION_REFRESH_FORCE resets restriction and tombstones truly uninstalled apps once OEM permission granted`() = runTest {
+        val uninstalledUid = 10557
+        val uninstalledPkg = "com.user.removed"
+        val visibleUserPkg = PackageInfo().apply {
+            packageName = "com.user.present"
+            applicationInfo = ApplicationInfo().apply {
+                packageName = "com.user.present"
+                uid = 10558
+                flags = 0
+            }
+        }
+        val trackedApps = setOf(
+            FirewallManager.AppInfoTuple(10558, "com.user.present"),
+            FirewallManager.AppInfoTuple(uninstalledUid, uninstalledPkg)
+        )
+
+        mockOemPermission(granted = true)
+        every { persistentState.tombstoneApps } returns true
+        coEvery { FirewallManager.getAllApps() } returns trackedApps
+        stubInstalledPackages(listOf(visibleUserPkg))
+
+        val uninstalledInfo = mockk<AppInfo>(relaxed = true)
+        every { uninstalledInfo.tombstoneTs } returns 0L
+        every { uninstalledInfo.uid } returns uninstalledUid
+        coEvery { FirewallManager.getAppInfoByPackage(uninstalledPkg) } returns uninstalledInfo
+        coEvery { FirewallManager.tombstoneApp(any(), any(), any()) } just Runs
+        coEvery { IpRulesManager.tombstoneRulesByUid(any()) } just Runs
+        coEvery { ProxyManager.tombstoneApp(any()) } just Runs
+
+        refreshDatabase.process(RefreshDatabase.Action(RefreshDatabase.ACTION_REFRESH_FORCE))
+
+        assertFalse(refreshDatabase.isPackageQueryRestricted.value)
+        coVerify(exactly = 1) { FirewallManager.tombstoneApp(uninstalledUid, uninstalledPkg, any()) }
+    }
+
+    private fun mockOemPermission(granted: Boolean) {
+        val info = PermissionInfo().apply {
+            name = InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS
+            @Suppress("DEPRECATION")
+            protectionLevel = PermissionInfo.PROTECTION_DANGEROUS
+        }
+        every {
+            packageManager.getPermissionInfo(
+                InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS,
+                0
+            )
+        } returns info
+        every {
+            context.checkPermission(
+                InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS,
+                any(),
+                any()
+            )
+        } returns if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+    }
+
+    private fun stubInstalledPackages(pkgs: List<PackageInfo>) {
+        if (Utilities.isAtleastT()) {
+            every { packageManager.getInstalledPackages(any<PackageManager.PackageInfoFlags>()) } returns pkgs
+        } else {
+            @Suppress("DEPRECATION")
+            every { packageManager.getInstalledPackages(any<Int>()) } returns pkgs
+        }
     }
 }

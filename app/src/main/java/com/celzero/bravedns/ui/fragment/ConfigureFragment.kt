@@ -72,9 +72,11 @@ class ConfigureFragment : Fragment(R.layout.fragment_configure) {
             b.fhsTitleRethink.isAllCaps = false
         }
         if (DEBUG) {
+            b.fsAdvancedDivider.visibility = View.VISIBLE
             b.fsAdvancedCard.visibility = View.VISIBLE
             b.fsAdvancedTv.text = getString(R.string.lbl_advanced).replaceFirstChar(Char::titlecase)
         } else {
+            b.fsAdvancedDivider.visibility = View.GONE
             b.fsAdvancedCard.visibility = View.GONE
         }
         b.fsNetworkTv.text = getString(R.string.lbl_network).replaceFirstChar(Char::titlecase)

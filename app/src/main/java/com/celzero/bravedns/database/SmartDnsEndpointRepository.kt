@@ -51,4 +51,8 @@ class SmartDnsEndpointRepository(private val smartDnsEndpointDAO: SmartDnsEndpoi
     suspend fun removeConnectionStatus() {
         smartDnsEndpointDAO.removeConnectionStatus()
     }
+
+    suspend fun getById(id: Int): SmartDnsEndpoint? {
+        return smartDnsEndpointDAO.getById(id)
+    }
 }

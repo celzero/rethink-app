@@ -17,6 +17,7 @@ package com.celzero.bravedns.tv.ui.rules
 
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.IpRulesManager
+import com.celzero.bravedns.util.Constants
 
 /**
  * Bulk per-scope rule deletes for the TV rules screen; the screen
@@ -26,5 +27,20 @@ internal object RulesScopeOps {
 
     suspend fun deleteAllDomainRules(uid: Int) = DomainRulesManager.deleteRulesByUid(uid)
 
+    suspend fun deleteDomainRulesForUids(uids: Set<Int>) {
+        uids.forEach { uid -> DomainRulesManager.deleteRulesByUid(uid) }
+    }
+
+    suspend fun deleteAllUniversalAndAppDomainRules() = DomainRulesManager.deleteAllRules()
+
     suspend fun deleteAllIpRules(uid: Int) = IpRulesManager.deleteRulesByUid(uid)
+
+    suspend fun deleteIpRulesForUids(uids: Set<Int>) {
+        uids.forEach { uid -> IpRulesManager.deleteRulesByUid(uid) }
+    }
+
+    suspend fun deleteAllUniversalAndAppIpRules() {
+        IpRulesManager.deleteRulesByUid(Constants.UID_EVERYBODY)
+        IpRulesManager.deleteAllAppsRules()
+    }
 }

@@ -273,7 +273,7 @@
                 android:layout_alignParentStart="true"
                 android:layout_centerVertical="true"
                 android:indeterminate="true"
-                android:indeterminateTint="?attr/chipTextColor"
+                android:indeterminateTint="?attr/invertedPrimaryTextColor"
                 android:paddingStart="5dp"
                 android:paddingEnd="5dp"
                 android:visibility="gone" />
@@ -287,7 +287,7 @@
                 android:layout_toEndOf="@id/lb_download_progress"
                 android:padding="10dp"
                 android:text="@string/rt_download"
-                android:textColor="?attr/chipTextColor" />
+                android:textColor="?attr/invertedPrimaryTextColor" />
         </RelativeLayout>
 
         <com.google.android.material.button.MaterialButton

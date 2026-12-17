@@ -185,7 +185,7 @@ class AppWiseIpLogsActivity :
     private fun selectToggleBtnUi(mb: MaterialButton) {
         mb.backgroundTintList =
             ColorStateList.valueOf(UIUtils.fetchToggleBtnColors(this, R.color.accentGood))
-        mb.setTextColor(UIUtils.fetchColor(this, R.attr.homeScreenHeaderTextColor))
+        mb.setTextColor(UIUtils.fetchColor(this, R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(mb: MaterialButton) {
