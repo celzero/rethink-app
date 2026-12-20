@@ -608,7 +608,10 @@ object TunFlowManager : KoinComponent {
         }
         val cm = getConnTrackerMetaData(m.cid)
         if (cm == null) {
-            Logger.w(LOG_TAG_VPN, "postFlow: no connection metadata found for mark: $mark")
+            // persistAndConstructFlowResponse intentionally caches only multi-proxy flows in
+            // trackedConnMetaData, whereas Firestack's baseHandler.flowing invokes Flowing for
+            // single-proxy flows as well; a cache miss here is expected.
+            Logger.v(LOG_TAG_VPN, "postFlow: no connection metadata found for mark: $mark")
             return
         }
 
@@ -681,7 +684,7 @@ object TunFlowManager : KoinComponent {
         }
     }
 
-    private fun getConnTrackerMetaData(cid: String): ConnTrackerMetaData? {
+    internal fun getConnTrackerMetaData(cid: String): ConnTrackerMetaData? {
         val cm = trackedConnMetaData.getIfPresent(cid)
         trackedConnMetaData.invalidate(cid)
         return cm
