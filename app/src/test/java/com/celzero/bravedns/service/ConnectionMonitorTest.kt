@@ -1607,4 +1607,72 @@ class ConnectionMonitorTest {
         assertTrue(Shadows.shadowOf(nm).allNotifications.isEmpty())
         assertNull(nm.getNotificationChannel(FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS))
     }
+
+    @Test
+    @Config(sdk = [31])
+    fun `processNetworks propagates same-handle linkAddressChanged and nat64Changed flags`() = runTest(scheduler) {
+        val handler = newHandler()
+        val cellNw = mockNetwork(9100L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasCellular = true)
+
+        val defaultV6 = mockk<android.net.RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns java.net.InetAddress.getByName("::")
+            }
+        }
+        val addr1 = mockk<android.net.LinkAddress> {
+            every { address } returns java.net.InetAddress.getByName("2001:db8:1::1")
+        }
+        val addr2 = mockk<android.net.LinkAddress> {
+            every { address } returns java.net.InetAddress.getByName("2001:db8:2::1")
+        }
+        val nat64A = mockk<android.net.IpPrefix>()
+        val nat64B = mockk<android.net.IpPrefix>()
+
+        fun makeLp(addr: android.net.LinkAddress, prefix: android.net.IpPrefix): LinkProperties =
+            mockk(relaxed = true) {
+                every { routes } returns listOf(defaultV6)
+                every { linkAddresses } returns listOf(addr)
+                every { nat64Prefix } returns prefix
+                every { mtu } returns 1420
+            }
+
+        every { cm.activeNetwork } returns cellNw
+        every { cm.getNetworkCapabilities(cellNw) } returns cap
+        every { cm.getLinkProperties(cellNw) } returns makeLp(addr1, nat64A)
+
+        val opPrefs = ConnectionMonitor.OpPrefs(
+            msgType = ConnectionMonitor.MSG_ADD_ACTIVE_NETWORK,
+            networkSet = setOf(ConnectionMonitor.NetworkAndSsid(cellNw, null)),
+            testReachability = false,
+            stallOnNoNetwork = true,
+            useAutoConnectivityChecks = false
+        )
+
+        val emitted = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(emitted)) } just Runs
+
+        // 1. Initial emission from empty currentNetworks sets linkAddressChanged and nat64Changed
+        handler.processNetworks(opPrefs, useActiveNetwork = true)
+        assertTrue(emitted.last().linkAddressChanged)
+        assertTrue(emitted.last().nat64Changed)
+
+        // 2. Same handle, same address and NAT64 prefix -> both false
+        handler.processNetworks(opPrefs, useActiveNetwork = true)
+        assertFalse(emitted.last().linkAddressChanged)
+        assertFalse(emitted.last().nat64Changed)
+
+        // 3. Same handle, IPv6 link address changed only -> linkAddressChanged = true, nat64Changed = false
+        every { cm.getLinkProperties(cellNw) } returns makeLp(addr2, nat64A)
+        handler.processNetworks(opPrefs, useActiveNetwork = true)
+        assertTrue(emitted.last().linkAddressChanged)
+        assertFalse(emitted.last().nat64Changed)
+
+        // 4. Same handle, NAT64 prefix changed only -> linkAddressChanged = false, nat64Changed = true
+        every { cm.getLinkProperties(cellNw) } returns makeLp(addr2, nat64B)
+        handler.processNetworks(opPrefs, useActiveNetwork = true)
+        assertFalse(emitted.last().linkAddressChanged)
+        assertTrue(emitted.last().nat64Changed)
+    }
 }

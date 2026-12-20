@@ -151,7 +151,9 @@ class BraveVPNServiceLifecycleAndProxyTest : KoinTest {
         ipv4: List<ConnectionMonitor.NetworkProperties> = emptyList(),
         ipv6: List<ConnectionMonitor.NetworkProperties> = emptyList(),
         useActive: Boolean = false,
-        dnsServers: Map<InetAddress, Network> = emptyMap()
+        dnsServers: Map<InetAddress, Network> = emptyMap(),
+        linkAddressChanged: Boolean = false,
+        nat64Changed: Boolean = false
     ): ConnectionMonitor.UnderlyingNetworks {
         return ConnectionMonitor.UnderlyingNetworks(
             ipv4Net = ipv4,
@@ -163,7 +165,9 @@ class BraveVPNServiceLifecycleAndProxyTest : KoinTest {
             isActiveNetworkCellular = false,
             activeSsid = null,
             lastUpdated = 0L,
-            dnsServers = dnsServers
+            dnsServers = dnsServers,
+            linkAddressChanged = linkAddressChanged,
+            nat64Changed = nat64Changed
         )
     }
 
@@ -558,5 +562,52 @@ class BraveVPNServiceLifecycleAndProxyTest : KoinTest {
         every { persistentState.customLanGatewayIpv4 } returns "999.999.999.999/24"
         every { persistentState.customLanGatewayIpv6 } returns "fd00::1/64"
         assertEquals("10.111.222.1/24,fd00:0:0:0:0:0:0:1/64", invokeGetAddresses())
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. onNetworkConnected same-handle linkAddressChanged / nat64Changed
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `onNetworkConnected refreshes proxies without restart on same-handle linkAddressChanged or nat64Changed`() = runBlocking {
+        val spyService = spyk(service, recordPrivateCalls = true)
+        val mockAdapter = mockk<GoVpnAdapter>(relaxed = true)
+        every { mockAdapter.tunMtu() } returns 1500
+        setField(spyService, "vpnAdapter", mockAdapter)
+        setField(spyService, "builderRoutes", Pair(true, true))
+        every { appConfig.getInternetProtocol() } returns InternetProtocol.IPv46
+        every { persistentState.useMaxMtu } returns true
+        every { spyService.setUnderlyingNetworks(any()) } returns true
+        coEvery { spyService["setNetworkAndDefaultDnsIfNeeded"](any<Boolean>()) } returns Unit
+        coEvery { spyService["refreshOrPauseOrResumeOrReAddProxies"]() } returns Unit
+
+        val mockNet = mockk<Network>(relaxed = true)
+        every { mockNet.networkHandle } returns 777L
+        val mockCm = mockk<ConnectivityManager>(relaxed = true)
+        every { mockCm.activeNetwork } returns mockNet
+        setField(spyService, "cm", mockCm)
+
+        val netProp = makeNetProp(mockNet)
+        val base = makeUnderlyingNetworks(ipv4 = listOf(netProp), ipv6 = listOf(netProp), useActive = true)
+        setField(spyService, "underlyingNetworks", base)
+        val restartTrigger = getField<MutableStateFlow<BraveVPNService.RestartRequest?>>(spyService, "vpnRestartTrigger")
+
+        // Unchanged flags -> no proxy refresh, no restart
+        spyService.onNetworkConnected(makeUnderlyingNetworks(ipv4 = listOf(netProp), ipv6 = listOf(netProp), useActive = true))
+        coVerify(exactly = 0) { spyService["refreshOrPauseOrResumeOrReAddProxies"]() }
+        coVerify(exactly = 1) { spyService["setNetworkAndDefaultDnsIfNeeded"](false) }
+        assertNull(restartTrigger.value)
+
+        // linkAddressChanged = true -> refreshes proxies and updates DNS without restart
+        spyService.onNetworkConnected(makeUnderlyingNetworks(ipv4 = listOf(netProp), ipv6 = listOf(netProp), useActive = true, linkAddressChanged = true))
+        coVerify(exactly = 1) { spyService["refreshOrPauseOrResumeOrReAddProxies"]() }
+        coVerify(exactly = 1) { spyService["setNetworkAndDefaultDnsIfNeeded"](true) }
+        assertNull(restartTrigger.value)
+
+        // nat64Changed = true -> refreshes proxies and updates DNS without restart
+        spyService.onNetworkConnected(makeUnderlyingNetworks(ipv4 = listOf(netProp), ipv6 = listOf(netProp), useActive = true, nat64Changed = true))
+        coVerify(exactly = 2) { spyService["refreshOrPauseOrResumeOrReAddProxies"]() }
+        coVerify(exactly = 2) { spyService["setNetworkAndDefaultDnsIfNeeded"](true) }
+        assertNull(restartTrigger.value)
     }
 }

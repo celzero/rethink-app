@@ -897,7 +897,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         var lastUpdated: Long, // may be updated by client listener
         val dnsServers: Map<InetAddress, Network>,
         var vpnLockdown: Boolean = false, // updated by client listener
-        val isActiveNetworkCaptive: Boolean = false // updated when active network is behind a captive portal
+        val isActiveNetworkCaptive: Boolean = false, // updated when active network is behind a captive portal
+        val linkAddressChanged: Boolean = false,
+        val nat64Changed: Boolean = false
     )
 
     data class IpsAndUrlToProbe(
@@ -1026,7 +1028,16 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             currentNetworks = newNetworks
             repopulateTrackedNetworks(opPrefs, currentNetworks)
             // client code must call setUnderlyingNetworks() to invoke linkCapabilities for other uids
-            informListener(useActiveNetwork, isActiveNetworkMetered, isActiveNetworkCellular, activeSsid, vpnRoutes, isCaptiveActive)
+            informListener(
+                useActiveNetwork,
+                isActiveNetworkMetered,
+                isActiveNetworkCellular,
+                activeSsid,
+                vpnRoutes,
+                isCaptiveActive,
+                isLinkAddressChanged,
+                isNat64Changed
+            )
         }
 
         private suspend fun hasNwDnsChanged(currNws: Set<NetworkProperties>, newNws: Set<NetworkProperties>): Boolean {
@@ -1180,7 +1191,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             isActiveNetworkCellular: Boolean,
             activeSsid: String?,
             vpnRoutes: Pair<Boolean, Boolean>?,
-            isCaptiveActive: Boolean = false
+            isCaptiveActive: Boolean = false,
+            isLinkAddressChanged: Boolean = false,
+            isNat64Changed: Boolean = false
         ) {
             // TODO: use currentNetworks instead of trackedIpv4Networks and trackedIpv6Networks
             // to determine whether to call onNetworkConnected or onNetworkDisconnected
@@ -1215,7 +1228,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                         activeSsid,
                         SystemClock.elapsedRealtimeNanos(),
                         Collections.unmodifiableMap(dnsServers),
-                        isActiveNetworkCaptive = isCaptiveActive
+                        isActiveNetworkCaptive = isCaptiveActive,
+                        linkAddressChanged = isLinkAddressChanged,
+                        nat64Changed = isNat64Changed
                     )
                 listener.onNetworkChange(underlyingNetworks)
             } else {

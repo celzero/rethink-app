@@ -2759,11 +2759,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         val isBoundNetworksChanged = out.netChanged
         val isMtuChanged = out.mtuChanged
         val isSsidChanged = out.ssidChanged
+        val isLinkAddressChanged = networks.linkAddressChanged
+        val isNat64Changed = networks.nat64Changed
         underlyingNetworks = networks
         underlyingNetworks?.vpnLockdown = isLockdown()
 
         // always reset the system dns server ip of the active network with the tunnel
-        setNetworkAndDefaultDnsIfNeeded(isRoutesChanged || isBoundNetworksChanged)
+        setNetworkAndDefaultDnsIfNeeded(isRoutesChanged || isBoundNetworksChanged || isLinkAddressChanged || isNat64Changed)
 
         val underlyingNws = getUnderlays()
         withContext(Dispatchers.Main) {
@@ -2817,13 +2819,23 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // so no need to check for isRoutesChanged, even though the routes are same,
         // the bound networks have changed, so either of the above operations are needed
         // case: wireguard in mobile-only mode & ssid change in wifi for ssidEnabled wgs
-        if (isBoundNetworksChanged || isSsidChanged) {
+        if (isBoundNetworksChanged || isSsidChanged || isLinkAddressChanged || isNat64Changed) {
             // Workaround for WireGuard connection issues after network change
             // WireGuard may fail to connect to the server when the network changes.
-            Logger.i(LOG_TAG_VPN, "$TAG ssid/bound-nws changed, refresh wg if needed")
+            // Also refresh proxies in-place when a same-handle network changes IPv6 link
+            // addresses or NAT64 prefix (e.g., 5G prefix rotation or CLAT transition).
+            Logger.i(
+                LOG_TAG_VPN,
+                "$TAG ssid/bound-nws/linkAddr/nat64 changed (bound=$isBoundNetworksChanged, ssid=$isSsidChanged, linkAddr=$isLinkAddressChanged, nat64=$isNat64Changed), refresh wg if needed"
+            )
             refreshOrPauseOrResumeOrReAddProxies() // takes care of adding the proxies if missing in tun
-            eventLogger.logLow(EventType.PROXY_REFRESH, "refresh/pause/resume/readd proxies",
-                EventSource.SERVICE, userAction = false, "nwChange, $isBoundNetworksChanged, ssidChanged: $isSsidChanged, ssid: ${networks.activeSsid}, refresh/pause/resume/readd proxies")
+            eventLogger.logLow(
+                EventType.PROXY_REFRESH,
+                "refresh/pause/resume/readd proxies",
+                EventSource.SERVICE,
+                userAction = false,
+                "nwChange, $isBoundNetworksChanged, ssidChanged: $isSsidChanged, linkAddrChanged: $isLinkAddressChanged, nat64Changed: $isNat64Changed, ssid: ${networks.activeSsid}, refresh/pause/resume/readd proxies"
+            )
         }
 
         underlyingNetworks?.ipv4Net?.forEach {
