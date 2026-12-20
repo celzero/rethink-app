@@ -16,6 +16,7 @@
 package com.celzero.bravedns.service
 
 import com.celzero.bravedns.util.InternetProtocol
+import com.celzero.firestack.intra.Mark
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
@@ -179,6 +180,18 @@ class TunFlowManagerTest : KoinTest {
         assertEquals(
             "",
             TunFlowManager.parseDomainsCsv(" , ").firstOrNull() ?: ""
+        )
+    }
+
+    @Test
+    fun `handleFlowing handles null mark and uncached cid cleanly without exception`() {
+        // Null mark must return cleanly without throwing (and without triggering gojni in JVM tests).
+        TunFlowManager.handleFlowing(null)
+
+        // Single-proxy flows are not cached in trackedConnMetaData; lookup must return null.
+        assertEquals(
+            null,
+            TunFlowManager.getConnTrackerMetaData("uncached-single-proxy-cid")
         )
     }
 }
