@@ -39,6 +39,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.data.SsidItem
@@ -48,6 +49,7 @@ import com.celzero.bravedns.ui.NotificationHandlerActivity
 import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_WG_PERMISSION_NAME
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_WG_PERMISSION_VALUE
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.SsidPermissionManager
 import com.celzero.bravedns.util.UIUtils.getAccentColor
@@ -1008,6 +1010,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             val vpnRoutes = determineVpnProtos(opPrefs.networkSet)
             val isDnsChanged = hasNwDnsChanged(currentNetworks, newNetworks)
             val isLinkAddressChanged = hasLinkAddrChanged(currentNetworks, newNetworks)
+            val isNat64Changed = hasNat64PrefixChanged(currentNetworks, newNetworks)
             var activeSsid = newNetworks.firstOrNull { it.network.networkHandle == newActiveNetwork?.networkHandle }?.ssid
             if (activeSsid == null && (newActiveNetwork == null || isVPN(newActiveNetwork) == true)) {
                 // fetch from newNetworks set only when active network is unknown or is a VPN
@@ -1022,8 +1025,18 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 "process message $label nws, newNws: $newNetworks\nConnected network: ${newActiveNetwork?.networkHandle} ${
                     networkType(newActiveNetworkCap)
                 }, netid: ${netId(newActiveNetwork?.networkHandle)}, new? $isNewNetwork, test? ${opPrefs.testReachability}," +
-                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-addr-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive"
+                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-addr-changed? $isLinkAddressChanged, nat64-changed? $isNat64Changed, activeSsid: $activeSsid, captive? $isCaptiveActive"
             )
+
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER &&
+                (isNewNetwork || isLinkAddressChanged || isNat64Changed)
+            ) {
+                FlightRecorder.snapshot(
+                    reason = FlightRecorder.TriggerReason.NET_CHANGE,
+                    delayMs = 25_000L,
+                    detail = "new=$isNewNetwork,addr=$isLinkAddressChanged,nat64=$isNat64Changed"
+                )
+            }
 
             currentNetworks = newNetworks
             repopulateTrackedNetworks(opPrefs, currentNetworks)
@@ -1051,6 +1064,21 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             val currLinkAddresses = currNws.map { it.linkProperties }.mapNotNull { it?.linkAddresses }.flatMap { it }.map { it.address.address.toList() }.toSet()
             val newLinkAddresses = newNws.map { it.linkProperties }.mapNotNull { it?.linkAddresses }.flatMap { it }.map { it.address.address.toList() }.toSet()
             return newLinkAddresses != currLinkAddresses
+        }
+
+        /**
+         * Returns true when the set of NAT64 prefixes across the tracked networks changed.
+         * `LinkProperties.nat64Prefix` requires API 30 (Android R); older versions return false.
+         */
+        @VisibleForTesting
+        internal fun hasNat64PrefixChanged(
+            current: Set<NetworkProperties>,
+            updated: Set<NetworkProperties>
+        ): Boolean {
+            if (!isAtleastR()) return false
+            val currPrefixes = current.mapNotNull { it.linkProperties?.nat64Prefix }.toSet()
+            val newPrefixes = updated.mapNotNull { it.linkProperties?.nat64Prefix }.toSet()
+            return currPrefixes != newPrefixes
         }
 
         /**

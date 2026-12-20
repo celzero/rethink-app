@@ -20,12 +20,14 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Process
 import android.os.SystemClock.elapsedRealtime
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.ConnTrackerMetaData
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.util.Constants.Companion.ACTIVE_NETWORK_CHECK_THRESHOLD_MS
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.IPUtil
 import com.celzero.bravedns.util.KnownPorts
 import com.celzero.bravedns.util.Logger
@@ -371,12 +373,28 @@ object TunFirewallManager : KoinComponent {
             // not true in case of dns queries, skip this check
             if (!params.forUpstreamAnswer && dnsBypassed(params.connInfo.query)) {
                 logd("firewall($connId): dns bypassed, $uid")
+                if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                    FlightRecorder.recordBurst(
+                        reason = FlightRecorder.TriggerReason.RULE7_BURST,
+                        threshold = 10,
+                        windowMs = 30_000L,
+                        delayMs = 0L,
+                        detail = "rule7"
+                    )
+                }
                 return FirewallRuleset.RULE7
             }
             logd("no firewall rule($connId), uid=${params.connInfo.uid}")
             FirewallRuleset.RULE0
         } catch (iex: Exception) {
             Logger.crash(LOG_TAG_VPN, "unexpected err in firewall()($connId), block anyway", iex)
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                FlightRecorder.snapshot(
+                    reason = FlightRecorder.TriggerReason.FLOW_ERR,
+                    delayMs = 0L,
+                    detail = "rule1c"
+                )
+            }
             FirewallRuleset.RULE1C
         }
         Logger.vv(LOG_TAG_VPN, "firewall: connId: $connId, rule: $res")

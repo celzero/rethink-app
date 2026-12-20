@@ -714,6 +714,20 @@
     <string name="settings_log_lifespan_heading" translatable="true">Log Lifespan</string>
     <string name="settings_log_lifespan_desc_default" translatable="true">7 days (default)</string>
 
+    <!-- Debug-only flight recorder settings -->
+    <string name="settings_flight_recorder_title" translatable="false">Flight recorder</string>
+    <string name="settings_flight_recorder_desc" translatable="false">Auto-save logcat zips on network/tunnel events (500 MB cap)</string>
+    <string name="settings_flight_recorder_logs_title" translatable="false">Flight recorder logs</string>
+    <string name="settings_flight_recorder_logs_summary" translatable="false">%1$d archive(s) · %2$s / 500 MB</string>
+    <string name="settings_flight_recorder_logs_empty" translatable="false">No archives yet · tap to save or view</string>
+    <string name="settings_flight_recorder_dialog_title" translatable="false">Flight recorder logs</string>
+    <string name="settings_flight_recorder_save_now" translatable="false">Save now</string>
+    <string name="settings_flight_recorder_clear_all" translatable="false">Clear all</string>
+    <string name="settings_flight_recorder_cleared" translatable="false">Deleted %1$d archive(s)</string>
+    <string name="settings_flight_recorder_action_share" translatable="false">Share</string>
+    <string name="settings_flight_recorder_action_open" translatable="false">Open</string>
+    <string name="settings_flight_recorder_action_delete" translatable="false">Delete</string>
+
     <string name="settings_rinr_heading" translatable="true">Loopback (experimental)</string>
     <string name="settings_rinr_desc_disabled" translatable="true">Route Rethink\'s own traffic, like blocklist downloads, connectivity checks, DNS connections, back into the tunnel.</string>
     <string name="settings_rinr_desc_enabled" translatable="true">Routing Rethink\'s own traffic through the tunnel. Unless you know what you\'re doing, turn it off.</string>
@@ -1006,6 +1020,11 @@
     <string name="about_bug_report_desc" translatable="true">email crash logs</string>
     <string name="about_join_telegram" translatable="true">Telegram</string>
     <string name="about_bug_report" translatable="true">Bug report</string>
+    <string name="about_save_logs" translatable="false">Save logs</string>
+    <string name="about_save_logs_desc" translatable="false">flight recorder</string>
+    <string name="about_save_logs_success" translatable="false">Saved %1$s</string>
+    <string name="about_save_logs_failed" translatable="false">Failed to save flight recorder logs</string>
+    <string name="about_save_logs_share_title" translatable="false">Share or save flight recorder logs</string>
     <string name="about_bug_report_dialog_positive_btn" translatable="true">Send email</string>
     <string name="about_bug_no_log_dialog_title" translatable="true">Bug report</string>
     <string name="about_bug_no_log_dialog_message" translatable="true">Could not fetch crash logs. Do you want to manually report your bug?</string>

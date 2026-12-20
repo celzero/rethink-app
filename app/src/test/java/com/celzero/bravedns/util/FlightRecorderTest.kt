@@ -1,0 +1,550 @@
+/*
+ * Copyright 2026 RethinkDNS and its authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.celzero.bravedns.util
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.IpPrefix
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import com.celzero.bravedns.service.ConnectionMonitor
+import com.celzero.bravedns.util.FlightRecorder.TriggerReason
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.net.InetAddress
+import java.nio.file.Files
+import java.util.zip.ZipFile
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30])
+class FlightRecorderTest {
+
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        tempDir = Files.createTempDirectory("flightrec_test_").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        tempDir.deleteRecursively()
+    }
+
+    private fun newEngine(
+        scope: TestScope,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        enabled: () -> Boolean = { true },
+        clockMs: () -> Long,
+        readLogsGranted: () -> Boolean = { false },
+        maxTotalBytes: Long = FlightRecorder.DEFAULT_MAX_TOTAL_BYTES,
+        defaultCooldownMs: Long = FlightRecorder.DEFAULT_COOLDOWN_MS,
+        logcatRunner: (File, Boolean) -> Boolean = { out, _ ->
+            out.writeText("sample logcat line\n")
+            true
+        },
+        metaProvider: () -> Map<String, String> = { mapOf("test" to "true") },
+        autoEnabled: () -> Boolean = { true }
+    ): FlightRecorderEngine {
+        return FlightRecorderEngine(
+            enabled = enabled,
+            clockMs = clockMs,
+            dirProvider = { tempDir },
+            readLogsGranted = readLogsGranted,
+            logcatRunner = logcatRunner,
+            maxTotalBytes = maxTotalBytes,
+            defaultCooldownMs = defaultCooldownMs,
+            metaProvider = metaProvider,
+            scope = scope,
+            ioDispatcher = dispatcher,
+            autoEnabled = autoEnabled
+        )
+    }
+
+    @Test
+    fun `disabled flag is a strict no-op`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                enabled = { false },
+                clockMs = { 1_000L },
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("should not run")
+                    true
+                }
+            )
+
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 0L, detail = "disabled")
+        assertNull(engine.snapshotNow(TriggerReason.MANUAL, detail = "disabled"))
+        repeat(20) {
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 1, windowMs = 10_000L)
+        }
+        advanceUntilIdle()
+
+        assertEquals(0, runnerCalls)
+        assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `per-reason cooldown enforced and MANUAL bypasses cooldown`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 1_000_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("run $runnerCalls\n")
+                    true
+                }
+            )
+
+        // First DATA_STALL runs immediately.
+        engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "first")
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+
+        // Within 5 min cooldown: ignored.
+        now += 60_000L
+        engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "cooled")
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+
+        // Different reason runs immediately (independent per-reason cooldown).
+        engine.snapshot(TriggerReason.VPN_RESTART, delayMs = 0L, detail = "other")
+        advanceUntilIdle()
+        assertEquals(2, runnerCalls)
+
+        // MANUAL always bypasses cooldown even back-to-back at the same timestamp.
+        val m1 = engine.snapshotNow(TriggerReason.MANUAL, detail = "m1")
+        val m2 = engine.snapshotNow(TriggerReason.MANUAL, detail = "m2")
+        assertNotNull(m1)
+        assertNotNull(m2)
+        assertEquals(4, runnerCalls)
+
+        // After cooldown elapses, DATA_STALL fires again.
+        now += FlightRecorder.DEFAULT_COOLDOWN_MS
+        engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "after")
+        advanceUntilIdle()
+        assertEquals(5, runnerCalls)
+    }
+
+    @Test
+    fun `delayed captures coalesce for the same trigger reason`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 10_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("delayed $runnerCalls\n")
+                    true
+                }
+            )
+
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 25_000L, detail = "first")
+        now += 5_000L
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 25_000L, detail = "dup1")
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 25_000L, detail = "dup2")
+
+        advanceTimeBy(24_999L)
+        runCurrent()
+        assertEquals(0, runnerCalls)
+
+        advanceTimeBy(1L)
+        now += 20_000L
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+    }
+
+    @Test
+    fun `recordBurst triggers at threshold and resets on sliding window expiry`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 1_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                defaultCooldownMs = 1_000L,
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("burst $runnerCalls\n")
+                    true
+                }
+            )
+
+        // 2 events inside window (threshold 3) -> no trigger.
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now += 1_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(0, runnerCalls)
+
+        // Advance past window expiry -> count resets to 1, still no trigger.
+        now += 6_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(0, runnerCalls)
+
+        // 2 more events inside the new window -> hits threshold 3 -> triggers once.
+        now += 1_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now += 1_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+    }
+
+    @Test
+    fun `size-only pruning keeps many small zips, deletes oldest over cap, preserves newest and unrelated files`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var now = 1_700_000_000_000L
+
+            val unrelated = File(tempDir, "keep_me.zip").apply { writeBytes(ByteArray(2048)) }
+
+            val payload = "A".repeat(4096)
+            val sampleEngine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { now },
+                    maxTotalBytes = Long.MAX_VALUE,
+                    logcatRunner = { out, _ ->
+                        out.writeText(payload)
+                        true
+                    }
+                )
+
+            // Create 15 small zips with incompressible bytes to reliably exceed a tiny byte cap.
+            val rng = java.util.Random(42L)
+            val createdFiles = mutableListOf<File>()
+            repeat(15) { idx ->
+                val randomText =
+                    buildString {
+                        repeat(600) { append(('a' + rng.nextInt(26))) }
+                    }
+                val e =
+                    newEngine(
+                        scope = this,
+                        dispatcher = dispatcher,
+                        clockMs = { now + idx * 1_000L },
+                        maxTotalBytes = Long.MAX_VALUE,
+                        logcatRunner = { out, _ ->
+                            out.writeText(randomText)
+                            true
+                        }
+                    )
+                val f = e.snapshotNow(TriggerReason.MANUAL, detail = "small_$idx")
+                assertNotNull(f)
+                f!!.setLastModified(1_000L + idx * 1_000L)
+                createdFiles.add(f)
+            }
+
+            // Confirm no slot-count cap: all 15 remain under a generous maxTotalBytes.
+            val allFlightRec =
+                tempDir.listFiles { f -> f.name.startsWith("flightrec_") && f.name.endsWith(".zip") }
+                    .orEmpty()
+            assertEquals(15, allFlightRec.size)
+
+            // Now trigger one more with a cap allowing only ~3 zips.
+            val avgSize = createdFiles.map { it.length() }.average().toLong()
+            val capBytes = avgSize * 3L
+            val newestText =
+                buildString {
+                    repeat(600) { append(('A' + rng.nextInt(26))) }
+                }
+            val pruningEngine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { now + 60_000L },
+                    maxTotalBytes = capBytes,
+                    logcatRunner = { out, _ ->
+                        out.writeText(newestText)
+                        true
+                    }
+                )
+            val newest = pruningEngine.snapshotNow(TriggerReason.MANUAL, detail = "newest")
+            assertNotNull(newest)
+
+            val remaining =
+                tempDir.listFiles { f -> f.name.startsWith("flightrec_") && f.name.endsWith(".zip") }
+                    .orEmpty()
+            val remainingBytes = remaining.sumOf { it.length() }
+            assertTrue("Expected total bytes ($remainingBytes) <= cap ($capBytes)", remainingBytes <= capBytes)
+            assertTrue("Newest archive must always be kept", newest!!.exists())
+            assertFalse("Oldest archive should have been pruned", createdFiles.first().exists())
+            assertTrue("Unrelated file must never be deleted", unrelated.exists())
+            assertNotNull(sampleEngine)
+        }
+
+    @Test
+    fun `zip archive contains meta and logcat entries and leaves no tmp files`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { 1_700_000_000_000L },
+                readLogsGranted = { true },
+                logcatRunner = { out, hasReadLogs ->
+                    assertTrue(hasReadLogs)
+                    out.writeText("I/Rethink: hello flight recorder\n")
+                    true
+                }
+            )
+
+        val zipFile = engine.snapshotNow(TriggerReason.MANUAL, detail = "integrity_check")
+        assertNotNull(zipFile)
+        assertTrue(zipFile!!.name.startsWith("flightrec_"))
+        assertTrue(zipFile.name.endsWith("_manual.zip"))
+
+        ZipFile(zipFile).use { zip ->
+            val metaEntry = zip.getEntry("meta.txt")
+            val logEntry = zip.getEntry("logcat.txt")
+            assertNotNull(metaEntry)
+            assertNotNull(logEntry)
+
+            val meta = zip.getInputStream(metaEntry).bufferedReader().readText()
+            val log = zip.getInputStream(logEntry).bufferedReader().readText()
+            assertTrue(meta.contains("reason=manual"))
+            assertTrue(meta.contains("detail=integrity_check"))
+            assertTrue(meta.contains("readLogsGranted=true"))
+            assertTrue(log.contains("hello flight recorder"))
+        }
+
+        val leftovers = tempDir.listFiles { f -> f.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("No .tmp files should remain: ${leftovers.map { it.name }}", leftovers.isEmpty())
+    }
+
+    @Test
+    fun `buildLogcatCommand includes pid only when READ_LOGS is not granted`() {
+        val granted = FlightRecorder.buildLogcatCommand(hasReadLogs = true, pid = 12345)
+        assertEquals(listOf("logcat", "-d", "-v", "threadtime", "-b", "main,system,crash"), granted)
+
+        val denied = FlightRecorder.buildLogcatCommand(hasReadLogs = false, pid = 12345)
+        assertEquals(
+            listOf("logcat", "-d", "-v", "threadtime", "--pid=12345", "-b", "main,system,crash"),
+            denied
+        )
+    }
+
+    @Test
+    fun `hasNat64PrefixChanged detects prefix additions changes and removals on API 30+`() {
+        val handler =
+            ConnectionMonitor.NetworkRequestHandler(
+                cm = mockk<ConnectivityManager>(relaxed = true),
+                listener = mockk<ConnectionMonitor.NetworkListener>(relaxed = true),
+                ipsAndUrl =
+                    ConnectionMonitor.IpsAndUrlToProbe(
+                        ip4probes = emptyList(),
+                        ip6probes = emptyList(),
+                        url4Probe = emptyList(),
+                        url6Probe = emptyList()
+                    ),
+                redrive = {},
+                scope = TestScope(),
+                serializer = StandardTestDispatcher()
+            )
+
+        val network = mockk<Network>(relaxed = true)
+        val caps = mockk<NetworkCapabilities>(relaxed = true)
+
+        val lpNone = LinkProperties()
+        val lpPrefixA =
+            LinkProperties().apply {
+                nat64Prefix = IpPrefix(InetAddress.getByName("64:ff9b::"), 96)
+            }
+        val lpPrefixB =
+            LinkProperties().apply {
+                nat64Prefix = IpPrefix(InetAddress.getByName("64:ff9b:1::"), 96)
+            }
+
+        val setNone = setOf(ConnectionMonitor.NetworkProperties(network, caps, lpNone, "wifi", null))
+        val setA = setOf(ConnectionMonitor.NetworkProperties(network, caps, lpPrefixA, "wifi", null))
+        val setB = setOf(ConnectionMonitor.NetworkProperties(network, caps, lpPrefixB, "wifi", null))
+
+        assertFalse(handler.hasNat64PrefixChanged(setNone, setNone))
+        assertFalse(handler.hasNat64PrefixChanged(setA, setA))
+        assertTrue(handler.hasNat64PrefixChanged(setNone, setA))
+        assertTrue(handler.hasNat64PrefixChanged(setA, setB))
+        assertTrue(handler.hasNat64PrefixChanged(setA, setNone))
+    }
+
+    @Test
+    fun `autoEnabled false suppresses auto captures cancels pending jobs and allows MANUAL`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var autoOn = true
+            var runnerCalls = 0
+            val engine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { 50_000L },
+                    autoEnabled = { autoOn },
+                    logcatRunner = { out, _ ->
+                        runnerCalls++
+                        out.writeText("run $runnerCalls\n")
+                        true
+                    }
+                )
+
+            // Queue a delayed automatic snapshot while auto capture is still enabled.
+            engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 10_000L, detail = "pending")
+            runCurrent()
+
+            // Turn auto capture off and cancel pending automatic jobs before the delay fires.
+            autoOn = false
+            engine.cancelPendingAutoCaptures()
+            advanceTimeBy(15_000L)
+            advanceUntilIdle()
+            assertEquals(0, runnerCalls)
+
+            // Immediate auto snapshot and burst trigger must also be suppressed.
+            engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "suppressed")
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 1, windowMs = 5_000L)
+            assertNull(engine.snapshotNow(TriggerReason.PROXY_ERR, detail = "suppressed_now"))
+            advanceUntilIdle()
+            assertEquals(0, runnerCalls)
+
+            // MANUAL snapshot must still capture when enabled() is true.
+            val manual = engine.snapshotNow(TriggerReason.MANUAL, detail = "manual_ok")
+            assertNotNull(manual)
+            assertTrue(manual!!.exists())
+            assertEquals(1, runnerCalls)
+        }
+
+    @Test
+    fun `meta txt contains readLogsGranted exactly once`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { 1_700_000_000_000L },
+                readLogsGranted = { true },
+                metaProvider = { FlightRecorder.buildDefaultMeta() }
+            )
+
+        assertFalse(FlightRecorder.buildDefaultMeta().containsKey("readLogsGranted"))
+
+        val zipFile = engine.snapshotNow(TriggerReason.MANUAL, detail = "dedup_check")
+        assertNotNull(zipFile)
+
+        ZipFile(zipFile!!).use { zip ->
+            val meta = zip.getInputStream(zip.getEntry("meta.txt")).bufferedReader().readText()
+            val occurrences =
+                meta.lineSequence().count { it.startsWith("readLogsGranted=") }
+            assertEquals("Expected readLogsGranted= once in meta.txt:\n$meta", 1, occurrences)
+        }
+    }
+
+    @Test
+    fun `listArchives sorts newest first totalArchiveBytes sums and clearArchives removes only flightrec zips`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val engine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { 1_700_000_000_000L }
+                )
+
+            val unrelatedZip = File(tempDir, "other_keep.zip").apply { writeBytes(ByteArray(123)) }
+            val unrelatedTxt = File(tempDir, "notes.txt").apply { writeText("keep me") }
+            val oldest =
+                File(tempDir, "flightrec_20260101_000001_net_change.zip").apply {
+                    writeBytes(ByteArray(100))
+                    setLastModified(1_000L)
+                }
+            val middle =
+                File(tempDir, "flightrec_20260101_000002_data_stall.zip").apply {
+                    writeBytes(ByteArray(250))
+                    setLastModified(2_000L)
+                }
+            val newest =
+                File(tempDir, "flightrec_20260101_000003_manual.zip").apply {
+                    writeBytes(ByteArray(400))
+                    setLastModified(3_000L)
+                }
+
+            val listed = engine.listArchives()
+            assertEquals(listOf(newest, middle, oldest).map { it.name }, listed.map { it.name })
+            assertEquals(750L, engine.totalArchiveBytes())
+            assertEquals(tempDir, engine.getArchiveDir())
+
+            val deleted = engine.clearArchives()
+            assertEquals(3, deleted)
+            assertTrue(engine.listArchives().isEmpty())
+            assertEquals(0L, engine.totalArchiveBytes())
+            assertTrue("Unrelated zip must remain", unrelatedZip.exists())
+            assertTrue("Unrelated txt must remain", unrelatedTxt.exists())
+        }
+
+    @Test
+    fun `resolveArchiveDir prefers externalMediaDirs and falls back to getExternalFilesDir`() {
+        val mediaRoot = File(tempDir, "media").apply { mkdirs() }
+        val filesRoot = File(tempDir, "files").apply { mkdirs() }
+
+        val ctxWithMedia = mockk<Context>(relaxed = true)
+        @Suppress("DEPRECATION")
+        every { ctxWithMedia.externalMediaDirs } returns arrayOf(mediaRoot)
+        every { ctxWithMedia.getExternalFilesDir(null) } returns filesRoot
+        assertEquals(File(mediaRoot, FlightRecorder.DIR_NAME), FlightRecorder.resolveArchiveDir(ctxWithMedia))
+
+        val ctxFallback = mockk<Context>(relaxed = true)
+        @Suppress("DEPRECATION")
+        every { ctxFallback.externalMediaDirs } returns emptyArray<File>()
+        every { ctxFallback.getExternalFilesDir(null) } returns filesRoot
+        assertEquals(File(filesRoot, FlightRecorder.DIR_NAME), FlightRecorder.resolveArchiveDir(ctxFallback))
+    }
+}

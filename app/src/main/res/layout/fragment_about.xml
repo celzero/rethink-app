@@ -278,7 +278,6 @@
 
             </LinearLayout>
 
-
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -349,6 +348,50 @@
                     android:textSize="@dimen/large_font_text_view" />
 
             </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- Debug-only full-width flight recorder trigger; shown in Kotlin only when ENABLE_FLIGHT_RECORDER is true. -->
+        <LinearLayout
+            android:id="@+id/about_save_logs_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="10dp"
+            android:clipChildren="false"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/about_save_logs"
+                style="@style/TextAppearance.AppCompat.Subhead"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/rectangle_border_background"
+                android:clickable="true"
+                android:drawableStart="@drawable/ic_logs_accent"
+                android:drawablePadding="8dp"
+                android:drawableTint="?attr/primaryTextColor"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="12dp"
+                android:text="@string/about_save_logs"
+                android:textColor="?attr/primaryTextColor"
+                android:textSize="@dimen/large_font_text_view" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingTop="3dp"
+                android:paddingBottom="10dp"
+                android:text="@string/about_save_logs_desc"
+                android:textSize="@dimen/large_font_text_view" />
 
         </LinearLayout>
 

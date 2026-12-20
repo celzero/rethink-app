@@ -29,6 +29,7 @@ import android.net.VpnService.NOTIFICATION_SERVICE
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.AppConfig.Companion.DOH_INDEX
@@ -69,6 +70,7 @@ import com.celzero.bravedns.util.Constants.Companion.RETHINK_BASE_URL_MAX
 import com.celzero.bravedns.util.Constants.Companion.RETHINK_BASE_URL_SKY
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV4
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV6
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.ODoHUrlValidator
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities
@@ -1253,6 +1255,15 @@ class GoVpnAdapter : KoinComponent {
             }
         } catch (ex: Exception) {
             Logger.i(LOG_TAG_VPN, "$TAG err getProxy($id), reason: ${ex.message}")
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                FlightRecorder.recordBurst(
+                    reason = FlightRecorder.TriggerReason.PROXY_ERR,
+                    threshold = 3,
+                    windowMs = 60_000L,
+                    delayMs = 5_000L,
+                    detail = "status_err:$id"
+                )
+            }
             Pair(null, ex.message.orEmpty())
         }
     }
