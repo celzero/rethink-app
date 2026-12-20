@@ -1604,7 +1604,7 @@ class GoVpnAdapter : KoinComponent {
                     "wireguard proxy resumed",
                     "Wireguard proxy with id $id resumed"
                 )
-            } else if (isWireGuardMobileOnly && !isMobileActive && !canResume) {
+            } else if (stats != Backend.TPU && isWireGuardMobileOnly && !isMobileActive && !canResume) {
                 // if the proxy is not paused, then pause it
                 // this is needed when the network is on mobile data
                 // and the wg-config is set to useOnlyOnMetered
@@ -1615,7 +1615,7 @@ class GoVpnAdapter : KoinComponent {
                     "wireguard proxy paused",
                     "Wireguard proxy with id $id paused, reason: mobile data"
                 )
-            } else if (useOnlyOnSsid && !canResume && (isMobileActive || !ssidMatch)) {
+            } else if (stats != Backend.TPU && useOnlyOnSsid && !canResume && (isMobileActive || !ssidMatch)) {
                 // when the ssidEnabled is set and the ssid does not match
                 val res = pauseWireguard(id)
                 Logger.i(LOG_TAG_VPN, "$TAG paused proxy (ssid): $id, res: $res")
@@ -1683,7 +1683,7 @@ class GoVpnAdapter : KoinComponent {
                     "rpn proxy resumed",
                     "rpn proxy with id $key resumed"
                 )
-            } else if (isWireGuardMobileOnly && !isMobileActive && !canResume) {
+            } else if (status != Backend.TPU && isWireGuardMobileOnly && !isMobileActive && !canResume) {
                 // if the proxy is not paused, then pause it
                 // this is needed when the network is on mobile data
                 // and the wg-config is set to useOnlyOnMetered
@@ -1694,7 +1694,7 @@ class GoVpnAdapter : KoinComponent {
                     "rpn proxy paused",
                     "rpn proxy with id $key paused, reason: mobile data${if (automationViaAuto) " (auto)" else ""}"
                 )
-            } else if (useOnlyOnSsid && !ssidMatch && !canResume) {
+            } else if (status != Backend.TPU && useOnlyOnSsid && !ssidMatch && !canResume) {
                 // when the ssidEnabled is set and the ssid does not match
                 val res = rpn?.pause()
                 Logger.i(LOG_TAG_VPN, "$TAG paused proxy (ssid): $key, res: $res")
