@@ -2633,6 +2633,19 @@
 
     <string name="vpn_status_disconnected" translatable="false">Disconnected</string>
 
+    <string name="rpn_recovery_mismatch_title" translatable="false">Subscription out of sync</string>
+    <string name="rpn_recovery_mismatch_desc" translatable="false">Google Play shows an active subscription, but the RPN server reports it as expired. Re-sync your entitlement without losing your server list, or restore defaults.</string>
+    <string name="rpn_recovery_expired_title" translatable="false">RPN subscription expired</string>
+    <string name="rpn_recovery_expired_desc" translatable="false">Your RPN entitlement is currently expired. If you recently renewed or have an active plan on Google Play, re-sync your entitlement or resubscribe below.</string>
+    <string name="rpn_recovery_mismatch_chip" translatable="false">Sync mismatch</string>
+    <string name="rpn_recovery_play_store_label" translatable="false">Google Play</string>
+    <string name="rpn_recovery_server_label" translatable="false">RPN Server</string>
+    <string name="rpn_recovery_btn_resync" translatable="false">Re-sync Entitlement</string>
+    <string name="rpn_recovery_resyncing" translatable="false">Re-syncing entitlement…</string>
+    <string name="rpn_recovery_resync_success" translatable="false">Entitlement synced and RPN restored</string>
+    <string name="rpn_recovery_resync_still_expired" translatable="false">Server still reports expired. Try Restore Defaults or contact support.</string>
+    <string name="rpn_recovery_resync_failed" translatable="false">Re-sync failed: %s</string>
+
     <plurals name="server_count">
         <item quantity="one">%1$d location</item>
         <item quantity="other">%1$d locations</item>
@@ -2967,7 +2980,6 @@
     <string name="device_auth_error_device_id_label" translatable="false">Device ID</string>
     <string name="device_auth_error_device_id_partial" translatable="false">partial</string>
     <string name="device_auth_error_id_unavailable" translatable="false">-</string>
-    <string name="device_auth_error_btn_email" translatable="false">Contact Customer Support</string>
     <string name="device_auth_error_btn_reset" translatable="false">Refresh Account</string>
 
     <string name="manage_purchase_err_no_subscription" translatable="false">No active purchase found.</string>

@@ -198,7 +198,7 @@
             android:layout_width="0dp"
             android:layout_height="56dp"
             android:layout_marginTop="28dp"
-            android:text="@string/device_auth_error_btn_email"
+            android:text="@string/contact_support_title"
             android:textAllCaps="false"
             android:textSize="15sp"
             android:textStyle="bold"
