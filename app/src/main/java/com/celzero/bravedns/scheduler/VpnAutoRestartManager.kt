@@ -24,14 +24,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.Looper
 import android.os.SystemClock
+import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.google.common.util.concurrent.ListenableFuture
 import com.celzero.bravedns.R
 import com.celzero.bravedns.receiver.NotificationActionReceiver
 import com.celzero.bravedns.service.BraveVPNService
@@ -42,6 +46,7 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.bravedns.util.Utilities
+import java.util.Date
 import java.util.concurrent.TimeUnit
 
 /**
@@ -105,6 +110,12 @@ object VpnAutoRestartManager {
     internal var startVpn: (Context) -> Boolean = defaultStartVpn()
     internal var hasTunnel: () -> Boolean = defaultHasTunnel()
     internal var isActivationRequested: () -> Boolean = defaultIsActivationRequested()
+    /**
+     * Hook invoked when a WorkManager enqueue fails asynchronously after [schedule] returned on the
+     * Main thread, allowing the stale persisted timestamp and notification to be rolled back.
+     */
+    internal var enqueueUniqueWorkAsync: (Context, Int, Long, () -> Unit) -> Boolean =
+        defaultEnqueueUniqueWorkAsync()
     internal var enqueueUniqueWork: (Context, Int, Long) -> Boolean = defaultEnqueueUniqueWork()
     internal var cancelUniqueWork: (Context) -> Unit = defaultCancelUniqueWork()
     internal var showScheduledNotif: (Context, Long) -> Unit = defaultShowScheduledNotif()
@@ -123,6 +134,7 @@ object VpnAutoRestartManager {
         startVpn = defaultStartVpn()
         hasTunnel = defaultHasTunnel()
         isActivationRequested = defaultIsActivationRequested()
+        enqueueUniqueWorkAsync = defaultEnqueueUniqueWorkAsync()
         enqueueUniqueWork = defaultEnqueueUniqueWork()
         cancelUniqueWork = defaultCancelUniqueWork()
         showScheduledNotif = defaultShowScheduledNotif()
@@ -188,9 +200,23 @@ object VpnAutoRestartManager {
             return 0L
         }
         val scheduledAtMs = clockMs() + delayMinutes * 60_000L
+        val appContext = context.applicationContext
+        val onAsyncFailure = {
+            cancel(
+                appContext,
+                persistentState,
+                reason = "enqueue_failed",
+                expectedScheduledAtMs = scheduledAtMs
+            )
+            Unit
+        }
         val enqueued =
             try {
-                enqueueUniqueWork(context, delayMinutes, scheduledAtMs)
+                if (enqueueUniqueWork === defaultEnqueueUniqueWorkRef) {
+                    enqueueUniqueWorkAsync(context, delayMinutes, scheduledAtMs, onAsyncFailure)
+                } else {
+                    enqueueUniqueWork(context, delayMinutes, scheduledAtMs)
+                }
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: enqueueUniqueWork failed: ${e.message}")
                 false
@@ -406,9 +432,18 @@ object VpnAutoRestartManager {
         VpnController.state().activationRequested
     }
 
-    private fun defaultEnqueueUniqueWork(): (Context, Int, Long) -> Boolean =
-        { ctx, delayMinutes, scheduledAtMs ->
+    private val defaultEnqueueUniqueWorkRef: (Context, Int, Long) -> Boolean = { ctx, delayMinutes, scheduledAtMs ->
+        defaultEnqueueUniqueWorkAsync()(ctx, delayMinutes, scheduledAtMs) {
+            // No PersistentState reference is available through the legacy 3-arg hook.
+        }
+    }
+
+    private fun defaultEnqueueUniqueWork(): (Context, Int, Long) -> Boolean = defaultEnqueueUniqueWorkRef
+
+    private fun defaultEnqueueUniqueWorkAsync(): (Context, Int, Long, () -> Unit) -> Boolean =
+        { ctx, delayMinutes, scheduledAtMs, onAsyncFailure ->
             try {
+                val appCtx = ctx.applicationContext
                 val req =
                     OneTimeWorkRequestBuilder<VpnAutoRestartWorker>()
                         .setInitialDelay(delayMinutes.toLong(), TimeUnit.MINUTES)
@@ -417,18 +452,65 @@ object VpnAutoRestartManager {
                             workDataOf(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS to scheduledAtMs)
                         )
                         .build()
-                WorkManager.getInstance(ctx.applicationContext)
-                    .enqueueUniqueWork(
-                        VpnAutoRestartWorker.WORK_NAME,
-                        ExistingWorkPolicy.REPLACE,
-                        req
-                    )
-                true
+                val op: Operation =
+                    WorkManager.getInstance(appCtx)
+                        .enqueueUniqueWork(
+                            VpnAutoRestartWorker.WORK_NAME,
+                            ExistingWorkPolicy.REPLACE,
+                            req
+                        )
+                observeEnqueueResult(appCtx, op.result, onAsyncFailure)
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: enqueueUniqueWork failed: ${e.message}")
                 false
             }
         }
+
+    /**
+     * Observes the asynchronous WorkManager [Operation.getResult] future. On background threads,
+     * awaits completion synchronously so failures prevent persisting `scheduledAtMs`. On the Main
+     * thread, attaches a listener to avoid blocking UI work and invokes [onAsyncFailure] if the
+     * Room write fails asynchronously.
+     */
+    internal fun observeEnqueueResult(
+        appCtx: Context,
+        resultFuture: ListenableFuture<Operation.State.SUCCESS>,
+        onAsyncFailure: () -> Unit
+    ): Boolean {
+        return if (Looper.myLooper() != Looper.getMainLooper()) {
+            try {
+                resultFuture.get()
+                true
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                Logger.w(
+                    LOG_TAG_VPN,
+                    "VpnAutoRestartManager: enqueueUniqueWork interrupted: ${e.message}"
+                )
+                cancelUniqueWork(appCtx)
+                false
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: enqueueUniqueWork failed: ${e.message}")
+                false
+            }
+        } else {
+            resultFuture.addListener(
+                {
+                    try {
+                        resultFuture.get()
+                    } catch (e: Exception) {
+                        Logger.w(
+                            LOG_TAG_VPN,
+                            "VpnAutoRestartManager: enqueueUniqueWork failed asynchronously: ${e.message}"
+                        )
+                        onAsyncFailure()
+                    }
+                },
+                ContextCompat.getMainExecutor(appCtx)
+            )
+            true
+        }
+    }
 
     private fun defaultCancelUniqueWork(): (Context) -> Unit = { ctx ->
         try {
@@ -444,8 +526,7 @@ object VpnAutoRestartManager {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             if (nm != null) {
                 ensureMainChannel(ctx, nm)
-                val remainingText =
-                    formatRemainingShort((scheduledAtMs - clockMs()).coerceAtLeast(0L))
+                val scheduledTimeText = DateFormat.getTimeFormat(ctx).format(Date(scheduledAtMs))
                 val openIntent =
                     PendingIntent.getActivity(
                         ctx,
@@ -480,19 +561,34 @@ object VpnAutoRestartManager {
                         },
                         immutablePendingIntentFlags()
                     )
-                val notif =
+                val builder =
                     NotificationCompat.Builder(ctx, BraveVPNService.MAIN_CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_icon)
-                        .setContentTitle("VPN auto-restart scheduled")
-                        .setContentText("RethinkDNS will restart in $remainingText")
+                        .setContentTitle(ctx.getString(R.string.notif_auto_restart_title))
+                        .setContentText(
+                            ctx.getString(R.string.notif_auto_restart_text, scheduledTimeText)
+                        )
+                        .setWhen(scheduledAtMs)
+                        .setShowWhen(true)
                         .setPriority(NotificationCompat.PRIORITY_LOW)
                         .setOngoing(true)
                         .setSilent(true)
                         .setOnlyAlertOnce(true)
                         .setContentIntent(openIntent)
-                        .addAction(0, "Restart now", restartNowIntent)
-                        .addAction(0, "Cancel", cancelIntent)
-                        .build()
+                        .addAction(
+                            0,
+                            ctx.getString(R.string.notif_auto_restart_action_now),
+                            restartNowIntent
+                        )
+                        .addAction(
+                            0,
+                            ctx.getString(R.string.notif_auto_restart_action_cancel),
+                            cancelIntent
+                        )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    builder.setUsesChronometer(true).setChronometerCountDown(true)
+                }
+                val notif = builder.build()
                 nm.notify(Constants.NOTIF_ID_VPN_AUTO_RESTART, notif)
             }
         } catch (e: Exception) {
@@ -515,8 +611,8 @@ object VpnAutoRestartManager {
                 val notif =
                     NotificationCompat.Builder(ctx, BraveVPNService.MAIN_CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_icon)
-                        .setContentTitle("Tap to restart VPN")
-                        .setContentText("RethinkDNS could not auto-restart in the background")
+                        .setContentTitle(ctx.getString(R.string.notif_auto_restart_fallback_title))
+                        .setContentText(ctx.getString(R.string.notif_auto_restart_fallback_text))
                         .setPriority(NotificationCompat.PRIORITY_LOW)
                         .setAutoCancel(true)
                         .setContentIntent(openIntent)

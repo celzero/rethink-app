@@ -695,13 +695,24 @@ class VpnAutoRestartTest {
         VpnAutoRestartManager.enqueueUniqueWork = { _, _, _ -> true }
         persistentState.vpnAutoRestartMinutes = 30
 
-        val scheduledAt = VpnAutoRestartManager.schedule(context, persistentState, 30)
+        val realCtx = RuntimeEnvironment.getApplication()
+        val scheduledAt = VpnAutoRestartManager.schedule(realCtx, persistentState, 30)
         assertTrue(scheduledAt > 0L)
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = realCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notif = shadowOf(nm).getNotification(Constants.NOTIF_ID_VPN_AUTO_RESTART)
         assertNotNull(notif)
         assertTrue((notif.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertEquals(scheduledAt, notif.`when`)
+        assertTrue(notif.extras.getBoolean(Notification.EXTRA_SHOW_WHEN, false))
+        assertTrue(notif.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false))
+        assertTrue(notif.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
+        val expectedTime =
+            android.text.format.DateFormat.getTimeFormat(realCtx).format(java.util.Date(scheduledAt))
+        val expectedText =
+            realCtx.getString(com.celzero.bravedns.R.string.notif_auto_restart_text, expectedTime)
+        val contentText = notif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        assertEquals(expectedText, contentText)
 
         val contentShadow = shadowOf(notif.contentIntent)
         assertTrue(contentShadow.isActivityIntent)
@@ -734,5 +745,67 @@ class VpnAutoRestartTest {
             scheduledAt,
             cancelShadow.savedIntent.getLongExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS, 0L)
         )
+    }
+
+    @Test
+    fun `23 - observeEnqueueResult returns false off Main and triggers rollback on Main async failure`() {
+        val failedFuture =
+            com.google.common.util.concurrent.Futures.immediateFailedFuture<
+                androidx.work.Operation.State.SUCCESS
+            >(RuntimeException("db write failed"))
+
+        // Background thread: awaits synchronously and returns false without calling async rollback.
+        var bgRollbackCalled = false
+        var bgResult = true
+        val bgThread =
+            Thread {
+                bgResult =
+                    VpnAutoRestartManager.observeEnqueueResult(
+                        context.applicationContext,
+                        failedFuture
+                    ) {
+                        bgRollbackCalled = true
+                    }
+            }
+        bgThread.start()
+        bgThread.join()
+        assertFalse(bgResult)
+        assertFalse(bgRollbackCalled)
+
+        // Main thread: returns true without blocking, then runs async rollback when listener fires.
+        var mainRollbackCalled = false
+        val mainResult =
+            VpnAutoRestartManager.observeEnqueueResult(
+                context.applicationContext,
+                failedFuture
+            ) {
+                mainRollbackCalled = true
+            }
+        assertTrue(mainResult)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(mainRollbackCalled)
+
+        // schedule() rolls back persisted timestamp and cancels notif if enqueueUniqueWorkAsync fails later.
+        VpnAutoRestartManager.resetTestHooks()
+        VpnAutoRestartManager.clockMs = { nowMs }
+        VpnAutoRestartManager.cancelNotif = { cancelNotifCalls++ }
+        VpnAutoRestartManager.cancelUniqueWork = { cancelWorkCalls++ }
+        VpnAutoRestartManager.showScheduledNotif = { _, scheduledAtMs ->
+            scheduledNotifCalls.add(scheduledAtMs)
+        }
+        var capturedFailure: (() -> Unit)? = null
+        VpnAutoRestartManager.enqueueUniqueWorkAsync = { _, _, _, onAsyncFailure ->
+            capturedFailure = onAsyncFailure
+            true
+        }
+        val scheduledAt = VpnAutoRestartManager.schedule(context, persistentState, 30)
+        assertTrue(scheduledAt > 0L)
+        assertEquals(scheduledAt, persistentState.getVpnAutoRestartScheduledAtMs())
+        assertNotNull(capturedFailure)
+
+        capturedFailure?.invoke()
+        assertEquals(0L, persistentState.getVpnAutoRestartScheduledAtMs())
+        assertEquals(1, cancelWorkCalls)
+        assertEquals(1, cancelNotifCalls)
     }
 }
