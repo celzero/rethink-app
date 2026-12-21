@@ -16,9 +16,7 @@
 package com.celzero.bravedns.scheduler
 
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
-import android.content.res.Resources
 import android.net.VpnService
 import android.os.Looper
 import androidx.lifecycle.Observer
@@ -33,7 +31,6 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
-import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import org.junit.After
@@ -69,14 +66,7 @@ class VpnAutoRestartTest {
     @Before
     fun setUp() {
         VpnAutoRestartManager.resetTestHooks()
-        val baseContext = RuntimeEnvironment.getApplication()
-        val res = spyk(baseContext.resources)
-        every { res.getString(any<Int>()) } returns "stub"
-        every { res.getString(any<Int>(), *anyVararg()) } returns "stub"
-        every { res.getText(any<Int>()) } returns "stub"
-        context = object : ContextWrapper(baseContext) {
-            override fun getResources(): Resources = res
-        }
+        context = RuntimeEnvironment.getApplication()
         persistentState = PersistentState(context)
 
         nowMs = 1_000_000L
