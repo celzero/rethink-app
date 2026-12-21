@@ -1366,12 +1366,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 GlobalProxyHandler.start(vpnScope)
                 startOrbotAsyncIfNeeded()
                 connectionMonitor.onVpnStart(this)
-            }
-
-            // observe raw network lifecycle events independently of ConnectionMonitor
-            val observerStarted = networkLifecycleObserver.start()
-            if (!observerStarted) {
-                Logger.w(LOG_TAG_VPN, "networkLifecycleObserver.start() failed; raw lifecycle events will not be tracked")
+                // observe raw network lifecycle events independently of ConnectionMonitor
+                val observerStarted = networkLifecycleObserver.start()
+                if (!observerStarted) {
+                    Logger.w(LOG_TAG_VPN, "networkLifecycleObserver.start() failed; raw lifecycle events will not be tracked")
+                }
             }
 
             // call this *after* a new vpn is created #512
