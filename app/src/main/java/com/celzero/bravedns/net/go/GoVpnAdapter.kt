@@ -103,6 +103,7 @@ import com.celzero.firestack.intra.DefaultDNS
 import com.celzero.firestack.intra.Intra
 import com.celzero.firestack.intra.Tunnel
 import com.celzero.firestack.settings.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -2452,6 +2453,8 @@ class GoVpnAdapter : KoinComponent {
                 path + Constants.ONDEVICE_BLOCKLIST_FILE_BASIC_CONFIG,
                 path + ONDEVICE_BLOCKLIST_FILE_TAG
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (ex: Exception) {
             var filesExist = false
             try {
@@ -2474,6 +2477,8 @@ class GoVpnAdapter : KoinComponent {
             val rdns = getResolver()
             rdns?.rdnsLocal?.stamp = stamp
             Logger.i(LOG_TAG_VPN, "$TAG local blocklist dns object is set with stamp: $stamp")
+        } catch (e: CancellationException) {
+            throw e
         } catch (ex: Exception) {
             Logger.e(LOG_TAG_VPN, "$TAG could not set local-blocklist stamp: ${ex.message}", ex)
         }
