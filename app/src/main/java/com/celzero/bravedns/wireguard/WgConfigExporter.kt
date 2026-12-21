@@ -26,8 +26,8 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
 object WgConfigExporter {
     const val MAX_QR_PAYLOAD_BYTES = 2953
     // ZXing emits a UTF-8 ECI header (12 bits) when CHARACTER_SET is set to UTF-8,
-    // reducing Version 40-L byte capacity by 2 bytes compared to pure ASCII (no ECI).
-    private const val UTF8_ECI_OVERHEAD_BYTES = 2
+    // reducing Version 40-L byte capacity by 1 byte compared to pure ASCII (no ECI).
+    private const val UTF8_ECI_OVERHEAD_BYTES = 1
 
     private val INVALID_FILENAME_CHARS = Regex("[^A-Za-z0-9._-]")
     private val CONSECUTIVE_UNDERSCORES = Regex("_+")

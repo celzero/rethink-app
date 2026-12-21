@@ -244,6 +244,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
                 Toast.LENGTH_SHORT
             )
         } else if (intent.getBooleanExtra(INTENT_RESTART_APP, false)) {
+            intent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
             io {
                 // post-restore DB work must run here (fresh Room connections, post
