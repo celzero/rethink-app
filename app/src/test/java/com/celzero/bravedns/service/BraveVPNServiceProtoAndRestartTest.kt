@@ -42,8 +42,11 @@ import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -124,11 +127,12 @@ class BraveVPNServiceProtoAndRestartTest : KoinTest {
     fun tearDown() {
         injectedTestScope?.cancel()
         injectedTestScope = null
-        // Cancel default vpnScope if still active so no background coroutines outlive Koin
+        // Cancel default vpnScope and wait for all IO coroutines to finish before stopping Koin
         try {
             val scopeField = BraveVPNService::class.java.getDeclaredField("vpnScope")
             scopeField.isAccessible = true
-            (scopeField.get(service) as? CoroutineScope)?.cancel()
+            val scope = scopeField.get(service) as? CoroutineScope
+            runBlocking { scope?.coroutineContext?.get(Job)?.cancelAndJoin() }
         } catch (_: Exception) {
         }
         stopKoin()

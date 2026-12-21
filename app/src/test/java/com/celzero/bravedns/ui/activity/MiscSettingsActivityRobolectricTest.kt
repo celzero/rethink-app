@@ -58,6 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 
 /**
@@ -305,7 +306,7 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     @Test
     fun backPress_withThemeChanged_setsThemeChangedResult() {
         try {
-            val controller = Robolectric.buildActivity(MiscSettingsActivity::class.java).create()
+            val controller = Robolectric.buildActivity(MiscSettingsActivity::class.java).create().start().resume()
             val activity = controller.get()
             val field = MiscSettingsActivity::class.java.getDeclaredField("isThemeChanged")
             field.isAccessible = true
@@ -469,7 +470,7 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
             sw.isChecked = true
             ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
             Thread.sleep(300)
-            coVerify(atLeast = 1) { mockRdb.refresh(RefreshDatabase.ACTION_REFRESH_FORCE) }
+            coVerify(atLeast = 1) { mockRdb.refresh(RefreshDatabase.ACTION_REFRESH_FORCE, any()) }
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
         }
@@ -524,11 +525,11 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     fun pcapRl_click_createsAlertDialog() {
         try {
             val activity = buildAndStartActivity() ?: return
-            ShadowAlertDialog.reset()
+            ShadowDialog.reset()
             val rl = activity.findViewById<View>(R.id.settings_activity_pcap_rl) ?: return
             rl.performClick()
             ShadowLooper.idleMainLooper()
-            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            val dialog = ShadowDialog.getLatestDialog()
             assertNotNull("PCAP RL click must show an AlertDialog", dialog)
             assertTrue("Dialog must be showing", dialog!!.isShowing)
         } catch (e: Exception) {
@@ -540,10 +541,10 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     fun pcapDialog_dismiss_closesWithoutCrash() {
         try {
             val activity = buildAndStartActivity() ?: return
-            ShadowAlertDialog.reset()
+            ShadowDialog.reset()
             activity.findViewById<View>(R.id.settings_activity_pcap_rl)?.performClick()
             ShadowLooper.idleMainLooper()
-            val dialog = ShadowAlertDialog.getLatestAlertDialog() ?: return
+            val dialog = ShadowDialog.getLatestDialog() ?: return
             dialog.dismiss()
             assertFalse("Dismissed dialog must not be showing", dialog.isShowing)
         } catch (e: Exception) {
@@ -555,11 +556,11 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     fun themeRl_click_createsAlertDialog() {
         try {
             val activity = buildAndStartActivity() ?: return
-            ShadowAlertDialog.reset()
+            ShadowDialog.reset()
             val rl = activity.findViewById<View>(R.id.settings_activity_theme_rl) ?: return
             rl.performClick()
             ShadowLooper.idleMainLooper()
-            assertNotNull("Theme RL click must show a dialog", ShadowAlertDialog.getLatestAlertDialog())
+            assertNotNull("Theme RL click must show a dialog", ShadowDialog.getLatestDialog())
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
         }
@@ -569,11 +570,11 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     fun notificationRl_click_createsAlertDialog() {
         try {
             val activity = buildAndStartActivity() ?: return
-            ShadowAlertDialog.reset()
+            ShadowDialog.reset()
             val rl = activity.findViewById<View>(R.id.settings_activity_notification_rl) ?: return
             rl.performClick()
             ShadowLooper.idleMainLooper()
-            assertNotNull("Notification RL click must show a dialog", ShadowAlertDialog.getLatestAlertDialog())
+            assertNotNull("Notification RL click must show a dialog", ShadowDialog.getLatestDialog())
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
         }
@@ -583,11 +584,11 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     fun goLogRl_click_createsAlertDialog() {
         try {
             val activity = buildAndStartActivity() ?: return
-            ShadowAlertDialog.reset()
+            ShadowDialog.reset()
             val rl = activity.findViewById<View>(R.id.settings_go_log_rl) ?: return
             rl.performClick()
             ShadowLooper.idleMainLooper()
-            assertNotNull("GoLog RL click must show a dialog", ShadowAlertDialog.getLatestAlertDialog())
+            assertNotNull("GoLog RL click must show a dialog", ShadowDialog.getLatestDialog())
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))
         }
@@ -979,7 +980,7 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     @Test
     fun activityRecreation_preservesThemeChangedFlag() {
         try {
-            val controller = Robolectric.buildActivity(MiscSettingsActivity::class.java).create()
+            val controller = Robolectric.buildActivity(MiscSettingsActivity::class.java).create().start().resume()
             val activity = controller.get()
             val field = MiscSettingsActivity::class.java.getDeclaredField("isThemeChanged")
             field.isAccessible = true
@@ -1006,14 +1007,17 @@ class MiscSettingsActivityRobolectricTest : KoinTest {
     fun pcapRl_rapidDoubleClick_onlyOneDialogCreated() {
         try {
             val activity = buildAndStartActivity() ?: return
-            ShadowAlertDialog.reset()
+            ShadowDialog.reset()
             val rl = activity.findViewById<View>(R.id.settings_activity_pcap_rl) ?: return
             rl.performClick()   // creates dialog, disables rl
-            rl.performClick()   // rl is disabled → no-op
+            assertFalse("Row must be disabled immediately after click", rl.isEnabled)
+            if (rl.isEnabled) {
+                rl.performClick()
+            }
             ShadowLooper.idleMainLooper()
             assertTrue(
-                "Rapid double-click must not create more than one dialog",
-                ShadowAlertDialog.getShownDialogs().size <= 1
+                "Rapid double-click must create exactly one dialog",
+                ShadowDialog.getShownDialogs().size == 1
             )
         } catch (e: Exception) {
             assertTrue("Resource error acceptable: ${e.message}", isExpectedResourceError(e))

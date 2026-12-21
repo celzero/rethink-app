@@ -604,7 +604,8 @@ class WgConfigAdapterTest : KoinTest {
         assertTrue(
             "Expected valid package name, got: $packageName",
             packageName.isNotEmpty() &&
-                (packageName.contains("test") ||
+                (packageName.startsWith("com.celzero.bravedns") ||
+                    packageName.contains("test") ||
                     packageName.contains("android") ||
                     packageName == "org.robolectric.default")
         )

@@ -12,6 +12,10 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -65,6 +69,14 @@ class BraveVPNServiceLifecycleTest : KoinTest {
 
     @After
     fun tearDown() {
+        try {
+            val svc = serviceController.get()
+            val scopeField = BraveVPNService::class.java.getDeclaredField("vpnScope")
+            scopeField.isAccessible = true
+            val scope = scopeField.get(svc) as? CoroutineScope
+            runBlocking { scope?.coroutineContext?.get(Job)?.cancelAndJoin() }
+        } catch (_: Exception) {
+        }
         stopKoin()
         unmockkObject(IpRulesManager)
         unmockkObject(VpnController)

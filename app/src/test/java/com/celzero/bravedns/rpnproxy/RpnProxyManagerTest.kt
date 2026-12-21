@@ -60,6 +60,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.startKoin
@@ -70,6 +71,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.lang.reflect.Field
+import java.util.concurrent.atomic.AtomicBoolean
 
 @ExperimentalCoroutinesApi
 @RunWith(RobolectricTestRunner::class)
@@ -86,6 +88,76 @@ class RpnProxyManagerTest : KoinTest {
     private lateinit var mockStateMachine: SubscriptionStateMachineV2
 
     private val stateFlow = MutableStateFlow<SubscriptionStateMachineV2.SubscriptionState>(SubscriptionStateMachineV2.SubscriptionState.Initial)
+
+    private class MutableDelegatingLazy<T>(
+        private val original: Lazy<T>
+    ) : Lazy<T> {
+        @Volatile
+        var overrideValue: T? = null
+
+        override val value: T
+            get() = overrideValue ?: original.value
+
+        override fun isInitialized(): Boolean = overrideValue != null || original.isInitialized()
+    }
+
+    companion object {
+        private val delegatesInstalled = AtomicBoolean(false)
+
+        private lateinit var applicationContextLazy: MutableDelegatingLazy<Context>
+        private lateinit var dbLazy: MutableDelegatingLazy<RpnProxyRepository>
+        private lateinit var countryConfigRepoLazy: MutableDelegatingLazy<CountryConfigRepository>
+        private lateinit var persistentStateLazy: MutableDelegatingLazy<PersistentState>
+        private lateinit var billingBackendClientLazy: MutableDelegatingLazy<BillingBackendClient>
+        private lateinit var subscriptionStatusRepoLazy: MutableDelegatingLazy<SubscriptionStatusRepository>
+        private lateinit var subscriptionStateMachineLazy: MutableDelegatingLazy<SubscriptionStateMachineV2>
+        private lateinit var appConfigLazy: MutableDelegatingLazy<AppConfig>
+
+        @JvmStatic
+        @BeforeClass
+        fun installDelegatingLazies() {
+            if (!delegatesInstalled.compareAndSet(false, true)) return
+            applicationContextLazy = wrapStaticLazy("applicationContext\$delegate")
+            dbLazy = wrapStaticLazy("db\$delegate")
+            countryConfigRepoLazy = wrapStaticLazy("countryConfigRepo\$delegate")
+            persistentStateLazy = wrapStaticLazy("persistentState\$delegate")
+            billingBackendClientLazy = wrapStaticLazy("billingBackendClient\$delegate")
+            subscriptionStatusRepoLazy = wrapStaticLazy("subscriptionStatusRepository\$delegate")
+            subscriptionStateMachineLazy = wrapStaticLazy("subscriptionStateMachine\$delegate")
+            appConfigLazy = wrapStaticLazy("appConfig\$delegate")
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun <T> wrapStaticLazy(fieldName: String): MutableDelegatingLazy<T> {
+            val field = RpnProxyManager::class.java.getDeclaredField(fieldName)
+            field.isAccessible = true
+            val original = field.get(null) as Lazy<T>
+            val wrapper = MutableDelegatingLazy(original)
+            setStaticFinalField(RpnProxyManager::class.java, fieldName, wrapper)
+            return wrapper
+        }
+
+        /**
+         * Sets a static final field (e.g. Kotlin object `by inject()` delegate Lazies).
+         * Plain reflection cannot mutate static final fields on JDK 12+; sun.misc.Unsafe
+         * bypasses the final-field check. Robolectric JVMs permit this.
+         */
+        @Suppress("DiscouragedPrivateApi", "PrivateApi")
+        private fun setStaticFinalField(clazz: Class<*>, fieldName: String, value: Any?) {
+            val field = clazz.getDeclaredField(fieldName)
+            field.isAccessible = true
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val offset = unsafeClass.getMethod("staticFieldOffset", Field::class.java).invoke(theUnsafe, field)
+            val base = unsafeClass.getMethod("staticFieldBase", Field::class.java).invoke(theUnsafe, field)
+            unsafeClass.getMethod(
+                "putObject",
+                Any::class.java,
+                Long::class.javaPrimitiveType,
+                Any::class.java
+            ).invoke(theUnsafe, base, offset, value)
+        }
+    }
 
     @Before
     fun setUp() {
@@ -121,16 +193,17 @@ class RpnProxyManagerTest : KoinTest {
         every { mockStateMachine.currentState } returns stateFlow
 
         // RpnProxyManager is a Kotlin object whose `by inject()` delegates are STATIC
-        // Lazies initialized on first access — they would cache the first test's
-        // Koin-resolved mocks forever. Swap in the current test's mocks.
-        setStaticFinalField(RpnProxyManager::class.java, "applicationContext\$delegate", lazyOf(context))
-        setStaticFinalField(RpnProxyManager::class.java, "db\$delegate", lazyOf(mockRpnProxyDb))
-        setStaticFinalField(RpnProxyManager::class.java, "countryConfigRepo\$delegate", lazyOf(mockCountryConfigRepo))
-        setStaticFinalField(RpnProxyManager::class.java, "persistentState\$delegate", lazyOf(mockPersistentState))
-        setStaticFinalField(RpnProxyManager::class.java, "billingBackendClient\$delegate", lazyOf(mockBillingBackendClient))
-        setStaticFinalField(RpnProxyManager::class.java, "subscriptionStatusRepository\$delegate", lazyOf(mockSubscriptionStatusDb))
-        setStaticFinalField(RpnProxyManager::class.java, "subscriptionStateMachine\$delegate", lazyOf(mockStateMachine))
-        setStaticFinalField(RpnProxyManager::class.java, "appConfig\$delegate", lazyOf(mockAppConfig))
+        // Lazies. A MutableDelegatingLazy wrapper is installed once in @BeforeClass
+        // so HotSpot C2 never sees a static final field mutated mid-run; per-test
+        // mocks are swapped via @Volatile overrideValue.
+        applicationContextLazy.overrideValue = context
+        dbLazy.overrideValue = mockRpnProxyDb
+        countryConfigRepoLazy.overrideValue = mockCountryConfigRepo
+        persistentStateLazy.overrideValue = mockPersistentState
+        billingBackendClientLazy.overrideValue = mockBillingBackendClient
+        subscriptionStatusRepoLazy.overrideValue = mockSubscriptionStatusDb
+        subscriptionStateMachineLazy.overrideValue = mockStateMachine
+        appConfigLazy.overrideValue = mockAppConfig
 
         // Safely clear cache
         try {
@@ -143,30 +216,17 @@ class RpnProxyManagerTest : KoinTest {
 
     @After
     fun tearDown() {
+        applicationContextLazy.overrideValue = null
+        dbLazy.overrideValue = null
+        countryConfigRepoLazy.overrideValue = null
+        persistentStateLazy.overrideValue = null
+        billingBackendClientLazy.overrideValue = null
+        subscriptionStatusRepoLazy.overrideValue = null
+        subscriptionStateMachineLazy.overrideValue = null
+        appConfigLazy.overrideValue = null
         stopKoin()
         unmockkObject(IpRulesManager)
         unmockkAll()
-    }
-
-    /**
-     * Sets a static final field (e.g. Kotlin object `by inject()` delegate Lazies).
-     * Plain reflection cannot mutate static final fields on JDK 12+; sun.misc.Unsafe
-     * bypasses the final-field check. Robolectric JVMs permit this.
-     */
-    @Suppress("DiscouragedPrivateApi", "PrivateApi")
-    private fun setStaticFinalField(clazz: Class<*>, fieldName: String, value: Any?) {
-        val field = clazz.getDeclaredField(fieldName)
-        field.isAccessible = true
-        val unsafeClass = Class.forName("sun.misc.Unsafe")
-        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-        val offset = unsafeClass.getMethod("staticFieldOffset", Field::class.java).invoke(theUnsafe, field)
-        val base = unsafeClass.getMethod("staticFieldBase", Field::class.java).invoke(theUnsafe, field)
-        unsafeClass.getMethod(
-            "putObject",
-            Any::class.java,
-            Long::class.javaPrimitiveType,
-            Any::class.java
-        ).invoke(theUnsafe, base, offset, value)
     }
 
     @Suppress("UNCHECKED_CAST")

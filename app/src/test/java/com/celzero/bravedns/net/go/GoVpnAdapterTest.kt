@@ -25,6 +25,7 @@ import com.celzero.firestack.backend.Proxies
 import com.celzero.firestack.backend.Proxy
 import com.celzero.firestack.backend.RDNS
 import com.celzero.firestack.backend.Router
+import com.celzero.firestack.backend.Server
 import com.celzero.firestack.intra.Bridge
 import com.celzero.firestack.intra.Tunnel
 import io.mockk.Runs
@@ -161,6 +162,10 @@ class GoVpnAdapterTest : KoinTest {
         GoVpnAdapter::class.java.getDeclaredField("tunnel").apply {
             isAccessible = true
             set(adapter, tunnel)
+        }
+        GoVpnAdapter::class.java.getDeclaredField("remoteServices").apply {
+            isAccessible = true
+            set(adapter, mutableMapOf<GoVpnAdapter.RemoteServiceType, Server>())
         }
 
         return adapter
