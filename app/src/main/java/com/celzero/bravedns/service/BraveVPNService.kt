@@ -1331,58 +1331,62 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     userAction = false,
                     details = "opts: $opts"
                 )
-                return@withLock
-            }
+            } else {
+                // clear the underlying networks, so that the new vpn can be created with the
+                // current active network.
+                underlyingNetworks = null
+                Logger.i(LOG_TAG_VPN, "new vpn")
 
-            // clear the underlying networks, so that the new vpn can be created with the
-            // current active network.
-            underlyingNetworks = null
-            Logger.i(LOG_TAG_VPN, "new vpn")
+                // refresh should happen before restartVpn, otherwise the new vpn will not
+                // have app, ip, domain rules. See RefreshDatabase#refresh
+                val refreshed = CompletableDeferred<Unit>()
+                rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO) {
+                    refreshed.complete(Unit)
+                }
+                refreshed.await()
 
-            // refresh should happen before restartVpn, otherwise the new vpn will not
-            // have app, ip, domain rules. See RefreshDatabase#refresh
-            val refreshed = CompletableDeferred<Unit>()
-            rdb.refresh(RefreshDatabase.ACTION_REFRESH_AUTO) {
-                refreshed.complete(Unit)
-            }
-            refreshed.await()
+                val opts =
+                    appConfig.newTunnelOptions(
+                        this,
+                        getFakeDns(),
+                        calculatePtMode()
+                    )
+                val isVpnEnabled = persistentState.getVpnEnabled()
+                Logger.i(LOG_TAG_VPN, "start-fg with opts $opts (for new-vpn? true), isEnabled? $isVpnEnabled")
 
-            val opts =
-                appConfig.newTunnelOptions(
-                    this,
-                    getFakeDns(),
-                    calculatePtMode()
+                restartVpn(this, opts, why = "startVpn")
+                // Start collecting debounced restart requests only after initial cold-start
+                // restartVpn completes (vpnRestartTrigger starts null, so "startVpn" is not replayed).
+                observeVpnRestartRequests()
+
+                uiCtx("cmStart") {
+                    // periodic health-check that re-adds proxies missing from the tunnel
+                    GlobalProxyHandler.start(vpnScope)
+                    startOrbotAsyncIfNeeded()
+                    connectionMonitor.onVpnStart(this)
+                }
+
+                // call this *after* a new vpn is created #512
+                uiCtx("observers") { observeChanges() }
+                isVpnInitialized = true
+                eventLogger.logLow(
+                    EventType.VPN_START,
+                    "start new vpn from onStartCommand",
+                    EventSource.VPN,
+                    userAction = false,
+                    details = "opts: $opts"
                 )
-            val isVpnEnabled = persistentState.getVpnEnabled()
-            Logger.i(LOG_TAG_VPN, "start-fg with opts $opts (for new-vpn? true), isEnabled? $isVpnEnabled")
+            }
 
-            restartVpn(this, opts, why = "startVpn")
-            // Start collecting debounced restart requests only after initial cold-start
-            // restartVpn completes (vpnRestartTrigger starts null, so "startVpn" is not replayed).
-            observeVpnRestartRequests()
-
-            uiCtx("cmStart") {
-                // periodic health-check that re-adds proxies missing from the tunnel
-                GlobalProxyHandler.start(vpnScope)
-                startOrbotAsyncIfNeeded()
-                connectionMonitor.onVpnStart(this)
-                // observe raw network lifecycle events independently of ConnectionMonitor
+            // observe raw network lifecycle events independently of ConnectionMonitor;
+            // start() is idempotent, so running after either branch retries if a prior
+            // cold-start registration failed while keeping start()/onDestroy() serialized on Main.
+            uiCtx("nloStart") {
                 val observerStarted = networkLifecycleObserver.start()
                 if (!observerStarted) {
                     Logger.w(LOG_TAG_VPN, "networkLifecycleObserver.start() failed; raw lifecycle events will not be tracked")
                 }
             }
-
-            // call this *after* a new vpn is created #512
-            uiCtx("observers") { observeChanges() }
-            isVpnInitialized = true
-            eventLogger.logLow(
-                EventType.VPN_START,
-                "start new vpn from onStartCommand",
-                EventSource.VPN,
-                userAction = false,
-                details = "opts: $opts"
-            )
         }
     }
 
