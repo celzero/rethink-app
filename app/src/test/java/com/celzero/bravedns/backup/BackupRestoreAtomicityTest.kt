@@ -16,10 +16,13 @@
 package com.celzero.bravedns.backup
 
 import android.content.Context
+import android.database.MatrixCursor
 import android.database.sqlite.SQLiteDatabase
 import androidx.preference.PreferenceManager
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.TestWorkerBuilder
@@ -35,6 +38,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
@@ -94,6 +98,13 @@ class BackupRestoreAtomicityTest {
         appConfig = mockk(relaxed = true)
         persistentState = mockk(relaxed = true)
         every { persistentState.appVersion } returns 100
+
+        // Resources are not merged in plain Robolectric unit tests; stub getTempDir so
+        // context.getString(R.string.app_name) is not invoked.
+        mockkObject(BackupHelper.Companion)
+        every { BackupHelper.getTempDir(any()) } answers {
+            File(tempFolder.root, "rethink_temp").apply { mkdirs() }
+        }
 
         try {
             stopKoin()
@@ -414,5 +425,130 @@ class BackupRestoreAtomicityTest {
         verify(exactly = 0) { VpnController.stop(any(), any()) }
         coVerify(exactly = 0) { VpnController.stopAwait(any(), any(), any()) }
         verify(exactly = 0) { VpnController.start(any()) }
+    }
+
+    @Test
+    fun `BackupAgent snapshotDatabaseFallback rejects busy checkpoint without acquiring lock or copying`() {
+        val dbName = "fallback_busy_test.db"
+        val dbFile = context.getDatabasePath(dbName).apply {
+            parentFile?.mkdirs()
+            writeText("sqlite-content")
+        }
+        val dest = File(tempFolder.root, dbName)
+        val sqliteDb = mockk<SupportSQLiteDatabase>(relaxed = true)
+        every { sqliteDb.query(any<SupportSQLiteQuery>()) } answers {
+            MatrixCursor(arrayOf("busy", "log", "checkpointed")).apply {
+                addRow(arrayOf(1, 4, 3))
+            }
+        }
+        val dbStub = mockk<AppDatabase>(relaxed = true)
+        every { dbStub.openHelper.writableDatabase } returns sqliteDb
+
+        val agent = buildBackupAgent(File(tempFolder.root, "unused.rbk").absolutePath)
+        val ok = agent.snapshotDatabaseFallback(dbStub, dbName, dest)
+
+        assertFalse(ok)
+        assertFalse(dest.exists())
+        assertTrue(agent.filesPathToZip.isEmpty())
+        verify(exactly = 0) { sqliteDb.beginTransactionNonExclusive() }
+        dbFile.delete()
+    }
+
+    @Test
+    fun `BackupAgent snapshotDatabaseFallback retries and fails when WAL stays non-empty under lock`() {
+        val dbName = "fallback_wal_race_test.db"
+        val dbFile = context.getDatabasePath(dbName).apply {
+            parentFile?.mkdirs()
+            writeText("sqlite-content")
+        }
+        val walFile = File("${dbFile.path}-wal").apply { writeText("concurrent-wal-frame") }
+        val dest = File(tempFolder.root, dbName)
+        val sqliteDb = mockk<SupportSQLiteDatabase>(relaxed = true)
+        every { sqliteDb.query(any<SupportSQLiteQuery>()) } answers {
+            MatrixCursor(arrayOf("busy", "log", "checkpointed")).apply {
+                addRow(arrayOf(0, 0, 0))
+            }
+        }
+        val dbStub = mockk<AppDatabase>(relaxed = true)
+        every { dbStub.openHelper.writableDatabase } returns sqliteDb
+
+        val agent = buildBackupAgent(File(tempFolder.root, "unused2.rbk").absolutePath)
+        val ok = agent.snapshotDatabaseFallback(dbStub, dbName, dest)
+
+        assertFalse(ok)
+        assertFalse(dest.exists())
+        assertTrue(agent.filesPathToZip.isEmpty())
+        verify(exactly = 3) { sqliteDb.beginTransactionNonExclusive() }
+        verify(exactly = 3) { sqliteDb.endTransaction() }
+        walFile.delete()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `BackupAgent snapshotDatabaseFallback copies database while holding BEGIN IMMEDIATE lock`() {
+        val dbName = "fallback_ok_test.db"
+        val dbFile = context.getDatabasePath(dbName).apply {
+            parentFile?.mkdirs()
+            writeText("consistent-sqlite-bytes")
+        }
+        File("${dbFile.path}-wal").delete()
+        File("${dbFile.path}-journal").delete()
+        val dest = File(tempFolder.root, dbName)
+        val sqliteDb = mockk<SupportSQLiteDatabase>(relaxed = true)
+        every { sqliteDb.query(any<SupportSQLiteQuery>()) } answers {
+            MatrixCursor(arrayOf("busy", "log", "checkpointed")).apply {
+                addRow(arrayOf(0, 0, 0))
+            }
+        }
+        val dbStub = mockk<AppDatabase>(relaxed = true)
+        every { dbStub.openHelper.writableDatabase } returns sqliteDb
+
+        val agent = buildBackupAgent(File(tempFolder.root, "unused3.rbk").absolutePath)
+        val ok = agent.snapshotDatabaseFallback(dbStub, dbName, dest)
+
+        assertTrue(ok)
+        assertTrue(dest.exists())
+        assertEquals("consistent-sqlite-bytes", dest.readText())
+        assertTrue(agent.filesPathToZip.contains(dest.absolutePath))
+        verify(exactly = 1) { sqliteDb.beginTransactionNonExclusive() }
+        verify(exactly = 1) { sqliteDb.endTransaction() }
+        dbFile.delete()
+    }
+
+    @Test
+    fun `RestoreAgent doRestore rejects unreadable preferences before calling restoreDatabaseFile`() = runBlocking {
+        val agent = spyk(buildRestoreAgent())
+        every { agent.restoreDatabaseFile(any()) } returns true
+
+        val staging = tempFolder.newFolder("bad_prefs_src")
+        val currentAppVersion = appDatabase.openHelper.writableDatabase.version
+        val currentLogVersion = logDatabase.openHelper.writableDatabase.version
+        val validAppDb = File(staging, AppDatabase.DATABASE_NAME)
+        val validLogDb = File(staging, LogDatabase.LOGS_DATABASE_NAME)
+        createSqliteDbWithVersion(validAppDb, currentAppVersion)
+        createSqliteDbWithVersion(validLogDb, currentLogVersion)
+
+        val metaFile = File(staging, BackupHelper.METADATA_FILENAME)
+        metaFile.writeText("${BackupHelper.VERSION}:100|${BackupHelper.PACKAGE_NAME}:${context.packageName}|${BackupHelper.CREATED_TIME}:1")
+
+        val badPrefsFile = File(staging, BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME)
+        badPrefsFile.writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+
+        val backupRbk = File(tempFolder.root, "bad_prefs_test.rbk")
+        backupRbk.writeBytes(
+            createZipBytes(
+                listOf(
+                    AppDatabase.DATABASE_NAME to validAppDb.readBytes(),
+                    LogDatabase.LOGS_DATABASE_NAME to validLogDb.readBytes(),
+                    BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME to badPrefsFile.readBytes(),
+                    BackupHelper.METADATA_FILENAME to metaFile.readBytes()
+                )
+            )
+        )
+
+        val restored = agent.doRestore(null, backupRbk.absolutePath)
+
+        assertFalse(restored)
+        verify(exactly = 0) { agent.restoreDatabaseFile(any()) }
     }
 }

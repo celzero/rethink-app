@@ -17,7 +17,12 @@ package com.celzero.bravedns.service
 
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.celzero.bravedns.R
+import com.celzero.bravedns.customdownloader.LocalBlocklistCoordinator
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.download.AppDownloadManager
@@ -38,6 +43,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
@@ -158,7 +164,8 @@ class LocalBlocklistStasisTest {
         assertEquals("1:teststamp", vm.modifiedStamp)
         assertFalse(vm.isStampChanged())
 
-        vm.applyStamp()
+        val applied = vm.applyStamp()
+        assertFalse(applied)
         verify(exactly = 0) { persistentState.localBlocklistStamp = any() }
         verify(exactly = 0) { persistentState.numberOfLocalBlocklists = any() }
 
@@ -258,10 +265,137 @@ class LocalBlocklistStasisTest {
         } returns response
         every { BlocklistDownloadHelper.getDownloadableTimestamp(response) } returns Constants.INIT_TIME_MS
 
-        val manager = AppDownloadManager(context, persistentState)
+        val spiedContext = spyk(context)
+        every { spiedContext.getString(R.string.download_err_internal) } returns "Internal error"
+
+        val manager = AppDownloadManager(spiedContext, persistentState)
         val status = manager.downloadLocalBlocklist(1700000000000L, isRedownload = false)
 
         assertEquals(AppDownloadManager.DownloadManagerStatus.FAILURE, status)
         assertTrue(manager.downloadState.value is AppDownloadManager.DownloadState.Error)
+    }
+
+    @Test
+    fun `RethinkBlocklistViewModel revertStamp restores initial snapshot when RDNS becomes null without overwriting stamp`() = runBlocking {
+        mockkObject(VpnController)
+        mockkObject(RethinkBlocklistManager)
+
+        val rdns = mockk<RDNS>(relaxed = true)
+        var currentDbTags = listOf(1, 2)
+        every { persistentState.localBlocklistStamp } returns "1:orig"
+        coEvery { VpnController.getRDNS(LOCAL) } returns rdns
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } answers { currentDbTags }
+        coEvery { RethinkBlocklistManager.getTagsFromStamp("1:orig", LOCAL) } returns setOf(1, 2)
+        coEvery { RethinkBlocklistManager.getStamp(any(), LOCAL) } returns "1:orig"
+        coEvery { RethinkBlocklistManager.clearTagsSelectionLocal() } answers { currentDbTags = emptyList() }
+        coEvery { RethinkBlocklistManager.updateFiletagsLocal(any(), 1) } answers {
+            currentDbTags = firstArg<Set<Int>>().toList()
+        }
+
+        val vm = RethinkBlocklistViewModel(persistentState, appConfig)
+        vm.configure(LOCAL, "", "")
+        awaitCondition { vm.selectedFileTags.value == setOf(1, 2) }
+
+        // Simulate immediate adapter DB write, then VPN stop (RDNS becomes null)
+        currentDbTags = listOf(1, 2, 99)
+        coEvery { VpnController.getRDNS(LOCAL) } returns null
+
+        vm.revertStamp()
+
+        assertEquals(listOf(1, 2), currentDbTags)
+        coVerify(exactly = 1) { RethinkBlocklistManager.clearTagsSelectionLocal() }
+        coVerify(exactly = 1) { RethinkBlocklistManager.updateFiletagsLocal(setOf(1, 2), 1) }
+        verify(exactly = 0) { persistentState.localBlocklistStamp = any() }
+    }
+
+    @Test
+    fun `RethinkBlocklistViewModel reconfigure cancels earlier initJob so stale DB tags are not posted`() = runBlocking {
+        mockkObject(VpnController)
+        mockkObject(RethinkBlocklistManager)
+
+        val oldInitEntered = CountDownLatch(1)
+        val releaseOldInit = CountDownLatch(1)
+        every { persistentState.localBlocklistStamp } returns "1:teststamp"
+        coEvery { VpnController.getRDNS(LOCAL) } returns null
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } answers {
+            oldInitEntered.countDown()
+            releaseOldInit.await(2, TimeUnit.SECONDS)
+            listOf(99)
+        }
+
+        val vm = RethinkBlocklistViewModel(persistentState, appConfig)
+        vm.configure(LOCAL, "", "")
+        assertTrue(oldInitEntered.await(2, TimeUnit.SECONDS))
+
+        val rdns = mockk<RDNS>(relaxed = true)
+        coEvery { VpnController.getRDNS(LOCAL) } returns rdns
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } returns listOf(10, 20)
+        coEvery { RethinkBlocklistManager.getTagsFromStamp("1:teststamp", LOCAL) } returns setOf(10, 20)
+        coEvery { RethinkBlocklistManager.getStamp(setOf(10, 20), LOCAL) } returns "1:teststamp"
+
+        vm.reconfigure(LOCAL, "", "")
+        releaseOldInit.countDown()
+
+        awaitCondition { vm.selectedFileTags.value == setOf(10, 20) }
+        Thread.sleep(100)
+        assertEquals(setOf(10, 20), vm.selectedFileTags.value)
+        assertTrue(vm.applyStamp())
+    }
+
+    @Test
+    fun `AppDownloadManager autoDownloadLocalBlocklistIfMissing passes enableOnSuccess false`() = runBlocking {
+        every { persistentState.blocklistEnabled } returns false
+        every { persistentState.localBlocklistStamp } returns "1:saved"
+        every { persistentState.localBlocklistTimestamp } returns 1700000000000L
+
+        val manager = spyk(AppDownloadManager(context, persistentState))
+        coEvery {
+            manager.downloadLocalBlocklist(
+                Constants.INIT_TIME_MS,
+                isRedownload = true,
+                forceInApp = true,
+                enableOnSuccess = false
+            )
+        } returns AppDownloadManager.DownloadManagerStatus.STARTED
+
+        val started = manager.autoDownloadLocalBlocklistIfMissing()
+
+        assertTrue(started)
+        coVerify(exactly = 1) {
+            manager.downloadLocalBlocklist(
+                Constants.INIT_TIME_MS,
+                isRedownload = true,
+                forceInApp = true,
+                enableOnSuccess = false
+            )
+        }
+    }
+
+    @Test
+    fun `AppDownloadManager cancelDownload cancels CUSTOM_DOWNLOAD even when useCustomDownloadManager is false`() {
+        every { persistentState.useCustomDownloadManager } returns false
+        every { persistentState.androidDownloadManagerIds } returns ""
+
+        val wm = WorkManager.getInstance(context)
+        val request = OneTimeWorkRequestBuilder<LocalBlocklistCoordinator>()
+            .addTag(LocalBlocklistCoordinator.CUSTOM_DOWNLOAD)
+            .setInitialDelay(1, TimeUnit.HOURS)
+            .build()
+        wm.enqueue(request).result.get()
+
+        val manager = AppDownloadManager(context, persistentState)
+        manager.cancelDownload(DownloadType.LOCAL)
+
+        awaitCondition {
+            wm.getWorkInfoById(request.id).get()?.state == WorkInfo.State.CANCELLED
+        }
+        assertEquals(
+            AppDownloadManager.DownloadState.Success(DownloadType.LOCAL),
+            AppDownloadManager.DownloadState.Success(DownloadType.LOCAL)
+        )
+        assertFalse(
+            AppDownloadManager.DownloadState.Success(DownloadType.LOCAL) ==
+                AppDownloadManager.DownloadState.Success(DownloadType.REMOTE)
+        )
     }
 }

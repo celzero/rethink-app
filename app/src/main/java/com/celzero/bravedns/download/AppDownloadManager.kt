@@ -71,7 +71,7 @@ class AppDownloadManager(
         data object Starting : DownloadState
         data class Downloading(val progress: Int) : DownloadState
         data object Processing : DownloadState
-        data object Success : DownloadState
+        data class Success(val type: DownloadType) : DownloadState
         data class Error(val reason: String) : DownloadState
     }
 
@@ -135,8 +135,10 @@ class AppDownloadManager(
                 }
             }
             androidx.work.WorkInfo.State.SUCCEEDED -> {
-                if (tag == FILE_TAG || tag == LocalBlocklistCoordinator.CUSTOM_DOWNLOAD || tag == RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER) {
-                    DownloadState.Success
+                if (tag == FILE_TAG || tag == LocalBlocklistCoordinator.CUSTOM_DOWNLOAD) {
+                    DownloadState.Success(DownloadType.LOCAL)
+                } else if (tag == RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER) {
+                    DownloadState.Success(DownloadType.REMOTE)
                 } else {
                     // DOWNLOAD_TAG succeeded, wait for FILE_TAG
                     DownloadState.Processing
@@ -282,15 +284,17 @@ class AppDownloadManager(
     }
 
     private fun cancelLocalBlocklistDownload() {
-        if (persistentState.useCustomDownloadManager) {
-            WorkManager.getInstance(context.applicationContext)
-                .cancelAllWorkByTag(LocalBlocklistCoordinator.CUSTOM_DOWNLOAD)
-        } else {
-            // can android download manager downloads
+        // Always cancel the in-app worker as well: forceInApp=true downloads (e.g. VPN active
+        // or automatic missing-file recovery) run under CUSTOM_DOWNLOAD even when
+        // useCustomDownloadManager is false.
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelAllWorkByTag(LocalBlocklistCoordinator.CUSTOM_DOWNLOAD)
+        if (!persistentState.useCustomDownloadManager) {
+            // cancel android download manager downloads
             cancelAndroidDownloadManagerDownloads()
             // cancel the download check workers
-            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(DOWNLOAD_TAG)
-            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(FILE_TAG)
+            wm.cancelAllWorkByTag(DOWNLOAD_TAG)
+            wm.cancelAllWorkByTag(FILE_TAG)
         }
     }
 
@@ -362,7 +366,8 @@ class AppDownloadManager(
     suspend fun downloadLocalBlocklist(
         currentTs: Long,
         isRedownload: Boolean,
-        forceInApp: Boolean = false
+        forceInApp: Boolean = false,
+        enableOnSuccess: Boolean = true
     ): DownloadManagerStatus {
         // local blocklist available only in fdroid and website version
         if (!Utilities.isWebsiteFlavour() && !Utilities.isFdroidFlavour()) {
@@ -424,7 +429,7 @@ class AppDownloadManager(
                 )
             }
             Logger.i(LOG_TAG_DNS, "initiating local blocklist download with custom download mgr")
-            return initiateCustomDownloadManager(updatableTs)
+            return initiateCustomDownloadManager(updatableTs, enableOnSuccess)
         }
 
         Logger.i(LOG_TAG_DNS, "initiating local blocklist download with Android download mgr")
@@ -488,14 +493,17 @@ class AppDownloadManager(
         return DownloadManagerStatus.STARTED
     }
 
-    private fun initiateCustomDownloadManager(timestamp: Long): DownloadManagerStatus {
+    private fun initiateCustomDownloadManager(
+        timestamp: Long,
+        enableOnSuccess: Boolean = true
+    ): DownloadManagerStatus {
         if (
             WorkScheduler.isWorkScheduled(context, LocalBlocklistCoordinator.CUSTOM_DOWNLOAD) ||
                 WorkScheduler.isWorkRunning(context, LocalBlocklistCoordinator.CUSTOM_DOWNLOAD)
         )
             return DownloadManagerStatus.FAILURE
 
-        startLocalBlocklistCoordinator(timestamp)
+        startLocalBlocklistCoordinator(timestamp, enableOnSuccess)
         return DownloadManagerStatus.STARTED
     }
 
@@ -587,14 +595,20 @@ class AppDownloadManager(
         if (hasLocalBlocklists(context, persistentState.localBlocklistTimestamp)) return false
         if (isDownloadWorkActive(DownloadType.LOCAL)) return false
 
-        val status = downloadLocalBlocklist(INIT_TIME_MS, isRedownload = true, forceInApp = true)
+        val status = downloadLocalBlocklist(
+            INIT_TIME_MS,
+            isRedownload = true,
+            forceInApp = true,
+            enableOnSuccess = false
+        )
         return status == DownloadManagerStatus.STARTED
     }
 
-    private fun startLocalBlocklistCoordinator(timestamp: Long) {
+    private fun startLocalBlocklistCoordinator(timestamp: Long, enableOnSuccess: Boolean = true) {
         val data = Data.Builder()
         data.putLong("workerStartTime", SystemClock.elapsedRealtime())
         data.putLong("blocklistTimestamp", timestamp)
+        data.putBoolean(LocalBlocklistCoordinator.KEY_ENABLE_ON_SUCCESS, enableOnSuccess)
         val downloadWatcher =
             OneTimeWorkRequestBuilder<LocalBlocklistCoordinator>()
                 .setInputData(data.build())

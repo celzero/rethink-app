@@ -206,12 +206,18 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                 return false
             }
 
+            val prefsBackup = readSharedPreferencesBackup(tempDir)
+            if (prefsBackup == null) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to read or validate shared preferences backup")
+                return false
+            }
+
             if (!restoreDatabaseFile(tempDir)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases")
                 return false
             }
 
-            if (!restoreSharedPreferencesFromFile(tempDir)) {
+            if (!applySharedPreferencesBackup(prefsBackup)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences")
                 return false
             }
@@ -274,34 +280,58 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
     @VisibleForTesting
     internal fun restoreSharedPreferencesFromFile(tempDir: File): Boolean {
+        val backup = readSharedPreferencesBackup(tempDir) ?: return false
+        return applySharedPreferencesBackup(backup)
+    }
+
+    // Parse and validate the serialized preferences map without mutating live prefs,
+    // so corrupt or missing preferences can be rejected before live databases are replaced.
+    private fun readSharedPreferencesBackup(tempDir: File): Map<String, *>? {
+        return try {
+            ObjectInputStream(FileInputStream(File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME))).use { input ->
+                val raw = input.readObject()
+                if (raw !is Map<*, *> || !raw.keys.all { it is String }) {
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "shared pref backup is not a valid string-keyed map")
+                    return null
+                }
+                @Suppress("UNCHECKED_CAST")
+                raw as Map<String, *>
+            }
+        } catch (e: Exception) {
+            Logger.crash(
+                LOG_TAG_BACKUP_RESTORE,
+                "exception while reading shared pref backup, reason? ${e.message}",
+                e
+            )
+            null
+        }
+    }
+
+    private fun applySharedPreferencesBackup(backup: Map<String, *>): Boolean {
         return try {
             val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            ObjectInputStream(FileInputStream(File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME))).use { input ->
-                @Suppress("UNCHECKED_CAST")
-                val backup = input.readObject() as Map<String, *>
-                prefs.edit(commit = true) {
-                    clear()
-                    backup.forEach { (key, value) ->
-                        if (!shouldRestorePref(key)) {
-                            Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping security pref: $key")
-                            return@forEach
-                        }
-                        when (value) {
-                            is Boolean -> putBoolean(key, value)
-                            is Float -> putFloat(key, value)
-                            is Int -> putInt(key, value)
-                            is Long -> putLong(key, value)
-                            is String -> putString(key, value)
-                            is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
-                            else -> Logger.w(
-                                LOG_TAG_BACKUP_RESTORE,
-                                "skipping pref of unsupported type: $key"
-                            )
-                        }
+            prefs.edit(commit = true) {
+                clear()
+                backup.forEach { (key, value) ->
+                    if (!shouldRestorePref(key)) {
+                        Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping security pref: $key")
+                        return@forEach
+                    }
+                    when (value) {
+                        is Boolean -> putBoolean(key, value)
+                        is Float -> putFloat(key, value)
+                        is Int -> putInt(key, value)
+                        is Long -> putLong(key, value)
+                        is String -> putString(key, value)
+                        is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+                        else -> Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "skipping pref of unsupported type: $key"
+                        )
                     }
                 }
-                Logger.i(LOG_TAG_BACKUP_RESTORE, "restored ${backup.size} shared pref entries")
             }
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "restored ${backup.size} shared pref entries")
             true
         } catch (e: Exception) {
             Logger.crash(

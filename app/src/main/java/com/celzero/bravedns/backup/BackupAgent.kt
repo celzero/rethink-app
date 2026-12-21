@@ -73,6 +73,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
 
         // buffer size for zipping backup files
         private const val BUFFER_SIZE = 80000
+        private const val MAX_CHECKPOINT_COPY_ATTEMPTS = 3
     }
 
     override fun doWork(): Result {
@@ -341,37 +342,80 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             )
         }
         return try {
-            db.openHelper.writableDatabase
-                .query(SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)"))
-                .use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val busy = cursor.getInt(0)
-                        if (busy != 0) {
-                            Logger.w(
-                                LOG_TAG_BACKUP_RESTORE,
-                                "wal_checkpoint(TRUNCATE) busy=$busy for $dbName; snapshot may be incomplete"
-                            )
-                        }
-                    }
+            snapshotDatabaseFallback(db, dbName, dest)
+        } catch (e: Exception) {
+            deleteResidue(dest)
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "checkpoint+copy failed for $dbName: ${e.message}", e)
+            false
+        }
+    }
+
+    // SQLite forbids PRAGMA wal_checkpoint inside an active transaction, so checkpoint
+    // first and reject busy != 0, then acquire BEGIN IMMEDIATE (beginTransactionNonExclusive)
+    // to block concurrent writers while confirming no WAL/journal bytes appeared between the
+    // checkpoint and lock acquisition before copying the main database file.
+    @VisibleForTesting
+    internal fun snapshotDatabaseFallback(db: RoomDatabase, dbName: String, dest: File): Boolean {
+        val dbFile = context.getDatabasePath(dbName)
+        val walFile = File("${dbFile.path}-wal")
+        val journalFile = File("${dbFile.path}-journal")
+        val sqliteDb = db.openHelper.writableDatabase
+
+        for (attempt in 1..MAX_CHECKPOINT_COPY_ATTEMPTS) {
+            var busy = -1
+            sqliteDb.query(SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)")).use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    Logger.w(
+                        LOG_TAG_BACKUP_RESTORE,
+                        "wal_checkpoint(TRUNCATE) returned no row for $dbName; rejecting snapshot"
+                    )
+                    return false
                 }
-            if (!Utilities.copy(context.getDatabasePath(dbName).path, dest.path) ||
-                !dest.exists() ||
-                dest.length() <= 0
-            ) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to copy $dbName after checkpoint")
-                false
-            } else {
+                busy = cursor.getInt(0)
+            }
+            if (busy != 0) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "wal_checkpoint(TRUNCATE) busy=$busy for $dbName; rejecting incomplete snapshot"
+                )
+                return false
+            }
+
+            sqliteDb.beginTransactionNonExclusive()
+            try {
+                val walEmpty = !walFile.exists() || walFile.length() == 0L
+                val journalEmpty = !journalFile.exists() || journalFile.length() == 0L
+                if (!walEmpty || !journalEmpty) {
+                    Logger.i(
+                        LOG_TAG_BACKUP_RESTORE,
+                        "concurrent write detected before lock for $dbName (attempt $attempt); retrying checkpoint"
+                    )
+                    continue
+                }
+                if (!Utilities.copy(dbFile.path, dest.path) ||
+                    !dest.exists() ||
+                    dest.length() <= 0
+                ) {
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to copy $dbName after checkpoint")
+                    deleteResidue(dest)
+                    return false
+                }
                 Logger.i(
                     LOG_TAG_BACKUP_RESTORE,
                     "$dbName snapshotted via checkpoint+copy, size: ${dest.length()}"
                 )
                 filesPathToZip.add(dest.absolutePath)
-                true
+                return true
+            } finally {
+                sqliteDb.endTransaction()
             }
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "checkpoint+copy failed for $dbName: ${e.message}", e)
-            false
         }
+        Logger.w(
+            LOG_TAG_BACKUP_RESTORE,
+            "checkpoint+copy exhausted $MAX_CHECKPOINT_COPY_ATTEMPTS attempts for $dbName due to concurrent writes"
+        )
+        deleteResidue(dest)
+        return false
     }
 
     private fun zip(files: List<String>, zipDirectory: String): Boolean {

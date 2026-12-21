@@ -231,7 +231,7 @@ class RethinkBlocklistFragment :
                 b.lbDownloadBtn.text = getString(R.string.notif_download_content_text)
             }
             is AppDownloadManager.DownloadState.Success -> {
-                onDownloadSuccess()
+                onDownloadSuccess(state.type)
             }
             is AppDownloadManager.DownloadState.Error -> {
                 onDownloadFail(state.reason)
@@ -367,8 +367,18 @@ class RethinkBlocklistFragment :
         b.lbBlocklistApplyBtn.setOnClickListener {
             val a = activity
             appScope.launch {
-                viewModel.applyStamp()
-                uiCtx { a?.finish() }
+                val applied = viewModel.applyStamp()
+                uiCtx {
+                    if (applied) {
+                        a?.finish()
+                    } else {
+                        showToastUiCentered(
+                            requireContext(),
+                            getString(R.string.local_blocklist_apply_unavailable),
+                            Toast.LENGTH_LONG
+                        )
+                    }
+                }
             }
         }
 
@@ -575,8 +585,18 @@ class RethinkBlocklistFragment :
         builder.setPositiveButton(getString(R.string.lbl_apply)) { _, _ ->
             val a = activity
             appScope.launch {
-                viewModel.applyStamp()
-                uiCtx { a?.finish() }
+                val applied = viewModel.applyStamp()
+                uiCtx {
+                    if (applied) {
+                        a?.finish()
+                    } else {
+                        showToastUiCentered(
+                            requireContext(),
+                            getString(R.string.local_blocklist_apply_unavailable),
+                            Toast.LENGTH_LONG
+                        )
+                    }
+                }
             }
         }
         builder.setNeutralButton(getString(R.string.rt_dialog_neutral)) { _, _ ->
@@ -909,13 +929,19 @@ class RethinkBlocklistFragment :
         downloadErrorDialog?.show()
     }
 
-    private fun onDownloadSuccess() {
+    private fun onDownloadSuccess(completedType: RethinkBlocklistManager.DownloadType) {
+        val (type, remoteName, remoteUrl) = readBlocklistArgs()
+        if (completedType.isLocal() != type.isLocal()) {
+            // A different blocklist type completed (e.g. startup local recovery while
+            // editing remote tags). Clear the sticky state without discarding unsaved edits.
+            appDownloadManager.resetDownloadState()
+            return
+        }
         // update ui for download success
         b.lbDownloadProgress.visibility = View.GONE
         b.lbDownloadProgressRemote.visibility = View.GONE
         b.lbDownloadBtn.text = getString(R.string.rt_download)
         hideDownloadUi()
-        val (type, remoteName, remoteUrl) = readBlocklistArgs()
         io {
             if (type.isLocal()) {
                 RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)

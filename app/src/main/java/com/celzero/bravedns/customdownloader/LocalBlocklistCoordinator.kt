@@ -80,6 +80,7 @@ class LocalBlocklistCoordinator(val context: Context, workerParams: WorkerParame
     companion object {
         private val BLOCKLIST_DOWNLOAD_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(40)
         const val CUSTOM_DOWNLOAD = "CUSTOM_DOWNLOAD_WORKER_LOCAL"
+        const val KEY_ENABLE_ON_SUCCESS = "enableOnSuccess"
 
         private const val DOWNLOAD_NOTIFICATION_TAG = "DOWNLOAD_ALERTS"
         private const val DOWNLOAD_NOTIFICATION_ID = 110
@@ -104,6 +105,7 @@ class LocalBlocklistCoordinator(val context: Context, workerParams: WorkerParame
         try {
             val startTime = inputData.getLong("workerStartTime", 0)
             val timestamp = inputData.getLong("blocklistTimestamp", 0)
+            val enableOnSuccess = inputData.getBoolean(KEY_ENABLE_ON_SUCCESS, true)
 
             if (runAttemptCount > MAX_RETRY_COUNT) {
                 val msg = context.getString(R.string.download_err_internal)
@@ -132,7 +134,7 @@ class LocalBlocklistCoordinator(val context: Context, workerParams: WorkerParame
                 true -> {
                     // update the download related persistence status on download success
                     Logger.i(LOG_TAG_DOWNLOAD, "Local blocklist download success, updating ts: $timestamp")
-                    updatePersistenceOnCopySuccess(timestamp)
+                    updatePersistenceOnCopySuccess(timestamp, enableOnSuccess)
                     RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)
                     Result.success()
                 }
@@ -650,9 +652,11 @@ class LocalBlocklistCoordinator(val context: Context, workerParams: WorkerParame
         )
     }
 
-    private fun updatePersistenceOnCopySuccess(timestamp: Long) {
+    private fun updatePersistenceOnCopySuccess(timestamp: Long, enableOnSuccess: Boolean) {
         persistentState.localBlocklistTimestamp = timestamp
-        persistentState.blocklistEnabled = true
+        if (enableOnSuccess) {
+            persistentState.blocklistEnabled = true
+        }
         // reset updatable time stamp
         persistentState.newestLocalBlocklistTimestamp = INIT_TIME_MS
     }

@@ -84,12 +84,19 @@ class RethinkBlocklistViewModel(
     // cancel-then-launch pair stays atomic across callers
     private val stampJobSerializer = Dispatchers.Default.limitedParallelism(1)
     private var stampJob: Job? = null
+    private var initJob: Job? = null
+
+    // Initial local DB tag selection captured when configure() starts, so Cancel can
+    // restore persisted adapter edits even if local RDNS becomes unavailable.
+    @Volatile
+    private var initialLocalTagsSnapshot: Set<Int>? = null
 
     private suspend fun isLocalRdnsUnavailable(): Boolean =
         type.isLocal() && VpnController.getRDNS(LOCAL) == null
 
     fun reconfigure(type: RethinkBlocklistManager.RethinkBlocklistType, name: String, url: String) {
         stampJob?.cancel()
+        initJob?.cancel()
         isConfigured = false
         configure(type, name, url)
     }
@@ -108,12 +115,16 @@ class RethinkBlocklistViewModel(
         this.remoteName = name
         this.remoteUrl = url
         this.modifiedStamp = getInitialStamp()
-        viewModelScope.launch(Dispatchers.IO) {
+        this.initialLocalTagsSnapshot = null
+        initJob?.cancel()
+        initJob = viewModelScope.launch(Dispatchers.IO) {
             if (isLocalRdnsUnavailable()) {
                 // Stasis mode: RDNS is absent (missing local blocklist files), so do not
                 // decode the stamp (which would return empty and clobber modifiedStamp).
                 // Populate UI selections directly from the backing DB instead.
                 val dbTags = RethinkBlocklistManager.getSelectedFileTagsLocal().toSet()
+                ensureActive()
+                initialLocalTagsSnapshot = dbTags
                 _selectedFileTags.postValue(dbTags)
                 Logger.i(
                     LOG_TAG_UI,
@@ -121,7 +132,13 @@ class RethinkBlocklistViewModel(
                 )
                 return@launch
             }
+            if (type.isLocal()) {
+                val dbTags = RethinkBlocklistManager.getSelectedFileTagsLocal().toSet()
+                ensureActive()
+                initialLocalTagsSnapshot = dbTags
+            }
             val tags = RethinkBlocklistManager.getTagsFromStamp(modifiedStamp, type)
+            ensureActive()
             updateSelectedFileTags(tags.toMutableSet())
         }
     }
@@ -210,11 +227,11 @@ class RethinkBlocklistViewModel(
         }
     }
 
-    suspend fun applyStamp() {
-        withContext(Dispatchers.IO) {
+    suspend fun applyStamp(): Boolean {
+        return withContext(Dispatchers.IO) {
             if (isLocalRdnsUnavailable()) {
                 Logger.w(LOG_TAG_UI, "Apply: local RDNS unavailable; preserving stasis stamp and selections")
-                return@withContext
+                return@withContext false
             }
             // update rethink stamp. Recompute from the authoritative selection
             // set so that an empty `modifiedStamp` (caused by RDNS being briefly
@@ -228,6 +245,7 @@ class RethinkBlocklistViewModel(
             }
             
             setStamp(stampToApply)
+            true
         }
     }
 
@@ -260,7 +278,27 @@ class RethinkBlocklistViewModel(
     suspend fun revertStamp() {
         withContext(Dispatchers.IO) {
             if (isLocalRdnsUnavailable()) {
-                Logger.w(LOG_TAG_UI, "Revert: local RDNS unavailable; preserving stasis stamp and selections")
+                val snapshot = initialLocalTagsSnapshot
+                if (snapshot != null) {
+                    val currentDbTags = RethinkBlocklistManager.getSelectedFileTagsLocal().toSet()
+                    if (currentDbTags != snapshot) {
+                        updateFileTagsInBackingStore(snapshot)
+                        Logger.i(
+                            LOG_TAG_UI,
+                            "Revert: local RDNS unavailable; restored ${snapshot.size} initial DB selections without overwriting stamp"
+                        )
+                    } else {
+                        Logger.i(
+                            LOG_TAG_UI,
+                            "Revert: local RDNS unavailable; DB selections already match initial snapshot"
+                        )
+                    }
+                } else {
+                    Logger.w(
+                        LOG_TAG_UI,
+                        "Revert: local RDNS unavailable and no snapshot captured; preserving stasis stamp and selections"
+                    )
+                }
                 return@withContext
             }
             // Revert to the old stamp for the blocklist type
@@ -273,9 +311,10 @@ class RethinkBlocklistViewModel(
     }
 
     override fun onCleared() {
-        // viewModelScope cancellation already propagates to stampJob (it is a
-        // child); this is defensive and idempotent.
+        // viewModelScope cancellation already propagates to stampJob/initJob (they are
+        // children); this is defensive and idempotent.
         stampJob?.cancel()
+        initJob?.cancel()
     }
 
     fun extractStamp(t: String): String? {

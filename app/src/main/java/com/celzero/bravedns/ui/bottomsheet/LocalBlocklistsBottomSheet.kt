@@ -456,6 +456,7 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
                     blocklistCanonicalPath(requireContext(), LOCAL_BLOCKLIST_DOWNLOAD_FOLDER_NAME)
                 val dir = File(path)
                 deleteRecursive(dir)
+                RethinkBlocklistManager.clearTagsSelectionLocal()
                 persistentState.localBlocklistTimestamp = INIT_TIME_MS
                 persistentState.localBlocklistStamp = ""
                 persistentState.newestLocalBlocklistTimestamp = INIT_TIME_MS
