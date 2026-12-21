@@ -695,10 +695,11 @@ class VpnAutoRestartTest {
         VpnAutoRestartManager.enqueueUniqueWork = { _, _, _ -> true }
         persistentState.vpnAutoRestartMinutes = 30
 
-        val scheduledAt = VpnAutoRestartManager.schedule(context, persistentState, 30)
+        val realCtx = RuntimeEnvironment.getApplication()
+        val scheduledAt = VpnAutoRestartManager.schedule(realCtx, persistentState, 30)
         assertTrue(scheduledAt > 0L)
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = realCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notif = shadowOf(nm).getNotification(Constants.NOTIF_ID_VPN_AUTO_RESTART)
         assertNotNull(notif)
         assertTrue((notif.flags and Notification.FLAG_ONGOING_EVENT) != 0)
@@ -706,8 +707,12 @@ class VpnAutoRestartTest {
         assertTrue(notif.extras.getBoolean(Notification.EXTRA_SHOW_WHEN, false))
         assertTrue(notif.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false))
         assertTrue(notif.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
+        val expectedTime =
+            android.text.format.DateFormat.getTimeFormat(realCtx).format(java.util.Date(scheduledAt))
+        val expectedText =
+            realCtx.getString(com.celzero.bravedns.R.string.notif_auto_restart_text, expectedTime)
         val contentText = notif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        assertTrue("Expected scheduled clock time in '$contentText'", contentText.startsWith("RethinkDNS will restart at "))
+        assertEquals(expectedText, contentText)
 
         val contentShadow = shadowOf(notif.contentIntent)
         assertTrue(contentShadow.isActivityIntent)

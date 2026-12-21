@@ -481,6 +481,14 @@ object VpnAutoRestartManager {
             try {
                 resultFuture.get()
                 true
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                Logger.w(
+                    LOG_TAG_VPN,
+                    "VpnAutoRestartManager: enqueueUniqueWork interrupted: ${e.message}"
+                )
+                cancelUniqueWork(appCtx)
+                false
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: enqueueUniqueWork failed: ${e.message}")
                 false
@@ -553,23 +561,34 @@ object VpnAutoRestartManager {
                         },
                         immutablePendingIntentFlags()
                     )
-                val notif =
+                val builder =
                     NotificationCompat.Builder(ctx, BraveVPNService.MAIN_CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_icon)
-                        .setContentTitle("VPN auto-restart scheduled")
-                        .setContentText("RethinkDNS will restart at $scheduledTimeText")
+                        .setContentTitle(ctx.getString(R.string.notif_auto_restart_title))
+                        .setContentText(
+                            ctx.getString(R.string.notif_auto_restart_text, scheduledTimeText)
+                        )
                         .setWhen(scheduledAtMs)
                         .setShowWhen(true)
-                        .setUsesChronometer(true)
-                        .setChronometerCountDown(true)
                         .setPriority(NotificationCompat.PRIORITY_LOW)
                         .setOngoing(true)
                         .setSilent(true)
                         .setOnlyAlertOnce(true)
                         .setContentIntent(openIntent)
-                        .addAction(0, "Restart now", restartNowIntent)
-                        .addAction(0, "Cancel", cancelIntent)
-                        .build()
+                        .addAction(
+                            0,
+                            ctx.getString(R.string.notif_auto_restart_action_now),
+                            restartNowIntent
+                        )
+                        .addAction(
+                            0,
+                            ctx.getString(R.string.notif_auto_restart_action_cancel),
+                            cancelIntent
+                        )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    builder.setUsesChronometer(true).setChronometerCountDown(true)
+                }
+                val notif = builder.build()
                 nm.notify(Constants.NOTIF_ID_VPN_AUTO_RESTART, notif)
             }
         } catch (e: Exception) {
@@ -592,8 +611,8 @@ object VpnAutoRestartManager {
                 val notif =
                     NotificationCompat.Builder(ctx, BraveVPNService.MAIN_CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_icon)
-                        .setContentTitle("Tap to restart VPN")
-                        .setContentText("RethinkDNS could not auto-restart in the background")
+                        .setContentTitle(ctx.getString(R.string.notif_auto_restart_fallback_title))
+                        .setContentText(ctx.getString(R.string.notif_auto_restart_fallback_text))
                         .setPriority(NotificationCompat.PRIORITY_LOW)
                         .setAutoCancel(true)
                         .setContentIntent(openIntent)
