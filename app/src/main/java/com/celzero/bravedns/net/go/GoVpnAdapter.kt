@@ -1343,9 +1343,14 @@ class GoVpnAdapter : KoinComponent {
             logEvent(Severity.CRITICAL, "remove wg proxy", "removeWgProxy called with no tunnel")
             return
         }
+        val proxies = getProxies()
+        if (proxies == null) {
+            Logger.w(LOG_TAG_VPN, "$TAG proxies null, skip remove wg proxy with id: $id")
+            return
+        }
         try {
             val wgId = ID_WG_BASE + id
-            getProxies()?.removeProxy(wgId)
+            proxies.removeProxy(wgId)
             // the proxy is no longer in the tunnel, do not re-add it
             GlobalProxyHandler.untrack(wgId)
             removeResolver(wgId)
