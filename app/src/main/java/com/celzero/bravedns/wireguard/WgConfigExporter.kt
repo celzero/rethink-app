@@ -25,6 +25,9 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
  */
 object WgConfigExporter {
     const val MAX_QR_PAYLOAD_BYTES = 2953
+    // ZXing emits a UTF-8 ECI header (12 bits) when CHARACTER_SET is set to UTF-8,
+    // reducing Version 40-L byte capacity by 2 bytes compared to pure ASCII (no ECI).
+    private const val UTF8_ECI_OVERHEAD_BYTES = 2
 
     private val INVALID_FILENAME_CHARS = Regex("[^A-Za-z0-9._-]")
     private val CONSECUTIVE_UNDERSCORES = Regex("_+")
@@ -45,24 +48,34 @@ object WgConfigExporter {
         return "$base.conf"
     }
 
-    /** Returns true if [content] is non-blank and fits within [MAX_QR_PAYLOAD_BYTES] UTF-8 bytes. */
+    private fun requiresUtf8Charset(content: String): Boolean = content.any { it.code > 0x7F }
+
+    /**
+     * Returns true if [content] is non-blank and fits within [MAX_QR_PAYLOAD_BYTES] bytes,
+     * accounting for UTF-8 ECI overhead when non-ASCII characters are present.
+     */
     fun isWithinQrLimit(content: String): Boolean {
-        return content.isNotBlank() && content.toByteArray(Charsets.UTF_8).size <= MAX_QR_PAYLOAD_BYTES
+        if (content.isBlank()) return false
+        val overhead = if (requiresUtf8Charset(content)) UTF8_ECI_OVERHEAD_BYTES else 0
+        return content.toByteArray(Charsets.UTF_8).size + overhead <= MAX_QR_PAYLOAD_BYTES
     }
 
     /** Encodes [content] as a square QR [Bitmap] of [sizePx], or returns `null` if invalid/oversized. */
     fun generateQrBitmap(content: String, sizePx: Int = 768): Bitmap? {
         if (!isWithinQrLimit(content) || sizePx <= 0) return null
+        val hints = buildMap {
+            if (requiresUtf8Charset(content)) {
+                put(EncodeHintType.CHARACTER_SET, "UTF-8")
+            }
+            put(EncodeHintType.MARGIN, 2)
+        }
         return try {
             BarcodeEncoder().encodeBitmap(
                 content,
                 BarcodeFormat.QR_CODE,
                 sizePx,
                 sizePx,
-                mapOf(
-                    EncodeHintType.CHARACTER_SET to "UTF-8",
-                    EncodeHintType.MARGIN to 2
-                )
+                hints
             )
         } catch (_: Exception) {
             null
