@@ -177,7 +177,6 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.milliseconds
 
 class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, NetworkLifecycleObserver.Listener, Bridge, OnSharedPreferenceChangeListener {
 
@@ -268,6 +267,9 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         private const val PLUS_CHECK_INTERVAL = 6 * 60 * 60 * 1000L
 
         private const val DATA_STALL_THRESHOLD_MS = 30 * 1000L // 30 seconds
+        private const val RESTART_DEBOUNCE_MS = 3_000L
+        private const val RESTART_MAX_WAIT_MS = 10_000L
+        private const val NO_PENDING_RESTART_MS = -1L
 
         // vpnRoutes are only used for diagnostics, the current implementation will taken
         // into account the vpn routes are handled properly, case: do not route private ips
@@ -1210,6 +1212,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     private val restartSeq = AtomicLong(0L)
     private val lastStallRestartBucket = AtomicLong(-1L)
+    private val pendingRestartSinceMs = AtomicLong(NO_PENDING_RESTART_MS)
     private val vpnStartMutex = Mutex()
     @VisibleForTesting
     internal var isVpnInitialized: Boolean = false
@@ -1229,8 +1232,18 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             Logger.i(LOG_TAG_VPN, "start restart manager flow")
             vpnRestartTrigger
                 .filterNotNull()
-                .debounce(3000.milliseconds)
+                .debounce {
+                    val now = elapsedRealtime()
+                    pendingRestartSinceMs.compareAndSet(NO_PENDING_RESTART_MS, now)
+                    val pendingSince = pendingRestartSinceMs.get()
+                    val elapsed =
+                        if (pendingSince == NO_PENDING_RESTART_MS) 0L
+                        else (now - pendingSince).coerceAtLeast(0L)
+                    val remaining = (RESTART_MAX_WAIT_MS - elapsed).coerceAtLeast(0L)
+                    min(RESTART_DEBOUNCE_MS, remaining)
+                }
                 .collect { req ->
+                    pendingRestartSinceMs.set(NO_PENDING_RESTART_MS)
                     val reason = req.reason
                     Logger.v(LOG_TAG_VPN, "RESTART; new restart request: $reason (seq=${req.seq})")
                     restartVpnWithNewAppConfig(reason)
@@ -1297,6 +1310,11 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             Logger.e(LOG_TAG_VPN, "err updating fg notification: ${e.message}", e)
         }
 
+        // this should always be set on Main before ConnectionMonitor is init-d and serialized
+        // with onDestroy() (which clears it on Main); see restartVpn and updateTun which
+        // expect this to be true.
+        persistentState.setVpnEnabled(true)
+
         io("startVpn") {
             startOrUpdateVpnOnStartCommand()
         }
@@ -1306,9 +1324,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     @VisibleForTesting
     internal suspend fun startOrUpdateVpnOnStartCommand() {
         vpnStartMutex.withLock {
-            // this should always be set before ConnectionMonitor is init-d
-            // see restartVpn and updateTun which expect this to be the case
-            persistentState.setVpnEnabled(true)
+            currentCoroutineContext().ensureActive()
 
             if (isVpnInitialized) {
                 val opts =
@@ -1362,7 +1378,6 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 uiCtx("cmStart") {
                     // periodic health-check that re-adds proxies missing from the tunnel
                     GlobalProxyHandler.start(vpnScope)
-                    startOrbotAsyncIfNeeded()
                     connectionMonitor.onVpnStart(this)
                 }
 
@@ -1378,10 +1393,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 )
             }
 
-            // observe raw network lifecycle events independently of ConnectionMonitor;
-            // start() is idempotent, so running after either branch retries if a prior
-            // cold-start registration failed while keeping start()/onDestroy() serialized on Main.
+            // startOrbotAsyncIfNeeded() and networkLifecycleObserver.start() are both safe to
+            // run on warm and cold starts; running after either branch keeps them serialized
+            // on Main with onDestroy() and retries observer registration if a prior cold start
+            // failed.
             uiCtx("nloStart") {
+                startOrbotAsyncIfNeeded()
                 val observerStarted = networkLifecycleObserver.start()
                 if (!observerStarted) {
                     Logger.w(LOG_TAG_VPN, "networkLifecycleObserver.start() failed; raw lifecycle events will not be tracked")
