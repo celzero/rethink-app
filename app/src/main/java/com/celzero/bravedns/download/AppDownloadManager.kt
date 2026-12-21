@@ -68,9 +68,9 @@ class AppDownloadManager(
 
     sealed interface DownloadState {
         data object Idle : DownloadState
-        data object Starting : DownloadState
-        data class Downloading(val progress: Int) : DownloadState
-        data object Processing : DownloadState
+        data class Starting(val type: DownloadType) : DownloadState
+        data class Downloading(val progress: Int, val type: DownloadType) : DownloadState
+        data class Processing(val type: DownloadType) : DownloadState
         data class Success(val type: DownloadType) : DownloadState
         data class Error(val reason: String) : DownloadState
     }
@@ -122,16 +122,21 @@ class AppDownloadManager(
     }
 
     private fun mapWorkInfoToDownloadState(tag: String, workInfo: androidx.work.WorkInfo): DownloadState {
+        val type = if (tag == RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER) {
+            DownloadType.REMOTE
+        } else {
+            DownloadType.LOCAL
+        }
         return when (workInfo.state) {
             androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING -> {
                 val progress = workInfo.progress.getInt("progress", -1)
                 val processing = workInfo.progress.getBoolean("processing", false)
                 if (processing || tag == FILE_TAG) {
-                    DownloadState.Processing
+                    DownloadState.Processing(type)
                 } else if (progress >= 0) {
-                    DownloadState.Downloading(progress)
+                    DownloadState.Downloading(progress, type)
                 } else {
-                    DownloadState.Starting
+                    DownloadState.Starting(type)
                 }
             }
             androidx.work.WorkInfo.State.SUCCEEDED -> {
@@ -141,7 +146,7 @@ class AppDownloadManager(
                     DownloadState.Success(DownloadType.REMOTE)
                 } else {
                     // DOWNLOAD_TAG succeeded, wait for FILE_TAG
-                    DownloadState.Processing
+                    DownloadState.Processing(DownloadType.LOCAL)
                 }
             }
             androidx.work.WorkInfo.State.FAILED, androidx.work.WorkInfo.State.CANCELLED -> {
@@ -420,7 +425,7 @@ class AppDownloadManager(
         // A download is about to start; publish the Starting state only now (posting it
         // earlier would make the Idle transitions above get rejected by shouldUpdateState,
         // leaving the UI stuck on "Starting").
-        downloadState.postValue(DownloadState.Starting)
+        downloadState.postValue(DownloadState.Starting(DownloadType.LOCAL))
         if (forceInApp || persistentState.useCustomDownloadManager) {
             if (forceInApp) {
                 Logger.i(
@@ -542,7 +547,7 @@ class AppDownloadManager(
         // A download is about to start; publish the Starting state only now (posting it
         // earlier would make the Idle transition above get rejected by shouldUpdateState,
         // leaving the UI stuck on "Starting").
-        downloadState.postValue(DownloadState.Starting)
+        downloadState.postValue(DownloadState.Starting(DownloadType.REMOTE))
         return initiateRemoteBlocklistDownload(updatableTs)
     }
 

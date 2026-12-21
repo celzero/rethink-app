@@ -50,7 +50,6 @@ import org.koin.core.component.inject
 import java.io.File
 import java.io.FileInputStream
 import java.io.ObjectInputStream
-import androidx.core.content.edit
 import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 
@@ -310,26 +309,30 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     private fun applySharedPreferencesBackup(backup: Map<String, *>): Boolean {
         return try {
             val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            prefs.edit(commit = true) {
-                clear()
-                backup.forEach { (key, value) ->
-                    if (!shouldRestorePref(key)) {
-                        Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping security pref: $key")
-                        return@forEach
-                    }
-                    when (value) {
-                        is Boolean -> putBoolean(key, value)
-                        is Float -> putFloat(key, value)
-                        is Int -> putInt(key, value)
-                        is Long -> putLong(key, value)
-                        is String -> putString(key, value)
-                        is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
-                        else -> Logger.w(
-                            LOG_TAG_BACKUP_RESTORE,
-                            "skipping pref of unsupported type: $key"
-                        )
-                    }
+            val editor = prefs.edit()
+            editor.clear()
+            backup.forEach { (key, value) ->
+                if (!shouldRestorePref(key)) {
+                    Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping security pref: $key")
+                    return@forEach
                 }
+                when (value) {
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Float -> editor.putFloat(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is String -> editor.putString(key, value)
+                    is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                    else -> Logger.w(
+                        LOG_TAG_BACKUP_RESTORE,
+                        "skipping pref of unsupported type: $key"
+                    )
+                }
+            }
+            val committed = editor.commit()
+            if (!committed) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to commit restored shared pref entries")
+                return false
             }
             Logger.i(LOG_TAG_BACKUP_RESTORE, "restored ${backup.size} shared pref entries")
             true
@@ -601,10 +604,15 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         if (isNewVersion()) {
             val version = getLatestVersion()
             persistentState.appVersion = version
-            PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
-                putInt(PersistentState.APP_VERSION, version)
+            val committed = PreferenceManager.getDefaultSharedPreferences(context)
+                .edit()
+                .putInt(PersistentState.APP_VERSION, version)
+                .commit()
+            if (!committed) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to commit app version $version")
+            } else {
+                Logger.i(LOG_TAG_BACKUP_RESTORE, "app version updated to $version")
             }
-            Logger.i(LOG_TAG_BACKUP_RESTORE, "app version updated to $version")
         } else {
             Logger.i(LOG_TAG_BACKUP_RESTORE, "no need to update app version")
         }

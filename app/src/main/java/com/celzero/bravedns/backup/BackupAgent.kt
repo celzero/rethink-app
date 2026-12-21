@@ -74,6 +74,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         // buffer size for zipping backup files
         private const val BUFFER_SIZE = 80000
         private const val MAX_CHECKPOINT_COPY_ATTEMPTS = 3
+        private const val SQLITE_JOURNAL_HEADER_CHECK_BYTES = 28
     }
 
     override fun doWork(): Result {
@@ -384,7 +385,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             sqliteDb.beginTransactionNonExclusive()
             try {
                 val walEmpty = !walFile.exists() || walFile.length() == 0L
-                val journalEmpty = !journalFile.exists() || journalFile.length() == 0L
+                val journalEmpty = isJournalQuiescent(journalFile)
                 if (!walEmpty || !journalEmpty) {
                     Logger.i(
                         LOG_TAG_BACKUP_RESTORE,
@@ -416,6 +417,36 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         )
         deleteResidue(dest)
         return false
+    }
+
+    // In SQLite PERSIST journal mode, committing a transaction retains a non-zero
+    // `-journal` file on disk but zeroes out its header (first 28 bytes). Treat a
+    // missing, empty, or zeroed-header journal as quiescent while rejecting any
+    // active/hot rollback journal with non-zero header bytes.
+    private fun isJournalQuiescent(journalFile: File): Boolean {
+        if (!journalFile.exists()) return true
+        val length = journalFile.length()
+        if (length == 0L) return true
+        val bytesToCheck = minOf(length, SQLITE_JOURNAL_HEADER_CHECK_BYTES.toLong()).toInt()
+        val header = ByteArray(bytesToCheck)
+        return try {
+            FileInputStream(journalFile).use { input ->
+                var readTotal = 0
+                while (readTotal < bytesToCheck) {
+                    val n = input.read(header, readTotal, bytesToCheck - readTotal)
+                    if (n < 0) break
+                    readTotal += n
+                }
+                if (readTotal < bytesToCheck) return false
+            }
+            header.all { it == 0.toByte() }
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "unable to inspect journal header for ${journalFile.name}: ${e.message}"
+            )
+            false
+        }
     }
 
     private fun zip(files: List<String>, zipDirectory: String): Boolean {
