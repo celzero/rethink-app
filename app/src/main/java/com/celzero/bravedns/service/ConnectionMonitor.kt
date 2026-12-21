@@ -1008,6 +1008,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             val vpnRoutes = determineVpnProtos(opPrefs.networkSet)
             val isDnsChanged = hasNwDnsChanged(currentNetworks, newNetworks)
             val isLinkAddressChanged = hasLinkAddrChanged(currentNetworks, newNetworks)
+            val isNat64Changed = hasNat64Changed(currentNetworks, newNetworks)
             var activeSsid = newNetworks.firstOrNull { it.network.networkHandle == newActiveNetwork?.networkHandle }?.ssid
             if (activeSsid == null && (newActiveNetwork == null || isVPN(newActiveNetwork) == true)) {
                 // fetch from newNetworks set only when active network is unknown or is a VPN
@@ -1022,7 +1023,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 "process message $label nws, newNws: $newNetworks\nConnected network: ${newActiveNetwork?.networkHandle} ${
                     networkType(newActiveNetworkCap)
                 }, netid: ${netId(newActiveNetwork?.networkHandle)}, new? $isNewNetwork, test? ${opPrefs.testReachability}," +
-                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-addr-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive"
+                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-addr-changed? $isLinkAddressChanged, nat64-changed? $isNat64Changed, activeSsid: $activeSsid, captive? $isCaptiveActive"
             )
 
             currentNetworks = newNetworks
@@ -1051,6 +1052,14 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             val currLinkAddresses = currNws.map { it.linkProperties }.mapNotNull { it?.linkAddresses }.flatMap { it }.map { it.address.address.toList() }.toSet()
             val newLinkAddresses = newNws.map { it.linkProperties }.mapNotNull { it?.linkAddresses }.flatMap { it }.map { it.address.address.toList() }.toSet()
             return newLinkAddresses != currLinkAddresses
+        }
+
+        private fun hasNat64Changed(currNws: Set<NetworkProperties>, newNws: Set<NetworkProperties>): Boolean {
+            // LinkProperties.nat64Prefix was added in Android 11 (API 30)
+            if (!isAtleastR()) return false
+            val currNat64 = currNws.mapNotNull { it.linkProperties?.nat64Prefix }.toSet()
+            val newNat64 = newNws.mapNotNull { it.linkProperties?.nat64Prefix }.toSet()
+            return newNat64 != currNat64
         }
 
         /**
