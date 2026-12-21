@@ -1213,8 +1213,15 @@ class GoVpnAdapter : KoinComponent {
             Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove socks5")
             return
         }
+        // Require a non-null proxies handle before removing/untracking so a thrown tunnel.proxies
+        // lookup never falsely records the proxy as removed.
+        val proxies = getProxies()
+        if (proxies == null) {
+            Logger.w(LOG_TAG_VPN, "$TAG no proxies handle, skip remove socks5")
+            return
+        }
         try {
-            getProxies()?.removeProxy(ProxyManager.ID_S5_BASE)
+            proxies.removeProxy(ProxyManager.ID_S5_BASE)
             // the proxy is no longer in the tunnel, do not re-add it
             GlobalProxyHandler.untrack(ProxyManager.ID_S5_BASE)
             logEvent(Severity.LOW, "remove socks5 proxy", "removed custom socks5 proxy")
@@ -1229,9 +1236,16 @@ class GoVpnAdapter : KoinComponent {
             Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove orbot and http proxies")
             return
         }
+        // Require a non-null proxies handle before looping so a thrown tunnel.proxies lookup
+        // never skips removeProxy() while still untracking IDs and logging success.
+        val proxies = getProxies()
+        if (proxies == null) {
+            Logger.w(LOG_TAG_VPN, "$TAG no proxies handle, skip remove orbot and http proxies")
+            return
+        }
         for (id in listOf(ProxyManager.ID_ORBOT_BASE, ProxyManager.ID_HTTP_BASE)) {
             try {
-                getProxies()?.removeProxy(id)
+                proxies.removeProxy(id)
                 // the proxy is no longer in the tunnel, do not re-add it
                 GlobalProxyHandler.untrack(id)
                 logEvent(Severity.LOW, "remove proxy", "removed proxy with id: $id")
@@ -1340,9 +1354,14 @@ class GoVpnAdapter : KoinComponent {
             logEvent(Severity.CRITICAL, "remove wg proxy", "removeWgProxy called with no tunnel")
             return
         }
+        val proxies = getProxies()
+        if (proxies == null) {
+            Logger.w(LOG_TAG_VPN, "$TAG proxies null, skip remove wg proxy with id: $id")
+            return
+        }
         try {
             val wgId = ID_WG_BASE + id
-            getProxies()?.removeProxy(wgId)
+            proxies.removeProxy(wgId)
             // the proxy is no longer in the tunnel, do not re-add it
             GlobalProxyHandler.untrack(wgId)
             removeResolver(wgId)
