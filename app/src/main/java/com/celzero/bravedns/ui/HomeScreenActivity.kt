@@ -102,6 +102,7 @@ import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,6 +119,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
     private val rdb by inject<RefreshDatabase>()
     private val appConfig by inject<AppConfig>()
     private val smartDnsEndpointRepository by inject<SmartDnsEndpointRepository>()
+    private val appScope by inject<CoroutineScope>()
 
     // two launchers encode check interactivity at registration; the framework
     // redelivers flow results across recreation/process death
@@ -246,12 +248,15 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         } else if (intent.getBooleanExtra(INTENT_RESTART_APP, false)) {
             intent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
-            io {
+            val appCtx = applicationContext
+            val appDb = get<AppDatabase>()
+            appScope.launch(Dispatchers.IO) {
                 // post-restore DB work must run here (fresh Room connections, post
                 // process restart): the restore worker's close()/reopen() cycle
-                // permanently poisons the previous process' RoomDatabase instances
-                RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
-                RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
+                // permanently poisons the previous process' RoomDatabase instances.
+                // Launch on process-wide appScope so Activity recreation cannot cancel it.
+                RemoteFileTagUtil.moveFileToLocalDir(appCtx, persistentState)
+                RestoreAgent.reconcileSubscriptionEntries(appDb)
                 rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE)
             }
         }
