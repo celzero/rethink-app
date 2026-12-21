@@ -95,13 +95,6 @@ class BackupRestoreAtomicityTest {
         persistentState = mockk(relaxed = true)
         every { persistentState.appVersion } returns 100
 
-        // Resources are not merged in plain Robolectric unit tests; stub getTempDir so
-        // context.getString(R.string.app_name) is not invoked.
-        mockkObject(BackupHelper.Companion)
-        every { BackupHelper.getTempDir(any()) } answers {
-            File(tempFolder.root, "rethink_temp").apply { mkdirs() }
-        }
-
         try {
             stopKoin()
         } catch (_: Exception) {

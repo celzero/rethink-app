@@ -18,7 +18,6 @@ package com.celzero.bravedns.service
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.work.testing.WorkManagerTestInitHelper
-import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.download.AppDownloadManager
@@ -39,7 +38,6 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
-import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
@@ -237,10 +235,7 @@ class LocalBlocklistStasisTest {
         } returns response
         every { BlocklistDownloadHelper.getDownloadableTimestamp(response) } returns serverTs
 
-        val spiedContext = spyk(context)
-        every { spiedContext.getString(R.string.download_err_internal) } returns "Internal error"
-
-        val manager = AppDownloadManager(spiedContext, persistentState)
+        val manager = AppDownloadManager(context, persistentState)
         manager.isDownloadRequired(DownloadType.LOCAL)
 
         assertEquals(AppDownloadManager.DownloadManagerStatus.SUCCESS, manager.downloadRequired.value)
@@ -263,10 +258,7 @@ class LocalBlocklistStasisTest {
         } returns response
         every { BlocklistDownloadHelper.getDownloadableTimestamp(response) } returns Constants.INIT_TIME_MS
 
-        val spiedContext = spyk(context)
-        every { spiedContext.getString(R.string.download_err_internal) } returns "Internal error"
-
-        val manager = AppDownloadManager(spiedContext, persistentState)
+        val manager = AppDownloadManager(context, persistentState)
         val status = manager.downloadLocalBlocklist(1700000000000L, isRedownload = false)
 
         assertEquals(AppDownloadManager.DownloadManagerStatus.FAILURE, status)
