@@ -404,16 +404,16 @@ class WireguardPortabilityAndExportTest : KoinTest {
 
     @Test
     fun `WgConfigExporter accounts for UTF-8 ECI overhead on non-ASCII boundary`() {
-        // "é" encodes to 2 UTF-8 bytes; total 2951 UTF-8 bytes + 2-byte ECI overhead = 2953.
-        val maxNonAscii = "é" + "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES - 4)
-        assertEquals(2951, maxNonAscii.toByteArray(Charsets.UTF_8).size)
+        // "é" encodes to 2 UTF-8 bytes; total 2952 UTF-8 bytes + 1-byte ECI overhead = 2953.
+        val maxNonAscii = "é" + "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES - 3)
+        assertEquals(2952, maxNonAscii.toByteArray(Charsets.UTF_8).size)
         assertTrue(WgConfigExporter.isWithinQrLimit(maxNonAscii))
         val bitmap = WgConfigExporter.generateQrBitmap(maxNonAscii, sizePx = 256)
-        assertNotNull("2951-byte non-ASCII payload must encode non-null QR bitmap", bitmap)
+        assertNotNull("2952-byte non-ASCII payload must encode non-null QR bitmap", bitmap)
 
-        // Total 2952 UTF-8 bytes + 2-byte ECI overhead = 2954 > 2953.
-        val overNonAscii = "é" + "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES - 3)
-        assertEquals(2952, overNonAscii.toByteArray(Charsets.UTF_8).size)
+        // Total 2953 UTF-8 bytes + 1-byte ECI overhead = 2954 > 2953.
+        val overNonAscii = "é" + "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES - 2)
+        assertEquals(2953, overNonAscii.toByteArray(Charsets.UTF_8).size)
         assertFalse(WgConfigExporter.isWithinQrLimit(overNonAscii))
         assertNull(WgConfigExporter.generateQrBitmap(overNonAscii, sizePx = 256))
     }
@@ -479,5 +479,58 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coVerify(exactly = 1) { ProxyManager.removeProxyId(expectedProxyId) }
         coVerify(exactly = 1) { WgHopManager.handleWgDelete(8) }
         coVerify(exactly = 1) { mockWgHopMapDb.deleteBySrcOrHop(expectedProxyId) }
+    }
+
+    @Test
+    fun `performRestore preserves restored configs when temp dir is empty and canonical files exist`() = runBlocking {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        File(wgDir, "3.conf").delete()
+        val canonicalFile = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+
+        val restoredEntry = WgConfigFiles(
+            id = 3,
+            name = "AlreadyRestored",
+            configPath = canonicalFile.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(restoredEntry)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 0) { mockDb.disableConfig(3) }
+        coVerify(exactly = 0) { VpnController.removeWireGuardProxy(3) }
+        coVerify(exactly = 0) { mockDb.deleteConfig(any()) }
+    }
+
+    @Test
+    fun `performRestore disables all configs and removes temp dir when temp dir exists but is empty`() = runBlocking {
+        val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val staleCanonical = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+
+        val activeEntry = WgConfigFiles(
+            id = 3,
+            name = "StaleCanonicalActive",
+            configPath = staleCanonical.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(activeEntry)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 1) { mockDb.disableConfig(3) }
+        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
+        assertTrue(!staleCanonical.exists())
+        assertTrue(!tempWgDir.exists())
     }
 }
