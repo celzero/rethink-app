@@ -1437,25 +1437,46 @@ object WireguardManager : KoinComponent {
             }
 
             if (tempFiles.isEmpty()) {
-                val missingCanonical = dbconfs.filter { c ->
-                    !File(getConfigFilePath(), getConfigFileName(c.id)).exists()
-                }
-                if (missingCanonical.isEmpty()) {
-                    Logger.i(
+                if (!tempDir.exists()) {
+                    val missingCanonical = dbconfs.filter { c ->
+                        !File(getConfigFilePath(), getConfigFileName(c.id)).exists()
+                    }
+                    if (missingCanonical.isEmpty()) {
+                        Logger.i(
+                            LOG_TAG_PROXY,
+                            "performRestore: temp dir absent and all ${dbconfs.size} canonical configs exist; keeping restored configs enabled"
+                        )
+                        return
+                    }
+                    Logger.w(
                         LOG_TAG_PROXY,
-                        "performRestore: no temp .conf files found, but all ${dbconfs.size} canonical configs exist; keeping restored configs enabled"
+                        "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingCanonical.size} unmatched configs"
                     )
+                    missingCanonical.forEach { c ->
+                        db.disableConfig(c.id)
+                        if (c.isActive) {
+                            VpnController.removeWireGuardProxy(c.id)
+                        }
+                    }
                     return
                 }
                 Logger.w(
                     LOG_TAG_PROXY,
-                    "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingCanonical.size} unmatched configs"
+                    "performRestore: temp dir exists with no .conf files and db has ${dbconfs.size} entries; disabling all configs and removing temp dir"
                 )
-                missingCanonical.forEach { c ->
+                dbconfs.forEach { c ->
                     db.disableConfig(c.id)
                     if (c.isActive) {
                         VpnController.removeWireGuardProxy(c.id)
                     }
+                    val staleCanonical = File(getConfigFilePath(), getConfigFileName(c.id))
+                    if (staleCanonical.exists()) {
+                        staleCanonical.delete()
+                    }
+                }
+                val isResidueDeleted = Utilities.deleteRecursive(tempDir)
+                if (!isResidueDeleted) {
+                    tempDir.deleteRecursively()
                 }
                 return
             }

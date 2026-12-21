@@ -506,4 +506,31 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coVerify(exactly = 0) { VpnController.removeWireGuardProxy(3) }
         coVerify(exactly = 0) { mockDb.deleteConfig(any()) }
     }
+
+    @Test
+    fun `performRestore disables all configs and removes temp dir when temp dir exists but is empty`() = runBlocking {
+        val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val staleCanonical = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+
+        val activeEntry = WgConfigFiles(
+            id = 3,
+            name = "StaleCanonicalActive",
+            configPath = staleCanonical.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(activeEntry)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 1) { mockDb.disableConfig(3) }
+        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
+        assertTrue(!staleCanonical.exists())
+        assertTrue(!tempWgDir.exists())
+    }
 }
