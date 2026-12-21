@@ -1437,11 +1437,21 @@ object WireguardManager : KoinComponent {
             }
 
             if (tempFiles.isEmpty()) {
+                val missingCanonical = dbconfs.filter { c ->
+                    !File(getConfigFilePath(), getConfigFileName(c.id)).exists()
+                }
+                if (missingCanonical.isEmpty()) {
+                    Logger.i(
+                        LOG_TAG_PROXY,
+                        "performRestore: no temp .conf files found, but all ${dbconfs.size} canonical configs exist; keeping restored configs enabled"
+                    )
+                    return
+                }
                 Logger.w(
                     LOG_TAG_PROXY,
-                    "performRestore: db has ${dbconfs.size} entries but no temp .conf files found, disabling unmatched restored configs"
+                    "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingCanonical.size} unmatched configs"
                 )
-                dbconfs.forEach { c ->
+                missingCanonical.forEach { c ->
                     db.disableConfig(c.id)
                     if (c.isActive) {
                         VpnController.removeWireGuardProxy(c.id)
