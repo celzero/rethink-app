@@ -23,6 +23,7 @@ import android.os.Process
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -558,6 +559,8 @@ internal class FlightRecorderEngine(
 
                     pruneBySizeOnly(dir, keepFile = targetFile)
                     targetFile
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Logger.w("FlightRecorder", "snapshot failed for ${reason.slug}: ${e.message}", e)
                     null
