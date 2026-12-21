@@ -237,6 +237,12 @@ class RethinkBlocklistFragment :
                 onDownloadSuccess(state.type)
             }
             is AppDownloadManager.DownloadState.Error -> {
+                if (state.type.isLocal() != viewModel.isLocal()) {
+                    // A different blocklist type failed (e.g. startup local recovery while
+                    // editing remote tags). Clear the sticky state without popping an error dialog.
+                    appDownloadManager.resetDownloadState()
+                    return
+                }
                 onDownloadFail(state.reason)
             }
         }

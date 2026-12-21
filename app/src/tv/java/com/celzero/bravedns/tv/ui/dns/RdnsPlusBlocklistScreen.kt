@@ -182,9 +182,13 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                 refreshState()
             }
             is AppDownloadManager.DownloadState.Error -> {
-                downloadError = s.reason
-                appDownloadManager.resetDownloadState()
-                refreshState()
+                if (s.type.isLocal()) {
+                    appDownloadManager.resetDownloadState()
+                } else {
+                    downloadError = s.reason
+                    appDownloadManager.resetDownloadState()
+                    refreshState()
+                }
             }
             else -> {}
         }
