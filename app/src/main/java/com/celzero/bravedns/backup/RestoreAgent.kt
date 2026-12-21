@@ -15,6 +15,7 @@
  */
 package com.celzero.bravedns.backup
 
+import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageInfo
@@ -346,6 +347,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                         )
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.w(
                     LOG_TAG_BACKUP_RESTORE,
@@ -368,6 +371,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             File(preserveDir, WG_RESTORE_MANIFEST_FILE)
                 .writeText(serializeWgRestoreManifest(manifest), Charsets.UTF_8)
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,

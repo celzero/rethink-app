@@ -42,6 +42,7 @@ import com.celzero.bravedns.wireguard.WgHopManager
 import com.celzero.bravedns.wireguard.WgInterface
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RouterStats
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1585,6 +1586,8 @@ object WireguardManager : KoinComponent {
                     deleteDirQuietly(preserveDir)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "performRestore: err restoring wg configs, ${e.message}", e)
         }
