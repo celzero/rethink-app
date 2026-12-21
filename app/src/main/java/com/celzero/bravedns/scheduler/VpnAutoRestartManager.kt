@@ -15,14 +15,19 @@
  */
 package com.celzero.bravedns.scheduler
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -32,10 +37,11 @@ import com.celzero.bravedns.receiver.NotificationActionReceiver
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
-import com.celzero.bravedns.ui.HomeScreenActivity
+import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
+import com.celzero.bravedns.util.Utilities
 import java.util.concurrent.TimeUnit
 
 /**
@@ -82,7 +88,10 @@ object VpnAutoRestartManager {
         FAILED_START_RESTRICTED
     }
 
-    /** Timestamp of the most recent [startVpn] attempt, guarded for cooldown enforcement. */
+    /** Serializes schedule state transitions, cancellation, token validation, and execution claims. */
+    private val scheduleLock = Any()
+
+    /** Monotonic timestamp of the most recent [startVpn] attempt, guarded for cooldown enforcement. */
     @Volatile internal var lastAttemptMs: Long = 0L
 
     // -------------------------------------------------------------------------
@@ -90,11 +99,13 @@ object VpnAutoRestartManager {
     // -------------------------------------------------------------------------
 
     internal var clockMs: () -> Long = defaultClockMs()
+    internal var monotonicClockMs: () -> Long = defaultMonotonicClockMs()
     internal var prepareVpn: (Context) -> Intent? = defaultPrepareVpn()
-    internal var startVpn: (Context) -> Unit = defaultStartVpn()
+    internal var hasLocalNetworkPermission: (Context) -> Boolean = defaultHasLocalNetworkPermission()
+    internal var startVpn: (Context) -> Boolean = defaultStartVpn()
     internal var hasTunnel: () -> Boolean = defaultHasTunnel()
     internal var isActivationRequested: () -> Boolean = defaultIsActivationRequested()
-    internal var enqueueUniqueWork: (Context, Int, Long) -> Unit = defaultEnqueueUniqueWork()
+    internal var enqueueUniqueWork: (Context, Int, Long) -> Boolean = defaultEnqueueUniqueWork()
     internal var cancelUniqueWork: (Context) -> Unit = defaultCancelUniqueWork()
     internal var showScheduledNotif: (Context, Long) -> Unit = defaultShowScheduledNotif()
     internal var showFallbackNotif: (Context) -> Unit = defaultShowFallbackNotif()
@@ -102,9 +113,13 @@ object VpnAutoRestartManager {
 
     /** Restores all test hooks and cooldown state to their production defaults. */
     internal fun resetTestHooks() {
-        lastAttemptMs = 0L
+        synchronized(scheduleLock) {
+            lastAttemptMs = 0L
+        }
         clockMs = defaultClockMs()
+        monotonicClockMs = defaultMonotonicClockMs()
         prepareVpn = defaultPrepareVpn()
+        hasLocalNetworkPermission = defaultHasLocalNetworkPermission()
         startVpn = defaultStartVpn()
         hasTunnel = defaultHasTunnel()
         isActivationRequested = defaultIsActivationRequested()
@@ -142,10 +157,14 @@ object VpnAutoRestartManager {
         persistentState: PersistentState,
         reason: String,
         userInitiated: Boolean
-    ): Long {
+    ): Long = synchronized(scheduleLock) {
         val durationMinutes = persistentState.vpnAutoRestartMinutes
         if (!shouldScheduleOnStop(reason, userInitiated, durationMinutes)) {
-            if (reason == "revoked" || durationMinutes <= 0) {
+            if (
+                reason == "revoked" ||
+                reason == "local-network-permission-denied" ||
+                durationMinutes <= 0
+            ) {
                 cancel(context, persistentState, reason)
             }
             return 0L
@@ -154,23 +173,36 @@ object VpnAutoRestartManager {
     }
 
     /**
-     * Persists a target timestamp [delayMinutes] from now, enqueues the unique WorkManager job,
-     * and posts the silent countdown status notification.
+     * Enqueues the unique WorkManager job, then persists a target timestamp [delayMinutes] from
+     * now and posts the silent ongoing countdown notification only if enqueue succeeds.
      *
-     * @return The scheduled epoch millis, or `0L` if [delayMinutes] <= 0.
+     * @return The scheduled epoch millis, or `0L` if [delayMinutes] <= 0 or enqueue fails.
      */
     fun schedule(
         context: Context,
         persistentState: PersistentState,
         delayMinutes: Int
-    ): Long {
+    ): Long = synchronized(scheduleLock) {
         if (delayMinutes <= 0) {
             cancel(context, persistentState, "disabled")
             return 0L
         }
         val scheduledAtMs = clockMs() + delayMinutes * 60_000L
+        val enqueued =
+            try {
+                enqueueUniqueWork(context, delayMinutes, scheduledAtMs)
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: enqueueUniqueWork failed: ${e.message}")
+                false
+            }
+        if (!enqueued) {
+            Logger.w(
+                LOG_TAG_VPN,
+                "VpnAutoRestartManager: skipping schedule persistence because enqueue failed"
+            )
+            return 0L
+        }
         persistentState.setVpnAutoRestartScheduledAtMs(scheduledAtMs)
-        enqueueUniqueWork(context, delayMinutes, scheduledAtMs)
         showScheduledNotif(context, scheduledAtMs)
         Logger.i(
             LOG_TAG_VPN,
@@ -182,19 +214,34 @@ object VpnAutoRestartManager {
     /**
      * Clears any persisted auto-restart timestamp, cancels pending WorkManager work, and dismisses
      * the auto-restart notification.
+     *
+     * When [expectedScheduledAtMs] > 0, the cancellation is rejected if the active schedule does
+     * not match, preventing stale notification actions from erasing a newer countdown.
+     *
+     * @return `true` if the cancel was applied, `false` if rejected as stale.
      */
     fun cancel(
         context: Context,
         persistentState: PersistentState,
-        reason: String = "manual"
-    ) {
-        val wasScheduled = persistentState.getVpnAutoRestartScheduledAtMs() > 0L
+        reason: String = "manual",
+        expectedScheduledAtMs: Long = 0L
+    ): Boolean = synchronized(scheduleLock) {
+        val currentScheduledAt = persistentState.getVpnAutoRestartScheduledAtMs()
+        if (expectedScheduledAtMs > 0L && currentScheduledAt != expectedScheduledAtMs) {
+            Logger.i(
+                LOG_TAG_VPN,
+                "VpnAutoRestartManager: ignoring stale cancel (reason=$reason, expected=$expectedScheduledAtMs, current=$currentScheduledAt)"
+            )
+            return false
+        }
+        val wasScheduled = currentScheduledAt > 0L
         persistentState.setVpnAutoRestartScheduledAtMs(0L)
         cancelUniqueWork(context)
         cancelNotif(context)
         if (wasScheduled) {
             Logger.i(LOG_TAG_VPN, "VpnAutoRestartManager: cancelled auto-restart (reason=$reason)")
         }
+        return true
     }
 
     /**
@@ -207,7 +254,7 @@ object VpnAutoRestartManager {
         persistentState: PersistentState,
         newMinutes: Int,
         isVpnOn: Boolean
-    ) {
+    ) = synchronized(scheduleLock) {
         persistentState.vpnAutoRestartMinutes = newMinutes
         if (newMinutes <= 0) {
             cancel(context, persistentState, "setting_off")
@@ -245,59 +292,77 @@ object VpnAutoRestartManager {
         persistentState: PersistentState,
         expectedScheduledAtMs: Long = 0L
     ): RestartOutcome {
-        // 1. Check whether a schedule is still active
-        val currentScheduledAt = persistentState.getVpnAutoRestartScheduledAtMs()
-        if (currentScheduledAt <= 0L) {
-            cancelNotif(context)
-            return RestartOutcome.SKIPPED_CANCELLED
-        }
-
-        // 2. Reject stale workers superseded by a newer schedule without clearing the newer timestamp
-        if (expectedScheduledAtMs > 0L && currentScheduledAt != expectedScheduledAtMs) {
-            return RestartOutcome.SKIPPED_STALE
-        }
-
-        // 3. Consume the schedule and clear the countdown notification
-        persistentState.setVpnAutoRestartScheduledAtMs(0L)
-        cancelNotif(context)
-
-        // 4. Verify the preference is still enabled
-        if (persistentState.vpnAutoRestartMinutes <= 0) {
-            return RestartOutcome.SKIPPED_DISABLED
-        }
-
-        // 5. Avoid restarting if the VPN is already running or requested
-        if (hasTunnel() || isActivationRequested()) {
-            return RestartOutcome.SKIPPED_ALREADY_ACTIVE
-        }
-
-        // 6. Enforce cooldown between consecutive restart attempts
-        val now = clockMs()
-        if (lastAttemptMs > 0L && (now - lastAttemptMs) in 0 until MIN_COOLDOWN_MS) {
-            return RestartOutcome.SKIPPED_COOLDOWN
-        }
-
-        // 7. Verify VPN consent / Always-On lockdown / device support
-        val prepareIntent =
-            try {
-                prepareVpn(context)
-            } catch (_: NullPointerException) {
-                return RestartOutcome.ABORTED_UNSUPPORTED
-            } catch (_: IllegalStateException) {
-                return RestartOutcome.ABORTED_LOCKDOWN
+        synchronized(scheduleLock) {
+            // 1. Check whether a schedule is still active
+            val currentScheduledAt = persistentState.getVpnAutoRestartScheduledAtMs()
+            if (currentScheduledAt <= 0L) {
+                cancelNotif(context)
+                return RestartOutcome.SKIPPED_CANCELLED
             }
-        if (prepareIntent != null) {
-            showFallbackNotif(context)
-            return RestartOutcome.ABORTED_NEEDS_PERMISSION
+
+            // 2. Reject stale workers superseded by a newer schedule without clearing the newer timestamp
+            if (expectedScheduledAtMs > 0L && currentScheduledAt != expectedScheduledAtMs) {
+                return RestartOutcome.SKIPPED_STALE
+            }
+
+            // 3. Consume the schedule and clear the countdown notification
+            persistentState.setVpnAutoRestartScheduledAtMs(0L)
+            cancelNotif(context)
+
+            // 4. Verify the preference is still enabled
+            if (persistentState.vpnAutoRestartMinutes <= 0) {
+                return RestartOutcome.SKIPPED_DISABLED
+            }
+
+            // 5. Avoid restarting if the VPN is already running or requested
+            if (hasTunnel() || isActivationRequested()) {
+                return RestartOutcome.SKIPPED_ALREADY_ACTIVE
+            }
+
+            // 6. Enforce cooldown between consecutive restart attempts using a monotonic clock
+            val nowMono = monotonicClockMs()
+            if (lastAttemptMs > 0L && (nowMono - lastAttemptMs) in 0 until MIN_COOLDOWN_MS) {
+                return RestartOutcome.SKIPPED_COOLDOWN
+            }
+
+            // 7. Verify VPN consent / Always-On lockdown / device support / API 37 local network grant
+            val prepareIntent =
+                try {
+                    prepareVpn(context)
+                } catch (_: NullPointerException) {
+                    return RestartOutcome.ABORTED_UNSUPPORTED
+                } catch (_: IllegalStateException) {
+                    return RestartOutcome.ABORTED_LOCKDOWN
+                }
+            if (prepareIntent != null) {
+                showFallbackNotif(context)
+                return RestartOutcome.ABORTED_NEEDS_PERMISSION
+            }
+            if (!hasLocalNetworkPermission(context)) {
+                Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: local network permission missing")
+                showFallbackNotif(context)
+                return RestartOutcome.ABORTED_NEEDS_PERMISSION
+            }
+
+            // Record monotonic attempt timestamp before releasing the lock to call startVpn
+            lastAttemptMs = nowMono
         }
 
-        // 8. Attempt to start the VPN service; post tap-to-restart fallback if OS restricts it
-        lastAttemptMs = now
-        try {
-            startVpn(context)
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: startVpn failed: ${e.message}")
-            showFallbackNotif(context)
+        // 8. Attempt to start the VPN service outside scheduleLock; post tap-to-restart fallback if restricted
+        val started =
+            try {
+                startVpn(context)
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: startVpn failed: ${e.message}")
+                false
+            }
+        if (!started) {
+            Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: startVpn returned false")
+            synchronized(scheduleLock) {
+                if (persistentState.getVpnAutoRestartScheduledAtMs() <= 0L) {
+                    showFallbackNotif(context)
+                }
+            }
             return RestartOutcome.FAILED_START_RESTRICTED
         }
 
@@ -311,9 +376,27 @@ object VpnAutoRestartManager {
 
     private fun defaultClockMs(): () -> Long = { System.currentTimeMillis() }
 
+    private fun defaultMonotonicClockMs(): () -> Long = { SystemClock.elapsedRealtime() }
+
     private fun defaultPrepareVpn(): (Context) -> Intent? = { VpnService.prepare(it) }
 
-    private fun defaultStartVpn(): (Context) -> Unit = {
+    private fun defaultHasLocalNetworkPermission(): (Context) -> Boolean = { ctx ->
+        if (Utilities.isAtleast37()) {
+            checkLocalNetworkPermission(ctx)
+        } else {
+            true
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+    private fun checkLocalNetworkPermission(ctx: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            ctx,
+            Manifest.permission.ACCESS_LOCAL_NETWORK
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun defaultStartVpn(): (Context) -> Boolean = {
         VpnController.start(it, autoAttempt = true)
     }
 
@@ -323,7 +406,7 @@ object VpnAutoRestartManager {
         VpnController.state().activationRequested
     }
 
-    private fun defaultEnqueueUniqueWork(): (Context, Int, Long) -> Unit =
+    private fun defaultEnqueueUniqueWork(): (Context, Int, Long) -> Boolean =
         { ctx, delayMinutes, scheduledAtMs ->
             try {
                 val req =
@@ -340,8 +423,10 @@ object VpnAutoRestartManager {
                         ExistingWorkPolicy.REPLACE,
                         req
                     )
+                true
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: enqueueUniqueWork failed: ${e.message}")
+                false
             }
         }
 
@@ -365,18 +450,20 @@ object VpnAutoRestartManager {
                     PendingIntent.getActivity(
                         ctx,
                         Constants.NOTIF_ID_VPN_AUTO_RESTART,
-                        Intent(ctx, HomeScreenActivity::class.java),
+                        Intent(ctx, AppLockActivity::class.java),
                         immutablePendingIntentFlags()
                     )
                 val restartNowIntent =
-                    PendingIntent.getBroadcast(
+                    PendingIntent.getActivity(
                         ctx,
                         Constants.NOTIF_ID_VPN_AUTO_RESTART + 1,
-                        Intent(ctx, NotificationActionReceiver::class.java).apply {
+                        Intent(ctx, AppLockActivity::class.java).apply {
                             putExtra(
                                 Constants.NOTIFICATION_ACTION,
                                 Constants.NOTIF_ACTION_RESTART_VPN_NOW
                             )
+                            putExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS, scheduledAtMs)
+                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                         },
                         immutablePendingIntentFlags()
                     )
@@ -389,6 +476,7 @@ object VpnAutoRestartManager {
                                 Constants.NOTIFICATION_ACTION,
                                 Constants.NOTIF_ACTION_CANCEL_AUTO_RESTART
                             )
+                            putExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS, scheduledAtMs)
                         },
                         immutablePendingIntentFlags()
                     )
@@ -398,6 +486,7 @@ object VpnAutoRestartManager {
                         .setContentTitle("VPN auto-restart scheduled")
                         .setContentText("RethinkDNS will restart in $remainingText")
                         .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .setOngoing(true)
                         .setSilent(true)
                         .setOnlyAlertOnce(true)
                         .setContentIntent(openIntent)
@@ -420,7 +509,7 @@ object VpnAutoRestartManager {
                     PendingIntent.getActivity(
                         ctx,
                         Constants.NOTIF_ID_VPN_AUTO_RESTART,
-                        Intent(ctx, HomeScreenActivity::class.java),
+                        Intent(ctx, AppLockActivity::class.java),
                         immutablePendingIntentFlags()
                     )
                 val notif =

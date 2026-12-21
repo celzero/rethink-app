@@ -96,6 +96,7 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.service.WireguardManager.WG_UPTIME_THRESHOLD
+import com.celzero.bravedns.ui.HomeScreenActivity
 import com.celzero.bravedns.ui.activity.AlertsActivity
 import com.celzero.bravedns.ui.activity.AppInfoActivity
 import com.celzero.bravedns.ui.activity.AppListActivity
@@ -750,15 +751,20 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     private fun updateAutoRestartBannerUi() {
         if (!isAdded || view == null) return
-        val remainingMs = VpnAutoRestartManager.getRemainingMs(persistentState)
+        val scheduledAtMs = persistentState.getVpnAutoRestartScheduledAtMs()
         val vpnInactive = !VpnController.hasTunnel() && !VpnController.state().activationRequested
-        if (vpnInactive && remainingMs > 0L) {
+        if (vpnInactive && scheduledAtMs > 0L) {
+            val remainingMs = VpnAutoRestartManager.getRemainingMs(persistentState)
             b.fhsAutoRestartBanner.visibility = View.VISIBLE
             b.fhsAutoRestartTxt.text =
-                getString(
-                    R.string.hsf_auto_restart_banner_text,
-                    VpnAutoRestartManager.formatRemainingShort(remainingMs)
-                )
+                if (remainingMs > 0L) {
+                    getString(
+                        R.string.hsf_auto_restart_banner_text,
+                        VpnAutoRestartManager.formatRemainingShort(remainingMs)
+                    )
+                } else {
+                    getString(R.string.hsf_auto_restart_banner_overdue_text)
+                }
             startAutoRestartTicker()
         } else {
             b.fhsAutoRestartBanner.visibility = View.GONE
@@ -2881,6 +2887,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         updateAutoRestartBannerUi()
         handleShimmer()
         maybeAutoStartVpn()
+        handlePendingAutoRestartNow()
         updateCardsUi()
         refreshTopAppsHistogram(force = true)
         syncDnsStatus()
@@ -3282,6 +3289,33 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         } else {
             intent.putExtra(Constants.VIEW_PAGER_SCREEN_TO_LOAD, screenToLoad)
             startActivity(intent)
+        }
+    }
+
+    internal fun handlePendingAutoRestartNow() {
+        if (!isAdded) return
+        val token = (activity as? HomeScreenActivity)?.consumePendingAutoRestartNow() ?: return
+        if (token <= 0L) {
+            Logger.w(LOG_TAG_VPN, "Ignoring untagged restart-now action")
+            return
+        }
+        val cancelled =
+            VpnAutoRestartManager.cancel(
+                requireContext(),
+                persistentState,
+                "notif_restart_now",
+                token
+            )
+        if (!cancelled) {
+            Logger.i(
+                LOG_TAG_VPN,
+                "Ignoring stale restart-now action (token=$token, active=${persistentState.getVpnAutoRestartScheduledAtMs()})"
+            )
+            return
+        }
+        updateAutoRestartBannerUi()
+        if (!VpnController.hasTunnel()) {
+            prepareAndStartVpn()
         }
     }
 

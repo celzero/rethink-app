@@ -950,6 +950,7 @@
     <string name="hsf_chip_appearance" translatable="true">Theme: %1$s</string>
     <string name="hsf_pause_vpn_failure" translatable="true">Cannot pause: Rethink not active</string>
     <string name="hsf_auto_restart_banner_text" translatable="true">VPN auto-restarts in %1$s</string>
+    <string name="hsf_auto_restart_banner_overdue_text" translatable="true">VPN auto-restart pending…</string>
     <string name="hsf_auto_restart_cancelled_toast" translatable="true">VPN auto-restart cancelled</string>
 
     <string name="lbl_battery_optimization" translatable="true">Battery optimization</string>
