@@ -551,4 +551,88 @@ class BackupRestoreAtomicityTest {
         assertFalse(restored)
         verify(exactly = 0) { agent.restoreDatabaseFile(any()) }
     }
+
+    @Test
+    fun `RestoreAgent restoreSharedPreferencesFromFile returns false when editor commit fails`() {
+        val agent = buildRestoreAgent()
+        val tempDir = tempFolder.newFolder("prefs_commit_fail")
+        writeSerializedPrefs(
+            File(tempDir, BackupHelper.SHARED_PREFS_BACKUP_FILE_NAME),
+            hashMapOf("k" to "v")
+        )
+
+        val failingEditor = mockk<android.content.SharedPreferences.Editor>(relaxed = true)
+        every { failingEditor.commit() } returns false
+        val failingPrefs = mockk<android.content.SharedPreferences>(relaxed = true)
+        every { failingPrefs.edit() } returns failingEditor
+
+        io.mockk.mockkStatic(PreferenceManager::class)
+        every { PreferenceManager.getDefaultSharedPreferences(any()) } returns failingPrefs
+
+        assertFalse(agent.restoreSharedPreferencesFromFile(tempDir))
+        verify(exactly = 1) { failingEditor.commit() }
+    }
+
+    @Test
+    fun `BackupAgent snapshotDatabaseFallback accepts PERSIST-mode journal with zeroed header`() {
+        val dbName = "fallback_persist_ok_test.db"
+        val dbFile = context.getDatabasePath(dbName).apply {
+            parentFile?.mkdirs()
+            writeText("persist-sqlite-bytes")
+        }
+        File("${dbFile.path}-wal").delete()
+        val journalFile = File("${dbFile.path}-journal").apply {
+            writeBytes(ByteArray(512))
+        }
+        val dest = File(tempFolder.root, dbName)
+        val sqliteDb = mockk<SupportSQLiteDatabase>(relaxed = true)
+        every { sqliteDb.query(any<SupportSQLiteQuery>()) } answers {
+            MatrixCursor(arrayOf("busy", "log", "checkpointed")).apply {
+                addRow(arrayOf(0, 0, 0))
+            }
+        }
+        val dbStub = mockk<AppDatabase>(relaxed = true)
+        every { dbStub.openHelper.writableDatabase } returns sqliteDb
+
+        val agent = buildBackupAgent(File(tempFolder.root, "unused_persist.rbk").absolutePath)
+        val ok = agent.snapshotDatabaseFallback(dbStub, dbName, dest)
+
+        assertTrue(ok)
+        assertTrue(dest.exists())
+        assertEquals("persist-sqlite-bytes", dest.readText())
+        journalFile.delete()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `BackupAgent snapshotDatabaseFallback retries and fails when rollback journal header is active`() {
+        val dbName = "fallback_hot_journal_test.db"
+        val dbFile = context.getDatabasePath(dbName).apply {
+            parentFile?.mkdirs()
+            writeText("sqlite-content")
+        }
+        File("${dbFile.path}-wal").delete()
+        val journalFile = File("${dbFile.path}-journal").apply {
+            writeBytes(byteArrayOf(0xd9.toByte(), 0xd5.toByte(), 0x05, 0xf9.toByte(), 0x20, 0xa1.toByte(), 0x63, 0xd7.toByte()) + ByteArray(64))
+        }
+        val dest = File(tempFolder.root, dbName)
+        val sqliteDb = mockk<SupportSQLiteDatabase>(relaxed = true)
+        every { sqliteDb.query(any<SupportSQLiteQuery>()) } answers {
+            MatrixCursor(arrayOf("busy", "log", "checkpointed")).apply {
+                addRow(arrayOf(0, 0, 0))
+            }
+        }
+        val dbStub = mockk<AppDatabase>(relaxed = true)
+        every { dbStub.openHelper.writableDatabase } returns sqliteDb
+
+        val agent = buildBackupAgent(File(tempFolder.root, "unused_hot_journal.rbk").absolutePath)
+        val ok = agent.snapshotDatabaseFallback(dbStub, dbName, dest)
+
+        assertFalse(ok)
+        assertFalse(dest.exists())
+        verify(exactly = 3) { sqliteDb.beginTransactionNonExclusive() }
+        verify(exactly = 3) { sqliteDb.endTransaction() }
+        journalFile.delete()
+        dbFile.delete()
+    }
 }

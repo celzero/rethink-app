@@ -397,5 +397,50 @@ class LocalBlocklistStasisTest {
             AppDownloadManager.DownloadState.Success(DownloadType.LOCAL) ==
                 AppDownloadManager.DownloadState.Success(DownloadType.REMOTE)
         )
+        assertFalse(
+            AppDownloadManager.DownloadState.Starting(DownloadType.LOCAL) ==
+                AppDownloadManager.DownloadState.Starting(DownloadType.REMOTE)
+        )
+        assertFalse(
+            AppDownloadManager.DownloadState.Downloading(40, DownloadType.LOCAL) ==
+                AppDownloadManager.DownloadState.Downloading(40, DownloadType.REMOTE)
+        )
+        assertFalse(
+            AppDownloadManager.DownloadState.Processing(DownloadType.LOCAL) ==
+                AppDownloadManager.DownloadState.Processing(DownloadType.REMOTE)
+        )
+    }
+
+    @Test
+    fun `RethinkBlocklistViewModel applyStamp recomputes from selectedFileTags after VPN restart instead of reusing stale modifiedStamp`() = runBlocking {
+        mockkObject(VpnController)
+        mockkObject(RethinkBlocklistManager)
+
+        val rdns = mockk<RDNS>(relaxed = true)
+        every { persistentState.localBlocklistStamp } returns "1:initial"
+        coEvery { VpnController.getRDNS(LOCAL) } returns rdns
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } returns listOf(1, 2)
+        coEvery { RethinkBlocklistManager.getTagsFromStamp("1:initial", LOCAL) } returns setOf(1, 2)
+        coEvery { RethinkBlocklistManager.getTagsFromStamp("", LOCAL) } returns emptySet()
+        coEvery { RethinkBlocklistManager.getStamp(setOf(1, 2), LOCAL) } returns "1:initial"
+        coEvery { RethinkBlocklistManager.getStamp(emptySet(), LOCAL) } returns ""
+
+        val vm = RethinkBlocklistViewModel(persistentState, appConfig)
+        vm.configure(LOCAL, "", "")
+        awaitCondition { vm.selectedFileTags.value == setOf(1, 2) }
+        assertEquals("1:initial", vm.modifiedStamp)
+
+        // VPN stops: user clears tags while local RDNS is unavailable (modifiedStamp stays stale non-empty)
+        coEvery { VpnController.getRDNS(LOCAL) } returns null
+        vm.updateSelectedFileTags(emptySet())
+        awaitCondition { vm.selectedFileTags.value == emptySet<Int>() }
+        assertEquals("1:initial", vm.modifiedStamp)
+
+        // VPN restarts: Apply must recompute from authoritative selectedFileTags (emptySet)
+        coEvery { VpnController.getRDNS(LOCAL) } returns rdns
+        assertTrue(vm.applyStamp())
+        assertEquals("", vm.modifiedStamp)
+        verify { persistentState.localBlocklistStamp = "" }
+        verify { persistentState.numberOfLocalBlocklists = 0 }
     }
 }

@@ -216,16 +216,19 @@ class RethinkBlocklistFragment :
                 hasBlocklist()
             }
             is AppDownloadManager.DownloadState.Starting -> {
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadStart()
                 b.lbDownloadProgress.isIndeterminate = true
             }
             is AppDownloadManager.DownloadState.Downloading -> {
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadStart()
                 b.lbDownloadProgress.isIndeterminate = false
                 b.lbDownloadProgress.progress = state.progress
                 b.lbDownloadBtn.text = getString(R.string.download_progress_format, getString(R.string.rt_download), state.progress)
             }
             is AppDownloadManager.DownloadState.Processing -> {
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadStart()
                 b.lbDownloadProgress.isIndeterminate = true
                 b.lbDownloadBtn.text = getString(R.string.notif_download_content_text)
@@ -234,6 +237,12 @@ class RethinkBlocklistFragment :
                 onDownloadSuccess(state.type)
             }
             is AppDownloadManager.DownloadState.Error -> {
+                if (state.type.isLocal() != viewModel.isLocal()) {
+                    // A different blocklist type failed (e.g. startup local recovery while
+                    // editing remote tags). Clear the sticky state without popping an error dialog.
+                    appDownloadManager.resetDownloadState()
+                    return
+                }
                 onDownloadFail(state.reason)
             }
         }

@@ -233,12 +233,21 @@ class RethinkBlocklistViewModel(
                 Logger.w(LOG_TAG_UI, "Apply: local RDNS unavailable; preserving stasis stamp and selections")
                 return@withContext false
             }
-            // update rethink stamp. Recompute from the authoritative selection
-            // set so that an empty `modifiedStamp` (caused by RDNS being briefly
-            // unavailable while toggling) does not discard the user's selections.
+            // Always recompute from the authoritative selection set so that a stale
+            // non-empty `modifiedStamp` (left over after toggling tags while RDNS was
+            // briefly unavailable) is never applied on retry after VPN restart.
             val tags = selectedFileTags.value ?: emptySet()
-            val stampToApply = if (modifiedStamp.isNotEmpty()) modifiedStamp
-            else RethinkBlocklistManager.getStamp(tags, type).also { modifiedStamp = it }
+            val recomputed = RethinkBlocklistManager.getStamp(tags, type)
+            val stampToApply = if (recomputed.isNotEmpty() || tags.isEmpty()) {
+                modifiedStamp = recomputed
+                recomputed
+            } else {
+                Logger.w(
+                    LOG_TAG_UI,
+                    "Apply: cannot encode ${tags.size} selected tags for ${type.name}; keeping previous modifiedStamp='${modifiedStamp.take(32)}'"
+                )
+                modifiedStamp
+            }
 
             if (stampToApply.isEmpty() && tags.isNotEmpty()) {
                 Logger.w(LOG_TAG_UI, "Apply: cannot encode ${tags.size} selected tags for ${type.name}; stamp stays empty")
