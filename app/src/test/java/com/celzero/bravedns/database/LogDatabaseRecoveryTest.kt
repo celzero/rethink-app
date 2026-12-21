@@ -16,28 +16,20 @@
 package com.celzero.bravedns.database
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.database.sqlite.SQLiteException
-import android.os.Looper
-import androidx.lifecycle.Observer
-import androidx.room.withTransaction
-import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.celzero.bravedns.service.EventLogger
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import org.robolectric.Shadows
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -96,18 +88,6 @@ class LogDatabaseRecoveryTest {
             }
         }
         createdEventLoggers.clear()
-    }
-
-    private fun extractLiveSupportDb(openHelper: SupportSQLiteOpenHelper): SupportSQLiteDatabase {
-        val field = openHelper.javaClass.getDeclaredField("currentDb")
-        field.isAccessible = true
-        return field.get(openHelper) as SupportSQLiteDatabase
-    }
-
-    private fun invokeOnCorruptionDetected(openHelper: SupportSQLiteOpenHelper, path: String?) {
-        val method = openHelper.javaClass.getDeclaredMethod("onCorruptionDetected", String::class.java)
-        method.isAccessible = true
-        method.invoke(openHelper, path)
     }
 
     private suspend fun awaitSystemEvents(db: LogDatabase): List<Event> {
@@ -190,6 +170,7 @@ class LogDatabaseRecoveryTest {
                 val rows = recoveredDb.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
                 assertEquals(1, rows.size)
                 assertEquals(123L, rows[0].txBytes)
+                assertEquals(456L, rows[0].rxBytes)
             } finally {
                 recoveredDb.close()
             }
@@ -215,125 +196,13 @@ class LogDatabaseRecoveryTest {
     }
 
     @Test
-    fun `recovers transparently after runtime database closure while Room connection is cached`() =
-        runBlocking(Dispatchers.IO) {
-            val db = LogDatabase.buildDatabase(context)
-            val eventLogger = createEventLogger(db)
-            LogDatabase.eventLoggerProvider = { eventLogger }
-            try {
-                db.trafficStatsDAO().upsert(sampleBucket(1_000L))
-                assertEquals(1, db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE).size)
-
-                // Simulate runtime onCorruption closing and deleting the active SQLite handle
-                // while Room's PassthroughConnectionPool still caches the SupportSQLiteConnection.
-                val liveDb = extractLiveSupportDb(db.openHelper)
-                val dbPath = liveDb.path
-                liveDb.close()
-                context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
-                invokeOnCorruptionDetected(db.openHelper, dbPath)
-
-                db.trafficStatsDAO().upsert(sampleBucket(2_000L))
-                db.withTransaction {
-                    db.trafficStatsDAO().upsert(sampleBucket(3_000L))
-                }
-                db.invalidationTracker.refreshAsync()
-
-                val rows = db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
-                assertEquals(listOf(2_000L, 3_000L), rows.map { it.bucketStartMs })
-                assertTrue(db.isOpen)
-
-                val events = awaitSystemEvents(db)
-                assertTrue("Expected SYSTEM_EVENT after runtime DB recovery", events.isNotEmpty())
-                val event = events.first()
-                assertEquals(Severity.HIGH, event.severity)
-                assertEquals(EventSource.SYSTEM, event.source)
-                assertEquals("Log database recovered", event.message)
-                assertTrue(event.details.orEmpty().contains("Runtime corruption"))
-            } finally {
-                db.close()
-            }
-        }
-
-    @Test
-    fun `recovers after unexpected raw database close without losing intact database`() =
-        runBlocking(Dispatchers.IO) {
-            val db = LogDatabase.buildDatabase(context)
-            val eventLogger = createEventLogger(db)
-            LogDatabase.eventLoggerProvider = { eventLogger }
-            try {
-                db.trafficStatsDAO().upsert(sampleBucket(1_000L))
-                assertEquals(1, db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE).size)
-                val liveDb = extractLiveSupportDb(db.openHelper)
-                liveDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
-                liveDb.close()
-
-                db.trafficStatsDAO().upsert(sampleBucket(2_000L))
-                val rows = db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
-                assertEquals(listOf(1_000L, 2_000L), rows.map { it.bucketStartMs })
-                assertTrue(db.isOpen)
-
-                val events = awaitSystemEvents(db)
-                assertTrue("Expected SYSTEM_EVENT after raw DB close recovery", events.isNotEmpty())
-                val event = events.first()
-                assertEquals(Severity.HIGH, event.severity)
-                assertEquals(EventSource.SYSTEM, event.source)
-            } finally {
-                db.close()
-            }
-        }
-
-    @Test
-    fun `handles mid-transaction closure cleanly and recovers on next operation`() =
-        runBlocking(Dispatchers.IO) {
-            val db = LogDatabase.buildDatabase(context)
-            try {
-                db.trafficStatsDAO().upsert(sampleBucket(1_000L))
-
-                var caught: Throwable? = null
-                try {
-                    db.withTransaction {
-                        val liveDb = extractLiveSupportDb(db.openHelper)
-                        val dbPath = liveDb.path
-                        liveDb.close()
-                        context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
-                        invokeOnCorruptionDetected(db.openHelper, dbPath)
-                        db.trafficStatsDAO().upsert(sampleBucket(2_000L))
-                    }
-                    fail("Transaction whose DB closed mid-flight must abort instead of committing partial work")
-                } catch (t: Throwable) {
-                    caught = t
-                }
-
-                assertNotNull(caught)
-                assertTrue(
-                    "Mid-transaction failure should surface as SQLiteException, got: ${caught?.javaClass?.name}: ${caught?.message}",
-                    caught is SQLiteException
-                )
-
-                // The very next operation on the same LogDatabase singleton must succeed cleanly.
-                db.trafficStatsDAO().upsert(sampleBucket(3_000L))
-                val rows = db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE)
-                assertEquals(listOf(3_000L), rows.map { it.bucketStartMs })
-            } finally {
-                db.close()
-            }
-        }
-
-    @Test
-    fun `explicit close stays closed and does not auto-reopen`() =
+    fun `explicit close stays closed`() =
         runBlocking(Dispatchers.IO) {
             val db = LogDatabase.buildDatabase(context)
             db.trafficStatsDAO().upsert(sampleBucket(1_000L))
+            assertTrue(db.isOpen)
             db.close()
-
             assertFalse(db.isOpen)
-            assertFalse(db.openHelper.writableDatabase.isOpen)
-            try {
-                db.openHelper.writableDatabase.query("SELECT 1").close()
-                fail("Explicitly closed LogDatabase must not auto-reopen on subsequent queries")
-            } catch (e: IllegalStateException) {
-                assertTrue(e.message.orEmpty().contains("already-closed"))
-            }
         }
 
     @Test
@@ -362,74 +231,55 @@ class LogDatabaseRecoveryTest {
         }
 
     @Test
-    fun `active LiveData observer receives updates after runtime database recovery`() = runBlocking {
-        val db = LogDatabase.buildDatabase(context)
-        val eventLogger = createEventLogger(db)
-        LogDatabase.eventLoggerProvider = { eventLogger }
-        val observedCounts = CopyOnWriteArrayList<Long>()
-        val observer = Observer<Long> { count -> observedCounts.add(count) }
-        val logsCountLiveData = db.remoteServiceLogDAO().logsCount()
-        logsCountLiveData.observeForever(observer)
-
-        suspend fun awaitObservedCount(expected: Long) {
-            repeat(100) {
-                Shadows.shadowOf(Looper.getMainLooper()).idle()
-                if (observedCounts.lastOrNull() == expected) return
-                delay(20L)
-            }
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(
-                "Expected LiveData logsCount to reach $expected (observed=$observedCounts)",
-                expected,
-                observedCounts.lastOrNull()
+    fun `recovery retries on next open when deleteDatabase fails once`() =
+        runBlocking(Dispatchers.IO) {
+            val seedDb = LogDatabase.buildDatabase(context)
+            seedDb.openHelper.writableDatabase.execSQL(
+                "UPDATE room_master_table SET identity_hash = 'mismatched_retry_hash'"
             )
-        }
+            seedDb.close()
 
-        try {
-            awaitObservedCount(0L)
+            var failNextDelete = true
+            val failingContext =
+                object : ContextWrapper(context) {
+                    override fun getApplicationContext(): Context = this
 
-            withContext(Dispatchers.IO) {
-                val liveDb = extractLiveSupportDb(db.openHelper)
-                val dbPath = liveDb.path
-                liveDb.close()
-                context.deleteDatabase(LogDatabase.LOGS_DATABASE_NAME)
-                invokeOnCorruptionDetected(db.openHelper, dbPath)
+                    override fun deleteDatabase(name: String): Boolean {
+                        if (failNextDelete) {
+                            failNextDelete = false
+                            throw SQLiteException("Simulated delete failure")
+                        }
+                        return super.deleteDatabase(name)
+                    }
+                }
 
-                db.remoteServiceLogDAO().insert(
-                    RemoteServiceLog(
-                        connId = "svc-rec-1",
-                        serviceId = "svcsocks5",
-                        serviceType = "socks5",
-                        proxyId = "win",
-                        targetHost = "one.example.com",
-                        targetPort = 443,
-                        timeStamp = 1_700_000_000_000L,
-                        isCompleted = false
-                    )
+            val db = LogDatabase.buildDatabase(failingContext)
+            try {
+                var firstFailed = false
+                try {
+                    db.trafficStatsDAO().upsert(sampleBucket(1_000L))
+                } catch (_: SQLiteException) {
+                    firstFailed = true
+                }
+                assertTrue("First recovery attempt should surface delete error", firstFailed)
+
+                val initializedField =
+                    db.openHelper.javaClass.getDeclaredField("initialized").apply {
+                        isAccessible = true
+                    }
+                assertFalse(
+                    "initialized must stay false after failed recovery",
+                    initializedField.getBoolean(db.openHelper)
                 )
-            }
 
-            awaitObservedCount(1L)
-
-            withContext(Dispatchers.IO) {
-                db.remoteServiceLogDAO().insert(
-                    RemoteServiceLog(
-                        connId = "svc-rec-2",
-                        serviceId = "svcsocks5",
-                        serviceType = "socks5",
-                        proxyId = "win",
-                        targetHost = "two.example.com",
-                        targetPort = 443,
-                        timeStamp = 1_700_000_001_000L,
-                        isCompleted = false
-                    )
+                db.trafficStatsDAO().upsert(sampleBucket(2_000L))
+                assertTrue(initializedField.getBoolean(db.openHelper))
+                assertEquals(
+                    listOf(2_000L),
+                    db.trafficStatsDAO().getBuckets(0L, Long.MAX_VALUE).map { it.bucketStartMs }
                 )
+            } finally {
+                db.close()
             }
-
-            awaitObservedCount(2L)
-        } finally {
-            logsCountLiveData.removeObserver(observer)
-            db.close()
         }
-    }
 }

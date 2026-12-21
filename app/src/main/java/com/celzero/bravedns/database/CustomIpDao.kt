@@ -143,7 +143,10 @@ interface CustomIpDao {
     fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
         pairs.forEachIndexed { index, (oldUid, _) ->
             val tempUid = tempBase - index
-            updateUid(oldUid, tempUid)
+            insertOrReplaceWithNewUid(oldUid, tempUid)
+        }
+        pairs.map { it.first }.distinct().forEach { oldUid ->
+            deleteRulesByUid(oldUid)
         }
         pairs.forEachIndexed { index, (_, newUid) ->
             val tempUid = tempBase - index

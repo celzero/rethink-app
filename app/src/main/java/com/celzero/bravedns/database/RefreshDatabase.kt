@@ -265,10 +265,10 @@ internal constructor(
             val keptUids =
                 trackedApps
                     .asSequence()
-                    .filter { it !in packagesToDelete }
+                    .filter { it !in packagesToDelete && it !in packagesToTombstone }
                     .map { it.uid }
                     .toSet()
-            tombstonePackages(packagesToTombstone, action == ACTION_REFRESH_RESTORE || !canTombstone)
+            tombstonePackages(packagesToTombstone, action == ACTION_REFRESH_RESTORE || !canTombstone, keptUids)
             deletePackages(packagesToDelete, action == ACTION_REFRESH_RESTORE, keptUids)
             updateExistingPackagesIfNeeded(packagesToUpdate) // updated before addMissingPackages so vacated UIDs are freed
             addMissingPackages(packagesToAdd)
@@ -355,7 +355,8 @@ internal constructor(
 
     private suspend fun tombstonePackages(
         packagesToTombstone: Set<FirewallManager.AppInfoTuple>,
-        skipTombstone: Boolean
+        skipTombstone: Boolean,
+        keptUids: Set<Int> = emptySet()
     ) {
         if (skipTombstone) {
             // if restore, then no need to tombstone the app, delete should take care of it
@@ -373,11 +374,15 @@ internal constructor(
                     Logger.w(LOG_TAG_APP_DB, "tombstone app: ${it.packageName}, uid: ${it.uid}, ts: ${appInfo.tombstoneTs} is already tombstoned, no-op")
                     return@forEach
                 }
-                // mark the app as tombstone, only appInfo will be updated with tombstone ts
-                // all other rules will be updated with new uid (-1 * uid)
-                IpRulesManager.tombstoneRulesByUid(it.uid)
-                DomainRulesManager.tombstoneRulesByUid(it.uid)
-                ProxyManager.tombstoneApp(it.uid)
+                // mark the app as tombstone; preserve shared-UID rules/mappings if another
+                // package with the same UID remains installed
+                if (it.uid !in keptUids) {
+                    IpRulesManager.tombstoneRulesByUid(it.uid)
+                    DomainRulesManager.tombstoneRulesByUid(it.uid)
+                    ProxyManager.tombstoneApp(it.uid)
+                } else {
+                    Logger.i(LOG_TAG_APP_DB, "tombstonePackages: skipping shared-UID rule/proxy tombstone for ${it.packageName}, uid: ${it.uid}")
+                }
                 FirewallManager.tombstoneApp(it.uid, it.packageName, currentTime)
                 Logger.i(
                     LOG_TAG_APP_DB,
