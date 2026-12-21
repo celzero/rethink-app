@@ -41,6 +41,8 @@ interface WgHopMapDao {
 
     @Query("delete from WgHopMap where src = :src and hop = :hop") fun deleteBySrcAndHop(src: String, hop: String): Int
 
+    @Query("delete from WgHopMap where src = :proxyId or hop = :proxyId") fun deleteBySrcOrHop(proxyId: String)
+
     @Query("select * from WgHopMap where src = :src") fun getBySrc(src: String): WgHopMap?
 
     @Query("select * from WgHopMap where src like '$ID_RPN%'") fun getAllWgs(): List<WgHopMap>

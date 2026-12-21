@@ -82,6 +82,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
         // WireguardManager is a Kotlin object whose `by inject()` delegates resolve once and
         // cache the injected instances across test methods, so share these mocks.
         private val mockDb: WgConfigFilesRepository = mockk(relaxed = true)
+        private val mockWgHopMapDb: WgHopMapRepository = mockk(relaxed = true)
         private val mockContext: Context = mockk(relaxed = true)
         private val mockAppConfig: AppConfig = mockk(relaxed = true)
         private val mockPersistentState: PersistentState = mockk(relaxed = true)
@@ -113,7 +114,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
         Dispatchers.setMain(testDispatcher)
 
         filesDir = tempFolder.newFolder("app_files")
-        clearMocks(mockDb, mockContext, mockAppConfig, mockPersistentState)
+        clearMocks(mockDb, mockWgHopMapDb, mockContext, mockAppConfig, mockPersistentState)
 
         every { mockContext.applicationContext } returns mockContext
         every { mockContext.filesDir } returns filesDir
@@ -126,7 +127,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
                 single { mockDb }
                 single { mockContext }
                 single { mockAppConfig }
-                single { mockk<WgHopMapRepository>(relaxed = true) }
+                single { mockWgHopMapDb }
             })
         }
 
@@ -135,6 +136,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coEvery { mockDb.update(any()) } just Runs
         coEvery { mockDb.deleteConfig(any()) } just Runs
         coEvery { mockDb.disableConfig(any()) } just Runs
+        coEvery { mockWgHopMapDb.deleteBySrcOrHop(any()) } just Runs
 
         every { mockAppConfig.removeAllProxies() } just Runs
 
@@ -148,6 +150,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coEvery { VpnController.removeWireGuardProxy(any()) } just Runs
 
         mockBackendKeys()
+        runBlocking { WireguardManager.awaitInit() }
         clearWireguardManagerState()
     }
 
@@ -385,5 +388,96 @@ class WireguardPortabilityAndExportTest : KoinTest {
         assertNull("Blank content must return null", WgConfigExporter.generateQrBitmap("   "))
         val oversized = "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES + 1)
         assertNull("Oversized content must return null", WgConfigExporter.generateQrBitmap(oversized))
+    }
+
+    @Test
+    fun `WgConfigExporter encodes max 2953-byte pure ASCII payload without ECI overhead`() {
+        val maxAscii = "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES)
+        assertTrue(WgConfigExporter.isWithinQrLimit(maxAscii))
+        val bitmap = WgConfigExporter.generateQrBitmap(maxAscii, sizePx = 256)
+        assertNotNull("2953-byte pure ASCII payload must encode non-null QR bitmap", bitmap)
+
+        val overAscii = "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES + 1)
+        assertFalse(WgConfigExporter.isWithinQrLimit(overAscii))
+        assertNull(WgConfigExporter.generateQrBitmap(overAscii, sizePx = 256))
+    }
+
+    @Test
+    fun `WgConfigExporter accounts for UTF-8 ECI overhead on non-ASCII boundary`() {
+        // "é" encodes to 2 UTF-8 bytes; total 2951 UTF-8 bytes + 2-byte ECI overhead = 2953.
+        val maxNonAscii = "é" + "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES - 4)
+        assertEquals(2951, maxNonAscii.toByteArray(Charsets.UTF_8).size)
+        assertTrue(WgConfigExporter.isWithinQrLimit(maxNonAscii))
+        val bitmap = WgConfigExporter.generateQrBitmap(maxNonAscii, sizePx = 256)
+        assertNotNull("2951-byte non-ASCII payload must encode non-null QR bitmap", bitmap)
+
+        // Total 2952 UTF-8 bytes + 2-byte ECI overhead = 2954 > 2953.
+        val overNonAscii = "é" + "a".repeat(WgConfigExporter.MAX_QR_PAYLOAD_BYTES - 3)
+        assertEquals(2952, overNonAscii.toByteArray(Charsets.UTF_8).size)
+        assertFalse(WgConfigExporter.isWithinQrLimit(overNonAscii))
+        assertNull(WgConfigExporter.generateQrBitmap(overNonAscii, sizePx = 256))
+    }
+
+    @Test
+    fun `performRestore disables unmatched restored rows when temp dir has no conf files`() = runBlocking {
+        val activeEntry = WgConfigFiles(
+            id = 3,
+            name = "ActiveWithoutTemp",
+            configPath = "/data/user/0/com.other.pkg/files/wireguard/wg3.conf",
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = true,
+            useOnlyOnMetered = false
+        )
+        val inactiveEntry = WgConfigFiles(
+            id = 4,
+            name = "InactiveWithoutTemp",
+            configPath = "/data/user/0/com.other.pkg/files/wireguard/wg4.conf",
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(activeEntry, inactiveEntry)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 1) { mockDb.disableConfig(3) }
+        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
+        coVerify(exactly = 1) { mockDb.disableConfig(4) }
+        coVerify(exactly = 0) { VpnController.removeWireGuardProxy(4) }
+        coVerify(exactly = 0) { mockDb.deleteConfig(any()) }
+    }
+
+    @Test
+    fun `performRestore deleteOrphanedConfig calls deleteBySrcOrHop for missing conf entry`() = runBlocking {
+        val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
+        // Present an unrelated temp file so performRestore takes the per-entry orphan deletion path.
+        File(tempWgDir, "99.conf").writeText(sampleWgConfig)
+
+        val orphanedEntry = WgConfigFiles(
+            id = 8,
+            name = "OrphanedWg",
+            configPath = "/old/path/wg8.conf",
+            serverResponse = "",
+            isActive = false,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(orphanedEntry)
+
+        WireguardManager.performRestore()
+
+        val expectedProxyId = ProxyManager.ID_WG_BASE + 8
+        coVerify(exactly = 1) { mockDb.deleteConfig(8) }
+        coVerify(exactly = 1) { ProxyManager.removeProxyId(expectedProxyId) }
+        coVerify(exactly = 1) { WgHopManager.handleWgDelete(8) }
+        coVerify(exactly = 1) { mockWgHopMapDb.deleteBySrcOrHop(expectedProxyId) }
     }
 }

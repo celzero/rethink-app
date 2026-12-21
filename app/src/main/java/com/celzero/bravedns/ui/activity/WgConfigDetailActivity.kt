@@ -385,6 +385,7 @@ class WgConfigDetailActivity : BaseActivity(R.layout.activity_wg_detail) {
         prefillConfig(config)
         refreshHopStatus()
         if (persistentState.downloadIpInfo && mapping?.isActive == true && VpnController.hasTunnel()) {
+            b.rowClientInfo.visibility = View.VISIBLE
             resolveClientIps(configId)
         } else {
             b.shimmerClientInfo.stopShimmer()

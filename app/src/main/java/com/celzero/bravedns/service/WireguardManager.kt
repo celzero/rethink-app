@@ -26,6 +26,7 @@ import com.celzero.bravedns.data.SsidItem
 import com.celzero.bravedns.database.WgConfigFiles
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.database.WgConfigFilesRepository
+import com.celzero.bravedns.database.WgHopMapRepository
 import com.celzero.bravedns.service.ProxyManager.ID_RPN_WIN
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
 import com.celzero.bravedns.util.Constants.Companion.WIREGUARD_FOLDER_NAME
@@ -39,6 +40,7 @@ import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RouterStats
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +54,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 object WireguardManager : KoinComponent {
 
     private val db: WgConfigFilesRepository by inject()
+    private val wgHopMapDb: WgHopMapRepository by inject()
     private val applicationContext: Context by inject()
     private val appConfig: AppConfig by inject()
     private val persistentState: PersistentState by inject()
@@ -85,14 +88,21 @@ object WireguardManager : KoinComponent {
     const val SEC_WARP_ID = 0
     const val SEC_WARP_NAME = "SEC_WARP"
 
+    private val initJob: Job
+
     init {
-        io {
+        initJob = CoroutineScope(Dispatchers.IO).launch {
             try {
                 load(forceRefresh = false)
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_PROXY, "err loading wg configs during init: ${e.message}")
             }
         }
+    }
+
+    @VisibleForTesting
+    internal suspend fun awaitInit() {
+        initJob.join()
     }
 
     suspend fun load(forceRefresh: Boolean): Int = withContext(Dispatchers.IO) {
@@ -1388,7 +1398,16 @@ object WireguardManager : KoinComponent {
             }
 
             if (tempFiles.isEmpty()) {
-                Logger.w(LOG_TAG_PROXY, "performRestore: db has ${dbconfs.size} entries but no temp .conf files found, cannot restore")
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "performRestore: db has ${dbconfs.size} entries but no temp .conf files found, disabling unmatched restored configs"
+                )
+                dbconfs.forEach { c ->
+                    db.disableConfig(c.id)
+                    if (c.isActive) {
+                        VpnController.removeWireGuardProxy(c.id)
+                    }
+                }
                 return
             }
 
@@ -1404,9 +1423,11 @@ object WireguardManager : KoinComponent {
             val matchedFileNames = mutableSetOf<String>()
 
             suspend fun deleteOrphanedConfig(id: Int) {
+                val proxyId = ID_WG_BASE + id
                 db.deleteConfig(id)
-                ProxyManager.removeProxyId(ID_WG_BASE + id)
+                ProxyManager.removeProxyId(proxyId)
                 WgHopManager.handleWgDelete(id)
+                wgHopMapDb.deleteBySrcOrHop(proxyId)
             }
 
             dbconfs.forEach { c ->
