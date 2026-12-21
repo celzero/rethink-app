@@ -62,6 +62,7 @@ import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.SmartDnsEndpoint
 import com.celzero.bravedns.database.SmartDnsEndpointRepository
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.scheduler.VpnAutoRestartWorker
 import com.celzero.bravedns.service.AppUpdater
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.FirewallManager
@@ -72,6 +73,7 @@ import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.ui.activity.PauseActivity
 import com.celzero.bravedns.ui.activity.WelcomeActivity
+import com.celzero.bravedns.ui.fragment.HomeScreenFragment
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.ALPHA_UPDATE_CHECK_URL
@@ -144,6 +146,9 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
     // keep track of when app went to background
     private var appInBackground = false
 
+    // Token from an auto-restart notification "Restart now" tap awaiting HomeScreenFragment handling
+    private var pendingRestartNowToken: Long? = null
+
     // TODO - #324 - Usage of isDarkTheme() in all activities.
     private fun Context.isDarkThemeOn(): Boolean {
         return resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -202,6 +207,12 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         regenerateFirebaseTokenIfNeeded()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent()
+    }
+
     override fun onResume() {
         super.onResume()
         // if app is coming from background, don't reset the activity stack
@@ -253,6 +264,38 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
                 RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
                 rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE)
             }
+        } else if (
+            intent.getStringExtra(Constants.NOTIFICATION_ACTION) ==
+                Constants.NOTIF_ACTION_RESTART_VPN_NOW
+        ) {
+            val token = intent.getLongExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS, 0L)
+            intent.removeExtra(Constants.NOTIFICATION_ACTION)
+            intent.removeExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS)
+            Logger.i(LOG_TAG_UI, "handleIntent: restart vpn now (token=$token)")
+            pendingRestartNowToken = token
+            dispatchPendingAutoRestartNow()
+        }
+    }
+
+    internal fun consumePendingAutoRestartNow(): Long? {
+        val token = pendingRestartNowToken
+        pendingRestartNowToken = null
+        return token
+    }
+
+    private fun dispatchPendingAutoRestartNow() {
+        val btmNavView = findViewById<BottomNavigationView>(R.id.nav_view)
+        val navHost =
+            supportFragmentManager.findFragmentById(R.id.fragment_container) as? NavHostFragment
+        val currentId = navHost?.navController?.currentDestination?.id
+        if (currentId != R.id.homeScreenFragment && btmNavView != null) {
+            btmNavView.selectedItemId = R.id.homeScreenFragment
+            return
+        }
+        val homeFragment =
+            navHost?.childFragmentManager?.primaryNavigationFragment as? HomeScreenFragment
+        if (homeFragment != null && homeFragment.isResumed) {
+            homeFragment.handlePendingAutoRestartNow()
         }
     }
 

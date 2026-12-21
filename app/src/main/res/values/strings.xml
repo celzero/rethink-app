@@ -384,6 +384,12 @@
     <string name="notification_action_stop_vpn" translatable="true">STOP</string>
     <string name="notification_action_dns_mode" translatable="true">DNS</string>
     <string name="notification_action_dns_firewall_mode" translatable="true">DNS + Firewall</string>
+    <string name="notif_auto_restart_title" translatable="true">VPN auto-restart scheduled</string>
+    <string name="notif_auto_restart_text" translatable="true">Rethink will restart at %1$s</string>
+    <string name="notif_auto_restart_action_now" translatable="true">Restart now</string>
+    <string name="notif_auto_restart_action_cancel" translatable="true">Cancel</string>
+    <string name="notif_auto_restart_fallback_title" translatable="true">VPN auto-restart needs attention</string>
+    <string name="notif_auto_restart_fallback_text" translatable="true">Tap to open Rethink and restart the VPN</string>
     <string name="dns_mode_info_title" translatable="true">DNS</string>
 
     <string name="firewall_rules" translatable="true">Network Rules</string>
@@ -670,6 +676,17 @@
     <string name="settings_autostart_bootup_heading" translatable="true">Auto-start on power-up (experimental)</string>
     <string name="settings_autostart_bootup_desc" translatable="true">On device power-up, start Rethink if it was running before shut down.</string>
 
+    <string name="settings_auto_restart_heading" translatable="true">Auto-restart VPN after shutoff</string>
+    <string name="settings_auto_restart_desc" translatable="true">Automatically restart VPN if stopped</string>
+    <string name="settings_auto_restart_dialog_title" translatable="true">Auto-restart VPN after</string>
+    <string name="settings_auto_restart_option_off" translatable="true">Off</string>
+    <string name="settings_auto_restart_option_15m" translatable="true">15 minutes</string>
+    <string name="settings_auto_restart_option_30m" translatable="true">30 minutes</string>
+    <string name="settings_auto_restart_option_1h" translatable="true">1 hour</string>
+    <string name="settings_auto_restart_option_2h" translatable="true">2 hours</string>
+    <string name="settings_auto_restart_option_4h" translatable="true">4 hours</string>
+    <string name="settings_auto_restart_option_8h" translatable="true">8 hours</string>
+
     <string name="settings_network_all_networks" translatable="true">Use all available networks</string>
     <string name="settings_network_all_networks_desc" translatable="true">When enabled, Rethink uses all available networks to connect to Internet. If not, it uses whichever network is deemed <i>active</i> by Android.</string>
 
@@ -932,6 +949,9 @@
 
     <string name="hsf_chip_appearance" translatable="true">Theme: %1$s</string>
     <string name="hsf_pause_vpn_failure" translatable="true">Cannot pause: Rethink not active</string>
+    <string name="hsf_auto_restart_banner_text" translatable="true">VPN auto-restarts in %1$s</string>
+    <string name="hsf_auto_restart_banner_overdue_text" translatable="true">VPN auto-restart pending…</string>
+    <string name="hsf_auto_restart_cancelled_toast" translatable="true">VPN auto-restart cancelled</string>
 
     <string name="lbl_battery_optimization" translatable="true">Battery optimization</string>
     <string name="battery_optimization_dialog_heading" translatable="true">Disable %1$s</string>

@@ -222,6 +222,8 @@ class Constants {
         const val NOTIF_ACTION_DB_CORRUPTED_CLEAR = "DB_CORRUPTED_CLEAR" // clear core tables and rebuild
         const val NOTIF_ACTION_DB_CORRUPTED_DISMISS = "DB_CORRUPTED_DISMISS" // dismiss db corruption notification
         const val NOTIF_ACTION_RETHINK_BLOCK_DISMISS = "RETHINK_BLOCK_DISMISS" // dismiss rethink block notification
+        const val NOTIF_ACTION_CANCEL_AUTO_RESTART = "RETHINK_CANCEL_AUTO_RESTART" // cancel scheduled vpn auto-restart
+        const val NOTIF_ACTION_RESTART_VPN_NOW = "RETHINK_RESTART_VPN_NOW" // restart vpn immediately from auto-restart notif
 
         // various notification intent extra name/values used part of notification's pending-intent
         const val NOTIF_INTENT_EXTRA_ACCESSIBILITY_NAME =
@@ -253,6 +255,7 @@ class Constants {
         const val NOTIF_ID_IAB_DEVICE_AUTH_ERROR = 0x401
 
         const val NOTIF_ID_RETHINK_BLOCK = 0x411
+        const val NOTIF_ID_VPN_AUTO_RESTART = 0x412
 
         // new app install intent extra name for uid. see RefreshDatabase#makeNewAppVpnIntent()
         const val NOTIF_INTENT_EXTRA_APP_UID = "NEW_APP_UID"

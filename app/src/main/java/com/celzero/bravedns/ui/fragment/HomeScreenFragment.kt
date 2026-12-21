@@ -82,6 +82,7 @@ import com.celzero.bravedns.databinding.ViewHomeLogsAppsBinding
 import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.DomainRulesManager
 import com.celzero.bravedns.service.EventLogger
@@ -95,6 +96,7 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.service.WireguardManager.WG_UPTIME_THRESHOLD
+import com.celzero.bravedns.ui.HomeScreenActivity
 import com.celzero.bravedns.ui.activity.AlertsActivity
 import com.celzero.bravedns.ui.activity.AppInfoActivity
 import com.celzero.bravedns.ui.activity.AppListActivity
@@ -148,6 +150,7 @@ import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -232,6 +235,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
     // pending revert of the header back to window totals after a bar tap
     private var topAppsHeaderRevertJob: Job? = null
+
+    // periodic 30s refresh of the auto-restart countdown banner while visible
+    private var autoRestartTickerJob: Job? = null
 
     // swipeable rules card: one page per universal rule type (firewall, IP,
     // domain); counts are pushed in by the rule-count LiveData observers
@@ -464,6 +470,16 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private fun initializeClickListeners() {
         setupFirewallRulesCard()
 
+        b.fhsAutoRestartCancelChip.setOnClickListener {
+            VpnAutoRestartManager.cancel(requireContext(), persistentState, "home_banner")
+            updateAutoRestartBannerUi()
+            showToastUiCentered(
+                requireContext(),
+                getString(R.string.hsf_auto_restart_cancelled_toast),
+                Toast.LENGTH_SHORT
+            )
+        }
+
         b.fhsCardAppsCv.setOnClickListener {
             Logger.v(LOG_TAG_UI, "$TAG: click event on apps card")
             startAppsActivity()
@@ -680,6 +696,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             syncDnsStatus()
             handleShimmer()
         }
+
+        persistentState.vpnAutoRestartScheduledAtLiveData.observe(viewLifecycleOwner) {
+            updateAutoRestartBannerUi()
+        }
     }
 
     /**
@@ -726,6 +746,45 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             btn.setTextColor(UIUtils.fetchColor(ctx, R.attr.invertedPrimaryTextColor))
             startBorderAnimation()
         }
+        updateAutoRestartBannerUi()
+    }
+
+    private fun updateAutoRestartBannerUi() {
+        if (!isAdded || view == null) return
+        val scheduledAtMs = persistentState.getVpnAutoRestartScheduledAtMs()
+        val vpnInactive = !VpnController.hasTunnel() && !VpnController.state().activationRequested
+        if (vpnInactive && scheduledAtMs > 0L) {
+            val remainingMs = VpnAutoRestartManager.getRemainingMs(persistentState)
+            b.fhsAutoRestartBanner.visibility = View.VISIBLE
+            b.fhsAutoRestartTxt.text =
+                if (remainingMs > 0L) {
+                    getString(
+                        R.string.hsf_auto_restart_banner_text,
+                        VpnAutoRestartManager.formatRemainingShort(remainingMs)
+                    )
+                } else {
+                    getString(R.string.hsf_auto_restart_banner_overdue_text)
+                }
+            startAutoRestartTicker()
+        } else {
+            b.fhsAutoRestartBanner.visibility = View.GONE
+            stopAutoRestartTicker()
+        }
+    }
+
+    private fun startAutoRestartTicker() {
+        if (autoRestartTickerJob?.isActive == true) return
+        autoRestartTickerJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive) {
+                kotlinx.coroutines.delay(30_000L)
+                updateAutoRestartBannerUi()
+            }
+        }
+    }
+
+    private fun stopAutoRestartTicker() {
+        autoRestartTickerJob?.cancel()
+        autoRestartTickerJob = null
     }
 
     /**
@@ -2825,8 +2884,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         super.onResume()
         isVpnActivated = VpnController.state().activationRequested
         updateMainButtonUi()
+        updateAutoRestartBannerUi()
         handleShimmer()
         maybeAutoStartVpn()
+        handlePendingAutoRestartNow()
         updateCardsUi()
         refreshTopAppsHistogram(force = true)
         syncDnsStatus()
@@ -3145,6 +3206,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         logsDotsHideJob = null
         topAppsHeaderRevertJob?.cancel()
         topAppsHeaderRevertJob = null
+        stopAutoRestartTicker()
         rulesPagerCallback?.let { b.fhsFirewallRulesPager.unregisterOnPageChangeCallback(it) }
         rulesPagerCallback = null
         // RecyclerView unregisters its AdapterDataObserver only on adapter
@@ -3227,6 +3289,33 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         } else {
             intent.putExtra(Constants.VIEW_PAGER_SCREEN_TO_LOAD, screenToLoad)
             startActivity(intent)
+        }
+    }
+
+    internal fun handlePendingAutoRestartNow() {
+        if (!isAdded) return
+        val token = (activity as? HomeScreenActivity)?.consumePendingAutoRestartNow() ?: return
+        if (token <= 0L) {
+            Logger.w(LOG_TAG_VPN, "Ignoring untagged restart-now action")
+            return
+        }
+        val cancelled =
+            VpnAutoRestartManager.cancel(
+                requireContext(),
+                persistentState,
+                "notif_restart_now",
+                token
+            )
+        if (!cancelled) {
+            Logger.i(
+                LOG_TAG_VPN,
+                "Ignoring stale restart-now action (token=$token, active=${persistentState.getVpnAutoRestartScheduledAtMs()})"
+            )
+            return
+        }
+        updateAutoRestartBannerUi()
+        if (!VpnController.hasTunnel()) {
+            prepareAndStartVpn()
         }
     }
 

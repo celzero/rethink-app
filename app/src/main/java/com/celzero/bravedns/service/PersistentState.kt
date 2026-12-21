@@ -135,6 +135,11 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         // memory-profile heap dumps. Empty when the user hasn't picked a location yet.
         const val MEMORY_PROFILE_DIR_URI = "memory_profile_dir_uri"
 
+        // VPN auto-restart preferences
+        const val VPN_AUTO_RESTART_MINUTES = "vpn_auto_restart_minutes"
+        const val VPN_AUTO_RESTART_SCHEDULED_AT_MS = "vpn_auto_restart_scheduled_at_ms"
+        const val DEFAULT_VPN_AUTO_RESTART_MINUTES = 0
+
         // Default custom LAN IPs for the VPN tunnel (used with the withDefault{} values
         // above and by restoreTunnelSettingsDefaults())
         private const val DEFAULT_LAN_GATEWAY_IPV4 = "10.111.222.1/24"
@@ -221,6 +226,14 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // whether the app must attempt to startup on reboot if it was running before shutdown
     var prefAutoStartBootUp by booleanPref("auto_start_on_boot").withDefault<Boolean>(true)
+
+    // duration in minutes after which the VPN should auto-restart when stopped by the user (0 = off)
+    var vpnAutoRestartMinutes by
+        intPref(VPN_AUTO_RESTART_MINUTES).withDefault<Int>(DEFAULT_VPN_AUTO_RESTART_MINUTES)
+
+    // epoch millis at which the pending VPN auto-restart is scheduled to fire (0L = none)
+    private var _vpnAutoRestartScheduledAtMs by
+        longPref(VPN_AUTO_RESTART_SCHEDULED_AT_MS).withDefault<Long>(0L)
 
     // user set preference whether firewall should block all connections when device is locked
     private var _blockWhenDeviceLocked by booleanPref("screen_state").withDefault<Boolean>(false)
@@ -539,6 +552,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     var orbotConnectionStatus: MutableLiveData<Boolean> = MutableLiveData()
     var vpnEnabledLiveData: MutableLiveData<Boolean> = MutableLiveData()
+    val vpnAutoRestartScheduledAtLiveData: MutableLiveData<Long> = MutableLiveData()
     var universalRulesCount: MutableLiveData<Int> = MutableLiveData()
     private val proxyStatus: MutableLiveData<Int> = MutableLiveData()
 
@@ -562,6 +576,13 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     fun getVpnEnabled(): Boolean {
         return _vpnEnabled
     }
+
+    fun setVpnAutoRestartScheduledAtMs(scheduledAtMs: Long) {
+        _vpnAutoRestartScheduledAtMs = scheduledAtMs
+        vpnAutoRestartScheduledAtLiveData.postValue(scheduledAtMs)
+    }
+
+    fun getVpnAutoRestartScheduledAtMs(): Long = _vpnAutoRestartScheduledAtMs
 
     fun setRemoteBlocklistCount(c: Int) {
         numberOfRemoteBlocklists = c

@@ -25,6 +25,8 @@ import android.widget.Toast
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.RefreshDatabase
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
+import com.celzero.bravedns.scheduler.VpnAutoRestartWorker
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.PersistentState
@@ -68,6 +70,16 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
             Constants.NOTIF_ACTION_DB_CORRUPTED_CLEAR -> clearCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_DB_CORRUPTED_DISMISS -> dismissCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_RETHINK_BLOCK_DISMISS -> dismissRethinkBlock(manager)
+            Constants.NOTIF_ACTION_CANCEL_AUTO_RESTART -> {
+                val expectedScheduledAtMs =
+                    intent.getLongExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS, 0L)
+                VpnAutoRestartManager.cancel(
+                    context,
+                    persistentState,
+                    "notif_cancel",
+                    expectedScheduledAtMs
+                )
+            }
         }
     }
 
