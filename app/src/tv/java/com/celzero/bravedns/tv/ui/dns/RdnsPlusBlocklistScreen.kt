@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
@@ -109,6 +110,10 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     val persistentState = koinInject<PersistentState>()
     val appScope = koinInject<CoroutineScope>()
     val scope = rememberCoroutineScope()
+    var isMounted by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        onDispose { isMounted = false }
+    }
 
     var downloadError by remember { mutableStateOf<String?>(null) }
     var applyError by remember { mutableStateOf<String?>(null) }
@@ -148,7 +153,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     // Selection state, decoded from the endpoint URL stamp on first Ready.
     val selectedTags = remember { mutableStateOf(setOf<Int>()) }
     var selectionInitialized by remember { mutableStateOf(false) }
-    val blocklistSerial = remember { Dispatchers.IO.limitedParallelism(1) }
+    val blocklistSerial = RdnsPlusBlocklistStore.serialDispatcher
     LaunchedEffect(uiState) {
         if (uiState is RdnsPlusUiState.Ready) {
             withContext(blocklistSerial) {
@@ -281,12 +286,10 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
             val tags = withContext(Dispatchers.Main) { selectedTags.value }
             val ok = RdnsPlusBlocklistStore.apply(tags, activateEndpoint = true)
             withContext(Dispatchers.Main) {
-                if (ok) {
+                persistentState.rdnsPlusApplyPending = !ok
+                if (isMounted && ok) {
                     dirty = false
                     applyError = null
-                    persistentState.rdnsPlusApplyPending = false
-                } else {
-                    persistentState.rdnsPlusApplyPending = true
                 }
             }
             ok
@@ -307,10 +310,12 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
             RdnsPlusBlocklistStore.ensureRethinkPlusActive()
             val tags = RdnsPlusBlocklistStore.toggle(row.pack.blocklistIds, selected)
             withContext(Dispatchers.Main) {
-                selectedTags.value = tags
-                dirty = true
-                applyError = null
                 persistentState.rdnsPlusApplyPending = true
+                if (isMounted) {
+                    selectedTags.value = tags
+                    dirty = true
+                    applyError = null
+                }
                 scheduleApply()
             }
         }

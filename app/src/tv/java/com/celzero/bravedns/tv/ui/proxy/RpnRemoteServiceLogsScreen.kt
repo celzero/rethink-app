@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
-import androidx.paging.cachedIn
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
@@ -88,6 +88,7 @@ import com.celzero.bravedns.util.Protocol
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -115,10 +116,18 @@ fun RpnRemoteServiceLogsScreen() {
     var selectedLog by remember { mutableStateOf<RemoteServiceLog?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    val activeCount by repository.activeCount().collectAsImmutableState(0)
-    val totalCount by repository.logsCount().collectAsImmutableState(0L)
+    val activeCountLiveData = remember(repository) { repository.activeCount() }
+    val totalCountLiveData = remember(repository) { repository.logsCount() }
+    val activeCount by activeCountLiveData.collectAsImmutableState(0)
+    val totalCount by totalCountLiveData.collectAsImmutableState(0L)
 
-    val pagedFlow = remember(filter, query, scope) {
+    var debouncedQuery by remember { mutableStateOf(query.trim()) }
+    LaunchedEffect(query) {
+        delay(250)
+        debouncedQuery = query.trim()
+    }
+
+    val pagedFlow = remember(filter, debouncedQuery) {
         Pager(
             config = PagingConfig(
                 pageSize = LIVEDATA_PAGE_SIZE,
@@ -126,11 +135,11 @@ fun RpnRemoteServiceLogsScreen() {
             ),
         ) {
             repository.getLogs(
-                query = query,
+                query = debouncedQuery,
                 onlyActive = filter.onlyActive,
                 servicePattern = filter.servicePattern,
             )
-        }.flow.cachedIn(scope)
+        }.flow
     }
     val items: LazyPagingItems<RemoteServiceLog> = pagedFlow.collectAsLazyPagingItems()
     val overlayVisible = selectedLog != null || showClearConfirm

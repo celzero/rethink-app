@@ -127,7 +127,10 @@ fun RpnRemoteServiceScreen(navController: NavController) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val persistentState = koinInject<PersistentState>()
     val remoteServiceLogRepository = koinInject<RemoteServiceLogRepository>()
-    val activeLogCount by remoteServiceLogRepository.activeCount().collectAsImmutableState(0)
+    val activeCountLiveData = remember(remoteServiceLogRepository) {
+        remoteServiceLogRepository.activeCount()
+    }
+    val activeLogCount by activeCountLiveData.collectAsImmutableState(0)
 
     var servers by remember { mutableStateOf<List<CountryConfig>>(emptyList()) }
     var modes by remember { mutableStateOf<Map<String, RemoteServiceMode>>(emptyMap()) }
@@ -343,7 +346,9 @@ fun RpnRemoteServiceScreen(navController: NavController) {
             val conflictMessage = withContext(Dispatchers.IO) {
                 val runningPorts = linkedMapOf<GoVpnAdapter.RemoteServiceKey, Int>()
                 VpnController.getActiveRemoteServices().forEach { (k, pair) ->
-                    if (stopFirst && k.serverKey == serverKey) return@forEach
+                    if (stopFirst && RemoteServiceConfig.normalizeServerKey(k.serverKey) == serverKey) {
+                        return@forEach
+                    }
                     val bound = pair.second.port.toIntOrNull()
                     if (bound != null && bound in RemoteServiceConfig.MIN_PORT..RemoteServiceConfig.MAX_PORT) {
                         runningPorts[k] = bound
@@ -585,7 +590,11 @@ fun RpnRemoteServiceScreen(navController: NavController) {
     }
 
     TvScreenScaffold(
-        title = stringResource(R.string.rpn_remote_service_title),
+        title = stringResource(
+            R.string.two_argument_space,
+            stringResource(R.string.rpn_remote_service_title),
+            stringResource(R.string.lbl_experimental),
+        ),
         subtitle = stringResource(R.string.tv_remote_svc_subtitle),
     ) {
         Box(
@@ -1425,7 +1434,7 @@ private fun RemoteServiceGlobalAuthDialog(
 ) {
     var authEnabled by rememberSaveable { mutableStateOf(persistentState.hasRemoteServiceGlobalAuth()) }
     var user by rememberSaveable { mutableStateOf(persistentState.getRemoteServiceGlobalUser()) }
-    var password by rememberSaveable { mutableStateOf(persistentState.getRemoteServiceGlobalPassword()) }
+    var password by remember { mutableStateOf(persistentState.getRemoteServiceGlobalPassword()) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 

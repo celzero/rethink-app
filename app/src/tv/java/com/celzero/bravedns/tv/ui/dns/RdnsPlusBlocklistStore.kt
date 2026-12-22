@@ -26,6 +26,8 @@ import com.celzero.bravedns.service.RethinkBlocklistManager
 import com.celzero.bravedns.service.RethinkBlocklistManager.RethinkBlocklistType
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Utilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -36,6 +38,9 @@ import org.koin.core.component.inject
  * Apply/Cancel step — every selection change is applied directly.
  */
 internal object RdnsPlusBlocklistStore : KoinComponent {
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal val serialDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private val appConfig by inject<AppConfig>()
     private val persistentState by inject<PersistentState>()

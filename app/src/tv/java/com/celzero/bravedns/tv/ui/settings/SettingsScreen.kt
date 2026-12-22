@@ -1771,7 +1771,6 @@ private suspend fun disableConflictingOptions(
     appConfig: AppConfig,
     persistentState: PersistentState,
 ) {
-    var proxiesRemoved = false
     for (check in checks) {
         if (!check.hasConflict) continue
         when (check.type) {
@@ -1784,17 +1783,8 @@ private suspend fun disableConflictingOptions(
                 val orbotType = AppConfig.ProxyType.of(appConfig.getOrbotProxyType())
                 appConfig.removeProxy(orbotType, AppConfig.ProxyProvider.ORBOT)
             }
-            LockdownCheckType.HTTP_PROXY -> {
+            LockdownCheckType.HTTP_PROXY ->
                 appConfig.removeProxy(AppConfig.ProxyType.HTTP, AppConfig.ProxyProvider.CUSTOM)
-                if (!proxiesRemoved) {
-                    val pt = AppConfig.ProxyType.of(appConfig.getProxyType())
-                    val pp = AppConfig.ProxyProvider.getProxyProvider(appConfig.getProxyProvider())
-                    if (pt != AppConfig.ProxyType.HTTP || pp != AppConfig.ProxyProvider.CUSTOM) {
-                        appConfig.removeProxy(pt, pp)
-                    }
-                    proxiesRemoved = true
-                }
-            }
             LockdownCheckType.SOCKS5 ->
                 appConfig.removeProxy(AppConfig.ProxyType.SOCKS5, AppConfig.ProxyProvider.CUSTOM)
             LockdownCheckType.ANTI_CENSORSHIP -> {

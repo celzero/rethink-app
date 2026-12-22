@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
@@ -48,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.paging.LoadState
-import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -97,7 +97,11 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     val persistentState = koinInject<PersistentState>()
     val appScope = koinInject<CoroutineScope>()
     val scope = rememberCoroutineScope()
-    val serialDispatcher = remember { Dispatchers.IO.limitedParallelism(1) }
+    val serialDispatcher = RdnsPlusBlocklistStore.serialDispatcher
+    var isMounted by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        onDispose { isMounted = false }
+    }
 
     var loadAttempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -303,7 +307,6 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     val pagingFlow = remember(debouncedQuery, selectedOnly, selectedSubgroups, loadAttempt) {
         RdnsAdvancedBlocklistStore
             .page(debouncedQuery, selectedOnly, selectedSubgroups)
-            .cachedIn(scope)
     }
     val rows = pagingFlow.collectAsLazyPagingItems()
 
@@ -316,16 +319,17 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
         result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         val applied = result.getOrNull() == true
         withContext(Dispatchers.Main) {
-            if (applied) {
-                dirty = false
-                applyError = null
-                RdnsAdvancedBlocklistStore.applyPending = false
-                if (successNotice != null) notice = successNotice
-            } else {
-                dirty = true
-                RdnsAdvancedBlocklistStore.applyPending = true
-                applyError = result.exceptionOrNull()?.message
-                    ?: context.getString(R.string.tv_rdns_saved_locally)
+            RdnsAdvancedBlocklistStore.applyPending = !applied
+            if (isMounted) {
+                if (applied) {
+                    dirty = false
+                    applyError = null
+                    if (successNotice != null) notice = successNotice
+                } else {
+                    dirty = true
+                    applyError = result.exceptionOrNull()?.message
+                        ?: context.getString(R.string.tv_rdns_saved_locally)
+                }
             }
         }
         return applied
