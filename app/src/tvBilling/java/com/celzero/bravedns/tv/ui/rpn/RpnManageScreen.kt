@@ -455,7 +455,7 @@ internal suspend fun buildManageUi(
     return withContext(Dispatchers.IO) {
         val sub = runCatching { repo.getCurrentSubscription() }.getOrNull()
         val data = RpnProxyManager.getSubscriptionData()
-        val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+        val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
         val tunnelExpiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
         val expiry = when {
             tunnelExpiry > 0L -> tunnelExpiry

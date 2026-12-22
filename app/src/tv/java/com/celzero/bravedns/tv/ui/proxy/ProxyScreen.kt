@@ -268,12 +268,17 @@ private fun summarizeActiveWgs(
     return context.getString(R.string.tv_proxy_wg_active_fmt, active.size, shown, more)
 }
 
-// Same three-state resolution as the phone's displayRpnUi().
+// Same state resolution as the phone's displayRpnUi().
 private suspend fun rpnStatusValue(context: Context): RpnStatusUi {
     val isEnabled = RpnProxyManager.isRpnEnabled()
     val hasValidSub = RpnProxyManager.hasValidSubscription()
+    val isExpiredSub = RpnProxyManager.hasExpiredSubscription()
     val isActive = RpnProxyManager.isRpnActive()
     return when {
+        isExpiredSub -> RpnStatusUi(
+            label = context.getString(R.string.lbl_expired),
+            isActive = false,
+        )
         isEnabled && isActive -> {
             val ccs = RpnProxyManager.getSelectedCCs()
                 .map { it.city.capitalizeWords() }

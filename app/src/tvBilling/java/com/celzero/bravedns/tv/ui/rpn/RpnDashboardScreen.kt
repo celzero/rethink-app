@@ -323,7 +323,11 @@ fun RpnDashboardScreen(navController: NavController) {
                     )
                     TvCompactShortcutCard(
                         icon = Icons.Filled.Hub,
-                        title = stringResource(R.string.tv_rpn_dash_remote_service),
+                        title = stringResource(
+                            R.string.two_argument_space,
+                            stringResource(R.string.tv_rpn_dash_remote_service),
+                            stringResource(R.string.lbl_experimental),
+                        ),
                         accent = TvColors.OnSurfaceVariant,
                         accentContainer = Color.Transparent,
                         onClick = { navController.navigate("proxy/rpn-remote-service") },
@@ -336,13 +340,15 @@ fun RpnDashboardScreen(navController: NavController) {
                         accentContainer = Color.Transparent,
                         onClick = { navController.navigate("rpn/stats") },
                     )
-                    TvCompactShortcutCard(
-                        icon = Icons.Filled.Speed,
-                        title = stringResource(R.string.tv_rpn_dash_ping),
-                        accent = TvColors.OnSurfaceVariant,
-                        accentContainer = Color.Transparent,
-                        onClick = { navController.navigate("rpn/ping") },
-                    )
+                    if (ui?.hasValidSubscription == true) {
+                        TvCompactShortcutCard(
+                            icon = Icons.Filled.Speed,
+                            title = stringResource(R.string.tv_rpn_dash_ping),
+                            accent = TvColors.OnSurfaceVariant,
+                            accentContainer = Color.Transparent,
+                            onClick = { navController.navigate("rpn/ping") },
+                        )
+                    }
                     TvCompactShortcutCard(
                         icon = Icons.Filled.SupportAgent,
                         title = stringResource(R.string.contact_support_title),
@@ -572,7 +578,7 @@ internal suspend fun buildDashboardUi(
 ): DashboardUi {
     return withContext(Dispatchers.IO) {
         val sub = runCatching { repo.getCurrentSubscription() }.getOrNull()
-        val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+        val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
         val tunnelExpiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
         val expiry = when {
             tunnelExpiry > 0L -> tunnelExpiry

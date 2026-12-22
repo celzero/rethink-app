@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.DataUsageSummary
 import com.celzero.bravedns.tv.ui.common.ActivitySlot
@@ -112,6 +113,23 @@ class HomeProxyAndActivityTest {
         assertEquals("Stopped", status.value)
         assertEquals("RPN", status.detail)
         assertEquals(TvColors.DisabledContent, status.dotColor)
+    }
+
+    @Test
+    fun expiredRpnReportsExpired() {
+        val status = resolveHomeProxyStatus(
+            isOn = true,
+            isPaused = false,
+            snapshot = ProxyRuntimeSnapshot(
+                rpnActive = false,
+                rpnSubscribed = false,
+                rpnExpired = true,
+            ),
+        )
+        assertEquals("Expired", status.value)
+        assertEquals("RPN", status.detail)
+        assertEquals(TvColors.Error, status.dotColor)
+        assertEquals(R.string.lbl_expired, status.valueRes)
     }
 
     @Test

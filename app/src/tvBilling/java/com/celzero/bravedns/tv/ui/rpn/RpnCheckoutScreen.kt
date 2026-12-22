@@ -550,17 +550,19 @@ private fun onSubscribeClicked(
     scope.launch {
         val (productId, planId) = selection
         val currentSubState = InAppBillingHandler.getSubscriptionState()
+        val forceResub = shouldForceResubscribe(vm.resubscribeMode, currentSubState)
         when (vm.selectedProductType.value) {
-            RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION ->
+            RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION -> {
+                if (forceResub) vm.markPurchaseFlowActive()
                 InAppBillingHandler.purchaseSubs(
                     act,
                     productId,
                     planId,
-                    forceResubscribe = shouldForceResubscribe(vm.resubscribeMode, currentSubState),
+                    forceResubscribe = forceResub,
                 )
+            }
             RethinkPlusViewModel.ProductTypeFilter.ONE_TIME -> {
-                val forceOneTime = vm.extendMode ||
-                    shouldForceResubscribe(vm.resubscribeMode, currentSubState)
+                val forceOneTime = vm.extendMode || forceResub
                 if (forceOneTime) vm.markPurchaseFlowActive()
                 Logger.vv(
                     LOG_IAB,

@@ -26,6 +26,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import com.celzero.bravedns.R
+import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.tv.ui.nav.tvComposable
@@ -144,6 +145,11 @@ private fun RpnHubScreen(navController: NavController) {
                     it !is SubscriptionStateMachineV2.SubscriptionState.Uninitialized
                 }
             }
+            if (!RpnProxyManager.getSubscriptionState().hasValidSubscription &&
+                !RpnProxyManager.hasExpiredSubscription()
+            ) {
+                InAppBillingHandler.awaitInitialPurchaseFetch(timeoutMs = 5_000L)
+            }
         }
         val target = withContext(Dispatchers.IO) { rpnHubDestination() }
         pending = false
@@ -162,7 +168,9 @@ private fun RpnHubScreen(navController: NavController) {
  * the full variant's location-first RPN experience), checkout otherwise.
  */
 internal fun rpnHubDestination(): String {
-    return if (RpnProxyManager.getSubscriptionState().hasValidSubscription) {
+    return if (RpnProxyManager.getSubscriptionState().hasValidSubscription ||
+        RpnProxyManager.hasExpiredSubscription()
+    ) {
         RPN_SERVERS_ROUTE
     } else {
         "rpn/checkout"

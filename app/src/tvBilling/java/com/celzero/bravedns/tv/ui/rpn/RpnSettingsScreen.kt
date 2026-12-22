@@ -326,7 +326,11 @@ fun RpnSettingsScreen(navController: NavController) {
                 onClick = { navController.navigate("proxy/rpn-bypass") },
             )
             RpnActionRow(
-                label = stringResource(R.string.tv_rpn_dash_remote_service),
+                label = stringResource(
+                    R.string.two_argument_space,
+                    stringResource(R.string.tv_rpn_dash_remote_service),
+                    stringResource(R.string.lbl_experimental),
+                ),
                 support = stringResource(R.string.tv_rpn_settings_remote_desc),
                 onClick = { navController.navigate("proxy/rpn-remote-service") },
             )

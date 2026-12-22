@@ -336,6 +336,7 @@ fun HomeScreen(navController: NavController? = null) {
                         }
                         val rpnActive = rpnSupported && RpnProxyManager.isRpnActive()
                         val rpnSub = rpnSupported && RpnProxyManager.hasValidSubscription()
+                        val rpnExpired = rpnSupported && RpnProxyManager.hasExpiredSubscription()
                         val rpnLocations = if (rpnActive) {
                             runCatching {
                                 RpnProxyManager.getSelectedCCs()
@@ -348,6 +349,7 @@ fun HomeScreen(navController: NavController? = null) {
                         ProxyRuntimeSnapshot(
                             rpnActive = rpnActive,
                             rpnSubscribed = rpnSub,
+                            rpnExpired = rpnExpired,
                             rpnLocations = rpnLocations,
                             wgNames = wgActive,
                             socks5Active = appConfig.isCustomSocks5Enabled(),
@@ -548,6 +550,7 @@ fun HomeScreen(navController: NavController? = null) {
 internal data class ProxyRuntimeSnapshot(
     val rpnActive: Boolean = false,
     val rpnSubscribed: Boolean = false,
+    val rpnExpired: Boolean = false,
     val rpnLocations: List<String> = emptyList(),
     val wgNames: List<String> = emptyList(),
     val socks5Active: Boolean = false,
@@ -617,6 +620,14 @@ internal fun resolveHomeProxyStatus(
             detail = activeLabels.joinToString(" · "),
             dotColor = if (primaryTunnel) TvColors.Success else TvColors.Info,
             valueRes = R.string.dns_connected_no_count,
+        )
+    }
+    if (snapshot.rpnExpired) {
+        return HomeProxyStatus(
+            value = "Expired",
+            detail = "RPN",
+            dotColor = TvColors.Error,
+            valueRes = R.string.lbl_expired,
         )
     }
     if (snapshot.rpnSubscribed) {

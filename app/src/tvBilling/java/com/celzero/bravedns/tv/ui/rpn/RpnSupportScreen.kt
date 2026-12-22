@@ -115,7 +115,11 @@ fun RpnSupportScreen() {
         value = withContext(Dispatchers.IO) {
             val sub = runCatching { subscriptionStatusDao.getCurrentSubscription() }.getOrNull()
             val subData = runCatching { RpnProxyManager.getSubscriptionData() }.getOrNull()
-            val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+            val deviceId = runCatching {
+                InAppBillingHandler.getStoredDeviceIdForCid(
+                    sub?.accountId?.ifBlank { null } ?: subData?.subscriptionStatus?.accountId
+                )
+            }.getOrDefault("")
             val tunnelExpiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
             val expiry = when {
                 tunnelExpiry > 0L -> tunnelExpiry
