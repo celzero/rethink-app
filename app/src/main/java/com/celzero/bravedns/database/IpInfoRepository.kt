@@ -22,6 +22,10 @@ class IpInfoRepository(private val dao: IpInfoDAO) {
         dao.insert(ipInfo)
     }
 
+    suspend fun insertReplaceAsync(ipInfo: IpInfo) {
+        dao.insertReplace(ipInfo)
+    }
+
     suspend fun getIpInfo(ip: String): IpInfo? {
         return dao.getIpInfo(ip)
     }

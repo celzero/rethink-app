@@ -72,6 +72,10 @@ class CoFactory<T>(
     fun close() {
         if (closed.compareAndSet(false, true)) {
             taskChannel.close()
+            while (true) {
+                val pending = taskChannel.tryReceive().getOrNull() ?: break
+                pending.reply.close()
+            }
             executor.shutdown()
         }
     }
@@ -116,8 +120,16 @@ class CoFactory<T>(
 
     private fun tasks() = io {
         for (task in taskChannel) {
-            val d = ioAsync(task.m)
-            task.reply.send(d)
+            var sent = false
+            try {
+                val d = ioAsync(task.m)
+                task.reply.send(d)
+                sent = true
+            } finally {
+                if (!sent) {
+                    task.reply.close()
+                }
+            }
         }
     }
 

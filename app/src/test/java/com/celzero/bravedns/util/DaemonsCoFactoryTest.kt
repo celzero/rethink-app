@@ -18,13 +18,18 @@ package com.celzero.bravedns.util
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class DaemonsCoFactoryTest {
@@ -90,6 +95,38 @@ class DaemonsCoFactoryTest {
             assertEquals("default", res)
         } finally {
             factory.close()
+        }
+    }
+
+    @Test
+    fun `closing while a task is in flight unblocks queued callers with default`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val executor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "test-queued-close").apply { isDaemon = true }
+        }
+        val factory = CoFactory("test-queued", "fallback", scope, executor)
+        try {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val first = async(Dispatchers.Default) {
+                factory.tryDispatch {
+                    entered.countDown()
+                    release.await(2, TimeUnit.SECONDS)
+                    "done"
+                }
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val queued = async(Dispatchers.Default) { factory.tryDispatch { "queued" } }
+            delay(50L)
+
+            factory.close()
+            release.countDown()
+
+            assertEquals("done", withTimeout(2_000L) { first.await() })
+            assertEquals("fallback", withTimeout(2_000L) { queued.await() })
+        } finally {
+            factory.close()
+            scope.cancel()
         }
     }
 }

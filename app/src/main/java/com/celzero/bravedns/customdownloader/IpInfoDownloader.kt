@@ -28,6 +28,10 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonSyntaxException
 import inet.ipaddr.IPAddressString
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
@@ -36,6 +40,7 @@ import org.koin.core.component.inject
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 
 object IpInfoDownloader: KoinComponent {
@@ -50,10 +55,12 @@ object IpInfoDownloader: KoinComponent {
     private const val COOL_DOWN_PERIOD_MILLIS: Long = 1 * 60 * 60 * 1000 // 1 hour
     private const val SECONDS_PER_MINUTE = 60
     private const val MILLIS_PER_SECOND = 1000
+    private val IP_INFO_TTL_MILLIS: Long = TimeUnit.DAYS.toMillis(15)
 
     // Max concurrent IP-info HTTP requests; keeps thread count bounded.
     private const val MAX_CONCURRENT_DOWNLOADS = 3
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // IPs whose download is currently in-flight; prevents duplicate concurrent fetches
     // for the same IP driven by rapid onSocketClosed() callbacks.
@@ -92,6 +99,11 @@ object IpInfoDownloader: KoinComponent {
         return newRetrofit
     }
 
+    private fun isStale(ipInfo: IpInfo): Boolean {
+        if (ipInfo.createdTs <= 0L) return true
+        return (System.currentTimeMillis() - ipInfo.createdTs) >= IP_INFO_TTL_MILLIS
+    }
+
     suspend fun fetchIpInfoIfRequired(ipToLookup: String) {
         if (!persistentState.downloadIpInfo) {
             return
@@ -118,12 +130,12 @@ object IpInfoDownloader: KoinComponent {
                 Logger.w(LOG_TAG_DOWNLOAD, "$TAG; ip-info db read failed: ${e.message}")
                 return
             }
-            if (ipInfo != null) {
+            if (ipInfo != null && !isStale(ipInfo)) {
                 Logger.vv(LOG_TAG_DOWNLOAD, "$TAG; already available, skip download")
                 return
             }
 
-            Logger.vv(LOG_TAG_DOWNLOAD, "$TAG; not present, proceed download...")
+            Logger.vv(LOG_TAG_DOWNLOAD, "$TAG; not present or stale, proceed download...")
             // Semaphore limits the total number of concurrent HTTP downloads so that
             // OkHttp's dispatcher cannot spin up unbounded threads from rapid socket-close events.
             downloadSemaphore.withPermit {
@@ -179,12 +191,12 @@ object IpInfoDownloader: KoinComponent {
                     Logger.i(LOG_TAG_DOWNLOAD, "$TAG; download failed: response body is null")
                     return false
                 }
-                val ipInfo = parseIpInfoFromJson(jsonResponse)
+                val ipInfo = parseIpInfoFromJson(jsonResponse, ipToLookup)
                 if (ipInfo == null) {
                     Logger.i(LOG_TAG_DOWNLOAD, "$TAG; download failed: ip is null")
                     return false
                 }
-                db.insertAsync(ipInfo)
+                db.insertReplaceAsync(ipInfo)
                 Logger.i(LOG_TAG_DOWNLOAD, "$TAG; download successful: $jsonResponse")
                 true
             } else {
@@ -222,16 +234,22 @@ object IpInfoDownloader: KoinComponent {
             Logger.w(LOG_TAG_DOWNLOAD, "$TAG; ip-info db read failed: ${e.message}")
             return null
         }
-        if (existing != null) return existing
+        if (existing != null) {
+            if (isStale(existing) && !inFlightIps.contains(ip)) {
+                refreshScope.launch { fetchIpInfoIfRequired(ip) }
+            }
+            return existing
+        }
 
         fetchIpInfoIfRequired(ip)
         return null
     }
 
-    private fun parseIpInfoFromJson(ipInfoJson: JsonObject): IpInfo? {
+    private fun parseIpInfoFromJson(ipInfoJson: JsonObject, ipToLookup: String): IpInfo? {
         try {
             val ipInfoJsonString = ipInfoJson.toString()
-            val ipInfo = Gson().fromJson(ipInfoJsonString, IpInfo::class.java)
+            val ipInfo = Gson().fromJson(ipInfoJsonString, IpInfo::class.java) ?: return null
+            ipInfo.ip = ipToLookup
             ipInfo.createdTs = System.currentTimeMillis()
             return ipInfo
         } catch (e: JsonSyntaxException) {
