@@ -32,6 +32,7 @@ import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -39,6 +40,7 @@ import io.mockk.mockkObject
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -329,5 +331,113 @@ class RethinkPlusViewModelTest {
         assertTrue(completed)
         assertFalse(foundValid)
         assertTrue(vm.uiState.value is SubscriptionUiState.Error)
+    }
+
+    @Test
+    fun `initializeBilling awaits purchase sync and skips product query when restored even if unavailable`() {
+        setOnline(true)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Initial
+        var restored = false
+        every { InAppBillingHandler.hasValidSubscription() } answers { restored }
+        coEvery { PipKeyManager.checkRpnAvailability(any()) } returns (false to "Unavailable")
+        coEvery { InAppBillingHandler.refreshPurchasesAwait(any(), any()) } coAnswers {
+            restored = true
+            stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Active
+            true
+        }
+
+        val vm = RethinkPlusViewModel(app)
+        vm.initializeBilling()
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (vm.uiState.value !is SubscriptionUiState.AlreadySubscribed &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue("Expected AlreadySubscribed, was ${vm.uiState.value}", vm.uiState.value is SubscriptionUiState.AlreadySubscribed)
+        coVerify(exactly = 1) { InAppBillingHandler.refreshPurchasesAwait(any(), any()) }
+        coVerify(exactly = 0) { InAppBillingHandler.queryProductDetailsWithTimeout() }
+        coVerify(exactly = 0) { PipKeyManager.checkRpnAvailability(any()) }
+    }
+
+    @Test
+    fun `onBillingConnected awaits purchase sync before querying products and emits AlreadySubscribed`() {
+        setOnline(true)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Initial
+        var restored = false
+        every { InAppBillingHandler.hasValidSubscription() } answers { restored }
+        val syncGate = CompletableDeferred<Unit>()
+        coEvery { InAppBillingHandler.refreshPurchasesAwait(any(), any()) } coAnswers {
+            syncGate.await()
+            restored = true
+            stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Active
+            true
+        }
+
+        val vm = RethinkPlusViewModel(app)
+        vm.onBillingConnected(true, "Connected")
+
+        assertTrue(vm.uiState.value is SubscriptionUiState.Loading)
+        coVerify(exactly = 0) { InAppBillingHandler.queryProductDetailsWithTimeout() }
+
+        syncGate.complete(Unit)
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (vm.uiState.value !is SubscriptionUiState.AlreadySubscribed &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue("Expected AlreadySubscribed, was ${vm.uiState.value}", vm.uiState.value is SubscriptionUiState.AlreadySubscribed)
+        coVerify(exactly = 1) { InAppBillingHandler.refreshPurchasesAwait(any(), any()) }
+        coVerify(exactly = 0) { InAppBillingHandler.queryProductDetailsWithTimeout() }
+    }
+
+    @Test
+    fun `late Active redirects from Ready in normal mode but stays Ready in extend and resubscribe modes`() {
+        setOnline(true)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Initial
+        every { InAppBillingHandler.hasValidSubscription() } returns false
+        coEvery { InAppBillingHandler.refreshPurchasesAwait(any(), any()) } returns true
+        coEvery { PipKeyManager.checkRpnAvailability(any()) } returns (true to "")
+
+        val normalVm = RethinkPlusViewModel(app)
+        normalVm.initializeBilling()
+        normalVm.setProducts(listOf(subscriptionProduct()))
+        assertTrue(normalVm.uiState.value is SubscriptionUiState.Ready)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Active
+        assertTrue("Expected AlreadySubscribed, was ${normalVm.uiState.value}", normalVm.uiState.value is SubscriptionUiState.AlreadySubscribed)
+
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Initial
+        val extendVm = RethinkPlusViewModel(app).apply { extendMode = true }
+        extendVm.initializeBilling()
+        extendVm.setProducts(listOf(oneTimeProduct()))
+        assertTrue(extendVm.uiState.value is SubscriptionUiState.Ready)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Active
+        assertTrue(extendVm.uiState.value is SubscriptionUiState.Ready)
+
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Initial
+        val resubVm = RethinkPlusViewModel(app).apply { resubscribeMode = true }
+        resubVm.initializeBilling()
+        resubVm.setProducts(listOf(subscriptionProduct()))
+        assertTrue(resubVm.uiState.value is SubscriptionUiState.Ready)
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Active
+        assertTrue(resubVm.uiState.value is SubscriptionUiState.Ready)
+    }
+
+    @Test
+    fun `resetInFlightPurchase redirects to AlreadySubscribed when valid sub exists despite loaded products`() {
+        stateFlow.value = SubscriptionStateMachineV2.SubscriptionState.Initial
+        every { InAppBillingHandler.hasValidSubscription() } returns false
+        val vm = RethinkPlusViewModel(app)
+        vm.setProducts(listOf(subscriptionProduct()))
+        assertTrue(vm.uiState.value is SubscriptionUiState.Ready)
+
+        every { InAppBillingHandler.hasValidSubscription() } returns true
+        vm.resetInFlightPurchase()
+        assertTrue(
+            "Expected AlreadySubscribed, was ${vm.uiState.value}",
+            vm.uiState.value is SubscriptionUiState.AlreadySubscribed
+        )
     }
 }

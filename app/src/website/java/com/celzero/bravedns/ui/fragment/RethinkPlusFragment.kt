@@ -46,6 +46,7 @@ import com.celzero.bravedns.iab.PurchaseConflictNotifier
 import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.ui.activity.CustomerSupportActivity
+import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.bottomsheet.DeviceAuthErrorBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.DeviceNotRegisteredBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.PurchaseConflictBottomSheet
@@ -759,8 +760,15 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
             val navController = findNavController()
             navController.navigate(R.id.action_switch_to_rethinkPlusDashboardFragment)
         } catch (_: IllegalStateException) {
-            Logger.w(Logger.LOG_IAB, "$TAG: no NavController found, finishing host activity")
-            if (isAdded) requireActivity().finish()
+            if (isAdded && activity is FragmentHostActivity && !parentFragmentManager.isStateSaved) {
+                Logger.i(Logger.LOG_IAB, "$TAG: no NavController; replacing with ServerSelectionFragment")
+                parentFragmentManager.beginTransaction()
+                    .replace(R.id.fragment_container, ServerSelectionFragment())
+                    .commit()
+            } else {
+                Logger.w(Logger.LOG_IAB, "$TAG: no NavController found, finishing host activity")
+                if (isAdded) requireActivity().finish()
+            }
         } catch (e: Exception) {
             Logger.e(Logger.LOG_IAB, "$TAG: navigation failed: ${e.message}", e)
             if (isAdded) requireActivity().finish()
@@ -791,12 +799,12 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
     }
 
     private fun initializeBilling() {
-        viewModel.initializeBilling()
         if (!InAppBillingHandler.isBillingClientSetup()) {
+            viewModel.initializeBilling()
             InAppBillingHandler.initiate(requireContext().applicationContext, this)
         } else {
             InAppBillingHandler.registerListener(this)
-            viewModel.onBillingConnected(true, "already connected")
+            viewModel.initializeBilling()
         }
     }
 
@@ -840,13 +848,17 @@ class RethinkPlusFragment : Fragment(R.layout.fragment_rethink_plus_premium),
                 val canMakePurchase = InAppBillingHandler.getSubscriptionState().canMakePurchase
                 val forceResub = viewModel.resubscribeMode && !canMakePurchase
                 when (viewModel.selectedProductType.value) {
-                    RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION ->
+                    RethinkPlusViewModel.ProductTypeFilter.SUBSCRIPTION -> {
+                        if (forceResub) {
+                            viewModel.markPurchaseFlowActive()
+                        }
                         InAppBillingHandler.purchaseSubs(
                             requireActivity(),
                             productId,
                             planId,
                             forceResubscribe = forceResub
                         )
+                    }
                     RethinkPlusViewModel.ProductTypeFilter.ONE_TIME -> {
                         // In extend/resubscribe mode the state machine stays in Active or Cancelled,
                         // so purchaseFlowActive would not be set via PurchaseInitiated.

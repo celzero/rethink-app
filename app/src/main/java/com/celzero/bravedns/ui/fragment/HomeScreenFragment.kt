@@ -601,7 +601,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             // RPN-owned cards (active or stopped-but-purchased) land on RPN
             // server selection unless another proxy is also active, in which
             // case the tap opens the combined proxy settings screen.
-            val isRpnOwned = RpnProxyManager.isRpnActive() || RpnProxyManager.hasValidSubscription()
+            val isRpnOwned = RpnProxyManager.isRpnActive() ||
+                RpnProxyManager.hasValidSubscription() ||
+                RpnProxyManager.hasExpiredSubscription()
             val isOtherProxyOn =
                 appConfig.isCustomSocks5Enabled() ||
                     appConfig.isCustomHttpProxyEnabled() ||
@@ -899,7 +901,10 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             // the health row can render the "Stopped" state instead of
             // collapsing the card to "proxy inactive".
             val isAnyProxyEnabled =
-                appConfig.isProxyEnabled() || RpnProxyManager.isRpnActive() || RpnProxyManager.hasValidSubscription()
+                appConfig.isProxyEnabled() ||
+                    RpnProxyManager.isRpnActive() ||
+                    RpnProxyManager.hasValidSubscription() ||
+                    RpnProxyManager.hasExpiredSubscription()
             Logger.vv(LOG_TAG_UI, "$TAG enableProxyCardIfNeeded: isAnyProxyEnabled=$isAnyProxyEnabled")
             if (isAnyProxyEnabled) {
                 showProxyActiveIndicator()
@@ -1017,7 +1022,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
         if (resId != -1) {
             startProxyStatePolling(resId)
         } else if (view != null && isAdded) {
-            if (RpnProxyManager.hasValidSubscription()) {
+            if (RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription()) {
                 startProxyStatePolling(R.string.rpn_title)
             } else {
                 showProxyInactive()
@@ -1236,7 +1241,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
                     if (isOrbot) add(getString(R.string.orbot))
                 }
 
-                val isRpnStopped = RpnProxyManager.hasValidSubscription() && !RpnProxyManager.isRpnActive()
+                val isRpnStopped =
+                    (RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription()) &&
+                        !RpnProxyManager.isRpnActive()
                 val rpnStoppedCount = if (isRpnStopped) RpnProxyManager.getEnabledConfigs().size else 0
                 val stoppedCount = getStoppedWgCount() + rpnStoppedCount
 
@@ -1278,9 +1285,9 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
 
             if (appConfig.isProxyEnabled() || RpnProxyManager.isRpnActive()) {
                 showProxyActiveIndicator()
-            } else if (RpnProxyManager.hasValidSubscription()) {
-                // RPN purchased but not routing: render the RPN "Stopped"
-                // state instead of collapsing the card to "proxy inactive"
+            } else if (RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription()) {
+                // RPN purchased (or expired non-revoked) and not routing: render the RPN
+                // "Stopped"/"Expired" state instead of collapsing the card to "proxy inactive"
                 showRpnStopped()
                 return
             } else {
@@ -1306,9 +1313,19 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
      * Must be called off the Main thread (it fetches the selected servers).
      */
     private suspend fun showRpnStopped() {
+        val isExpired = RpnProxyManager.hasExpiredSubscription()
         val stopped = withContext(Dispatchers.IO) {
             if (view == null || !isAdded) return@withContext 0
             RpnProxyManager.getEnabledConfigs().size
+        }
+        val headline = if (isExpired) {
+            getString(
+                R.string.two_argument_dot,
+                getString(R.string.rpn_title),
+                getString(R.string.lbl_expired)
+            )
+        } else {
+            getString(R.string.rpn_title)
         }
         uiCtx {
             if (view == null || !isAdded) return@uiCtx
@@ -1316,7 +1333,7 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
             showProxyCardHeader()
             b.fhsCardOtherProxyCount.alpha = 1f
             b.fhsCardOtherProxyCount.isSelected = true
-            b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.rpn_title))
+            b.fhsCardOtherProxyCount.setTextAnimated(headline)
             updateProxyHealthCounts(
                 active = 0,
                 idle = 0,
@@ -1614,12 +1631,14 @@ class HomeScreenFragment : Fragment(R.layout.fragment_home_screen) {
     private fun isStoppedSlotVisible(): Boolean {
         return RpnProxyManager.isRpnActive() ||
             RpnProxyManager.hasValidSubscription() ||
+            RpnProxyManager.hasExpiredSubscription() ||
             getStoppedWgCount() > 0
     }
 
-    /** True when a valid RPN subscription exists but RPN is not routing. */
+    /** True when a valid or expired non-revoked RPN subscription exists but RPN is not routing. */
     private fun isRpnStoppedEarly(): Boolean {
-        return !RpnProxyManager.isRpnActive() && RpnProxyManager.hasValidSubscription()
+        return !RpnProxyManager.isRpnActive() &&
+            (RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription())
     }
 
     private fun toggleLogsView(mode: ActivityDisplayMode) {

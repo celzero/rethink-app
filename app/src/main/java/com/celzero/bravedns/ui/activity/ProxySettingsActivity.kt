@@ -319,9 +319,15 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
     private fun displayRpnUi() {
         val isEnabled = RpnProxyManager.isRpnEnabled()
         val hasValidSub = RpnProxyManager.hasValidSubscription()
+        val isExpiredSub = RpnProxyManager.hasExpiredSubscription()
         val isActive = RpnProxyManager.isRpnActive()
 
         when {
+            isExpiredSub -> {
+                b.settingsActivityRpnDesc.text = getString(R.string.lbl_expired)
+                b.settingsActivityRpnIcon.alpha = 0.6f
+                b.wgRefresh.visibility = View.GONE
+            }
             isEnabled && isActive -> {
                 io {
                     val selectedConfigs = RpnProxyManager.getSelectedCCs()
@@ -365,13 +371,16 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
 
     /**
      * Navigates to the appropriate RPN screen:
-     * - If the user has an active/valid subscription → open [ServerSelectionFragment] so they can
-     *   manage which countries to proxy through.
+     * - If the user has an active/valid subscription or an expired non-revoked subscription
+     *   → open [ServerSelectionFragment] (inactive/recovery mode when expired).
      * - Otherwise → open [RethinkPlusFragment] (the purchase / sign-up flow).
      */
     private fun openRpnScreen() {
         val fragmentClass: Class<out androidx.fragment.app.Fragment> =
-            if (RpnProxyManager.isRpnEnabled() || RpnProxyManager.hasValidSubscription()) {
+            if (RpnProxyManager.isRpnEnabled() ||
+                RpnProxyManager.hasValidSubscription() ||
+                RpnProxyManager.hasExpiredSubscription()
+            ) {
                 ServerSelectionFragment::class.java
             } else {
                 RethinkPlusFragment::class.java

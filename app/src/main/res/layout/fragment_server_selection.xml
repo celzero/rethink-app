@@ -709,6 +709,7 @@
                         android:padding="16dp">
 
                         <androidx.appcompat.widget.AppCompatImageView
+                            android:id="@+id/empty_selection_icon"
                             android:layout_width="28dp"
                             android:layout_height="28dp"
                             android:layout_marginEnd="12dp"
@@ -717,20 +718,38 @@
                             android:tint="?attr/primaryLightColorText" />
 
                         <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/empty_selection_title"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="2"
                             android:text="@string/server_selection_tap_to_select"
                             android:textColor="?attr/primaryLightColorText"
                             android:textSize="16sp" />
 
                         <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/empty_selection_meta"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:alpha="0.7"
                             android:text="@string/server_selection_max_info"
                             android:textColor="?attr/primaryLightColorText"
                             android:textSize="11sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/empty_selection_action_btn"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:minHeight="40dp"
+                            android:text="@string/resubscribe_title"
+                            android:textAllCaps="false"
+                            android:textColor="?attr/colorOnPrimary"
+                            android:visibility="gone"
+                            app:backgroundTint="?attr/colorPrimary"
+                            app:cornerRadius="16dp" />
 
                     </LinearLayout>
 

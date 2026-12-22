@@ -28,6 +28,7 @@ import com.celzero.bravedns.iab.ProductDetail
 import com.celzero.bravedns.rpnproxy.PipKeyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -82,6 +83,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         private const val POLLING_TIMEOUT_MS = 30000L
         // If Loading is not resolved within this window, emit an Error to unblock the UI.
         private const val LOADING_TIMEOUT_MS = 15_000L
+        private const val PURCHASE_SYNC_TIMEOUT_MS = 6_000L
     }
 
     // Emitted when retry() determines the billing client needs a fresh connection.
@@ -149,6 +151,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
 
     // Watchdog job: cancels Loading if billing never responds.
     private var loadingWatchdogJob: Job? = null
+    private var billingLoadJob: Job? = null
 
 
     private val isBillingInitializing = AtomicBoolean(false)
@@ -202,6 +205,66 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private suspend fun syncExistingPurchasesBeforeProducts(): Boolean {
+        if (shouldBypassAlreadySubscribed()) return false
+        if (InAppBillingHandler.hasValidSubscription()) return true
+        if (!InAppBillingHandler.isBillingClientSetup()) return false
+        withContext(Dispatchers.IO) {
+            InAppBillingHandler.refreshPurchasesAwait(
+                listOf(ProductType.SUBS, ProductType.INAPP),
+                timeoutMs = PURCHASE_SYNC_TIMEOUT_MS
+            )
+        }
+        return InAppBillingHandler.hasValidSubscription()
+    }
+
+    private suspend fun runConnectedLoad() {
+        if (isOffline()) {
+            cancelLoadingWatchdog()
+            isBillingInitializing.set(false)
+            setUi(SubscriptionUiState.NoInternet())
+            return
+        }
+
+        if (syncExistingPurchasesBeforeProducts()) {
+            cancelLoadingWatchdog()
+            isBillingInitializing.set(false)
+            setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
+            return
+        }
+
+        if (_uiState.value !is SubscriptionUiState.Loading) {
+            Logger.d(LOG_IAB, "$TAG: state resolved while syncing purchases, bailing out")
+            isBillingInitializing.set(false)
+            return
+        }
+
+        val avd = checkAvailability()
+
+        if (_uiState.value !is SubscriptionUiState.Loading) {
+            Logger.d(LOG_IAB, "$TAG: state resolved while checkAvailability was running, bailing out")
+            isBillingInitializing.set(false)
+            return
+        }
+
+        if (!avd.first) {
+            cancelLoadingWatchdog()
+            isBillingInitializing.set(false)
+            setUi(
+                SubscriptionUiState.Error(
+                    title = "Not Available",
+                    message = avd.second,
+                    isRetryable = false
+                )
+            )
+            return
+        }
+
+        withContext(Dispatchers.IO) {
+            InAppBillingHandler.queryProductDetailsWithTimeout()
+        }
+    }
+
     /**
      * Initialize billing and query products.
      */
@@ -215,7 +278,8 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         }
         billingInitCalled = true
 
-        viewModelScope.launch {
+        billingLoadJob?.cancel()
+        billingLoadJob = viewModelScope.launch {
             setUi(SubscriptionUiState.Loading)
             startLoadingWatchdog()
 
@@ -240,44 +304,26 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                     return@launch
                 }
 
-                // Check availability
-                val avd = checkAvailability()
-
-                if (_uiState.value !is SubscriptionUiState.Loading) {
-                    Logger.d(LOG_IAB, "$TAG: state resolved while checkAvailability was running, bailing out")
-                    isBillingInitializing.set(false)
-                    return@launch
-                }
-
-                if (!avd.first) {
-                    cancelLoadingWatchdog()
-                    isBillingInitializing.set(false)
-                    setUi( SubscriptionUiState.Error(
-                        title = "Not Available",
-                        message = avd.second,
-                        isRetryable = false
-                    ))
-                    return@launch
-                }
-
-                // If billing client is already connected, query products immediately.
+                // If billing client is already connected, sync purchases then query products.
                 // Otherwise, stay in Loading, onBillingConnected() will drive the rest.
                 if (InAppBillingHandler.isBillingClientSetup()) {
-                    Logger.d(LOG_IAB, "$TAG: Billing already ready, querying products")
-                    // isBillingInitializing cleared by onProductsFetched / watchdog
-                    InAppBillingHandler.queryProductDetailsWithTimeout()
+                    Logger.d(LOG_IAB, "$TAG: Billing already ready, syncing purchases and querying products")
+                    // isBillingInitializing cleared by onProductsFetched / watchdog / early return
+                    runConnectedLoad()
                 } else {
                     Logger.d(LOG_IAB, "$TAG: Billing not ready, waiting for connection callback")
                     // Maintain Loading state, onBillingConnected() will drive the rest.
                     // Guard against race: connection may complete between initiate() and here.
                     delay(500.milliseconds)
                     if (_uiState.value is SubscriptionUiState.Loading && InAppBillingHandler.isBillingClientSetup()) {
-                        Logger.d(LOG_IAB, "$TAG: Billing became ready during wait, querying products now")
-                        InAppBillingHandler.queryProductDetailsWithTimeout()
+                        Logger.d(LOG_IAB, "$TAG: Billing became ready during wait, syncing purchases and querying products now")
+                        runConnectedLoad()
                     }
                     // else: still not ready, onBillingConnected / watchdog will handle it
                 }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_IAB, "$TAG: Error initializing billing: ${e.message}", e)
                 cancelLoadingWatchdog()
@@ -361,19 +407,26 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         // of showing the purchase UI.
         // In extend or resubscribe mode this check is intentionally skipped.
         val currentState = InAppBillingHandler.getSubscriptionState()
+        if (!shouldBypassAlreadySubscribed() &&
+            ((!currentState.canMakePurchase && currentState.hasValidSubscription) ||
+                (billingInitCalled && InAppBillingHandler.hasValidSubscription()))
+        ) {
+            Logger.i(LOG_IAB, "$TAG: Cannot make purchase in state: ${currentState.name}, " +
+                    "hasValid=${currentState.hasValidSubscription}")
+            setUi(
+                SubscriptionUiState.AlreadySubscribed(
+                    RpnProxyManager.getRpnProductId()
+                )
+            )
+            return
+        }
         if (!shouldBypassAlreadySubscribed() && !currentState.canMakePurchase) {
             Logger.i(LOG_IAB, "$TAG: Cannot make purchase in state: ${currentState.name}, " +
                     "hasValid=${currentState.hasValidSubscription}")
-            if (currentState.hasValidSubscription) {
-                setUi( SubscriptionUiState.AlreadySubscribed(
-                    RpnProxyManager.getRpnProductId()
-                ))
-            } else {
-                // Subscription is in a non-purchasable, non-valid state (e.g. Uninitialized).
-                setUi( SubscriptionUiState.Ready(
-                    _filteredProducts.value, false, PipKeyManager.getAvailabilityData()
-                ))
-            }
+            // Subscription is in a non-purchasable, non-valid state (e.g. Uninitialized).
+            setUi( SubscriptionUiState.Ready(
+                _filteredProducts.value, false, PipKeyManager.getAvailabilityData()
+            ))
             return
         }
         val isResub = resubscribeMode || currentState.isExpired || currentState.isCancelled
@@ -506,6 +559,22 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
             }
+            launch {
+                InAppBillingHandler.subsPurchaseCompletedFlow.collect {
+                    if (purchaseFlowActive && resubscribeMode) {
+                        Logger.i(LOG_IAB, "$TAG: resubscribe SUBS purchase completed, emitting Success")
+                        stopPendingPurchasePolling()
+                        purchaseFlowActive = false
+                        val job = extendObserverJob
+                        extendObserverJob = null
+                        setUi(SubscriptionUiState.Success(
+                            productId = RpnProxyManager.getRpnProductId(),
+                            isExtend = false
+                        ))
+                        job?.cancel()
+                    }
+                }
+            }
         }
     }
 
@@ -552,7 +621,9 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         resetPurchaseFlow()
         stopPendingPurchasePolling()
         val products = _filteredProducts.value
-        if (products.isNotEmpty()) {
+        if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
+            setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
+        } else if (products.isNotEmpty()) {
             val subState = InAppBillingHandler.getSubscriptionState()
             setUi(
                 SubscriptionUiState.Ready(
@@ -561,8 +632,6 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                     availabilityData = PipKeyManager.getAvailabilityData()
                 )
             )
-        } else if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
-            setUi(SubscriptionUiState.AlreadySubscribed(RpnProxyManager.getRpnProductId()))
         } else {
             val subState = InAppBillingHandler.getSubscriptionState()
             showPaymentScreenOrFetchProducts(
@@ -688,8 +757,14 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
         } else if (
             billingInitCalled &&
             !shouldBypassAlreadySubscribed() &&
-            (_uiState.value is SubscriptionUiState.Loading || _uiState.value is SubscriptionUiState.NoInternet)
+            !restoreInFlight &&
+            _uiState.value !is SubscriptionUiState.Success &&
+            _uiState.value !is SubscriptionUiState.AlreadySubscribed
         ) {
+            billingLoadJob?.cancel()
+            billingLoadJob = null
+            cancelLoadingWatchdog()
+            isBillingInitializing.set(false)
             setUi(SubscriptionUiState.AlreadySubscribed(
                 RpnProxyManager.getRpnProductId()
             ))
@@ -855,6 +930,8 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
      * Handle billing connection result.
      */
     fun onBillingConnected(isSuccess: Boolean, message: String) {
+        billingInitCalled = true
+        billingLoadJob?.cancel()
         if (!isSuccess) {
             cancelLoadingWatchdog()
             Logger.e(LOG_IAB, "$TAG: Billing connection failed: $message")
@@ -865,49 +942,30 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
                 isRetryable = true
             ))
         } else {
-            // Ensure the UI is in Loading while we fetch products.
+            // Ensure the UI is in Loading while we sync purchases and fetch products.
             if (_uiState.value !is SubscriptionUiState.Loading) {
                 setUi(SubscriptionUiState.Loading)
             }
             startLoadingWatchdog()
             isBillingInitializing.set(true)
 
-            viewModelScope.launch(Dispatchers.IO) {
-                // Re-check subscription state first; if already active, skip product query.
-                // Skip this check in extend or resubscribe mode.
-                if (!shouldBypassAlreadySubscribed() && InAppBillingHandler.hasValidSubscription()) {
+            billingLoadJob = viewModelScope.launch {
+                try {
+                    runConnectedLoad()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.e(LOG_IAB, "$TAG: Error loading billing after connect: ${e.message}", e)
                     cancelLoadingWatchdog()
                     isBillingInitializing.set(false)
-                    withContext(Dispatchers.Main) {
-                        setUi(SubscriptionUiState.AlreadySubscribed(
-                            RpnProxyManager.getRpnProductId()
-                        ))
-                    }
-                    return@launch
+                    setUi(
+                        SubscriptionUiState.Error(
+                            title = "Initialization Failed",
+                            message = e.message ?: "Unknown error occurred",
+                            isRetryable = true
+                        )
+                    )
                 }
-
-                // Fetch existing purchases to sync state machine, then query displayable products.
-                // regardless of availability, the previous purchases should be fetched and
-                // see if any active purchases are there
-                InAppBillingHandler.fetchPurchases(listOf(ProductType.SUBS, ProductType.INAPP))
-
-                // Check availability before querying products.
-                val avd = checkAvailability()
-                if (!avd.first) {
-                    cancelLoadingWatchdog()
-                    isBillingInitializing.set(false)
-                    withContext(Dispatchers.Main) {
-                        setUi(SubscriptionUiState.Error(
-                            title = "Not Available",
-                            message = avd.second,
-                            isRetryable = false
-                        ))
-                    }
-                    return@launch
-                }
-
-                InAppBillingHandler.queryProductDetailsWithTimeout()
-                // isBillingInitializing cleared by onProductsFetched
             }
         }
     }
@@ -1063,6 +1121,7 @@ class RethinkPlusViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         super.onCleared()
+        billingLoadJob?.cancel()
         stopPendingPurchasePolling()
         cancelLoadingWatchdog()
         extendObserverJob?.cancel()

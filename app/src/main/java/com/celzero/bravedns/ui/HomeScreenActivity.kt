@@ -63,6 +63,7 @@ import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.SmartDnsEndpoint
 import com.celzero.bravedns.database.SmartDnsEndpointRepository
+import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.AppUpdater
 import com.celzero.bravedns.service.BraveVPNService
@@ -211,6 +212,14 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         }
 
         initUpdateCheck()
+
+        if (!Utilities.isFdroidFlavour()) {
+            io {
+                if (!InAppBillingHandler.isBillingClientSetup()) {
+                    runCatching { InAppBillingHandler.initiate(applicationContext) }
+                }
+            }
+        }
 
         observeAppState()
 
@@ -524,6 +533,14 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
                 // no cancelAllWorkByTag here: the observed work is already terminal and
                 // a tag-scoped cancel would only kill a different, running restore
                 workManager.pruneWork()
+                if (
+                    BackupHelper.isRestoreRestartPending &&
+                    !BackupHelper.isRestoreRestartScheduled &&
+                    !restoreRestartScheduled
+                ) {
+                    restoreRestartScheduled = true
+                    BackupHelper.scheduleAppRestart(applicationContext)
+                }
             } else { // state == enqueued, running, blocked
                 // no-op
             }
@@ -532,7 +549,6 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
 
     private fun triggerRestoreRestart(logsSkipped: Boolean = false) {
         if (BackupHelper.isRestoreRestartScheduled || restoreRestartScheduled) return
-        BackupHelper.isRestoreRestartScheduled = true
         restoreRestartScheduled = true
         val toastRes =
             if (logsSkipped) R.string.brbs_restore_complete_logs_skipped_toast
@@ -544,10 +560,7 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
         )
         WorkManager.getInstance(applicationContext).pruneWork()
         // restart the app so that Room gets fresh SQLite connections
-        lifecycleScope.launch {
-            delay(1000.milliseconds)
-            BackupHelper.restartApp(applicationContext)
-        }
+        BackupHelper.scheduleAppRestart(applicationContext)
     }
 
     private fun observeAppState() {
@@ -1085,10 +1098,15 @@ class HomeScreenActivity : BaseActivity(R.layout.activity_home_screen) {
             .setPopUpTo(popUpTo, inclusive)
             .build()
 
-    /** Cached subscription state; same check the purchase screen redirects on. */
+    /**
+     * Cached subscription state; routes valid and expired non-revoked users to
+     * `R.id.rethinkPlusDashboardFragment` (`ServerSelectionFragment`), where expired users
+     * see the locked recovery/resubscribe dashboard. `NoPurchase` and `Revoked` still route
+     * to `R.id.rethinkPlus` (`RethinkPlusFragment`).
+     */
     private fun isRpnEntitled(): Boolean =
         try {
-            RpnProxyManager.hasValidSubscription()
+            RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription()
         } catch (e: Exception) {
             Logger.w(LOG_TAG_UI, "isRpnEntitled: subscription check failed: ${e.message}", e)
             false

@@ -115,6 +115,9 @@ class CountryServerAdapter(
     fun setProxyStopped(stopped: Boolean) {
         if (proxyStopped == stopped) return
         proxyStopped = stopped
+        if (stopped) {
+            expandedCountries.clear()
+        }
         notifyItemRangeChanged(0, itemCount)
     }
 
@@ -257,42 +260,48 @@ class CountryServerAdapter(
 
                 bindFavouriteStar(item)
 
-                ivFavourite.setOnClickListener {
-                    val newFavourite = !item.isFavourite
-                    // Animate the star: quick scale bounce for tactile feedback
-                    ivFavourite.animate()
-                        .scaleX(1.35f).scaleY(1.35f)
-                        .setDuration(120)
-                        .setInterpolator(AccelerateDecelerateInterpolator())
-                        .withEndAction {
-                            ivFavourite.animate()
-                                .scaleX(1f).scaleY(1f)
-                                .setDuration(100)
-                                .setInterpolator(AccelerateDecelerateInterpolator())
-                                .start()
+                if (this@CountryServerAdapter.proxyStopped) {
+                    val stoppedClick = View.OnClickListener { listener.onProxyStoppedItemTapped() }
+                    ivFavourite.setOnClickListener(stoppedClick)
+                    layoutCountryHeader.setOnClickListener(stoppedClick)
+                } else {
+                    ivFavourite.setOnClickListener {
+                        val newFavourite = !item.isFavourite
+                        // Animate the star: quick scale bounce for tactile feedback
+                        ivFavourite.animate()
+                            .scaleX(1.35f).scaleY(1.35f)
+                            .setDuration(120)
+                            .setInterpolator(AccelerateDecelerateInterpolator())
+                            .withEndAction {
+                                ivFavourite.animate()
+                                    .scaleX(1f).scaleY(1f)
+                                    .setDuration(100)
+                                    .setInterpolator(AccelerateDecelerateInterpolator())
+                                    .start()
+                            }
+                            .start()
+                        bindFavouriteStar(item.copy(isFavourite = newFavourite))
+                        item.isFavourite = newFavourite
+                        val position = bindingAdapterPosition
+                        if (position != RecyclerView.NO_POSITION) {
+                            notifyItemChanged(position)
                         }
-                        .start()
-                    bindFavouriteStar(item.copy(isFavourite = newFavourite))
-                    item.isFavourite = newFavourite
-                    val position = bindingAdapterPosition
-                    if (position != RecyclerView.NO_POSITION) {
-                        notifyItemChanged(position)
+                        listener.onFavouriteToggled(item.countryCode, item.countryName,newFavourite)
                     }
-                    listener.onFavouriteToggled(item.countryCode, item.countryName,newFavourite)
-                }
 
-                layoutCountryHeader.setOnClickListener {
-                    val code = item.countryCode
-                    val nowExpanded: Boolean
-                    if (expandedCountries.contains(code)) {
-                        expandedCountries.remove(code)
-                        nowExpanded = false
-                    } else {
-                        expandedCountries.add(code)
-                        nowExpanded = true
+                    layoutCountryHeader.setOnClickListener {
+                        val code = item.countryCode
+                        val nowExpanded: Boolean
+                        if (expandedCountries.contains(code)) {
+                            expandedCountries.remove(code)
+                            nowExpanded = false
+                        } else {
+                            expandedCountries.add(code)
+                            nowExpanded = true
+                        }
+                        rvServers.visibility = if (nowExpanded) View.VISIBLE else View.GONE
+                        ivExpandArrow.animate().rotation(if (nowExpanded) 180f else 0f).start()
                     }
-                    rvServers.visibility = if (nowExpanded) View.VISIBLE else View.GONE
-                    ivExpandArrow.animate().rotation(if (nowExpanded) 180f else 0f).start()
                 }
             }
         }
