@@ -1,6 +1,9 @@
 package com.celzero.bravedns.viewmodel
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.celzero.bravedns.database.ConnectionTrackerDAO
 import io.mockk.mockk
 import io.mockk.verify
@@ -25,16 +28,24 @@ class ConnectionTrackerViewModelTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val connectionTrackerDAO: ConnectionTrackerDAO = mockk(relaxed = true)
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: ConnectionTrackerViewModel
 
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
-        viewModel = ConnectionTrackerViewModel(connectionTrackerDAO)
+        viewModelStore = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                ConnectionTrackerViewModel(connectionTrackerDAO) as T
+        }
+        viewModel = ViewModelProvider(viewModelStore, factory)[ConnectionTrackerViewModel::class.java]
     }
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
