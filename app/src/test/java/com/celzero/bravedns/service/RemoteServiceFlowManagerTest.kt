@@ -345,4 +345,23 @@ class RemoteServiceFlowManagerTest {
         assertTrue(row.isCompleted)
         assertEquals("non-LAN peer blocked", row.message)
     }
+
+    @Test
+    fun `on-link prefixes strip IPv6 zones and match IPv4-mapped peers`() {
+        val scopedBytes = byteArrayOf(
+            0xFE.toByte(), 0x80.toByte(), 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 1,
+        )
+        val scopedV6 = java.net.Inet6Address.getByAddress("fe80::1", scopedBytes, 1)
+        val publicV4Prefix = java.net.InetAddress.getByName("198.51.100.0")
+        try {
+            RemoteServiceFlowManager.setActiveLanPrefixes(
+                listOf(scopedV6 to 64, publicV4Prefix to 24),
+            )
+            assertTrue(RemoteServiceFlowManager.isAllowedLanPeer("::ffff:198.51.100.25"))
+            assertFalse(RemoteServiceFlowManager.isAllowedLanPeer("::ffff:203.0.113.5"))
+        } finally {
+            RemoteServiceFlowManager.setActiveLanPrefixes(emptyList())
+        }
+    }
 }

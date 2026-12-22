@@ -361,4 +361,27 @@ class RemoteServiceConfigTest {
         assertTrue(authIpv6Url.endsWith("@[fe80::2]:1080"))
         assertEquals(listOf("user name", "p@ss:1"), decodedUserInfo(authIpv6Url))
     }
+
+    @Test
+    fun extractLocalBoundPortSupportsGuaIpv6ExpectedBindAndRedactsToString() {
+        assertEquals(
+            "1080",
+            RemoteServiceConfig.extractLocalBoundPort("[2001:db8::1]:1080", "2001:db8::1")
+        )
+        assertEquals(
+            "1080",
+            RemoteServiceConfig.extractLocalBoundPort("[2001:db8::1]:1080", "[2001:db8::1%eth0]")
+        )
+        assertEquals(
+            "",
+            RemoteServiceConfig.extractLocalBoundPort("[2001:db8::2]:1080", "2001:db8::1")
+        )
+        assertTrue(RemoteServiceConfig.isLoopbackIp("::ffff:127.0.0.1"))
+
+        val secretCfg = RemoteServiceConfig(port = 1080, userName = "alice", password = "s3cr3t-password")
+        val rendered = secretCfg.toString()
+        assertFalse(rendered.contains("alice"))
+        assertFalse(rendered.contains("s3cr3t-password"))
+        assertTrue(rendered.contains("port=1080"))
+    }
 }

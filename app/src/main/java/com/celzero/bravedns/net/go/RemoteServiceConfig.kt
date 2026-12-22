@@ -68,6 +68,11 @@ data class RemoteServiceConfig(
     val userName: String = "",
     val password: String = ""
 ) {
+    override fun toString(): String {
+        val redactedUser = if (userName.isBlank()) "" else "***"
+        val redactedPass = if (password.isBlank()) "" else "***"
+        return "RemoteServiceConfig(port=$port, userName=$redactedUser, password=$redactedPass)"
+    }
     // socks5 turns auth on only when both are set
     val hasAuth: Boolean
         get() = userName.isNotBlank() && password.isNotBlank()
@@ -273,7 +278,7 @@ data class RemoteServiceConfig(
 
             val ip = parseLiteralIp(rawHost) ?: return ""
             if (isLocalBindIp(ip)) return port.toString()
-            val expected = parseLiteralIp(expectedBindHost.trim())
+            val expected = parseStandaloneIp(expectedBindHost)
             return if (expected != null && ip == expected) port.toString() else ""
         }
 
@@ -281,8 +286,14 @@ data class RemoteServiceConfig(
             val trimmed = ip?.trim().orEmpty()
             if (trimmed.isEmpty()) return false
             if (trimmed.equals("localhost", ignoreCase = true)) return true
-            val parsed = parseLiteralIp(trimmed) ?: return trimmed.startsWith("127.") || trimmed == "::1"
-            return parsed.toInetAddress().isLoopbackAddress
+            val parsed = parseStandaloneIp(trimmed)
+                ?: return trimmed.startsWith("127.") || trimmed == "::1"
+            val inet = if (parsed.isIPv6 && parsed.toIPv6().isIPv4Mapped) {
+                parsed.toIPv4().toInetAddress()
+            } else {
+                parsed.toInetAddress()
+            }
+            return inet.isLoopbackAddress
         }
 
         fun hasRealWifiIp(ip: String?): Boolean = !ip.isNullOrBlank() && !isLoopbackIp(ip)
@@ -316,20 +327,25 @@ data class RemoteServiceConfig(
 
         private fun parseLiteralIp(rawHost: String): IPAddress? {
             if (rawHost.isEmpty()) return null
-            val unwrapped = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
-                rawHost.substring(1, rawHost.length - 1)
-            } else {
-                if (rawHost.contains(':')) return null
-                rawHost
+            if (!(rawHost.startsWith("[") && rawHost.endsWith("]")) && rawHost.contains(':')) {
+                return null
             }
-            if (unwrapped.isEmpty() || unwrapped.contains('/')) return null
-            val parsed = IPAddressString(unwrapped)
+            return parseStandaloneIp(rawHost)
+        }
+
+        private fun parseStandaloneIp(rawIp: String): IPAddress? {
+            val trimmed = rawIp.trim()
+            if (trimmed.isEmpty()) return null
+            val unbracketed = trimmed.removeSurrounding("[", "]").substringBefore('%').trim()
+            if (unbracketed.isEmpty() || unbracketed.contains('/')) return null
+            val parsed = IPAddressString(unbracketed)
             return if (parsed.isIPAddress) parsed.address else null
         }
 
         private fun isLocalBindIp(ip: IPAddress): Boolean {
             val inet = ip.toInetAddress()
-            val isUlaV6 = ip.isIPv6 && (inet.address[0].toInt() and 0xfe) == 0xfc
+            val bytes = inet.address
+            val isUlaV6 = ip.isIPv6 && bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
             return inet.isAnyLocalAddress ||
                 inet.isLoopbackAddress ||
                 inet.isSiteLocalAddress ||

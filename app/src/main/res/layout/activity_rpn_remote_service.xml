@@ -48,11 +48,12 @@
             android:orientation="vertical">
 
             <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/rmt_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
-                android:maxLines="1"
+                android:maxLines="2"
                 android:text="@string/rpn_remote_service_title"
                 android:textColor="?attr/primaryTextColor"
                 android:textSize="20sp"

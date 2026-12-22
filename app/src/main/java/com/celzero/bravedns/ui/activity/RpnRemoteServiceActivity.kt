@@ -30,6 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -386,7 +387,7 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
 
     private fun onServerRowClicked(config: CountryConfig) {
         val key = serverKeyOf(config)
-        if (isStoppingAll || key in transitioningServers) return
+        if (isStoppingAll || transitioningServers.isNotEmpty()) return
 
         if (hasAnyRunning()) {
             if (isServerRunning(key)) {
@@ -443,168 +444,174 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
         render()
 
         lifecycleScope.launch {
-            val conflictMessage = withContext(Dispatchers.IO) {
-                val runningPorts = linkedMapOf<GoVpnAdapter.RemoteServiceKey, Int>()
-                VpnController.getActiveRemoteServices().forEach { (k, pair) ->
-                    val bound = pair.second.port.toIntOrNull()
-                    if (bound != null && bound in RemoteServiceConfig.MIN_PORT..RemoteServiceConfig.MAX_PORT) {
-                        runningPorts[k] = bound
+            try {
+                val conflictMessage = withContext(Dispatchers.IO) {
+                    val runningPorts = linkedMapOf<GoVpnAdapter.RemoteServiceKey, Int>()
+                    VpnController.getActiveRemoteServices().forEach { (k, pair) ->
+                        val bound = pair.second.port.toIntOrNull()
+                        if (bound != null && bound in RemoteServiceConfig.MIN_PORT..RemoteServiceConfig.MAX_PORT) {
+                            runningPorts[k] = bound
+                        }
                     }
+                    val enabledKeys = RpnProxyManager.getEnabledConfigs()
+                        .map { RemoteServiceConfig.normalizeServerKey(it.key) }
+                        .toSet()
+                    val activeServerKeys = enabledKeys + RemoteServiceConfig.AUTO_KEY + targetKeys
+                    val configured = persistentState.getAllRemoteServicePorts()
+                        .filterKeys { it in activeServerKeys }
+
+                    for ((serverKey, perServer) in resolvedByServer) {
+                        for (type in SERVICE_TYPES) {
+                            val port = perServer.getValue(type).port
+                            val conflict = RemoteServiceConfig.findPortConflict(
+                                targetServerKey = serverKey,
+                                targetType = type,
+                                port = port,
+                                configuredPorts = configured,
+                                runningPorts = runningPorts
+                            )
+                            if (conflict != null) {
+                                val conflictTitle = resolveServerTitle(conflict.serverKey)
+                                val typeLabel = getString(
+                                    if (conflict.type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
+                                        R.string.lbl_socks5
+                                    } else {
+                                        R.string.lbl_http
+                                    }
+                                )
+                                return@withContext getString(
+                                    R.string.two_argument_colon,
+                                    getString(R.string.settings_http_proxy_error_text2),
+                                    getString(R.string.two_argument_parenthesis, conflictTitle, typeLabel)
+                                )
+                            }
+                        }
+                    }
+                    null
                 }
-                val enabledKeys = RpnProxyManager.getEnabledConfigs()
-                    .map { RemoteServiceConfig.normalizeServerKey(it.key) }
-                    .toSet()
-                val activeServerKeys = enabledKeys + RemoteServiceConfig.AUTO_KEY + targetKeys
-                val configured = persistentState.getAllRemoteServicePorts()
-                    .filterKeys { it in activeServerKeys }
+
+                if (isFinishing || isDestroyed) return@launch
+                if (conflictMessage != null) {
+                    showToast(conflictMessage)
+                    return@launch
+                }
+
+                targetKeys.forEach { failedByServer.remove(it) }
+
+                val startedByTarget =
+                    linkedMapOf<String, LinkedHashMap<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>>()
+                val failedByTarget = linkedMapOf<String, LinkedHashSet<GoVpnAdapter.RemoteServiceType>>()
+                var globalAbort: RemoteServiceStartResult? = null
+                var sawServerUnavailable = false
+                var verifiedLan = ""
 
                 for ((serverKey, perServer) in resolvedByServer) {
+                    val startedMap = linkedMapOf<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>()
+                    val failedSet = linkedSetOf<GoVpnAdapter.RemoteServiceType>()
+                    var unavailable = false
+
                     for (type in SERVICE_TYPES) {
-                        val port = perServer.getValue(type).port
-                        val conflict = RemoteServiceConfig.findPortConflict(
-                            targetServerKey = serverKey,
-                            targetType = type,
-                            port = port,
-                            configuredPorts = configured,
-                            runningPorts = runningPorts
-                        )
-                        if (conflict != null) {
-                            val conflictTitle = resolveServerTitle(conflict.serverKey)
-                            val typeLabel = getString(
-                                if (conflict.type == GoVpnAdapter.RemoteServiceType.SOCKS5) {
-                                    R.string.lbl_socks5
-                                } else {
-                                    R.string.lbl_http
-                                }
-                            )
-                            return@withContext getString(
-                                R.string.two_argument_colon,
-                                getString(R.string.settings_http_proxy_error_text2),
-                                getString(R.string.two_argument_parenthesis, conflictTitle, typeLabel)
-                            )
+                        val res = withContext(Dispatchers.IO) {
+                            VpnController.startRemoteService(type, perServer.getValue(type), serverKey)
+                        }
+                        when (res) {
+                            is RemoteServiceStartResult.Started -> {
+                                startedMap[type] = res.info
+                                if (res.lanIp.isNotEmpty()) verifiedLan = res.lanIp
+                            }
+                            RemoteServiceStartResult.Failed -> failedSet.add(type)
+                            RemoteServiceStartResult.ServerUnavailable -> {
+                                unavailable = true
+                                sawServerUnavailable = true
+                                break
+                            }
+                            RemoteServiceStartResult.NoTunnel,
+                            RemoteServiceStartResult.RpnInactive,
+                            RemoteServiceStartResult.NoWifi -> {
+                                globalAbort = res
+                                break
+                            }
+                        }
+                    }
+
+                    if (globalAbort != null) break
+
+                    if (unavailable) {
+                        withContext(Dispatchers.IO) { VpnController.stopRemoteServicesForServer(serverKey) }
+                        failedByTarget[serverKey] = linkedSetOf<GoVpnAdapter.RemoteServiceType>().apply {
+                            addAll(SERVICE_TYPES)
+                        }
+                    } else {
+                        if (startedMap.isNotEmpty()) {
+                            startedByTarget[serverKey] = startedMap
+                        }
+                        if (failedSet.isNotEmpty()) {
+                            failedByTarget[serverKey] = failedSet
                         }
                     }
                 }
-                null
-            }
 
-            if (isFinishing || isDestroyed) return@launch
-            if (conflictMessage != null) {
+                if (globalAbort != null) {
+                    withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
+                }
+
+                if (isFinishing || isDestroyed) return@launch
                 transitioningServers.removeAll(targetKeys.toSet())
-                showToast(conflictMessage)
-                render()
-                return@launch
-            }
 
-            targetKeys.forEach { failedByServer.remove(it) }
-
-            val startedByTarget =
-                linkedMapOf<String, LinkedHashMap<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>>()
-            val failedByTarget = linkedMapOf<String, LinkedHashSet<GoVpnAdapter.RemoteServiceType>>()
-            var globalAbort: RemoteServiceStartResult? = null
-            var sawServerUnavailable = false
-            var verifiedLan = ""
-
-            for ((serverKey, perServer) in resolvedByServer) {
-                val startedMap = linkedMapOf<GoVpnAdapter.RemoteServiceType, GoVpnAdapter.RemoteServiceInfo>()
-                val failedSet = linkedSetOf<GoVpnAdapter.RemoteServiceType>()
-                var unavailable = false
-
-                for (type in SERVICE_TYPES) {
-                    val res = withContext(Dispatchers.IO) {
-                        VpnController.startRemoteService(type, perServer.getValue(type), serverKey)
-                    }
-                    when (res) {
-                        is RemoteServiceStartResult.Started -> {
-                            startedMap[type] = res.info
-                            if (res.lanIp.isNotEmpty()) verifiedLan = res.lanIp
-                        }
-                        RemoteServiceStartResult.Failed -> failedSet.add(type)
-                        RemoteServiceStartResult.ServerUnavailable -> {
-                            unavailable = true
-                            sawServerUnavailable = true
-                            break
-                        }
-                        RemoteServiceStartResult.NoTunnel,
-                        RemoteServiceStartResult.RpnInactive,
-                        RemoteServiceStartResult.NoWifi -> {
-                            globalAbort = res
-                            break
-                        }
-                    }
-                }
-
-                if (globalAbort != null) break
-
-                if (unavailable) {
-                    withContext(Dispatchers.IO) { VpnController.stopRemoteServicesForServer(serverKey) }
-                    failedByTarget[serverKey] = linkedSetOf<GoVpnAdapter.RemoteServiceType>().apply {
-                        addAll(SERVICE_TYPES)
-                    }
+                if (globalAbort != null) {
+                    applyGlobalAbortResult(globalAbort)
                 } else {
-                    if (startedMap.isNotEmpty()) {
-                        startedByTarget[serverKey] = startedMap
+                    hasTunnel = true
+                    isRpnActive = true
+                    if (verifiedLan.isNotEmpty()) {
+                        lanIp = verifiedLan
                     }
-                    if (failedSet.isNotEmpty()) {
-                        failedByTarget[serverKey] = failedSet
-                    }
-                }
-            }
-
-            if (globalAbort != null) {
-                withContext(Dispatchers.IO) { VpnController.stopAllRemoteServices() }
-            }
-
-            if (isFinishing || isDestroyed) return@launch
-            transitioningServers.removeAll(targetKeys.toSet())
-
-            if (globalAbort != null) {
-                applyGlobalAbortResult(globalAbort)
-            } else {
-                hasTunnel = true
-                isRpnActive = true
-                if (verifiedLan.isNotEmpty()) {
-                    lanIp = verifiedLan
-                }
-                for (serverKey in targetKeys) {
-                    val startedMap = startedByTarget[serverKey].orEmpty()
-                    if (startedMap.isNotEmpty()) {
-                        val runMap = runningByServer.getOrPut(serverKey) { linkedMapOf() }
-                        runMap.clear()
-                        val addrMap = addressesByServer.getOrPut(serverKey) { linkedMapOf() }
-                        addrMap.clear()
-                        startedMap.forEach { (type, info) ->
-                            runMap[type] = null
-                            addrMap[type] = info
+                    for (serverKey in targetKeys) {
+                        val startedMap = startedByTarget[serverKey].orEmpty()
+                        if (startedMap.isNotEmpty()) {
+                            val runMap = runningByServer.getOrPut(serverKey) { linkedMapOf() }
+                            runMap.clear()
+                            val addrMap = addressesByServer.getOrPut(serverKey) { linkedMapOf() }
+                            addrMap.clear()
+                            startedMap.forEach { (type, info) ->
+                                runMap[type] = null
+                                addrMap[type] = info
+                            }
+                        } else {
+                            runningByServer.remove(serverKey)
+                            addressesByServer.remove(serverKey)
                         }
-                    } else {
-                        runningByServer.remove(serverKey)
-                        addressesByServer.remove(serverKey)
+
+                        val failedSet = failedByTarget[serverKey].orEmpty()
+                        if (failedSet.isNotEmpty()) {
+                            failedByServer[serverKey] = failedSet.toMutableSet()
+                            Logger.w(
+                                LOG_TAG_UI,
+                                "$TAG: startRemoteService failed for $serverKey/$failedSet"
+                            )
+                        } else {
+                            failedByServer.remove(serverKey)
+                        }
                     }
 
-                    val failedSet = failedByTarget[serverKey].orEmpty()
-                    if (failedSet.isNotEmpty()) {
-                        failedByServer[serverKey] = failedSet.toMutableSet()
-                        Logger.w(
-                            LOG_TAG_UI,
-                            "$TAG: startRemoteService failed for $serverKey/$failedSet"
-                        )
-                    } else {
-                        failedByServer.remove(serverKey)
+                    when {
+                        sawServerUnavailable -> showToast(getString(R.string.rpn_remote_service_not_ok))
+                        failedByTarget.isNotEmpty() -> showToast(getString(R.string.rpn_remote_service_failed))
                     }
                 }
-
-                when {
-                    sawServerUnavailable -> showToast(getString(R.string.rpn_remote_service_not_ok))
-                    failedByTarget.isNotEmpty() -> showToast(getString(R.string.rpn_remote_service_failed))
+            } finally {
+                transitioningServers.removeAll(targetKeys.toSet())
+                if (!isFinishing && !isDestroyed) {
+                    render()
+                    if (
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                        (hasAnyRunning() || !hasTunnel || !isRpnActive || lanIp.isBlank())
+                    ) {
+                        pollStatus()
+                    } else {
+                        stopPolling()
+                    }
                 }
-            }
-
-            render()
-            if (hasAnyRunning() || !hasTunnel || !isRpnActive || lanIp.isBlank()) {
-                pollStatus()
-            } else {
-                stopPolling()
             }
         }
     }
@@ -614,21 +621,26 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
         stoppingServers.add(serverKey)
         render()
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { VpnController.stopRemoteServicesForServer(serverKey) }
-            if (isFinishing || isDestroyed) return@launch
-            transitioningServers.remove(serverKey)
-            stoppingServers.remove(serverKey)
-            runningByServer.remove(serverKey)
-            addressesByServer.remove(serverKey)
-            failedByServer.remove(serverKey)
-            if (hasAnyRunning()) {
-                selectedKeys.remove(serverKey)
-            } else {
-                selectedKeys.clear()
-                selectedKeys.add(serverKey)
-                stopPolling()
+            try {
+                withContext(Dispatchers.IO) { VpnController.stopRemoteServicesForServer(serverKey) }
+                if (isFinishing || isDestroyed) return@launch
+                runningByServer.remove(serverKey)
+                addressesByServer.remove(serverKey)
+                failedByServer.remove(serverKey)
+                if (hasAnyRunning()) {
+                    selectedKeys.remove(serverKey)
+                } else {
+                    selectedKeys.clear()
+                    selectedKeys.add(serverKey)
+                    stopPolling()
+                }
+            } finally {
+                transitioningServers.remove(serverKey)
+                stoppingServers.remove(serverKey)
+                if (!isFinishing && !isDestroyed) {
+                    render()
+                }
             }
-            render()
         }
     }
 
@@ -692,38 +704,44 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
                 !isStoppingAll &&
                 (hasAnyRunning() || !hasTunnel || !isRpnActive || lanIp.isBlank())
             ) {
-                if (transitioningServers.isEmpty()) {
-                    val (currentLan, activeMap, currentTunnel, currentRpn) = withContext(Dispatchers.IO) {
+                if (transitioningServers.isEmpty() && !isStoppingAll) {
+                    val snapshot = withContext(Dispatchers.IO) {
                         val tunnel = VpnController.hasTunnel()
                         val rpn = RpnProxyManager.isRpnActive()
                         val ip = VpnController.getRemoteServiceLanIp().orEmpty()
                         val live = if (tunnel) VpnController.getActiveRemoteServices() else emptyMap()
-                        listOf(ip, live, tunnel, rpn)
+                        PollSnapshot(ip, live, tunnel, rpn)
                     }
-                    if (isFinishing || isDestroyed) return@launch
-                    lanIp = currentLan as String
-                    @Suppress("UNCHECKED_CAST")
-                    val active = activeMap as Map<GoVpnAdapter.RemoteServiceKey, Pair<Int, GoVpnAdapter.RemoteServiceInfo>>
-                    hasTunnel = currentTunnel as Boolean
-                    isRpnActive = currentRpn as Boolean
-
-                    runningByServer.clear()
-                    addressesByServer.clear()
-                    active.forEach { (key, pair) ->
-                        val normKey = RemoteServiceConfig.normalizeServerKey(key.serverKey)
-                        runningByServer.getOrPut(normKey) { linkedMapOf() }[key.type] = pair.first
-                        addressesByServer.getOrPut(normKey) { linkedMapOf() }[key.type] = pair.second
-                    }
-                    if (!hasAnyRunning()) {
-                        if (!hasTunnel || !isRpnActive) {
-                            failedByServer.clear()
-                        }
-                        if (selectedKeys.isEmpty()) selectedKeys.add(AUTO_SERVER_ID)
-                    }
-                    render()
-                    if (!hasAnyRunning() && hasTunnel && isRpnActive && lanIp.isNotBlank()) {
-                        stopPolling()
+                    if (
+                        isFinishing ||
+                        isDestroyed ||
+                        !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    ) {
                         return@launch
+                    }
+                    if (!isStoppingAll && transitioningServers.isEmpty()) {
+                        lanIp = snapshot.lanIp
+                        hasTunnel = snapshot.hasTunnel
+                        isRpnActive = snapshot.isRpnActive
+
+                        runningByServer.clear()
+                        addressesByServer.clear()
+                        snapshot.activeServices.forEach { (key, pair) ->
+                            val normKey = RemoteServiceConfig.normalizeServerKey(key.serverKey)
+                            runningByServer.getOrPut(normKey) { linkedMapOf() }[key.type] = pair.first
+                            addressesByServer.getOrPut(normKey) { linkedMapOf() }[key.type] = pair.second
+                        }
+                        if (!hasAnyRunning()) {
+                            if (!hasTunnel || !isRpnActive) {
+                                failedByServer.clear()
+                            }
+                            if (selectedKeys.isEmpty()) selectedKeys.add(AUTO_SERVER_ID)
+                        }
+                        render()
+                        if (!hasAnyRunning() && hasTunnel && isRpnActive && lanIp.isNotBlank()) {
+                            stopPolling()
+                            return@launch
+                        }
                     }
                 }
                 delay(STATUS_POLL_INTERVAL_MS.milliseconds)
@@ -1048,6 +1066,13 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
         theme.resolveAttribute(attr, typedValue, true)
         return typedValue.data
     }
+
+    private data class PollSnapshot(
+        val lanIp: String,
+        val activeServices: Map<GoVpnAdapter.RemoteServiceKey, Pair<Int, GoVpnAdapter.RemoteServiceInfo>>,
+        val hasTunnel: Boolean,
+        val isRpnActive: Boolean
+    )
 
     private data class ProbeSnapshot(
         val hasTunnel: Boolean,

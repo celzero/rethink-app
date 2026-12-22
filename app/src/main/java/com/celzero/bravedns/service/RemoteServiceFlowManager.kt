@@ -156,7 +156,8 @@ object RemoteServiceFlowManager : KoinComponent {
             val maxPrefix = bytes.size * 8
             if (prefixLen > maxPrefix) return@mapNotNull null
             runCatching {
-                val parsed = IPAddressString("${addr.hostAddress}/$prefixLen").address
+                val hostAddr = addr.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+                val parsed = IPAddressString("$hostAddr/$prefixLen").address
                 parsed?.toPrefixBlock()
             }.getOrNull()
         }.toSet()
@@ -201,7 +202,7 @@ object RemoteServiceFlowManager : KoinComponent {
             16 -> {
                 val b0 = bytes[0].toInt() and 0xFF
                 val b1 = bytes[1].toInt() and 0xFF
-                val isLoopback = (0 until 15).all { bytes[it] == 0.toByte() } && b0 == 0 &&
+                val isLoopback = (0 until 15).all { bytes[it] == 0.toByte() } &&
                     (bytes[15].toInt() and 0xFF) == 1
                 val isUla = (b0 and 0xFE) == 0xFC // fc00::/7
                 val isLinkLocal = b0 == 0xFE && (b1 and 0xC0) == 0x80 // fe80::/10
@@ -213,7 +214,12 @@ object RemoteServiceFlowManager : KoinComponent {
 
         val onLinkPrefixes = activeLanPrefixes
         if (onLinkPrefixes.isEmpty()) return false
-        return onLinkPrefixes.any { prefix -> prefix.contains(parsed) }
+        val normalizedParsed = if (bytes.size == 4 && parsed.isIPv6 && parsed.isIPv4Convertible) {
+            parsed.toIPv4()
+        } else {
+            parsed
+        }
+        return onLinkPrefixes.any { prefix -> prefix.contains(normalizedParsed) }
     }
 
     private fun recordSvcRouteLog(
