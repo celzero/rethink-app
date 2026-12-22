@@ -16,18 +16,10 @@
 
 package com.celzero.bravedns.receiver
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.celzero.bravedns.R
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
-import com.celzero.bravedns.util.Utilities
-import com.celzero.bravedns.util.Utilities.isAtleastO
-import com.celzero.bravedns.util.notifySafely
 
 /**
  * Surfaces DNS automation commands that could not be carried out (see [DnsCommands])
@@ -40,7 +32,6 @@ object DnsAutomationNotifier {
 
     internal const val NOTIF_TAG = "dns_automation"
     internal const val NOTIF_ID = 4243
-    private const val MAX_SHOWN_FAILURES = 4
 
     fun onCommandResult(
         context: Context,
@@ -52,109 +43,47 @@ object DnsAutomationNotifier {
             return
         }
 
-        val nm = notificationManager(context) ?: run {
-            Logger.w(LOG_TAG_VPN, "$TAG: no notification service, skipping failure alert")
-            return
-        }
-        if (!canPost(context, nm)) {
-            Logger.i(
-                LOG_TAG_VPN,
-                "$TAG: notifications or the $CHANNEL_ID channel are blocked, skipping failure alert"
+        AutomationNotificationHelper.postFailureAlert(
+            context = context,
+            logTag = TAG,
+            channelId = CHANNEL_ID,
+            channelNameRes = R.string.tasker_dns_automation_title,
+            channelDescRes = R.string.notif_channel_desc_dns_automation,
+            notifTag = NOTIF_TAG,
+            notifId = NOTIF_ID,
+        ) {
+            if (!isSupportedAction(action)) {
+                Logger.w(LOG_TAG_VPN, "$TAG: unknown dns action: $action, skipping alert")
+                return@postFailureAlert null
+            }
+
+            val summary = context.resources.getQuantityString(
+                R.plurals.dns_automation_notif_summary,
+                failures.size,
+                failures.size
             )
-            return
-        }
-
-        if (!isSupportedAction(action)) {
-            Logger.w(LOG_TAG_VPN, "$TAG: unknown dns action: $action, skipping alert")
-            return
-        }
-
-        val summary = context.resources.getQuantityString(
-            R.plurals.dns_automation_notif_summary,
-            failures.size,
-            failures.size
-        )
-
-        val contentIntent = launchAppIntent(context)
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_icon)
-            .setContentTitle(context.getString(R.string.tasker_dns_automation_title))
-            .setContentText(summary)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(buildDetails(context, summary, failures)))
-            .setAutoCancel(true)
-            .setCategory(NotificationCompat.CATEGORY_ERROR)
-        if (contentIntent != null) {
-            builder.setContentIntent(contentIntent)
-        }
-
-        nm.notifySafely(NOTIF_TAG, NOTIF_ID, builder.build())
-        Logger.i(
-            LOG_TAG_VPN,
-            "$TAG: posted dns automation failure alert, action: $action, failures: $failures"
-        )
-    }
-
-    fun clear(context: Context) {
-        val nm = notificationManager(context) ?: return
-        nm.cancel(NOTIF_TAG, NOTIF_ID)
-    }
-
-    private fun canPost(context: Context, nm: NotificationManager): Boolean {
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-        if (!isAtleastO()) return true
-
-        var channel = nm.getNotificationChannel(CHANNEL_ID)
-        if (channel == null) {
-            val name: CharSequence = context.getString(R.string.tasker_dns_automation_title)
-            val description: String = context.getString(R.string.notif_channel_desc_dns_automation)
-            val created = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_DEFAULT)
-            created.description = description
-            nm.createNotificationChannel(created)
-            channel = nm.getNotificationChannel(CHANNEL_ID)
-        }
-        return channel?.importance != NotificationManager.IMPORTANCE_NONE
-    }
-
-    private fun notificationManager(context: Context): NotificationManager? {
-        return context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-    }
-
-    private fun isSupportedAction(action: String?): Boolean =
-        action == VpnControlReceiver.ACTION_DNS_SET ||
-            action == VpnControlReceiver.ACTION_DNS_SETTINGS
-
-    private fun buildDetails(
-        context: Context,
-        summary: String,
-        failures: List<DnsCommands.Failure>
-    ): String {
-        val sb = StringBuilder(summary)
-        val shown = failures.take(MAX_SHOWN_FAILURES)
-        shown.forEach { f ->
-            sb.append("\n")
-            sb.append(
+            val lines = failures.take(AutomationNotificationHelper.MAX_SHOWN_FAILURES).map { f ->
                 context.getString(
                     R.string.two_argument_colon,
                     f.target,
                     context.getString(f.error.msgRes)
                 )
+            }
+            AutomationNotificationHelper.AlertContent(
+                titleRes = R.string.tasker_dns_automation_title,
+                summary = summary,
+                formattedFailureLines = lines,
+                totalFailureCount = failures.size,
+                logDescription = "posted dns automation failure alert, action: $action, failures: $failures"
             )
         }
-        val remaining = failures.size - shown.size
-        if (remaining > 0) {
-            sb.append("\n")
-            sb.append(context.getString(R.string.wg_automation_notif_more, remaining))
-        }
-        return sb.toString()
     }
 
-    private fun launchAppIntent(context: Context): PendingIntent? {
-        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
-        return Utilities.getActivityPendingIntent(
-            context,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT,
-            mutable = false
-        )
+    fun clear(context: Context) {
+        AutomationNotificationHelper.clear(context, NOTIF_TAG, NOTIF_ID)
     }
+
+    private fun isSupportedAction(action: String?): Boolean =
+        action == VpnControlReceiver.ACTION_DNS_SET ||
+            action == VpnControlReceiver.ACTION_DNS_SETTINGS
 }
