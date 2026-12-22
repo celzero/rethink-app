@@ -98,11 +98,47 @@ class CustomProxyHelperTest {
 
     @Test
     fun `isValidProxyPort rejects zero and out-of-range ports`() {
-        assertFalse(CustomProxyHelper.isValidProxyPort("127.0.0.1", 0))
-        assertFalse(CustomProxyHelper.isValidProxyPort("127.0.0.1", -1))
-        assertFalse(CustomProxyHelper.isValidProxyPort("127.0.0.1", 65536))
-        assertFalse(CustomProxyHelper.isValidProxyPort("127.0.0.1", null))
-        assertTrue(CustomProxyHelper.isValidProxyPort("127.0.0.1", 1080))
-        assertTrue(CustomProxyHelper.isValidProxyPort("proxy.example.com", 443))
+        assertFalse(CustomProxyHelper.isValidProxyPort(0))
+        assertFalse(CustomProxyHelper.isValidProxyPort(-1))
+        assertFalse(CustomProxyHelper.isValidProxyPort(65536))
+        assertFalse(CustomProxyHelper.isValidProxyPort(null))
+        assertTrue(CustomProxyHelper.isValidProxyPort(1080))
+        assertTrue(CustomProxyHelper.isValidProxyPort(443))
+    }
+
+    @Test
+    fun `parseHttpEndpoint handles underscore hosts, plus signs, and fallback credential redaction`() {
+        val underscore =
+            ProxyEndpoint(
+                3, "HTTP", ProxyManager.ProxyMode.HTTP.value, DEFAULT_PROXY_TYPE,
+                "", "https://bob:a+b@my_proxy.local:8443", 0, "", "",
+                false, true, false, 0L, 0,
+            )
+        val parsed = CustomProxyHelper.parseHttpEndpoint(underscore)
+        assertEquals("https", parsed.scheme)
+        assertEquals("my_proxy.local", parsed.host)
+        assertEquals("8443", parsed.port)
+        assertEquals("bob", parsed.userName)
+        assertEquals("a+b", parsed.password)
+
+        val plainPwPlus =
+            ProxyEndpoint(
+                4, "HTTP", ProxyManager.ProxyMode.HTTP.value, DEFAULT_PROXY_TYPE,
+                "", "10.0.0.2", 8080, "", "p+1",
+                false, true, false, 0L, 0,
+            )
+        val parsedPlain = CustomProxyHelper.parseHttpEndpoint(plainPwPlus)
+        assertEquals("", parsedPlain.userName)
+        assertEquals("p+1", parsedPlain.password)
+
+        val malformedWithCreds =
+            ProxyEndpoint(
+                5, "HTTP", ProxyManager.ProxyMode.HTTP.value, DEFAULT_PROXY_TYPE,
+                "", "http://alice:supersecret@bad host:8118", 0, "alice", "supersecret",
+                false, true, false, 0L, 0,
+            )
+        val redacted = CustomProxyHelper.redactHttpEndpointDisplay(malformedWithCreds)
+        assertFalse(redacted.contains("supersecret"))
+        assertFalse(redacted.contains("alice"))
     }
 }

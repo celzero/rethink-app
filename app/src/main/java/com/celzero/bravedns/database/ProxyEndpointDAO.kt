@@ -53,13 +53,14 @@ interface ProxyEndpointDAO {
     @Query("update ProxyEndpoint set isSelected = 0 where proxyMode = :mode and isSelected = 1")
     suspend fun clearSelectionForMode(mode: Int)
 
-    @Query("update ProxyEndpoint set isSelected = 1, modifiedDataTime = :ts where id = :id")
-    suspend fun markSelected(id: Int, ts: Long)
+    @Query("update ProxyEndpoint set isSelected = 1, modifiedDataTime = :ts where id = :id and proxyMode = :mode")
+    suspend fun markSelected(id: Int, mode: Int, ts: Long)
 
     @Transaction
     suspend fun selectEndpoint(id: Int, mode: Int) {
+        if (getById(id)?.proxyMode != mode) return
         clearSelectionForMode(mode)
-        markSelected(id, System.currentTimeMillis())
+        markSelected(id, mode, System.currentTimeMillis())
     }
 
     @Query("select * from ProxyEndpoint where proxyMode = 1 order by isSelected desc")
@@ -73,7 +74,7 @@ interface ProxyEndpointDAO {
 
     @Query("select count(*) from ProxyEndpoint") fun getCount(): Int
 
-    @Query("select * from ProxyEndpoint where isSelected = 1")
+    @Query("select * from ProxyEndpoint where isSelected = 1 order by modifiedDataTime desc, id asc limit 1")
     fun getConnectedProxyLiveData(): LiveData<ProxyEndpoint?>
 
     @Query("select * from ProxyEndpoint where proxyMode = 0 order by isSelected desc, id asc limit 1") // 0 for Custom SOCKS5

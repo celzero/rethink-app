@@ -64,17 +64,23 @@ object CustomProxyHelper {
                     } else {
                         SCHEME_HTTP
                     }
-                val host = uri.host?.removeSurrounding("[", "]") ?: DEFAULT_HTTP_HOST
+                val parsedAuth = if (uri.host == null) parseAuthorityHostPort(uri.rawAuthority) else null
+                val host = uri.host?.removeSurrounding("[", "]") ?: parsedAuth?.first ?: DEFAULT_HTTP_HOST
                 val defaultPort = if (scheme == SCHEME_HTTPS) 443 else DEFAULT_HTTP_PORT
-                val port = (if (uri.port > 0) uri.port else defaultPort).toString()
+                val rawPort = if (uri.port > 0) uri.port else (parsedAuth?.second ?: -1)
+                val port = (if (rawPort > 0) rawPort else defaultPort).toString()
                 var user = ep?.userName.orEmpty()
                 var pass = ep?.password.orEmpty()
-                val rawUserInfo = uri.rawUserInfo
-                if (!rawUserInfo.isNullOrEmpty() && user.isEmpty()) {
+                val rawUserInfo =
+                    uri.rawUserInfo
+                        ?: uri.rawAuthority?.takeIf { it.contains('@') }?.substringBeforeLast('@')
+                if (!rawUserInfo.isNullOrEmpty()) {
                     val parts = rawUserInfo.split(":", limit = 2)
-                    user = URLDecoder.decode(parts[0], "UTF-8")
+                    if (user.isEmpty()) {
+                        user = decodeUserInfo(parts[0])
+                    }
                     if (parts.size > 1 && pass.isEmpty()) {
-                        pass = URLDecoder.decode(parts[1], "UTF-8")
+                        pass = decodeUserInfo(parts[1])
                     }
                 }
                 return ParsedHttpEndpoint(scheme, host, port, user, pass)
@@ -127,16 +133,47 @@ object CustomProxyHelper {
             if (raw.contains("://")) {
                 val uri = URI(raw)
                 val scheme = uri.scheme?.lowercase() ?: SCHEME_HTTP
-                val host = uri.host ?: raw
-                val port = if (uri.port > 0) ":${uri.port}" else ""
-                "$scheme://$host$port"
-            } else if (ep.proxyPort > 0) {
-                "$SCHEME_HTTP://$raw:${ep.proxyPort}"
+                val parsedAuth = if (uri.host == null) parseAuthorityHostPort(uri.rawAuthority) else null
+                val hostRaw = uri.host ?: parsedAuth?.first ?: return "<redacted>"
+                val formattedHost =
+                    if (hostRaw.contains(':') && !hostRaw.startsWith("[")) "[$hostRaw]" else hostRaw
+                val effectivePort = if (uri.port > 0) uri.port else (parsedAuth?.second ?: -1)
+                val port = if (effectivePort > 0) ":$effectivePort" else ""
+                val redacted = "$scheme://$formattedHost$port"
+                if (redacted.contains('@')) "<redacted>" else redacted
             } else {
-                raw
+                val hostOnly = raw.substringAfterLast("@")
+                val formatted = if (ep.proxyPort > 0) "$SCHEME_HTTP://$hostOnly:${ep.proxyPort}" else hostOnly
+                if (formatted.contains('@')) "<redacted>" else formatted
             }
         } catch (_: Exception) {
-            raw.substringAfter("@", raw)
+            val fallback = raw.substringAfterLast("@")
+            if (fallback.contains('@')) "<redacted>" else fallback
+        }
+    }
+
+    private fun decodeUserInfo(encoded: String): String {
+        return URLDecoder.decode(encoded.replace("+", "%2B"), "UTF-8")
+    }
+
+    private fun parseAuthorityHostPort(authority: String?): Pair<String, Int>? {
+        val cleaned = authority?.substringAfterLast("@")?.trim().orEmpty()
+        if (cleaned.isEmpty()) return null
+        return if (cleaned.startsWith("[")) {
+            val close = cleaned.indexOf(']')
+            if (close <= 1) return null
+            val host = cleaned.substring(1, close)
+            val port = cleaned.substring(close + 1).removePrefix(":").toIntOrNull()
+            host to (port ?: -1)
+        } else {
+            val colon = cleaned.lastIndexOf(':')
+            if (colon > 0 && cleaned.indexOf(':') == colon) {
+                val host = cleaned.substring(0, colon)
+                val port = cleaned.substring(colon + 1).toIntOrNull()
+                if (port != null) host to port else cleaned to -1
+            } else {
+                cleaned to -1
+            }
         }
     }
 
@@ -145,7 +182,8 @@ object CustomProxyHelper {
             redactHttpEndpointDisplay(ep).ifBlank { ep.proxyIP.orEmpty() }
         } else {
             val host = ep.proxyIP?.trim().orEmpty()
-            if (host.isBlank()) "" else if (ep.proxyPort > 0) "$host:${ep.proxyPort}" else host
+            val formattedHost = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+            if (host.isBlank()) "" else if (ep.proxyPort > 0) "$formattedHost:${ep.proxyPort}" else formattedHost
         }
     }
 
@@ -175,12 +213,7 @@ object CustomProxyHelper {
         return isHttpMode(ep.proxyMode) && parseHttpEndpoint(ep).userName.isNotBlank()
     }
 
-    fun isValidProxyPort(host: String, port: Int?): Boolean {
-        if (port == null || port !in 1..65535) return false
-        return if (Utilities.isLanIpv4(host)) {
-            Utilities.isValidLocalPort(port)
-        } else {
-            Utilities.isValidPort(port)
-        }
+    fun isValidProxyPort(port: Int?): Boolean {
+        return port != null && port in 1..65535
     }
 }

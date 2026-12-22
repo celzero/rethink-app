@@ -57,7 +57,6 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.UIUtils.fetchColor
-import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
@@ -732,19 +731,10 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
             portError = getString(R.string.settings_http_proxy_error_text2)
         } else {
             val parsedPort = rawPort.toIntOrNull()
-            if (parsedPort == null || parsedPort !in 1..65535) {
+            if (!CustomProxyHelper.isValidProxyPort(parsedPort)) {
                 portError = getString(R.string.settings_http_proxy_error_text2)
-            } else if (cleanHost.isNotBlank() && !CustomProxyHelper.isValidProxyPort(cleanHost, parsedPort)) {
-                portError =
-                    getString(
-                        if (Utilities.isLanIpv4(cleanHost)) {
-                            R.string.settings_http_proxy_error_text1
-                        } else {
-                            R.string.settings_http_proxy_error_text2
-                        }
-                    )
             } else {
-                validPort = parsedPort
+                validPort = parsedPort!!
             }
         }
 

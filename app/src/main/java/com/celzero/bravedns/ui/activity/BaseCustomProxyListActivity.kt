@@ -194,14 +194,7 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
     }
 
     private fun filterDisplayableEndpoints(raw: List<ProxyEndpoint>): List<ProxyEndpoint> {
-        return raw.filter { ep ->
-            if (isHttp) {
-                !ep.proxyIP.isNullOrBlank()
-            } else {
-                // Keep the pre-seeded starter SOCKS5 profile visible while hiding empty broken rows
-                !ep.proxyIP.isNullOrBlank()
-            }
-        }
+        return raw.filter { !it.proxyIP.isNullOrBlank() }
     }
 
     private fun refreshUiItems() {
@@ -255,9 +248,18 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
         }
     }
 
+    private fun resetToggleUi(endpointId: Int) {
+        val idx = adapter.currentList.indexOfFirst { it.endpoint.id == endpointId }
+        if (idx >= 0) {
+            adapter.notifyItemChanged(idx)
+        } else {
+            refreshUiItems()
+        }
+    }
+
     private fun onToggleEndpoint(item: CustomProxyUiItem, checked: Boolean) {
         if (toggleInProgress) {
-            refreshUiItems()
+            resetToggleUi(item.endpoint.id)
             return
         }
 
@@ -270,7 +272,7 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
                     getString(R.string.settings_lock_down_proxy_desc),
                     Toast.LENGTH_SHORT,
                 )
-                refreshUiItems()
+                resetToggleUi(item.endpoint.id)
                 return
             }
         }

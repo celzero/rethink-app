@@ -35,7 +35,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.celzero.bravedns.R
-import com.celzero.bravedns.database.AppInfo
 import com.celzero.bravedns.database.ProxyApplicationMapping
 import com.celzero.bravedns.databinding.ListItemWgIncludeAppsBinding
 import com.celzero.bravedns.service.FirewallManager
@@ -259,7 +258,6 @@ class WgIncludeAppsAdapter(
             io {
                 if (include) {
                     val added = addProxyToApp(mapping.uid, mapping.packageName, proxyId, proxyName)
-                    if (!added) showOwnedByOtherToast(mapping.uid, mapping.appName)
                     Logger.i(LOG_TAG_PROXY, "Included app: ${mapping.uid}, $proxyId, $proxyName, added? $added")
                 } else {
                     removeProxyFromApp(mapping.uid, mapping.packageName, proxyId)
@@ -269,19 +267,6 @@ class WgIncludeAppsAdapter(
                 uiCtx {
                     refresh()
                 }
-            }
-        }
-
-        // raced with another picker / proxy assigning the same app
-        private suspend fun showOwnedByOtherToast(uid: Int, appName: String) {
-            val owner = ProxyManager.getExclusiveOwner(uid, proxyId) ?: return
-            val ownerName = ProxyManager.proxyDisplayName(owner)
-            uiCtx {
-                showToastUiCentered(
-                    context,
-                    context.getString(R.string.proxy_app_owned_by_other_toast, appName, ownerName),
-                    Toast.LENGTH_SHORT
-                )
             }
         }
 
@@ -327,26 +312,21 @@ class WgIncludeAppsAdapter(
                     io {
                         val packageNames: List<String> =
                             FirewallManager.getPackageNamesByUid(mapping.uid)
-                        var refused: AppInfo? = null
                         packageNames.forEach { pkgName: String ->
                             val appInfo = FirewallManager.getAppInfoByPackage(pkgName)
                             if (appInfo != null) {
                                 if (included) {
-                                    val added =
-                                        addProxyToApp(
-                                            appInfo.uid,
-                                            appInfo.packageName,
-                                            proxyId,
-                                            proxyName
-                                        )
-                                    if (!added && refused == null) refused = appInfo
+                                    addProxyToApp(
+                                        appInfo.uid,
+                                        appInfo.packageName,
+                                        proxyId,
+                                        proxyName
+                                    )
                                 } else {
                                     removeProxyFromApp(appInfo.uid, appInfo.packageName, proxyId)
                                 }
                             }
                         }
-                        // the uid's packages share one owner, so one message covers them
-                        refused?.let { showOwnedByOtherToast(it.uid, it.appName) }
                         notifyAppModified()
                         uiCtx {
                             refresh()

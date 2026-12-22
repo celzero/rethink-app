@@ -29,8 +29,6 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArraySet
 
 object ProxyManager : KoinComponent {
 
@@ -96,8 +94,8 @@ object ProxyManager : KoinComponent {
         }
     }
 
-    private val pamSet = CopyOnWriteArraySet<ProxyAppMapTuple>()
-    private val proxyNamesMap = ConcurrentHashMap<String, String>()
+    @Volatile private var pamSet: Set<ProxyAppMapTuple> = emptySet()
+    @Volatile private var proxyNamesMap: Map<String, String> = emptyMap()
 
     // mutex protecting all proxy-app mapping mutations and refresh maintenance from
     // concurrent updates
@@ -145,15 +143,15 @@ object ProxyManager : KoinComponent {
                 a = db.getApps()
             }
         }
-        val entries = a.map { ProxyAppMapTuple(it.uid, it.packageName, it.proxyId) }
-        pamSet.clear()
-        pamSet.addAll(entries)
-        proxyNamesMap.clear()
+        val entries = a.mapTo(HashSet()) { ProxyAppMapTuple(it.uid, it.packageName, it.proxyId) }
+        val names = HashMap<String, String>()
         a.forEach {
             if (it.proxyId.isNotEmpty() && it.proxyName.isNotBlank()) {
-                proxyNamesMap[it.proxyId] = it.proxyName
+                names[it.proxyId] = it.proxyName
             }
         }
+        pamSet = entries
+        proxyNamesMap = names
         loaded = true
         return a.size
     }
@@ -166,18 +164,6 @@ object ProxyManager : KoinComponent {
                 .distinct()
                 .ifEmpty { listOf(ID_NONE) }
         return pids
-    }
-
-    // apps can be assigned to multiple proxies simultaneously (WireGuard, SOCKS5, HTTP, Orbot, RPN)
-    fun isExclusiveProxyId(@Suppress("UNUSED_PARAMETER") pid: String): Boolean {
-        return false
-    }
-
-    fun getExclusiveOwner(
-        @Suppress("UNUSED_PARAMETER") uid: Int,
-        @Suppress("UNUSED_PARAMETER") exceptPid: String
-    ): String? {
-        return null
     }
 
     fun s5ProxyId(endpointId: Int): String = "$ID_S5_BASE$endpointId"
@@ -259,13 +245,28 @@ object ProxyManager : KoinComponent {
     // app visible in the "All Apps" pager query (proxyId = :proxyId OR proxyId = '') even when the
     // app is not assigned to any specific proxy.
     // Caller must hold pamMutex (all call sites are within withLock blocks).
+    private suspend fun ensureBaseRowLocked(
+        uid: Int,
+        packageName: String,
+        appName: String,
+        workingSet: MutableSet<ProxyAppMapTuple>
+    ): Boolean {
+        val baseTuple = ProxyAppMapTuple(uid, packageName, "")
+        if (workingSet.contains(baseTuple)) return false
+        val pam = ProxyApplicationMapping(uid, packageName, appName, "", true, "")
+        db.insert(pam)
+        workingSet.add(baseTuple)
+        Logger.i(LOG_TAG_PROXY, "ensureBaseRow: created base row for $packageName ($uid)")
+        return true
+    }
+
     private suspend fun ensureBaseRow(uid: Int, packageName: String, appName: String) {
         val baseTuple = ProxyAppMapTuple(uid, packageName, "")
         if (pamSet.contains(baseTuple)) return
-        pamSet.add(baseTuple)
-        val pam = ProxyApplicationMapping(uid, packageName, appName, "", true, "")
-        db.insert(pam)
-        Logger.i(LOG_TAG_PROXY, "ensureBaseRow: created base row for $packageName ($uid)")
+        val updated = HashSet(pamSet)
+        if (ensureBaseRowLocked(uid, packageName, appName, updated)) {
+            pamSet = updated
+        }
     }
 
     suspend fun setProxyIdForAllApps(proxyId: String, proxyName: String) {
@@ -279,26 +280,34 @@ object ProxyManager : KoinComponent {
             // proxy cache (trackedApps) so that apps missing from the proxy mapping are also
             // backfilled.
             val toAdd = FirewallManager.getAllApps()
-            toAdd.forEach { app ->
-                val ai = FirewallManager.getAppInfoByUidAndPackage(app.uid, app.packageName)
-                    ?: return@forEach
+            val updated = HashSet(pamSet)
+            var modified = false
+            try {
+                toAdd.forEach { app ->
+                    val ai = FirewallManager.getAppInfoByUidAndPackage(app.uid, app.packageName)
+                        ?: return@forEach
 
-                if (ai.tombstoneTs > 0L) return@forEach // skip uninstalled/tombstoned
-                // concurrently removed; will be reconciled on next refresh
-                // make sure the app is visible in app-lists even if not assigned to a proxy
-                ensureBaseRow(app.uid, app.packageName, ai.appName)
-                // leave apps routed via another wireguard / socks5 proxy untouched
-                if (isExclusiveProxyId(proxyId) &&
-                    getExclusiveOwner(app.uid, proxyId) != null
-                ) {
-                    return@forEach
+                    if (ai.tombstoneTs > 0L) return@forEach // skip uninstalled/tombstoned
+                    // concurrently removed; will be reconciled on next refresh
+                    // make sure the app is visible in app-lists even if not assigned to a proxy
+                    if (ensureBaseRowLocked(app.uid, app.packageName, ai.appName, updated)) {
+                        modified = true
+                    }
+                    val tuple = ProxyAppMapTuple(app.uid, app.packageName, proxyId)
+                    if (!updated.contains(tuple)) {
+                        val pam =
+                            ProxyApplicationMapping(app.uid, app.packageName, ai.appName, proxyName, true, proxyId)
+                        db.insert(pam)
+                        updated.add(tuple)
+                        modified = true
+                    }
                 }
-                val tuple = ProxyAppMapTuple(app.uid, app.packageName, proxyId)
-                if (!pamSet.contains(tuple)) {
-                    pamSet.add(tuple)
-                    val pam =
-                        ProxyApplicationMapping(app.uid, app.packageName, ai.appName, proxyName, true, proxyId)
-                    db.insert(pam)
+                if (proxyName.isNotBlank()) {
+                    proxyNamesMap = proxyNamesMap + (proxyId to proxyName)
+                }
+            } finally {
+                if (modified) {
+                    pamSet = updated
                 }
             }
         }
@@ -306,10 +315,15 @@ object ProxyManager : KoinComponent {
     }
 
     suspend fun updateProxyNameForProxyId(proxyId: String, proxyName: String) {
-        if (proxyName.isNotBlank()) {
-            proxyNamesMap[proxyId] = proxyName
+        pamMutex.withLock {
+            proxyNamesMap =
+                if (proxyName.isNotBlank()) {
+                    proxyNamesMap + (proxyId to proxyName)
+                } else {
+                    proxyNamesMap - proxyId
+                }
+            db.updateProxyNameForProxyId(proxyId, proxyName)
         }
-        db.updateProxyNameForProxyId(proxyId, proxyName)
     }
 
     suspend fun setProxyIdForUnselectedApps(proxyId: String, proxyName: String) {
@@ -323,19 +337,39 @@ object ProxyManager : KoinComponent {
             // another proxy must be skipped, otherwise this call inserts new rows into
             // ProxyApplicationMapping for apps that never opted into this proxy.
             val toAdd = FirewallManager.getAllApps()
-            toAdd.forEach { app ->
-                val ai =
-                    FirewallManager.getAppInfoByUidAndPackage(app.uid, app.packageName) ?: return@forEach
-                if (ai.tombstoneTs > 0L) return@forEach // skip uninstalled/tombstoned
-                val hasAnyProxy = pamSet.any {
-                    it.uid == app.uid && it.packageName == app.packageName && it.proxyId.isNotEmpty()
+            val updated = HashSet(pamSet)
+            val proxiedApps =
+                updated
+                    .asSequence()
+                    .filter { it.proxyId.isNotEmpty() }
+                    .map { it.uid to it.packageName }
+                    .toHashSet()
+            var modified = false
+            try {
+                toAdd.forEach { app ->
+                    val ai =
+                        FirewallManager.getAppInfoByUidAndPackage(app.uid, app.packageName) ?: return@forEach
+                    if (ai.tombstoneTs > 0L) return@forEach // skip uninstalled/tombstoned
+                    val appKey = app.uid to app.packageName
+                    if (appKey in proxiedApps) return@forEach
+                    // ensure visibility even if the base row was lost
+                    if (ensureBaseRowLocked(app.uid, app.packageName, ai.appName, updated)) {
+                        modified = true
+                    }
+                    val tuple = ProxyAppMapTuple(app.uid, app.packageName, proxyId)
+                    val pam = ProxyApplicationMapping(app.uid, app.packageName, ai.appName, proxyName, true, proxyId)
+                    db.insert(pam)
+                    updated.add(tuple)
+                    proxiedApps.add(appKey)
+                    modified = true
                 }
-                if (hasAnyProxy) return@forEach
-                // ensure visibility even if the base row was lost
-                ensureBaseRow(app.uid, app.packageName, ai.appName)
-                pamSet.add(ProxyAppMapTuple(app.uid, app.packageName, proxyId))
-                val pam = ProxyApplicationMapping(app.uid, app.packageName, ai.appName, proxyName, true, proxyId)
-                db.insert(pam)
+                if (proxyName.isNotBlank()) {
+                    proxyNamesMap = proxyNamesMap + (proxyId to proxyName)
+                }
+            } finally {
+                if (modified) {
+                    pamSet = updated
+                }
             }
         }
         Logger.i(LOG_TAG_PROXY, "added proxy $proxyId to unselected apps")
@@ -344,10 +378,11 @@ object ProxyManager : KoinComponent {
     suspend fun setNoProxyForAllAppsForProxy(proxyId: String) {
         pamMutex.withLock {
             ensureLoadedLocked()
+            proxyNamesMap = proxyNamesMap - proxyId
             // remove only this proxyId from every app
             val toRemove = pamSet.filter { it.proxyId == proxyId }.toSet()
             if (toRemove.isEmpty()) return@withLock
-            pamSet.removeAll(toRemove)
+            pamSet = pamSet - toRemove
             // delete only the rows for this proxy from DB
             toRemove.forEach {
                 db.deleteMapping(it.uid, it.packageName, it.proxyId)
@@ -359,13 +394,6 @@ object ProxyManager : KoinComponent {
     suspend fun removeProxyId(proxyId: String) {
         // alias to removing this proxy mapping from all apps
         setNoProxyForAllAppsForProxy(proxyId)
-    }
-
-    suspend fun getAllSelectedApps(): Set<ProxyAppMapTuple> {
-        // return all apps that are part of some proxy
-        return pamSet.filter { it.proxyId != "" }
-            .map { ProxyAppMapTuple(it.uid, it.packageName, it.proxyId) }
-            .toSet()
     }
 
     suspend fun getAppsCountForProxy(proxyId: String): Int {
@@ -436,8 +464,7 @@ object ProxyManager : KoinComponent {
         db.updateUidForApp(oldUid, uid, packageName)
 
         val newTuples = m.map { ProxyAppMapTuple(uid, packageName, it.proxyId) }.toSet()
-        pamSet.removeAll(m)
-        pamSet.addAll(newTuples)
+        pamSet = (pamSet - m) + newTuples
 
         Logger.i(LOG_TAG_PROXY, "updateApp: uid=$uid pkg=$packageName")
     }
@@ -468,15 +495,18 @@ object ProxyManager : KoinComponent {
                 proxyId
             )
         val pamTuple = ProxyAppMapTuple(appInfo.uid, appInfo.packageName, proxyId)
-        pamSet.add(pamTuple)
+        pamSet = pamSet + pamTuple
+        if (proxyId.isNotEmpty() && proxyName.isNotBlank()) {
+            proxyNamesMap = proxyNamesMap + (proxyId to proxyName)
+        }
         db.insert(pam)
         Logger.i(LOG_TAG_PROXY, "Adding app for mapping: ${pam.appName}, ${pam.uid}")
     }
 
     private fun deleteFromCache(uid: Int, packageName: String) {
-        val toRemove = pamSet.filter { it.uid == uid && it.packageName == packageName }
+        val toRemove = pamSet.filter { it.uid == uid && it.packageName == packageName }.toSet()
         if (toRemove.isNotEmpty()) {
-            pamSet.removeAll(toRemove.toSet())
+            pamSet = pamSet - toRemove
         }
     }
 
@@ -512,12 +542,12 @@ object ProxyManager : KoinComponent {
     suspend fun deleteAppByPkgName(packageName: String) {
         pamMutex.withLock {
             ensureLoadedLocked()
-            val toRemove = pamSet.filter { it.packageName == packageName }
+            val toRemove = pamSet.filter { it.packageName == packageName }.toSet()
             if (toRemove.isEmpty()) {
                 Logger.i(LOG_TAG_PROXY, "deleteAppByPkgName: app not found in proxy mapping: $packageName")
                 return@withLock
             }
-            pamSet.removeAll(toRemove.toSet())
+            pamSet = pamSet - toRemove
             // delete the app from the database
             db.deleteAppByPkgName(packageName)
             Logger.i(LOG_TAG_PROXY, "deleting app for mapping by package name: $packageName")
@@ -526,8 +556,8 @@ object ProxyManager : KoinComponent {
 
     suspend fun clear() {
         pamMutex.withLock {
-            ensureLoadedLocked()
-            pamSet.clear()
+            pamSet = emptySet()
+            proxyNamesMap = emptyMap()
             db.deleteAll()
             Logger.d(LOG_TAG_PROXY, "deleting all apps for mapping")
         }
@@ -668,8 +698,7 @@ object ProxyManager : KoinComponent {
             .toSet()
     }
 
-    // returns false if the app was not added: either the proxy id is invalid or the app is
-    // already routed via another wireguard / socks5 proxy (see isExclusiveProxyId)
+    // returns false if the proxy id is invalid
     suspend fun addProxyToApp(uid: Int, packageName: String, proxyId: String, proxyName: String): Boolean {
         if (!isValidProxyPrefix(proxyId)) {
             Logger.e(LOG_TAG_PROXY, "cannot add invalid proxy id: $proxyId")
@@ -679,16 +708,9 @@ object ProxyManager : KoinComponent {
             ensureLoadedLocked()
             val tuple = ProxyAppMapTuple(uid, packageName, proxyId)
             if (pamSet.contains(tuple)) return true
-            if (isExclusiveProxyId(proxyId)) {
-                val owner = getExclusiveOwner(uid, proxyId)
-                if (owner != null) {
-                    Logger.w(LOG_TAG_PROXY, "app $packageName($uid) already routed via $owner, skip $proxyId")
-                    return false
-                }
-            }
-            pamSet.add(tuple)
+            pamSet = pamSet + tuple
             if (proxyName.isNotBlank()) {
-                proxyNamesMap[proxyId] = proxyName
+                proxyNamesMap = proxyNamesMap + (proxyId to proxyName)
             }
             val appName = FirewallManager.getAppInfoByPackage(packageName)?.appName.orEmpty()
             val pam = ProxyApplicationMapping(uid, packageName, appName, proxyName, true, proxyId)
@@ -701,9 +723,9 @@ object ProxyManager : KoinComponent {
         pamMutex.withLock {
             ensureLoadedLocked()
             val toRemove =
-                pamSet.filter { it.uid == uid && it.packageName == packageName && it.proxyId == proxyId }
+                pamSet.filter { it.uid == uid && it.packageName == packageName && it.proxyId == proxyId }.toSet()
             if (toRemove.isEmpty()) return@withLock
-            pamSet.removeAll(toRemove.toSet())
+            pamSet = pamSet - toRemove
             db.deleteMapping(uid, packageName, proxyId)
         }
     }

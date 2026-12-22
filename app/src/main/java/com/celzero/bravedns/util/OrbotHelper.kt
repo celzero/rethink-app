@@ -49,9 +49,7 @@ import com.celzero.bravedns.util.Utilities.isAtleastT
 import com.celzero.bravedns.util.Utilities.isFdroidFlavour
 import com.celzero.bravedns.util.Utilities.isPlayStoreFlavour
 import com.celzero.bravedns.util.Utilities.isValidPort
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -88,7 +86,7 @@ class OrbotHelper(
         // Orbot requestCode for PendingIntent.getBroadcast() for the notification action.
         private const val ORBOT_REQUEST_CODE = 200
 
-        var selectedProxyType: String = AppConfig.ProxyType.NONE.name
+        @Volatile var selectedProxyType: String = AppConfig.ProxyType.NONE.name
 
         // latest Orbot endpoints, mirrored for callers without an instance reference
         @Volatile var orbotSocks5Ip: String? = null
@@ -515,10 +513,6 @@ class OrbotHelper(
         } catch (e: ActivityNotFoundException) {
             Logger.w(LOG_TAG_VPN, "Failure calling app info: ${e.message}", e)
         }
-    }
-
-    private fun io(f: suspend () -> Unit) {
-        CoroutineScope(Dispatchers.IO).launch { f() }
     }
 
     private suspend fun uiCtx(f: suspend () -> Unit) {

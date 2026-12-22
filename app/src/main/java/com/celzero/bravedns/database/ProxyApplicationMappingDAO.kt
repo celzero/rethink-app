@@ -77,6 +77,7 @@ interface ProxyApplicationMappingDAO {
 
     @Transaction
     fun migrateProxyId(oldId: String, newId: String) {
+        if (oldId == newId) return
         deleteDuplicateProxyMappings(oldId, newId)
         updateProxyId(oldId, newId)
     }

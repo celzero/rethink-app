@@ -85,7 +85,7 @@ internal constructor(
     private var pcapFilePath: String = ""
     @Volatile private var customSocks5Endpoint: ProxyEndpoint? = null
     @Volatile private var customHttpEndpoint: ProxyEndpoint? = null
-    private var orbotEndpoint: ProxyEndpoint? = null
+    @Volatile private var orbotEndpoint: ProxyEndpoint? = null
 
     companion object {
         private val connectedDns: MutableLiveData<String> = MutableLiveData()
@@ -1256,6 +1256,13 @@ internal constructor(
             return
         }
 
+        if (!WireguardManager.isAnyWgActive()) {
+            runCatching { WireguardManager.load(forceRefresh = false) }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    Logger.w(LOG_TAG_VPN, "migrateMultiProxyIfNeeded: wg load skipped: ${it.message}")
+                }
+        }
         when (provider) {
             ProxyProvider.WIREGUARD -> {
                 persistentState.wireguardEnabled = WireguardManager.isAnyWgActive()
@@ -1713,6 +1720,13 @@ internal constructor(
             val ids = parseAllAppsProfileIds(persistentState.customProxyAllAppsIds).toMutableSet()
             if (ids.remove(profilePid)) {
                 persistentState.customProxyAllAppsIds = ids.joinToString(",")
+            }
+            if (proxyEndpointRepository.getEndpointsByMode(endpoint.proxyMode).isEmpty()) {
+                if (isHttp) {
+                    persistentState.customHttpAllApps = false
+                } else {
+                    persistentState.customSocks5AllApps = false
+                }
             }
         }
         if (isHttp) {

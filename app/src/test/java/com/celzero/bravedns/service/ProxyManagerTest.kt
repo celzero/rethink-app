@@ -226,8 +226,7 @@ class ProxyManagerTest : KoinTest {
     private fun resetProxyManagerState() {
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        (field.get(ProxyManager) as CopyOnWriteArraySet<*>).clear()
+        field.set(ProxyManager, emptySet<ProxyManager.ProxyAppMapTuple>())
     }
 
     /**
@@ -240,18 +239,18 @@ class ProxyManagerTest : KoinTest {
         // Also pre-populate pamSet directly so tests don't need ProxyManager.load().
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        val pamSet = field.get(ProxyManager) as CopyOnWriteArraySet<ProxyManager.ProxyAppMapTuple>
-        rows.forEach { row ->
-            pamSet.add(ProxyManager.ProxyAppMapTuple(row.uid, row.packageName, row.proxyId))
-        }
+        val initial =
+            rows.mapTo(HashSet()) { row ->
+                ProxyManager.ProxyAppMapTuple(row.uid, row.packageName, row.proxyId)
+            }
+        field.set(ProxyManager, initial.toSet())
     }
 
     private fun pamSetSize(): Int {
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        return (field.get(ProxyManager) as CopyOnWriteArraySet<*>).size
+        return (field.get(ProxyManager) as Set<*>).size
     }
 
     // ========================================================================
@@ -432,10 +431,6 @@ class ProxyManagerTest : KoinTest {
         val http = ProxyManager.ID_HTTP_BASE
         val orbot = ProxyManager.ID_ORBOT_BASE
         loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""))
-        assertFalse(ProxyManager.isExclusiveProxyId(wgProxyId0))
-        assertFalse(ProxyManager.isExclusiveProxyId(s5))
-        assertFalse(ProxyManager.isExclusiveProxyId(http))
-        assertFalse(ProxyManager.isExclusiveProxyId(orbot))
 
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, s5, "SOCKS5"))
@@ -443,7 +438,6 @@ class ProxyManagerTest : KoinTest {
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, orbot, "Orbot"))
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, rpnProxyId, rpnServerKey))
 
-        assertEquals(null, ProxyManager.getExclusiveOwner(uid1, s5))
         assertTrue(ProxyManager.isAppRoutedViaSocks5(uid1))
         assertTrue(ProxyManager.isAppRoutedViaHttp(uid1))
         assertTrue(ProxyManager.isAppRoutedViaOrbot(uid1))
@@ -756,6 +750,31 @@ class ProxyManagerTest : KoinTest {
 
         coVerify(exactly = 0) { mockDb.insert(any()) }
         assertTrue(ProxyManager.getProxyIdsForApp(uid1).isEmpty())
+    }
+
+    @Test
+    fun `batch setProxyIdForUnselectedApps and setProxyIdForAllApps create missing base rows and update proxyNamesMap`() = runBlocking {
+        val corpS5 = ProxyManager.s5ProxyId(99)
+        val corpHttp = ProxyManager.httpProxyId(88)
+        loadMappings(pam(uid1, pkg1, rpnProxyId))
+        stubFwApps(
+            FirewallManager.AppInfoTuple(uid1, pkg1),
+            FirewallManager.AppInfoTuple(uid2, pkg2)
+        )
+
+        ProxyManager.setProxyIdForUnselectedApps(corpS5, "CorpS5")
+        assertFalse(ProxyManager.getProxyIdsForApp(uid1).contains(corpS5))
+        assertTrue(ProxyManager.getProxyIdsForApp(uid2).contains(corpS5))
+        assertEquals("SOCKS5 (CorpS5)", ProxyManager.proxyDisplayName(corpS5))
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid2 && it.proxyId == "" }) }
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid2 && it.proxyId == corpS5 }) }
+
+        ProxyManager.setProxyIdForAllApps(corpHttp, "CorpHttp")
+        assertTrue(ProxyManager.getProxyIdsForApp(uid1).containsAll(listOf(rpnProxyId, corpHttp)))
+        assertTrue(ProxyManager.getProxyIdsForApp(uid2).containsAll(listOf(corpS5, corpHttp)))
+        assertEquals("HTTP (CorpHttp)", ProxyManager.proxyDisplayName(corpHttp))
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid1 && it.proxyId == "" }) }
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid1 && it.proxyId == corpHttp }) }
     }
 
     // ========================================================================
@@ -1437,7 +1456,7 @@ class ProxyManagerTest : KoinTest {
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        val set = field.get(ProxyManager) as CopyOnWriteArraySet<ProxyManager.ProxyAppMapTuple>
+        val set = field.get(ProxyManager) as Set<ProxyManager.ProxyAppMapTuple>
         return set.any { it.uid == uid && it.packageName == pkg && it.proxyId == proxyId }
     }
 }

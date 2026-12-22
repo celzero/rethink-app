@@ -725,13 +725,14 @@ object WireguardManager : KoinComponent {
         ssidEnabled: Boolean,
         configuredSsids: String? = null
     ): Boolean {
+        if (persistentState.wgTaskerAutomationEnabled) return true
         if (!mobileOnlySetting && !ssidEnabled) return true
 
         val ssids =
             configuredSsids
                 ?: mappings.find { it.id == id }?.ssids
                 ?: run {
-                    Logger.e(LOG_TAG_PROXY, "matchesSsidListForConfig: wg not found, id: $id, ${mappings.size}")
+                    Logger.e(LOG_TAG_PROXY, "isEligibleForNetwork: wg not found, id: $id, ${mappings.size}")
                     return mobileOnlySetting && usesMobileNw
                 }
 
@@ -745,17 +746,6 @@ object WireguardManager : KoinComponent {
             ssid = ssid,
             matchesSsidList = ::matchesSsidList
         ).canResume
-    }
-
-    // returns true if the current ssid is allowed by the SSID list configured for the wireguard.
-    // When the config is not found, returns false (fail-closed).
-    private fun matchesSsidListForConfig(id: Int, ssid: String): Boolean {
-        val config = mappings.find { it.id == id }
-        if (config == null) {
-            Logger.e(LOG_TAG_PROXY, "matchesSsidListForConfig: wg not found, id: $id, ${mappings.size}")
-            return false
-        }
-        return matchesSsidList(config.ssids, ssid)
     }
 
     private fun matchesWildcard(pattern: String, text: String): Boolean {

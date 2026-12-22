@@ -56,6 +56,7 @@ class ProxyAppMappingRepository(
     }
 
     suspend fun migrateProxyId(oldId: String, newId: String) {
+        if (oldId == newId) return
         proxyApplicationMappingDAO.migrateProxyId(oldId, newId)
     }
 
