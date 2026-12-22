@@ -408,8 +408,7 @@ kotlin {
         )
         freeCompilerArgs.addAll(
             "-Xwarning-level=SENSELESS_COMPARISON:disabled",
-            // centralized M3 Expressive opt-ins for the TV Compose UI
-            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+            // centralized M3 opt-in for the TV Compose UI
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
         )
     }
