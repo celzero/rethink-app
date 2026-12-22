@@ -121,6 +121,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
     }
 
     private fun initView() {
+        b.cardRunTest.isVisible = RpnProxyManager.hasValidSubscription()
         loadSubscriptionBanner()
         setDolphinSignature()
     }
@@ -143,7 +144,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
             // most recently touched row of ANY status (including Expired).
             val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
             val state = RpnProxyManager.getSubscriptionState()
-            val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+            val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
             val expiry = VpnController.getWinExpiryTs() ?: 0L
             val hex = expiry.toString(16)
             val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
@@ -198,6 +199,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
         // who
         b.tvHeroWho.isVisible = who.isNotEmpty()
         b.tvHeroWho.text = who
+        b.cardRunTest.isVisible = state.hasValidSubscription
 
         when (model) {
             is PurchaseUiModel.Loading -> {
@@ -298,6 +300,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
 
     private fun setupClickListeners() {
         b.cardRunTest.setOnClickListener {
+            if (!RpnProxyManager.hasValidSubscription()) return@setOnClickListener
             startActivity(Intent(requireContext(), PingTestActivity::class.java))
         }
         b.rowManagePurchase.setOnClickListener { showManagePurchase() }
@@ -510,7 +513,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             RpnProxyManager.collectSubscriptionState().collect { state ->
                 val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
-                val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+                val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
                 val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
                 uiCtx {
                     populateBanner(sub, state, deviceId, who = who)

@@ -235,7 +235,9 @@ class ServerOrderHistoryActivity : BaseActivity(R.layout.activity_server_order_h
 
     private fun loadHeroSubtitle() {
         io {
-            val deviceId = InAppBillingHandler.getObfuscatedDeviceId()
+            val deviceId = InAppBillingHandler.getStoredDeviceIdForCid(
+                RpnProxyManager.getSubscriptionData()?.subscriptionStatus?.accountId
+            )
             val expiry = VpnController.getWinExpiryTs() ?: 0L
             val hex = expiry.toString(16)
             val subtitle = buildHeroSubtitle(deviceId, hex)

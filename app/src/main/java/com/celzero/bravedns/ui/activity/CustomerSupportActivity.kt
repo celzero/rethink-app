@@ -208,7 +208,7 @@ class CustomerSupportActivity : BaseActivity(R.layout.activity_customer_support)
                 Logger.e(LOG_TAG_UI, "$TAG loadSubscriptionSummary error: ${e.message}", e)
                 null
             }
-            val deviceId = InAppBillingHandler.getObfuscatedDeviceId()
+            val deviceId = InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId)
             val expiry = VpnController.getWinExpiryTs() ?: 0L
             val hex = expiry.toString(16)
 
