@@ -128,7 +128,8 @@ object TunDnsManager: KoinComponent {
         val branch: String,
         val qtypeBlocked: Boolean = false,
         val isWifiActive: Boolean = !isIfaceCellular,
-        val hasActiveNetwork: Boolean = true
+        val hasActiveNetwork: Boolean = true,
+        val rule: FirewallRuleset? = null
     )
 
     data class UpstreamAnswerParams(
@@ -164,7 +165,7 @@ object TunDnsManager: KoinComponent {
     // issues when Android omits uid in dns requests
     private var isUidPresentInAnyDnsRequest: Boolean = false
 
-    // used to store the dns-filter decision (firewall rule id) taken during the
+    // used to store the dns-filter decision (firewall rule id) taken during query or
     // upstream-answer evaluation, keyed by the dns query's flow id (fid). consumed when
     // the dns log row is persisted (onResponse -> processDnsLog) so the dns log ui can
     // show the exact block/allow reason; unconsumed entries expire on their own
@@ -297,8 +298,8 @@ object TunDnsManager: KoinComponent {
                     return opts
                 }
                 DomainRulesManager.Status.BLOCK -> {
-                    val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_APP_BLOCKED_DF, isWifiActive, hasActiveNetwork)
-                    logd("onQuery: fid: $fid, makeDecision(app-blocked-df) for $fqdn")
+                    val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_APP_BLOCKED, isWifiActive, hasActiveNetwork, rule = FirewallRuleset.RULE2E)
+                    logd("onQuery: fid: $fid, makeDecision(app-blocked) for $fqdn")
                     return opts
                 }
                 DomainRulesManager.Status.NONE -> {}
@@ -316,7 +317,7 @@ object TunDnsManager: KoinComponent {
             }
 
             DomainRulesManager.Status.BLOCK -> {
-                val r = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_GLOBAL_BLOCKED, isWifiActive, hasActiveNetwork)
+                val r = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_GLOBAL_BLOCKED, isWifiActive, hasActiveNetwork, rule = FirewallRuleset.RULE2H)
                 logd("onQuery: fid: $fid, makeDecision(global-blocked) for $fqdn, return $r")
                 return r
             }
@@ -382,12 +383,12 @@ object TunDnsManager: KoinComponent {
             val globalBlock = DomainRulesManager.getAggregatedDomainRule(fqdn, UID_EVERYBODY).first == DomainRulesManager.Status.BLOCK
             logd("onQuery: fid: $fid, getDomainRule(UID_EVERYBODY) for $fqdn")
             if (globalBlock) {
-                val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_NO_UID_GLOBAL_BLOCK, isWifiActive, hasActiveNetwork)
+                val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_NO_UID_GLOBAL_BLOCK, isWifiActive, hasActiveNetwork, rule = FirewallRuleset.RULE2H)
                 logd("onQuery: fid: $fid, makeDecision(no-uid-global-block) for $fqdn")
                 return opts
             }
             if (isUidPresentInAnyDnsRequest && persistentState.getBlockUnknownConnections()) {
-                val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_NO_UID_UNKNOWN_BLOCK, isWifiActive, hasActiveNetwork)
+                val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_NO_UID_UNKNOWN_BLOCK, isWifiActive, hasActiveNetwork, rule = FirewallRuleset.RULE5)
                 logd("onQuery: fid: $fid, makeDecision(no-uid-unknown-block) for $fqdn")
                 return opts
             }
@@ -409,7 +410,7 @@ object TunDnsManager: KoinComponent {
             val connectionStatus = FirewallManager.connectionStatus(uid)
             logd("onQuery: fid: $fid, FirewallManager.connectionStatus for $fqdn")
             if (connectionStatus.blocked()) {
-                val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_CONN_BLOCKED, isWifiActive, hasActiveNetwork)
+                val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_CONN_BLOCKED, isWifiActive, hasActiveNetwork, rule = FirewallRuleset.RULE1)
                 logd("onQuery: fid: $fid, makeDecision(conn-blocked) for $fqdn")
                 return opts
             }
@@ -431,7 +432,7 @@ object TunDnsManager: KoinComponent {
                     return opts
                 }
                 DomainRulesManager.Status.BLOCK -> {
-                    val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_APP_BLOCKED_DF, isWifiActive, hasActiveNetwork)
+                    val opts = makeDecision(uid, Pair(Backend.BlockAll, ""), fqdn, false, isIfaceCellular, ssid, BRANCH_APP_BLOCKED_DF, isWifiActive, hasActiveNetwork, rule = FirewallRuleset.RULE2E)
                     logd("onQuery: fid: $fid, makeDecision(app-blocked-df) for $fqdn")
                     return opts
                 }
@@ -594,6 +595,7 @@ object TunDnsManager: KoinComponent {
         val viaOrbot =
             appConfig.isOrbotProxyEnabled() &&
                 pkgName != com.celzero.bravedns.util.OrbotHelper.ORBOT_PACKAGE_NAME &&
+                (pkgName.isEmpty() || appConfig.getConnectedOrbotProxy()?.proxyAppName != pkgName) &&
                 (ProxyManager.isAppRoutedViaOrbot(uid) ||
                     ProxyManager.ID_ORBOT_BASE in appMappedPids)
         return viaS5 || viaHttp || viaOrbot
@@ -632,9 +634,10 @@ object TunDnsManager: KoinComponent {
         ssid: String?,
         branch: String,
         isWifiActive: Boolean = !isIfaceCellular,
-        hasActiveNetwork: Boolean = true
+        hasActiveNetwork: Boolean = true,
+        rule: FirewallRuleset? = null
     ): DnsDecision {
-        return DnsDecision(uid, tid, domain, bypassLocalBlocklists, isIfaceCellular, ssid, branch, isWifiActive = isWifiActive, hasActiveNetwork = hasActiveNetwork)
+        return DnsDecision(uid, tid, domain, bypassLocalBlocklists, isIfaceCellular, ssid, branch, isWifiActive = isWifiActive, hasActiveNetwork = hasActiveNetwork, rule = rule)
     }
 
     internal suspend fun decisionToDnsOpts(decision: DnsDecision): DNSOpts {
@@ -656,6 +659,16 @@ object TunDnsManager: KoinComponent {
             Backend.Base
         } else {
             proxyIdForOnQuery(uid, domain, isIfaceCellular, ssid, fid, isWifiActive, hasActiveNetwork)
+        }
+
+        val effectiveRule = when {
+            rule != null -> rule
+            !qtypeBlocked && (isAlreadyBlocked(tid.first) || pidcsv == Backend.Block || pidcsv == Backend.BlockAll) ->
+                FirewallRuleset.RULE17
+            else -> null
+        }
+        if (effectiveRule != null) {
+            trackDnsFilterReason(fid, effectiveRule.id)
         }
 
         opts.tidcsv =  buildTidCsv(tidCsv, pidcsv)
@@ -1040,7 +1053,7 @@ object TunDnsManager: KoinComponent {
     }
 
     /**
-     * Records the firewall rule that decided the fate of a dns query during the
+     * Records the firewall rule that decided the fate of a dns query during query or
      * upstream-answer evaluation. The put overwrites any prior entry for the same
      * fid, so a decision can never be duplicated for one dns query.
      */
@@ -1072,11 +1085,12 @@ object TunDnsManager: KoinComponent {
     suspend fun handleOnUpstreamAnswer(params: UpstreamAnswerParams): DNSOpts {
         val decision = decideUpstreamAnswer(params)
         logd("onUpstreamAnswer: fid: ${params.fid}, decision: $decision")
+        val trackFid = params.smm.fid.ifEmpty { params.fid }
         return when (decision.action) {
             UpstreamAction.KEEP_PREVIOUS -> dnsOptsFactory()
             UpstreamAction.BLOCK -> {
                 if (decision.rule != null) {
-                    trackDnsFilterReason(params.smm.fid, decision.rule.id)
+                    trackDnsFilterReason(trackFid, decision.rule.id)
                 }
                 dnsOptsFactory().apply {
                     tidcsv = Backend.BlockAll
@@ -1085,7 +1099,7 @@ object TunDnsManager: KoinComponent {
             }
             UpstreamAction.BYPASS -> {
                 if (decision.rule != null) {
-                    trackDnsFilterReason(params.smm.fid, decision.rule.id)
+                    trackDnsFilterReason(trackFid, decision.rule.id)
                 }
                 dnsOptsFactory().apply {
                     if (decision.sameTid) {
@@ -1167,7 +1181,7 @@ object TunDnsManager: KoinComponent {
                 LOG_TAG_VPN,
                 "onUpstreamAnswer: fid: ${params.fid}, block dns for unknown app, original tid: $id, bypass tid: [${Backend.BlockAll}, ], ipcsv: ${params.ipcsv}"
             )
-            return UpstreamDecision(UpstreamAction.BLOCK, BRANCH_UA_UNKNOWN_APP)
+            return UpstreamDecision(UpstreamAction.BLOCK, BRANCH_UA_UNKNOWN_APP, FirewallRuleset.RULE5)
         }
 
         val firstDestIp = params.ipcsv.split(",").firstOrNull()

@@ -73,6 +73,7 @@ object ODoHUrlValidator {
             // transport converts hostnames to IDNA ASCII before its DNS configuration lookup.
             uri.scheme.equals("https", ignoreCase = true) &&
                 !uri.host.isNullOrEmpty() &&
+                !hasUnescapedIpv6ScopeSeparator(uri) &&
                 uri.path.isNotEmpty() &&
                 (uri.port == -1 || uri.port in 1..65535) &&
                 uri.query == null &&
