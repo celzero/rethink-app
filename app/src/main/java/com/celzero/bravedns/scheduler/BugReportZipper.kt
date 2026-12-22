@@ -356,9 +356,9 @@ object BugReportZipper {
             var offset = startOffset
             var lastId = 0
             while (offset < total) {
-                val chunk = fetchChunk(lastId, MAX_CONSOLE_LOG_LINES, offset)
-                lastId = chunk.lastOrNull()?.id ?: lastId
+                val chunk = fetchChunk(lastId, MAX_CONSOLE_LOG_LINES, if (lastId == 0) offset else 0)
                 if (chunk.isEmpty()) break
+                lastId = chunk.last().id
                 logs.addAll(chunk)
                 offset += chunk.size
             }
@@ -381,12 +381,14 @@ object BugReportZipper {
                 return false
             }
 
-            lines.asReversed().forEach { line ->
+            for (i in lines.lastIndex downTo 0) {
+                val line = lines[i]
                 val lineBytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
-                if (usedBytes + lineBytes > maxBytes) return@forEach
-                selectedLines.add(0, line)
+                if (usedBytes + lineBytes > maxBytes) break
+                selectedLines.add(line)
                 usedBytes += lineBytes
             }
+            selectedLines.reverse()
 
             if (selectedLines.isEmpty()) {
                 Logger.i(LOG_TAG_BUG_REPORT, "$label log export did not fit")
@@ -603,7 +605,7 @@ object BugReportZipper {
             return "[REDACTED]"
         }
         val raw = value?.toString() ?: return "null"
-        return raw.replace(Regex("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#@\\s]*@"), "$1")
+        return raw.replace(Regex("([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\\s]*@"), "$1")
     }
 
     suspend fun dumpPrefs(prefs: SharedPreferences, file: File) {

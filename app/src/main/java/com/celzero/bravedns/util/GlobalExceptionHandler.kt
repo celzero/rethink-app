@@ -119,7 +119,7 @@ class GlobalExceptionHandler private constructor(
             Logger.e(LOG_TAG_APP, "uncaught exception in thread ${thread.name}", exception)
 
             // Report to Firebase if available
-            reportToFirebase(exception, oomSnapshot)
+            reportToFirebase(exception, oomSnapshot, oomDiag)
 
             // Add some custom context information
             logExceptionContext(thread, exception, oomDiag)
@@ -143,7 +143,7 @@ class GlobalExceptionHandler private constructor(
     /**
      * Report the uncaught exception to Firebase
      */
-    private fun reportToFirebase(exception: Exception, oomSnapshot: OomSnapshot?) {
+    private fun reportToFirebase(exception: Exception, oomSnapshot: OomSnapshot?, oomDiag: String?) {
         if (isFdroidFlavour()) return
 
         try {
@@ -153,7 +153,7 @@ class GlobalExceptionHandler private constructor(
                     FirebaseErrorReporting.setCustomKey("oom_heap_total_mb", oomSnapshot.heapTotalMb.toString())
                     FirebaseErrorReporting.setCustomKey("oom_heap_max_mb", oomSnapshot.heapMaxMb.toString())
                     FirebaseErrorReporting.setCustomKey("oom_active_threads", oomSnapshot.activeThreads.toString())
-                    FirebaseErrorReporting.log(oomSnapshot.formatLine())
+                    oomDiag?.let { FirebaseErrorReporting.log(it) }
                 } catch (_: Throwable) {
                     // Best-effort diagnostics; never block recording the exception.
                 }

@@ -489,12 +489,6 @@ object SupportDiagnostics {
         return if (token.length > 8) "${token.take(8)}..." else token
     }
 
-    // keeps at most the first 12 chars of a sensitive id, rest replaced with "***"
-    fun redactId(id: String): String {
-        if (id.isEmpty()) return "N/A"
-        return if (id.length > 12) "${id.take(12)}***" else id
-    }
-
     fun redactDid(id: String): String {
         if (id.isBlank() || SubscriptionStatus.hasDeviceId(id)) return "N/A"
         return if (id.length > 4) "${id.take(4)}***" else id

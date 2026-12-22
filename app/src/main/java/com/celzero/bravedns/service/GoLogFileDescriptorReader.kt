@@ -143,7 +143,7 @@ class GoLogFileDescriptorReader(
                 Logger.w(LOG_TAG_BUG_REPORT, "$TAG dispatchLine: missing app context")
                 return
             }
-            showNwEngineNotification(ctx, line)
+            showNwEngineNotification(ctx, payload.ifBlank { line })
             val detail = payload.ifBlank { line }.replace('\n', ' ').trim().take(200)
             eventLogger?.log(
                 EventType.VPN_ERROR,
