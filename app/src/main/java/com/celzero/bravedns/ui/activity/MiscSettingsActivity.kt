@@ -72,12 +72,14 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.bravedns.util.Logger.updateConfigLevel
+import com.celzero.bravedns.util.NewSettingsManager
 import com.celzero.bravedns.util.NotificationActionType
 import com.celzero.bravedns.util.PcapMode
 import com.celzero.bravedns.util.SnackbarHelper
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Themes.Companion.getCurrentTheme
 import com.celzero.bravedns.util.UIUtils.openUrl
+import com.celzero.bravedns.util.UIUtils.setBadgeDotVisible
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.delay
 import com.celzero.bravedns.util.Utilities.getRandomString
@@ -626,12 +628,20 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
         }
 
         b.settingsActivityNotificationStatsRl.setOnClickListener {
+            NewSettingsManager.markSettingSeen(
+                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+            )
+            b.genSettingsNotificationStatsTxt.setBadgeDotVisible(this, false)
             b.settingsActivityNotificationStatsSwitch.isChecked =
                 !b.settingsActivityNotificationStatsSwitch.isChecked
         }
 
         b.settingsActivityNotificationStatsSwitch.setOnCheckedChangeListener { _: CompoundButton,
                                                                                isChecked: Boolean ->
+            NewSettingsManager.markSettingSeen(
+                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+            )
+            b.genSettingsNotificationStatsTxt.setBadgeDotVisible(this, false)
             persistentState.showNotificationTrafficStats = isChecked
             logEvent("Notification activity summary set to $isChecked")
         }
@@ -689,6 +699,8 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
         }
 
         b.settingsTaskerRl.setOnClickListener {
+            NewSettingsManager.markSettingSeen(NewSettingsManager.DNS_AUTOMATION_SETTING)
+            b.genSettingsTaskerTxt.setBadgeDotVisible(this, false)
             openAutomationActivity()
         }
 
@@ -1228,6 +1240,7 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
     override fun onResume() {
         super.onResume()
         updateAutomationSummary()
+        showNewBadgeIfNeeded()
         // app notification permission android 13
         showEnableNotificationSettingIfNeeded()
 
@@ -1245,6 +1258,19 @@ class MiscSettingsActivity : BaseActivity(R.layout.activity_misc_settings),
                 }
             }
         }
+    }
+
+    private fun showNewBadgeIfNeeded() {
+        b.genSettingsTaskerTxt.setBadgeDotVisible(
+            this,
+            NewSettingsManager.shouldShowBadge(NewSettingsManager.DNS_AUTOMATION_SETTING)
+        )
+        b.genSettingsNotificationStatsTxt.setBadgeDotVisible(
+            this,
+            NewSettingsManager.shouldShowBadge(
+                NewSettingsManager.NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+            )
+        )
     }
 
     private fun registerForActivityResult() {

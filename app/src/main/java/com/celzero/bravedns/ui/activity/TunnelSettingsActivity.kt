@@ -52,9 +52,11 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import com.celzero.bravedns.util.NewSettingsManager
 import com.celzero.bravedns.util.SnackbarHelper
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils
+import com.celzero.bravedns.util.UIUtils.setBadgeDotVisible
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
@@ -157,6 +159,13 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
     override fun onResume() {
         super.onResume()
         handleLockdownModeIfNeeded()
+        showNewBadgeIfNeeded()
+    }
+
+    private fun showNewBadgeIfNeeded() {
+        val showBadge =
+            NewSettingsManager.shouldShowBadge(NewSettingsManager.EXCLUDE_CARRIER_IPS_SETTING)
+        b.genSettingsCarrierIpsTxt.setBadgeDotVisible(this, showBadge)
     }
 
     /** Hydrates all tunnel-setting rows (switches, labels, visibility) from [persistentState]. */
@@ -408,6 +417,8 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
         }
 
         b.settingsActivityCarrierIpsRl.setOnClickListener {
+            NewSettingsManager.markSettingSeen(NewSettingsManager.EXCLUDE_CARRIER_IPS_SETTING)
+            b.genSettingsCarrierIpsTxt.setBadgeDotVisible(this, false)
             b.settingsActivityCarrierIpsSwitch.isChecked =
                 !b.settingsActivityCarrierIpsSwitch.isChecked
         }
@@ -415,6 +426,8 @@ class TunnelSettingsActivity : BaseActivity(R.layout.activity_tunnel_settings) {
         b.settingsActivityCarrierIpsSwitch.setOnCheckedChangeListener {
                 _: CompoundButton,
                 checked: Boolean ->
+            NewSettingsManager.markSettingSeen(NewSettingsManager.EXCLUDE_CARRIER_IPS_SETTING)
+            b.genSettingsCarrierIpsTxt.setBadgeDotVisible(this, false)
             persistentState.excludeCarrierIps = checked
             b.settingsActivityCarrierIpsSwitch.isEnabled = false
 

@@ -26,7 +26,15 @@ object NewSettingsManager: KoinComponent {
 
     private const val EXPIRY_DAYS = 7
 
-    private val newSettingsList = emptyList<String>()
+    const val DNS_AUTOMATION_SETTING = "DNS_AUTOMATION_SETTING"
+    const val EXCLUDE_CARRIER_IPS_SETTING = "EXCLUDE_CARRIER_IPS_SETTING"
+    const val NOTIFICATION_ACTIVITY_SUMMARY_SETTING = "NOTIFICATION_ACTIVITY_SUMMARY_SETTING"
+
+    private val newSettingsList = listOf(
+        DNS_AUTOMATION_SETTING,
+        EXCLUDE_CARRIER_IPS_SETTING,
+        NOTIFICATION_ACTIVITY_SUMMARY_SETTING
+    )
 
     init {
         handleNewSettings()

@@ -405,38 +405,6 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <LinearLayout
-            android:id="@+id/card_location_note"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:gravity="top"
-            android:orientation="horizontal"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp">
-
-            <androidx.appcompat.widget.AppCompatImageView
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:layout_marginTop="2dp"
-                android:alpha="0.65"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_info"
-                app:tint="?attr/primaryLightColorText" />
-
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/tv_location_ssid_note"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:alpha="0.78"
-                android:lineSpacingExtra="2dp"
-                android:textColor="?attr/primaryLightColorText"
-                android:textSize="12sp"
-                tools:text="Rethink needs location permission to access Wi‑Fi identifiers (SSID)." />
-        </LinearLayout>
-
         <Space
             android:layout_width="match_parent"
             android:layout_height="0dp"

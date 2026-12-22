@@ -74,6 +74,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.androidbroadcast.vbpd.viewBinding
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.getKoin
@@ -534,7 +535,8 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
 
     private fun refreshInstalledAppsDatabase() {
         val refreshDb = getKoin().getOrNull<RefreshDatabase>() ?: return
-        lifecycleScope.launch(Dispatchers.IO) {
+        val appScope = getKoin().getOrNull<CoroutineScope>()
+        (appScope ?: lifecycleScope).launch(Dispatchers.IO) {
             refreshDb.refresh(RefreshDatabase.ACTION_REFRESH_FORCE)
         }
     }
@@ -653,8 +655,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             else getString(R.string.app_name)
         root.findViewById<TextView>(R.id.tv_title)?.text =
             getString(R.string.hsf_start_dialog_header, appName)
-        root.findViewById<TextView>(R.id.tv_location_ssid_note)?.text =
-            getString(R.string.ssid_permission_explanation, getString(R.string.lbl_ssid))
 
         val vpnCard = root.findViewById<MaterialCardView>(R.id.card_perm_vpn)
         val vpnBtn = root.findViewById<MaterialButton>(R.id.btn_perm_vpn)

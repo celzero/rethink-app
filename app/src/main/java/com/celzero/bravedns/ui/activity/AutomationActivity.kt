@@ -40,6 +40,7 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.ui.BaseActivity
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import com.celzero.bravedns.util.NewSettingsManager
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.UIUtils.fetchColor
@@ -86,6 +87,7 @@ class AutomationActivity : BaseActivity(R.layout.activity_automation) {
         setupViews()
         setupListeners()
         updateStatusIndicators()
+        NewSettingsManager.markSettingSeen(NewSettingsManager.DNS_AUTOMATION_SETTING)
     }
 
     override fun onResume() {
@@ -117,6 +119,11 @@ class AutomationActivity : BaseActivity(R.layout.activity_automation) {
     }
 
     private fun setupViews() {
+        b.automationDnsTitle.text = getString(
+            R.string.two_argument_space,
+            getString(R.string.tasker_dns_automation_title),
+            getString(R.string.lbl_experimental)
+        )
         b.automationPackagesEt.setText(persistentState.appTriggerPackages)
         syncTogglesFromState()
 
