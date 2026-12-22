@@ -58,10 +58,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -275,7 +277,7 @@ object InAppBillingHandler : KoinComponent {
     private val purchaseFlowTimeoutJob = AtomicReference<Job?>(null)
     private val preFlightPurchaseLaunchCount = AtomicInteger(0)
     private val latestPlayActiveSub = AtomicReference<PlayActiveSubscriptionSnapshot?>(null)
-    @Volatile private var initialFetchJob: Job? = null
+    @Volatile private var initialFetchJob: Deferred<Boolean>? = null
     @Volatile private var lastAutoRebindFailureAtMs = 0L
 
     fun getLatestPlayActiveSubscription(): PlayActiveSubscriptionSnapshot? = latestPlayActiveSub.get()
@@ -580,13 +582,17 @@ object InAppBillingHandler : KoinComponent {
             }
 
             startConnection { isSuccess, message ->
+                if (!isSuccess && message == "Connection already in progress") {
+                    logd(mname, "billing connection already in progress; waiting for active attempt")
+                    return@startConnection
+                }
                 if (isSuccess) {
                     log(mname, "billing connected, fetching initial state")
                     resetEmptySubsWindow()
                     consecutiveEmptyInAppQueries = 0
                     connectionAutoRetryUsed.set(false)
-                    initialFetchJob = billingScope.launch {
-                        refreshPurchasesAwait(listOf(ProductType.SUBS, ProductType.INAPP))
+                    initialFetchJob = billingScope.async {
+                        refreshPurchasesAwaitInternal(listOf(ProductType.SUBS, ProductType.INAPP))
                     }
                 } else {
                     loge(mname, "billing connection failed: $message")
@@ -610,7 +616,16 @@ object InAppBillingHandler : KoinComponent {
             logw("maybeRetryInitialConnection", "retrying billing connection after failure: $message")
             try {
                 startConnection { isSuccess, msg ->
-                    if (isSuccess) connectionAutoRetryUsed.set(false)
+                    if (!isSuccess && msg == "Connection already in progress") {
+                        logd("maybeRetryInitialConnection", "billing connection already in progress; waiting for active attempt")
+                        return@startConnection
+                    }
+                    if (isSuccess) {
+                        connectionAutoRetryUsed.set(false)
+                        initialFetchJob = billingScope.async {
+                            refreshPurchasesAwaitInternal(listOf(ProductType.SUBS, ProductType.INAPP))
+                        }
+                    }
                     this@InAppBillingHandler.billingListener?.onConnectionResult(isSuccess, msg)
                 }
             } catch (e: Exception) {
@@ -637,8 +652,8 @@ object InAppBillingHandler : KoinComponent {
     }
 
     private fun setupBillingClient(context: Context) {
-        if (isBillingClientSetup()) {
-            logd(this::setupBillingClient.name, "billing client is already setup, skipping setup")
+        if (isBillingClientSetup() || (connecting.get() && ::billingClient.isInitialized)) {
+            logd(this::setupBillingClient.name, "billing client already ready or connecting, skipping setup")
             return
         }
         val mname = this::setupBillingClient.name
@@ -2484,8 +2499,39 @@ object InAppBillingHandler : KoinComponent {
         }
     }
 
+    /** Awaits the active startup purchase fetch, or runs one when none has started yet. */
+    suspend fun awaitInitialPurchaseFetch(timeoutMs: Long = 5_000L): Boolean {
+        if (!isBillingClientSetup()) return false
+        val existing = initialFetchJob
+        if (existing != null) {
+            return withTimeoutOrNull(timeoutMs) { existing.await() } ?: false
+        }
+        return refreshPurchasesAwait(listOf(ProductType.SUBS, ProductType.INAPP), timeoutMs)
+    }
+
     /** Refreshes Play purchases and waits for processing to complete. */
     suspend fun refreshPurchasesAwait(productType: List<String>, timeoutMs: Long = 45_000): Boolean {
+        val mname = "refreshPurchasesAwait"
+        if (!isBillingClientSetup()) {
+            loge(mname, "billing client not setup, cannot refresh purchases")
+            return false
+        }
+        val hasValidType = productType.any { it == ProductType.SUBS || it == ProductType.INAPP }
+        if (!hasValidType) {
+            loge(mname, "invalid product type for purchases refresh, $productType")
+            return false
+        }
+        val activeInitial = initialFetchJob
+        if (activeInitial != null && activeInitial.isActive) {
+            return withTimeoutOrNull(timeoutMs) { activeInitial.await() } ?: false
+        }
+        return refreshPurchasesAwaitInternal(productType, timeoutMs)
+    }
+
+    private suspend fun refreshPurchasesAwaitInternal(
+        productType: List<String>,
+        timeoutMs: Long = 45_000
+    ): Boolean {
         val mname = "refreshPurchasesAwait"
         if (!isBillingClientSetup()) {
             loge(mname, "billing client not setup, cannot refresh purchases")
@@ -2955,6 +3001,10 @@ object InAppBillingHandler : KoinComponent {
         val mname = this::purchaseSubs.name
 
         if (!forceResubscribe) {
+            val activeInitial = initialFetchJob
+            if (activeInitial != null && activeInitial.isActive) {
+                withTimeoutOrNull(5_000L) { activeInitial.join() }
+            }
             if (!subscriptionStateMachine.canMakePurchase()) {
                 val currentState = subscriptionStateMachine.currentMachineState()
                 if (currentState is SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated) {
@@ -3069,6 +3119,13 @@ object InAppBillingHandler : KoinComponent {
         val mname = this::purchaseOneTime.name
 
         log(mname, "init one-time purchase product: $productId, plan: $planId, forceExtend=$forceExtend")
+
+        if (!forceExtend) {
+            val activeInitial = initialFetchJob
+            if (activeInitial != null && activeInitial.isActive) {
+                withTimeoutOrNull(5_000L) { activeInitial.join() }
+            }
+        }
 
         if (!forceExtend && !subscriptionStateMachine.canMakePurchase()) {
             val currentState = subscriptionStateMachine.currentMachineState()

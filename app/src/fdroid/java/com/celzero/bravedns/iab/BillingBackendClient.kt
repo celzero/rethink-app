@@ -33,6 +33,7 @@ class BillingBackendClient(
         private const val TAG = "BillingBackendClient(stub)"
         internal const val ACK_MARKER_UNAUTHORIZED = "Unauthorized: 401"
         internal const val ACK_MARKER_CONFLICT = "Conflict: 409"
+        internal const val DID_REBIND_REFUSED = -2
     }
 
     suspend fun getAccountId(): String = ""

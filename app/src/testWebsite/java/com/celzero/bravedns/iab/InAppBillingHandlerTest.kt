@@ -2973,6 +2973,106 @@ class InAppBillingHandlerTest : KoinTest {
         }
     }
 
+    @Test
+    fun `purchaseSubs awaits active initialFetchJob before checking canMakePurchase`() = runTest {
+        val gate = CompletableDeferred<Boolean>()
+        setPrivateField(InAppBillingHandler, "initialFetchJob", gate)
+        var canPurchase = true
+        every { mockStateMachine.canMakePurchase() } answers { canPurchase }
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Active
+
+        val job = launch {
+            InAppBillingHandler.purchaseSubs(mockk(relaxed = true), InAppBillingHandler.STD_PRODUCT_ID, "plan-1")
+        }
+        kotlinx.coroutines.yield()
+        assertTrue("purchaseSubs should wait for initialFetchJob", job.isActive)
+        verify(exactly = 0) { mockStateMachine.canMakePurchase() }
+        coVerify(exactly = 0) { mockStateMachine.startPurchase() }
+
+        canPurchase = false
+        gate.complete(true)
+        job.join()
+
+        verify(exactly = 1) { mockStateMachine.canMakePurchase() }
+        coVerify(exactly = 0) { mockStateMachine.startPurchase() }
+    }
+
+    @Test
+    fun `purchaseOneTime awaits active initialFetchJob before checking canMakePurchase`() = runTest {
+        val gate = CompletableDeferred<Boolean>()
+        setPrivateField(InAppBillingHandler, "initialFetchJob", gate)
+        var canPurchase = true
+        every { mockStateMachine.canMakePurchase() } answers { canPurchase }
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Active
+
+        val job = launch {
+            InAppBillingHandler.purchaseOneTime(mockk(relaxed = true), InAppBillingHandler.ONE_TIME_PRODUCT_ID, "plan-2")
+        }
+        kotlinx.coroutines.yield()
+        assertTrue("purchaseOneTime should wait for initialFetchJob", job.isActive)
+        verify(exactly = 0) { mockStateMachine.canMakePurchase() }
+        coVerify(exactly = 0) { mockStateMachine.startPurchase() }
+
+        canPurchase = false
+        gate.complete(true)
+        job.join()
+
+        verify(exactly = 1) { mockStateMachine.canMakePurchase() }
+        coVerify(exactly = 0) { mockStateMachine.startPurchase() }
+    }
+
+    @Test
+    fun `refreshPurchasesAwait awaits active initialFetchJob without duplicate queryPurchasesAsync`() = runTest {
+        val gate = CompletableDeferred<Boolean>()
+        setPrivateField(InAppBillingHandler, "initialFetchJob", gate)
+
+        val refresh = launch {
+            val ok = InAppBillingHandler.refreshPurchasesAwait(
+                listOf(BillingClient.ProductType.SUBS, BillingClient.ProductType.INAPP),
+                timeoutMs = 5_000L
+            )
+            assertTrue(ok)
+        }
+        kotlinx.coroutines.yield()
+        assertTrue("refreshPurchasesAwait should wait for initialFetchJob", refresh.isActive)
+        verify(exactly = 0) { mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any()) }
+
+        gate.complete(true)
+        refresh.join()
+        verify(exactly = 0) { mockBillingClient.queryPurchasesAsync(any<QueryPurchasesParams>(), any()) }
+    }
+
+    @Test
+    fun `setupBillingClient and initiate do not tear down or fail an active connecting client`() = runTest {
+        every { mockBillingClient.isReady } returns false
+        val prevAppContext = getPrivateField<Context?>(InAppBillingHandler, "appContext")
+        val initFlag =
+            getPrivateField<java.util.concurrent.atomic.AtomicBoolean>(InAppBillingHandler, "isInitialized")
+        val prevInit = initFlag.get()
+        initFlag.set(true)
+        val connectingFlag =
+            getPrivateField<java.util.concurrent.atomic.AtomicBoolean>(InAppBillingHandler, "connecting")
+        connectingFlag.set(true)
+        val listener = mockk<BillingListener>(relaxed = true)
+        try {
+            InAppBillingHandler::class.java
+                .getDeclaredMethod("setupBillingClient", Context::class.java)
+                .apply { isAccessible = true }
+                .invoke(InAppBillingHandler, context)
+            verify(exactly = 0) { mockBillingClient.endConnection() }
+
+            InAppBillingHandler.initiate(context, listener)
+            kotlinx.coroutines.withContext(Dispatchers.IO) { delay(100) }
+            verify(exactly = 0) { mockBillingClient.endConnection() }
+            verify(exactly = 0) { listener.onConnectionResult(false, "Connection already in progress") }
+        } finally {
+            InAppBillingHandler.unregisterListener(listener)
+            connectingFlag.set(false)
+            initFlag.set(prevInit)
+            setPrivateField(InAppBillingHandler, "appContext", prevAppContext)
+        }
+    }
+
     /** Invokes the private, non-suspend calculateExpiryTimeInline via reflection. */
     private fun callPrivateCalculateExpiryTimeInline(
         purchase: Purchase,

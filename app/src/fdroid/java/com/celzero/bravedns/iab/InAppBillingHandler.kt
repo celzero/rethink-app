@@ -87,6 +87,10 @@ object InAppBillingHandler {
     @Suppress("UNUSED_PARAMETER")
     fun fetchPurchases(productType: List<String>) { /* no-op */ }
 
+    /** Returns false: F-Droid build has no billing client to await startup fetches. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun awaitInitialPurchaseFetch(timeoutMs: Long = 5_000L): Boolean = false
+
     /** Returns false: F-Droid build has no billing client to refresh purchases from. */
     @Suppress("UNUSED_PARAMETER")
     suspend fun refreshPurchasesAwait(productType: List<String>, timeoutMs: Long = 45_000): Boolean = false
