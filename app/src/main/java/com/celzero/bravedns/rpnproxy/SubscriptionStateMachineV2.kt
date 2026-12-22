@@ -34,6 +34,7 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_IAB
 import com.celzero.bravedns.util.Utilities
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -222,7 +223,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -261,7 +265,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 // Cold-start restore from Initial (first init after machine moved to Initial)
@@ -353,7 +360,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -409,7 +419,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -522,7 +535,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -570,7 +586,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 // Cold-start restore: Active to Active (idempotent, memory-only via handleSubscriptionRestored dedup)
@@ -640,7 +659,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         toState = SubscriptionState.Active,
                         guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                         action = { event, _ ->
-                            handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                            handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                         }
                     )
                     // Cold-start restore
@@ -697,7 +719,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         !isWithinLocalCancelRevokeGuard(data as? SubscriptionData, event)
                     },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 // Cold-start restore: Canceled - Active in memory (billing period still valid)
@@ -750,7 +775,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -800,7 +828,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         !isWithinLocalCancelRevokeGuard(data as? SubscriptionData, event)
                     },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -867,7 +898,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     toState = SubscriptionState.Active,
                     guard = { event, _ -> event is SubscriptionEvent.PaymentSuccessful },
                     action = { event, _ ->
-                        handlePaymentSuccessful((event as SubscriptionEvent.PaymentSuccessful).purchaseDetail)
+                        handlePaymentSuccessful(
+                            (event as SubscriptionEvent.PaymentSuccessful).purchaseDetail,
+                            triggerRpnActivation = event.triggerRpnActivation
+                        )
                     }
                 )
                 addTransition(
@@ -949,7 +983,10 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         object PurchaseInitiated : SubscriptionEvent()
         data class PurchaseCompleted(val purchaseDetail: PurchaseDetail) : SubscriptionEvent()
         data class PurchaseFailed(val error: String, val billingResultCode: Int? = null) : SubscriptionEvent()
-        data class PaymentSuccessful(val purchaseDetail: PurchaseDetail) : SubscriptionEvent()
+        data class PaymentSuccessful(
+            val purchaseDetail: PurchaseDetail,
+            val triggerRpnActivation: Boolean = true
+        ) : SubscriptionEvent()
         /** User cancelled a purchase, optionally identifying the purchase and caller. */
         data class UserCancelled(val purchaseToken: String? = null, val caller: String? = null) : SubscriptionEvent()
         object SubscriptionExpired : SubscriptionEvent()
@@ -1221,6 +1258,7 @@ open class SubscriptionStateMachineV2 : KoinComponent {
     suspend fun purchaseFlowCancelled() {
         try {
             Logger.i(LOG_IAB, "$TAG: purchaseFlowCancelled: recording history only (subscription untouched)")
+            var exitedPurchaseInitiated = false
             withStateLock {
                 if (stateMachine.getCurrentState() == SubscriptionState.PurchaseInitiated) {
                     stateMachine.directTransitionTo(restoredStateAfterAbandonedPurchase())
@@ -1228,9 +1266,12 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     // concurrent startPurchase's stamp for a NEW flow cannot be zeroed
                     // after the fact (which would disarm stuck-purchase recovery).
                     purchaseInitiatedAtMs = 0L
+                    exitedPurchaseInitiated = true
                 }
             }
-            dbSyncService.saveUserCancelledPurchaseHistory("User cancelled purchase flow")
+            if (exitedPurchaseInitiated) {
+                dbSyncService.saveUserCancelledPurchaseHistory("User cancelled purchase flow")
+            }
         } catch (e: Exception) {
             Logger.e(LOG_IAB, "$TAG: purchaseFlowCancelled error: ${e.message}")
         }
@@ -1277,6 +1318,63 @@ open class SubscriptionStateMachineV2 : KoinComponent {
         } else {
             serverExpiredTokens.add(purchaseToken)
             expireTokenOrRestoreSurviving(purchaseToken)
+        }
+    }
+
+    /**
+     * Restores an expired subscription once the server returns a valid, current entitlement.
+     * Refuses to resurrect [SubscriptionStatus.SubscriptionState.STATE_REVOKED] purchases.
+     */
+    open suspend fun recoverExpiredSubscription(purchaseDetail: PurchaseDetail): Boolean {
+        if (purchaseDetail.purchaseToken.isBlank()) return false
+        if (!RpnProxyManager.isPayloadEntitlementCurrent(purchaseDetail.payload)) return false
+        return try {
+            withStateLock {
+                val machineState = stateMachine.getCurrentState()
+                if (machineState == SubscriptionState.Revoked ||
+                    machineState == SubscriptionState.PurchaseInitiated ||
+                    machineState == SubscriptionState.PurchasePending ||
+                    machineState == SubscriptionState.ServerAckPending
+                ) {
+                    Logger.w(
+                        LOG_IAB,
+                        "$TAG: recoverExpiredSubscription: refusing recovery from state=${machineState.name}"
+                    )
+                    return@withStateLock false
+                }
+                val existingByToken = subscriptionDb.getByPurchaseToken(purchaseDetail.purchaseToken)
+                val currentStatus = stateMachine.getCurrentData()?.subscriptionStatus
+                val isRevoked =
+                    existingByToken?.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id ||
+                        (currentStatus?.purchaseToken == purchaseDetail.purchaseToken &&
+                            currentStatus.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id)
+                if (isRevoked) {
+                    Logger.w(
+                        LOG_IAB,
+                        "$TAG: recoverExpiredSubscription: refusing to resurrect revoked token=${purchaseDetail.purchaseToken.take(8)}"
+                    )
+                    return@withStateLock false
+                }
+                serverExpiredTokens.remove(purchaseDetail.purchaseToken)
+                val processed = stateMachine.processEvent(
+                    SubscriptionEvent.PaymentSuccessful(
+                        purchaseDetail,
+                        triggerRpnActivation = false
+                    )
+                )
+                if (!processed) {
+                    Logger.w(
+                        LOG_IAB,
+                        "$TAG: recoverExpiredSubscription: PaymentSuccessful ignored from state=${stateMachine.getCurrentState().name}"
+                    )
+                }
+                hasValidSubscription()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(LOG_IAB, "$TAG: recoverExpiredSubscription error: ${e.message}", e)
+            false
         }
     }
 
@@ -1371,6 +1469,7 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             scope.launch {
                 try {
                     RpnProxyManager.activateRpn(pd)
+                    RpnProxyManager.forceReRegisterWin()
                 } catch (e: Exception) {
                     Logger.e(LOG_IAB, "$TAG: expireTokenOrRestoreSurviving: RPN activate error: ${e.message}", e)
                 }
@@ -1395,6 +1494,7 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                 .filter { row ->
                     (excludedId == null || excludedId <= 0 || row.id != excludedId) &&
                         (excludedToken.isNullOrBlank() || row.purchaseToken != excludedToken) &&
+                        row.purchaseToken !in serverExpiredTokens &&
                         (row.purchaseToken.isNotBlank() || row.productId.isNotBlank()) &&
                         (row.billingExpiry <= 0L ||
                             row.billingExpiry == Long.MAX_VALUE ||
@@ -2553,6 +2653,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                 purchaseDetail = purchaseDetail ?: current.purchaseDetail
             )
             stateMachine.updateData(updated)
+            if (RpnProxyManager.isPayloadEntitlementCurrent(payload)) {
+                serverExpiredTokens.remove(token)
+            }
             updated
         }
     }
@@ -2584,6 +2687,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                         purchaseDetail = purchaseDetail ?: current.purchaseDetail
                     )
                 )
+                if (RpnProxyManager.isPayloadEntitlementCurrent(payload)) {
+                    serverExpiredTokens.remove(token)
+                }
                 true
             }
         } catch (e: Exception) {
@@ -2985,7 +3091,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
      */
     private suspend fun handlePaymentSuccessful(
         purchaseDetail: PurchaseDetail,
-        updateMachineData: Boolean = true
+        updateMachineData: Boolean = true,
+        triggerRpnActivation: Boolean = true
     ) {
         try {
             Logger.i(LOG_IAB, "$TAG: handlePaymentSuccessful: ${purchaseDetail.productId}, token=${purchaseDetail.purchaseToken.take(8)}, updateData=$updateMachineData")
@@ -3157,16 +3264,18 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
                 // Always ensure entitlement is refreshed when the dedup path fires, while
                 // preserving any explicit manual RPN stop via autoEnableRpn = false.
-                scope.launch {
-                    try {
-                        RpnProxyManager.processRpnPurchase(
-                            purchaseDetailWithPersistedState(purchaseDetail, existing),
-                            existing,
-                            autoEnableRpn = false
-                        )
-                    }
-                    catch (e: Exception) {
-                        Logger.e(LOG_IAB, "$TAG: RPN ensure-active (dedup) failed: ${e.message}", e)
+                if (triggerRpnActivation) {
+                    scope.launch {
+                        try {
+                            RpnProxyManager.processRpnPurchase(
+                                purchaseDetailWithPersistedState(purchaseDetail, existing),
+                                existing,
+                                autoEnableRpn = false
+                            )
+                        }
+                        catch (e: Exception) {
+                            Logger.e(LOG_IAB, "$TAG: RPN ensure-active (dedup) failed: ${e.message}", e)
+                        }
                     }
                 }
                 return
@@ -3326,12 +3435,27 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                 )
             }
 
-            scope.launch {
-                try {
-                    val res = RpnProxyManager.processRpnPurchase(effectivePurchaseDetail, rowToSave)
-                    Logger.d(LOG_IAB, "$TAG: RPN activated? $res for ${purchaseDetail.productId}")
-                } catch (e: Exception) {
-                    Logger.e(LOG_IAB, "$TAG: RPN activation failed: ${e.message}", e)
+            if (triggerRpnActivation) {
+                scope.launch {
+                    try {
+                        val isExistingActiveOrCancelled =
+                            existingByToken != null &&
+                                (existingByToken.status == SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id ||
+                                    existingByToken.status == SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id)
+                        val res =
+                            if (isExistingActiveOrCancelled && RpnProxyManager.rpnMode().isNone()) {
+                                RpnProxyManager.processRpnPurchase(
+                                    effectivePurchaseDetail,
+                                    rowToSave,
+                                    autoEnableRpn = false
+                                )
+                            } else {
+                                RpnProxyManager.processRpnPurchase(effectivePurchaseDetail, rowToSave)
+                            }
+                        Logger.d(LOG_IAB, "$TAG: RPN activated? $res for ${purchaseDetail.productId}")
+                    } catch (e: Exception) {
+                        Logger.e(LOG_IAB, "$TAG: RPN activation failed: ${e.message}", e)
+                    }
                 }
             }
 
@@ -3642,13 +3766,6 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                 SubscriptionData(sub, data?.purchaseDetail?.let { purchaseDetailWithPersistedState(it, sub) })
             )
             stateMachine.directTransitionTo(SubscriptionState.Expired)
-            scope.launch {
-                try {
-                    RpnProxyManager.deactivateRpn("expired")
-                    runCatching { VpnController.unregisterWin() }
-                    runCatching { VpnController.handleRpnProxies() }
-                } catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
-            }
             if (prevStatus != SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id) {
                 val updateResult = subscriptionDb.upsert(sub)
                 if (updateResult > 0) {
@@ -3734,6 +3851,9 @@ open class SubscriptionStateMachineV2 : KoinComponent {
 
                 val currentPayloadHasWs = RpnProxyManager.extractWsObject(existing.developerPayload) != null
                 val newPayloadHasWs = RpnProxyManager.extractWsObject(purchaseDetail.payload) != null
+                if (RpnProxyManager.isPayloadEntitlementCurrent(purchaseDetail.payload)) {
+                    serverExpiredTokens.remove(purchaseDetail.purchaseToken)
+                }
                 // same logic: don't downgrade
                 val payloadUnchanged = if (currentPayloadHasWs && !newPayloadHasWs) true
                                      else existing.developerPayload == purchaseDetail.payload
@@ -3801,18 +3921,8 @@ open class SubscriptionStateMachineV2 : KoinComponent {
             val sub = copySubscriptionStatus(source)
 
             val prevStatus = sub.status
-            stateMachine.updateData(
-                SubscriptionData(sub, data?.purchaseDetail?.let { purchaseDetailWithPersistedState(it, sub) })
-            )
-            stateMachine.directTransitionTo(SubscriptionState.Revoked)
-            scope.launch {
-                try {
-                    RpnProxyManager.deactivateRpn("revoked")
-                    runCatching { VpnController.unregisterWin() }
-                    runCatching { VpnController.handleRpnProxies() }
-                } catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
-            }
-            if (sub.status != SubscriptionStatus.SubscriptionState.STATE_REVOKED.id) {
+            val alreadyRevoked = prevStatus == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+            if (!alreadyRevoked) {
                 val now = System.currentTimeMillis()
                 sub.status        = SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
                 sub.lastUpdatedTs = now
@@ -3828,20 +3938,36 @@ open class SubscriptionStateMachineV2 : KoinComponent {
                     sub.billingExpiry = now
                     sub.accountExpiry = now
                 }
-                val updateResult = subscriptionDb.upsert(sub)
-                if (updateResult > 0) {
-                    dbSyncService.recordHistoryOnly(
-                        subscriptionId = sub.id,
-                        fromStatusId = prevStatus,
-                        toStatusId = SubscriptionStatus.SubscriptionState.STATE_REVOKED.id,
-                        reason = "Subscription revoked by system"
-                    )
+            }
+            try {
+                if (!alreadyRevoked) {
+                    val updateResult = subscriptionDb.upsert(sub)
+                    if (updateResult > 0) {
+                        dbSyncService.recordHistoryOnly(
+                            subscriptionId = sub.id,
+                            fromStatusId = prevStatus,
+                            toStatusId = SubscriptionStatus.SubscriptionState.STATE_REVOKED.id,
+                            reason = "Subscription revoked by system"
+                        )
+                    } else {
+                        Logger.e(LOG_IAB, "$TAG: handleSubscriptionRevoked: DB update failed")
+                        throw IllegalStateException("Unable to persist revocation for token ${sub.purchaseToken.take(8)}")
+                    }
                 } else {
-                    Logger.e(LOG_IAB, "$TAG: handleSubscriptionRevoked: DB update failed")
-                    throw IllegalStateException("Unable to persist revocation for token ${sub.purchaseToken.take(8)}")
+                    Logger.d(LOG_IAB, "$TAG: handleSubscriptionRevoked: already REVOKED, no-op")
                 }
-            } else {
-                Logger.d(LOG_IAB, "$TAG: handleSubscriptionRevoked: already REVOKED, no-op")
+            } finally {
+                stateMachine.updateData(
+                    SubscriptionData(sub, data?.purchaseDetail?.let { purchaseDetailWithPersistedState(it, sub) })
+                )
+                stateMachine.directTransitionTo(SubscriptionState.Revoked)
+                scope.launch {
+                    try {
+                        RpnProxyManager.deactivateRpn("revoked")
+                        runCatching { VpnController.unregisterWin() }
+                        runCatching { VpnController.handleRpnProxies() }
+                    } catch (e: Exception) { Logger.e(LOG_IAB, "$TAG: deactivate RPN error: ${e.message}", e) }
+                }
             }
         } catch (e: Exception) {
             Logger.e(LOG_IAB, "$TAG: handleSubscriptionRevoked error: ${e.message}", e)

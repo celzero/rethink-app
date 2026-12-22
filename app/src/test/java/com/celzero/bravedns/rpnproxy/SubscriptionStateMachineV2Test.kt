@@ -34,8 +34,10 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkAll
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -105,6 +107,7 @@ class SubscriptionStateMachineV2Test : KoinTest {
         // Logger.logLevel falls back gracefully if PersistentState is unavailable,
         // but providing the mock makes log-level reads explicit and avoids noise.
         every { mockPersistentState.goLoggerLevel } returns 5L  // Logger.LoggerLevel.ERROR.id = 5
+        every { mockPersistentState.rpnMode } returns RpnProxyManager.RpnMode.ANTI_CENSORSHIP.id
 
         // Default: empty DB init restores nothing, machine settles at Initial.
         coEvery { mockDbSyncService.loadStateFromDatabase() }                   returns null
@@ -123,6 +126,7 @@ class SubscriptionStateMachineV2Test : KoinTest {
 
         // RpnProxyManager is a Kotlin object, must be mocked with mockkObject.
         mockkObject(RpnProxyManager)
+        every { RpnProxyManager.rpnMode() } returns RpnProxyManager.RpnMode.ANTI_CENSORSHIP
         coEvery { RpnProxyManager.getSessionTokenFromPayload(any()) } returns ""
         coEvery { RpnProxyManager.activateRpn(any(), any()) }        just Runs
         coEvery { RpnProxyManager.deactivateRpn(any()) }             just Runs
@@ -1540,6 +1544,59 @@ class SubscriptionStateMachineV2Test : KoinTest {
     }
 
     @Test
+    fun `subscriptionRevoked persists clamped expiry before emitting Revoked state`() = runBlocking {
+        val machine = createMachine()
+        val now = System.currentTimeMillis()
+        val sub = makeActiveSub(purchaseToken = "tok-revoke-order").apply {
+            billingExpiry = now + 10 * 86_400_000L
+            accountExpiry = now + 10 * 86_400_000L
+        }
+        val pd = makePurchaseDetail(
+            STD_PRODUCT,
+            purchaseToken = "tok-revoke-order",
+            expiryTime = sub.billingExpiry
+        )
+        coEvery { mockRepository.getByPurchaseToken(pd.purchaseToken) } returns null
+        coEvery { mockRepository.getCurrentSubscription() } returns null
+        coEvery { mockRepository.upsert(any()) } returns 1L
+        machine.paymentSuccessful(pd)
+        delay(100)
+
+        var upsertCalledBeforeEmit = false
+        var observedStatusWhenRevoked = -1
+        var observedDetailExpiryWhenRevoked = Long.MAX_VALUE
+        coEvery { mockRepository.getCurrentSubscription() } returns sub
+        coEvery { mockRepository.upsert(any()) } answers {
+            upsertCalledBeforeEmit =
+                machine.currentMachineState() != SubscriptionStateMachineV2.SubscriptionState.Revoked
+            1L
+        }
+
+        val job = launch(Dispatchers.Unconfined) {
+            machine.currentState.collect { state ->
+                if (state == SubscriptionStateMachineV2.SubscriptionState.Revoked) {
+                    val data = machine.getSubscriptionData()
+                    observedStatusWhenRevoked = data?.subscriptionStatus?.status ?: -1
+                    observedDetailExpiryWhenRevoked = data?.purchaseDetail?.expiryTime ?: Long.MAX_VALUE
+                }
+            }
+        }
+        try {
+            machine.subscriptionRevoked("tok-revoke-order")
+            delay(50)
+        } finally {
+            job.cancel()
+        }
+
+        assertTrue("Expected DB upsert before transitioning to Revoked", upsertCalledBeforeEmit)
+        assertEquals(SubscriptionStatus.SubscriptionState.STATE_REVOKED.id, observedStatusWhenRevoked)
+        assertTrue(
+            "Expected purchaseDetail.expiryTime to be clamped before emitting Revoked, was $observedDetailExpiryWhenRevoked",
+            observedDetailExpiryWhenRevoked < now + 60_000L
+        )
+    }
+
+    @Test
     fun `terminal event for non-current purchase updates only its row`() = runBlocking {
         val machine = createMachine()
         val current = makeActiveSub(purchaseToken = "tok-current", productId = STD_PRODUCT)
@@ -1651,7 +1708,7 @@ class SubscriptionStateMachineV2Test : KoinTest {
     }
 
     @Test
-    fun `subscriptionExpired launches deactivateRpn with 'expired' reason`() = runBlocking {
+    fun `subscriptionExpired transitions to Expired and persists STATE_EXPIRED without racing deactivateRpn`() = runBlocking {
         val machine = createMachine()
         val sub     = makeActiveSub()
         transitionToActiveWithData(machine, sub)
@@ -1660,9 +1717,16 @@ class SubscriptionStateMachineV2Test : KoinTest {
         coEvery { mockRepository.getCurrentSubscription() } returns sub
 
         machine.subscriptionExpired()
-        Thread.sleep(SIDE_EFFECT_WAIT_MS)  // scope.launch (IO) side-effect
+        Thread.sleep(SIDE_EFFECT_WAIT_MS)  // allow any async callbacks to settle
 
-        coVerify { RpnProxyManager.deactivateRpn("expired") }
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Expired, machine.currentMachineState())
+        coVerify {
+            mockRepository.upsert(match {
+                it.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+            })
+        }
+        // Teardown is owned by RpnProxyManager.handleStateChange(Expired) after verifyAndRestoreOnExpiry()
+        coVerify(exactly = 0) { RpnProxyManager.deactivateRpn(any()) }
     }
 
     @Test
@@ -2694,5 +2758,222 @@ class SubscriptionStateMachineV2Test : KoinTest {
         coVerify(exactly = 0) {
             mockRepository.upsert(match { it.status == SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id })
         }
+    }
+
+    @Test
+    fun `expired ws payload does not clear serverExpiredTokens while current ws payload clears it`() = runBlocking {
+        val machine = createMachine()
+        val now = System.currentTimeMillis()
+        val expiredSub = makeActiveSub(purchaseToken = "tok-server-exp", productId = INAPP_2YRS).apply {
+            id = 31
+            billingExpiry = now + 86_400_000L
+        }
+        val otherSub = makeActiveSub(purchaseToken = "tok-other-exp", productId = STD_PRODUCT).apply {
+            id = 32
+            billingExpiry = now + 86_400_000L
+        }
+        transitionToActiveWithData(machine, expiredSub)
+        coEvery { mockRepository.getByPurchaseToken("tok-server-exp") } returns expiredSub
+        coEvery { mockRepository.getCurrentSubscription() } returns expiredSub
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns emptyList()
+
+        machine.subscriptionExpired("tok-server-exp")
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Expired, machine.currentMachineState())
+
+        // Point active state back to a separate valid token so updatePayloadForToken / restoreSubscription can run.
+        expiredSub.status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+        transitionToActiveWithData(machine, expiredSub)
+        val expiredWsPayload =
+            """{"ws":{"sessiontoken":"s-exp","expiry":"2020-01-01T00:00:00Z","status":"valid"}}"""
+        machine.updatePayloadForToken("tok-server-exp", expiredWsPayload)
+
+        coEvery { mockRepository.getByPurchaseToken("tok-other-exp") } returns otherSub
+        coEvery { mockRepository.getCurrentSubscription() } returns otherSub
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(otherSub, expiredSub)
+        transitionToActiveWithData(machine, otherSub)
+        machine.subscriptionExpired("tok-other-exp")
+        // expiredSub remains blocked by serverExpiredTokens even though it carries a stale ws block.
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Expired, machine.currentMachineState())
+
+        // Now deliver an unexpired future ws payload via restoreSubscription; serverExpiredTokens must clear it.
+        val futureWsPayload =
+            """{"ws":{"sessiontoken":"s-fresh","expiry":"2099-01-01T00:00:00Z","status":"valid"}}"""
+        coEvery { mockRepository.getByPurchaseToken("tok-server-exp") } returns expiredSub
+        machine.restoreSubscription(
+            makePurchaseDetail(
+                INAPP_2YRS,
+                purchaseToken = "tok-server-exp",
+                payload = futureWsPayload,
+                isAutoRenewing = false
+            )
+        )
+        coEvery { mockRepository.getCurrentSubscription() } returns otherSub
+        coEvery { mockRepository.getByPurchaseToken("tok-other-exp") } returns otherSub
+        coEvery { mockRepository.getSubscriptionsByStates(any()) } returns listOf(otherSub, expiredSub)
+        transitionToActiveWithData(machine, otherSub)
+        machine.subscriptionExpired("tok-other-exp")
+
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+        assertEquals("tok-server-exp", machine.getSubscriptionData()?.subscriptionStatus?.purchaseToken)
+    }
+
+    @Test
+    fun `paymentSuccessful with rpnMode NONE preserves manual stop only for existing active or cancelled row`() = runBlocking {
+        every { RpnProxyManager.rpnMode() } returns RpnProxyManager.RpnMode.NONE
+
+        // 1. Existing ACTIVE row updated (e.g. renewal expiry bump) -> preserves manual stop (autoEnableRpn = false)
+        val machine1 = createMachine()
+        val now = System.currentTimeMillis()
+        val activeRow = makeActiveSub(purchaseToken = "tok-existing-active").apply {
+            billingExpiry = now + 86_400_000L
+        }
+        coEvery { mockRepository.getByPurchaseToken("tok-existing-active") } returns activeRow
+        coEvery { mockRepository.getCurrentSubscription() } returns activeRow
+        machine1.paymentSuccessful(
+            makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-existing-active", expiryTime = now + 172_800_000L)
+        )
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) {
+            RpnProxyManager.processRpnPurchase(any(), any(), false)
+        }
+
+        // 2. Completing an ACK_PENDING purchase -> auto-enables RPN via 2-arg call even if mode is NONE
+        clearMocks(RpnProxyManager, answers = false)
+        val machine2 = createMachine()
+        val pendingRow = makeActiveSub(purchaseToken = "tok-ack-pending").apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_ACK_PENDING.id
+        }
+        coEvery { mockRepository.getByPurchaseToken("tok-ack-pending") } returns pendingRow
+        coEvery { mockRepository.getCurrentSubscription() } returns pendingRow
+        machine2.paymentSuccessful(makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-ack-pending"))
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) {
+            RpnProxyManager.processRpnPurchase(any(), any())
+        }
+        coVerify(exactly = 0) {
+            RpnProxyManager.processRpnPurchase(any(), any(), false)
+        }
+
+        // 3. Brand-new purchase -> auto-enables RPN via 2-arg call even if mode is NONE
+        clearMocks(RpnProxyManager, answers = false)
+        val machine3 = createMachine()
+        coEvery { mockRepository.getByPurchaseToken("tok-brand-new") } returns null
+        coEvery { mockRepository.getCurrentSubscription() } returns null
+        machine3.paymentSuccessful(makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-brand-new"))
+        coVerify(timeout = SIDE_EFFECT_WAIT_MS) {
+            RpnProxyManager.processRpnPurchase(any(), any())
+        }
+        coVerify(exactly = 0) {
+            RpnProxyManager.processRpnPurchase(any(), any(), false)
+        }
+    }
+
+    @Test
+    fun `recoverExpiredSubscription transitions Expired to Active clears serverExpiredTokens and persists STATE_ACTIVE`() = runBlocking {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = """{"ws":{"sessiontoken":"tok-recovered","status":"valid"}}"""
+        every { RpnProxyManager.isPayloadEntitlementCurrent(validPayload) } returns true
+        every { RpnProxyManager.extractWsObject(validPayload) } returns validPayload.toByteArray()
+
+        val machine = createMachine()
+        val expiredRow = makeActiveSub(purchaseToken = "tok-rec-1").apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+            billingExpiry = System.currentTimeMillis() - 60_000L
+            accountExpiry = System.currentTimeMillis() - 60_000L
+        }
+        coEvery { mockRepository.getByPurchaseToken("tok-rec-1") } returns expiredRow
+        coEvery { mockRepository.getCurrentSubscription() } returns expiredRow
+        machine.subscriptionExpired("tok-rec-1")
+        assertTrue(machine.isTokenServerExpired("tok-rec-1"))
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Expired, machine.currentMachineState())
+
+        val recovered = machine.recoverExpiredSubscription(
+            makePurchaseDetail(
+                STD_PRODUCT,
+                purchaseToken = "tok-rec-1",
+                payload = validPayload,
+                expiryTime = futureExpiry
+            )
+        )
+
+        assertTrue(recovered)
+        assertFalse(machine.isTokenServerExpired("tok-rec-1"))
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.Active, machine.currentMachineState())
+        assertTrue(machine.hasValidSubscription())
+        coVerify(atLeast = 1) {
+            mockRepository.upsert(match {
+                it.purchaseToken == "tok-rec-1" &&
+                    it.status == SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            })
+        }
+        Thread.sleep(SIDE_EFFECT_WAIT_MS)
+        coVerify(exactly = 0) { RpnProxyManager.processRpnPurchase(any(), any()) }
+        coVerify(exactly = 0) { RpnProxyManager.processRpnPurchase(any(), any(), any()) }
+    }
+
+    @Test
+    fun `recoverExpiredSubscription refuses to resurrect revoked purchase`() = runBlocking {
+        val validPayload = """{"ws":{"sessiontoken":"tok-rev","status":"valid"}}"""
+        every { RpnProxyManager.isPayloadEntitlementCurrent(validPayload) } returns true
+
+        val machine = createMachine()
+        val revokedRow = makeActiveSub(purchaseToken = "tok-rev-1").apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+        }
+        coEvery { mockRepository.getByPurchaseToken("tok-rev-1") } returns revokedRow
+        coEvery { mockRepository.getCurrentSubscription() } returns revokedRow
+
+        val recovered = machine.recoverExpiredSubscription(
+            makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-rev-1", payload = validPayload)
+        )
+
+        assertFalse(recovered)
+        coVerify(exactly = 0) {
+            mockRepository.upsert(match {
+                it.purchaseToken == "tok-rev-1" &&
+                    it.status == SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+            })
+        }
+    }
+
+    @Test
+    fun `recoverExpiredSubscription rejects empty or expired payload`() = runBlocking {
+        every { RpnProxyManager.isPayloadEntitlementCurrent("") } returns false
+        every { RpnProxyManager.isPayloadEntitlementCurrent("stale") } returns false
+
+        val machine = createMachine()
+        assertFalse(
+            machine.recoverExpiredSubscription(
+                makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-empty", payload = "")
+            )
+        )
+        assertFalse(
+            machine.recoverExpiredSubscription(
+                makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-stale", payload = "stale")
+            )
+        )
+    }
+
+    @Test
+    fun `recoverExpiredSubscription refuses recovery during active checkout states`() = runBlocking {
+        val validPayload = """{"ws":{"sessiontoken":"tok-chk","status":"valid"}}"""
+        every { RpnProxyManager.isPayloadEntitlementCurrent(validPayload) } returns true
+        val detail = makePurchaseDetail(STD_PRODUCT, purchaseToken = "tok-chk-1", payload = validPayload)
+
+        val initMachine = createMachine()
+        initMachine.startPurchase()
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.PurchaseInitiated, initMachine.currentMachineState())
+        assertFalse(initMachine.recoverExpiredSubscription(detail))
+
+        val pendingMachine = createMachine()
+        pendingMachine.startPurchase()
+        pendingMachine.completePurchase(detail)
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.PurchasePending, pendingMachine.currentMachineState())
+        assertFalse(pendingMachine.recoverExpiredSubscription(detail))
+
+        val ackMachine = createMachine()
+        ackMachine.startPurchase()
+        ackMachine.completePurchase(detail)
+        ackMachine.serverAckFailed("server down")
+        assertEquals(SubscriptionStateMachineV2.SubscriptionState.ServerAckPending, ackMachine.currentMachineState())
+        assertFalse(ackMachine.recoverExpiredSubscription(detail))
     }
 }

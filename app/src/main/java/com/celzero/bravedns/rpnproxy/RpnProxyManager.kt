@@ -30,6 +30,7 @@ import com.celzero.bravedns.iab.BillingBackendClient
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.iab.PurchaseDetail
 import com.celzero.bravedns.iab.QueryEntitlementResult
+import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.scheduler.RpnProxyUpdateWorker
 import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.EncryptionException
@@ -52,6 +53,7 @@ import com.celzero.firestack.backend.RpnServers
 import com.celzero.firestack.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -65,6 +67,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONException
@@ -154,6 +157,11 @@ object RpnProxyManager : KoinComponent {
     // always in that order); nothing acquires them in reverse, so the pair is
     // deadlock-safe.
     private val winFileMutex = Mutex()
+
+    // Serializes expired-entitlement recovery (resync / restore-defaults) so concurrent
+    // callers never interleave POST /g/ack, disk writes, and state-machine recovery.
+    // Lock ordering: acquired outermost, before stateLock / winRegistrationMutex / winFileMutex.
+    private val entitlementRecoveryMutex = Mutex()
 
     /**
      * Emits a list of [CountryConfig] objects that were selected by the user but are
@@ -589,7 +597,7 @@ object RpnProxyManager : KoinComponent {
         if (payload.isEmpty()) return null
         try {
             val ws = extractWsObject(payload) ?: return null
-            val ent = VpnController.getEntitlementDetails(ws, billingBackendClient.storedIdentityDidForCurrentEnv())
+            val ent = VpnController.getEntitlementDetails(ws, billingBackendClient.peekStoredDid())
             val timestamp = ent?.expiry()
             Logger.i(LOG_TAG_PROXY, "$TAG; expiry parsed from payload: $timestamp")
             return timestamp
@@ -608,8 +616,7 @@ object RpnProxyManager : KoinComponent {
         }
 
         return try {
-            val entitlement = VpnController.getEntitlementDetails(getWinEntitlement(), billingBackendClient.storedIdentityDidForCurrentEnv())
-            return entitlement
+            VpnController.getEntitlementDetails(entitlement, billingBackendClient.peekStoredDid())
         } catch (e: Exception) {
             Logger.w(LOG_TAG_PROXY, "$TAG; getEntitlementDetails: ${e.message}")
             null
@@ -618,10 +625,15 @@ object RpnProxyManager : KoinComponent {
 
     suspend fun getIsTestEntitlement(retryAttempt: Int = 0): Boolean {
         return try {
-            val entitlement = VpnController.getEntitlementDetails(getWinEntitlement(), billingBackendClient.storedIdentityDidForCurrentEnv())
+            val localEntitlement = getWinEntitlement()
+            if (localEntitlement == null) {
+                Logger.d(LOG_TAG_PROXY, "$TAG; getIsTestEntitlement: no local entitlement stored, falling back to appTestMode, attempt: $retryAttempt")
+                return persistentState.appTestMode
+            }
+            val entitlement = VpnController.getEntitlementDetails(localEntitlement, billingBackendClient.peekStoredDid())
             // RpnEntitlement.test() returns Boolean: true = test, false = production
             if (entitlement == null) {
-                Logger.d(LOG_TAG_PROXY, "$TAG; getIsTestEntitlement: no local entitlement stored, falling back to appTestMode, attempt: $retryAttempt")
+                Logger.d(LOG_TAG_PROXY, "$TAG; getIsTestEntitlement: entitlement details unavailable, falling back to appTestMode, attempt: $retryAttempt")
                 return persistentState.appTestMode
             }
             entitlement.test()
@@ -691,133 +703,374 @@ object RpnProxyManager : KoinComponent {
         data class Failure(val reason: String) : ResetResult()
     }
 
-    /**
-     * Performs a full RPN reset:
-     *  1. Fetches a fresh entitlement from the server.
-     *  2. Stores the new entitlement (replacing the old one).
-     *  3. Unregisters the old WIN registration and re-registers WIN in the tunnel
-     *     with the fresh entitlement (both under [winRegistrationMutex]).
-     *  4. Force-fetches the server list and syncs it to DB/cache.
-     *
-     * Returns [ResetResult.Success] when all steps complete, or
-     * [ResetResult.Failure] with a reason string if a fatal step fails.
-     */
-    suspend fun resetAndRefetchRpn(): ResetResult {
-        Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: starting full reset")
+    /** Outcome of non-destructive expired-entitlement recovery via `POST /g/ack`. */
+    sealed class EntitlementRecoveryResult {
+        data class Recovered(
+            val tunnelRegistered: Boolean,
+            internal val deviceId: String = "",
+            internal val wsBytes: ByteArray? = null
+        ) : EntitlementRecoveryResult()
+        data class StillExpired(val reason: String) : EntitlementRecoveryResult()
+        data class Failed(val reason: String) : EntitlementRecoveryResult()
+    }
 
-        val sub = try {
+    private fun isExpiredOrCancelledAckError(message: String): Boolean =
+        message.equals("Client error: 400", ignoreCase = true) ||
+            message.contains("expired", ignoreCase = true) ||
+            message.contains("cancel", ignoreCase = true)
+
+    private fun skuForProductType(productType: String): String =
+        if (productType == BillingClient.ProductType.INAPP) {
+            InAppBillingHandler.ONE_TIME_PRODUCT_ID
+        } else {
+            InAppBillingHandler.STD_PRODUCT_ID
+        }
+
+    /**
+     * True when the machine is in [SubscriptionStateMachineV2.SubscriptionState.Expired]
+     * with a persisted non-revoked subscription row (excludes `NoPurchase` and `Revoked`).
+     */
+    fun hasExpiredSubscription(): Boolean {
+        val state = subscriptionStateMachine.currentMachineState()
+        val row = subscriptionStateMachine.getSubscriptionData()?.subscriptionStatus
+        return state.isExpired &&
+            row != null &&
+            row.status != SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+    }
+
+    /**
+     * Non-destructive entitlement recovery for expired / Play-vs-server mismatched subscriptions.
+     * Calls `POST /g/ack` first, falls back to `GET /g/ack` only when `POST /g/ack` succeeds
+     * without a usable current `ws` payload, preserves user server selections and settings,
+     * restores the state machine out of `Expired`, and enables/registers RPN when a tunnel exists.
+     */
+    suspend fun resyncExpiredEntitlement(): EntitlementRecoveryResult =
+        entitlementRecoveryMutex.withLock {
+            recoverEntitlementLocked(registerTunnel = true, resetIdentity = false)
+        }
+
+    /** Caller must hold [entitlementRecoveryMutex]. */
+    private suspend fun recoverEntitlementLocked(
+        registerTunnel: Boolean,
+        resetIdentity: Boolean
+    ): EntitlementRecoveryResult {
+        val caller = if (resetIdentity) "resetAndRefetchRpn" else "recoverExpiredEntitlement"
+        val playSub = InAppBillingHandler.queryPlayActivePurchase()
+        val dbSub = try {
             subscriptionStatusRepository.getCurrentSubscription()
         } catch (e: Exception) {
-            Logger.e(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: failed to read subscription: ${e.message}", e)
-            return ResetResult.Failure("Failed to read subscription details")
+            Logger.e(LOG_TAG_PROXY, "$TAG; $caller: failed to read subscription: ${e.message}", e)
+            return EntitlementRecoveryResult.Failed("Failed to read subscription details")
         }
 
-        if (sub == null) {
-            Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: no active subscription found")
-            return ResetResult.Failure("No active subscription found")
+        val purchaseToken = playSub?.purchaseToken?.takeIf { it.isNotBlank() }
+            ?: dbSub?.purchaseToken.orEmpty()
+        val matchingDbSub = when {
+            purchaseToken.isBlank() -> null
+            dbSub?.purchaseToken == purchaseToken -> dbSub
+            else -> runCatching {
+                subscriptionStatusRepository.getByPurchaseToken(purchaseToken)
+            }.getOrNull()
         }
 
-        val accountId = sub.accountId
-        val purchaseToken = sub.purchaseToken
-        if (accountId.isEmpty() || purchaseToken.isEmpty()) {
-            Logger.w(
-                LOG_TAG_PROXY,
-                "$TAG; resetAndRefetchRpn: incomplete account info " +
-                    "(accountEmpty=${accountId.isEmpty()}, tokenEmpty=${purchaseToken.isEmpty()})"
-            )
-            return ResetResult.Failure("Account information is incomplete")
+        val revokedByRow = dbSub?.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id &&
+            dbSub.purchaseToken == purchaseToken
+        val revokedByToken = matchingDbSub?.status == SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+        if (revokedByRow || revokedByToken) {
+            return EntitlementRecoveryResult.Failed("Subscription was revoked")
         }
 
-        val deviceId = resolveDeviceIdForServerCalls(accountId, "resetAndRefetchRpn", surfacing = true)
-            ?: return ResetResult.Failure("Device registration failed; try again later")
+        if (purchaseToken.isBlank()) {
+            return EntitlementRecoveryResult.StillExpired("No active subscription found")
+        }
 
-        val fakePurchase = PurchaseDetail(
-            productId = sub.productId,
-            planId = sub.planId,
-            productTitle = sub.productTitle,
-            planTitle = sub.productTitle,
-            state = sub.state,
+        val accountId = playSub?.accountId?.takeIf { it.isNotBlank() }
+            ?: matchingDbSub?.accountId?.takeIf { it.isNotBlank() }
+            ?: dbSub?.accountId.orEmpty()
+        if (accountId.isBlank()) {
+            return EntitlementRecoveryResult.StillExpired("Account information is incomplete")
+        }
+
+        val productId = playSub?.productId?.takeIf { it.isNotBlank() }
+            ?: matchingDbSub?.productId.orEmpty()
+        val productType = playSub?.productType ?: if (SubscriptionStateMachineV2.isInAppProduct(productId)) {
+            BillingClient.ProductType.INAPP
+        } else {
+            BillingClient.ProductType.SUBS
+        }
+        val orderId = playSub?.orderId?.takeIf { it.isNotBlank() } ?: matchingDbSub?.orderId.orEmpty()
+        val purchaseTimeMillis = playSub?.purchaseTimeMillis?.takeIf { it > 0L }
+            ?: matchingDbSub?.purchaseTime ?: 0L
+        val isAutoRenewing = playSub?.isAutoRenewing ?: when {
+            SubscriptionStateMachineV2.isInAppProduct(productId) -> false
+            matchingDbSub?.status == SubscriptionStatus.SubscriptionState.STATE_CANCELLED.id -> false
+            else -> true
+        }
+
+        val deviceId = (if (resetIdentity) {
+            InAppBillingHandler.rebindDidForCid(accountId, caller)
+        } else {
+            resolveDeviceIdForServerCalls(accountId, caller, surfacing = true)
+        }) ?: return EntitlementRecoveryResult.Failed("Device registration failed; try again later")
+
+        val (ackOk, ackPayload) = try {
+            billingBackendClient.acknowledgePurchase(accountId, deviceId, purchaseToken, productType)
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_PROXY, "$TAG; $caller: ack failed: ${e.message}", e)
+            return EntitlementRecoveryResult.Failed(e.message ?: "Network error")
+        }
+
+        if (!ackOk) {
+            return when {
+                ackPayload == BillingBackendClient.ACK_MARKER_UNAUTHORIZED -> {
+                    InAppBillingHandler.handleUnauthorized401(
+                        ServerApiError.Operation.ACKNOWLEDGE, accountId, deviceId
+                    )
+                    EntitlementRecoveryResult.Failed("Device authorization failed; try again later")
+                }
+                ackPayload == BillingBackendClient.ACK_MARKER_CONFLICT -> {
+                    InAppBillingHandler.handleConflict409(
+                        ServerApiError.Operation.ACKNOWLEDGE,
+                        accountId,
+                        deviceId,
+                        purchaseToken,
+                        skuForProductType(productType),
+                        ackPayload
+                    )
+                    EntitlementRecoveryResult.Failed("Conflicting subscription record")
+                }
+                isExpiredOrCancelledAckError(ackPayload) -> EntitlementRecoveryResult.StillExpired(
+                    ackPayload.ifBlank { "Subscription is no longer active" }
+                )
+                else -> EntitlementRecoveryResult.Failed(
+                    ackPayload.ifBlank { "Failed to sync entitlement" }
+                )
+            }
+        }
+
+        val candidateDetail = PurchaseDetail(
+            productId = productId.ifBlank { skuForProductType(productType) },
+            planId = matchingDbSub?.planId.orEmpty(),
+            productTitle = matchingDbSub?.productTitle.orEmpty(),
+            planTitle = matchingDbSub?.productTitle.orEmpty(),
+            state = matchingDbSub?.state ?: 1,
             purchaseToken = purchaseToken,
-            productType = if (SubscriptionStateMachineV2.isInAppProduct(sub.productId))
-                BillingClient.ProductType.INAPP else BillingClient.ProductType.SUBS,
+            productType = productType,
             purchaseTime = "",
-            purchaseTimeMillis = sub.purchaseTime,
-            isAutoRenewing = false,
+            purchaseTimeMillis = purchaseTimeMillis,
+            isAutoRenewing = isAutoRenewing,
             accountId = accountId,
-            deviceId = if (deviceId.isNotBlank()) SubscriptionStatus.DEVICE_ID_INDICATOR else "",
-            payload = sub.developerPayload,
-            expiryTime = sub.billingExpiry,
-            status = sub.status,
-            windowDays = sub.windowDays,
-            orderId = sub.orderId
+            deviceId = SubscriptionStatus.DEVICE_ID_INDICATOR,
+            payload = "",
+            expiryTime = matchingDbSub?.billingExpiry ?: 0L,
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+            windowDays = matchingDbSub?.windowDays ?: 0,
+            orderId = orderId
         )
 
-        val entitlementResult = try {
-            billingBackendClient.queryEntitlement(accountId, deviceId, fakePurchase, purchaseToken)
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: entitlement query failed: ${e.message}", e)
-            return ResetResult.Failure("Failed to fetch entitlement from server")
+        val ackWsBytes = if (isPayloadUsable(ackPayload) && isPayloadEntitlementCurrent(ackPayload)) {
+            extractWsObject(ackPayload)
+        } else {
+            null
         }
-        val updatedPurchase = when (entitlementResult) {
-            is QueryEntitlementResult.Success -> entitlementResult.purchase
-            is QueryEntitlementResult.Unauthorized -> {
-                Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: 401 unauthorized for token=${purchaseToken.take(8)}")
-                InAppBillingHandler.handleUnauthorized401(
-                    com.celzero.bravedns.iab.ServerApiError.Operation.ACKNOWLEDGE, accountId, deviceId
-                )
-                return ResetResult.Failure("Device authorization failed; try again later")
+        var freshPayload = if (ackWsBytes != null) ackPayload else ""
+        var freshExpiry = if (ackWsBytes != null) {
+            runCatching { parseWsExpiryMs(JSONObject(String(ackWsBytes))) ?: 0L }.getOrDefault(0L)
+        } else {
+            0L
+        }
+        var freshWindowDays = matchingDbSub?.windowDays ?: 0
+        if (freshPayload.isNotEmpty() &&
+            productType == BillingClient.ProductType.INAPP &&
+            freshExpiry <= System.currentTimeMillis()
+        ) {
+            freshPayload = ""
+            freshExpiry = 0L
+        }
+
+        if (freshPayload.isEmpty()) {
+            val queryResult = try {
+                billingBackendClient.queryEntitlement(accountId, deviceId, candidateDetail, purchaseToken)
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_PROXY, "$TAG; $caller: follow-up query failed: ${e.message}")
+                return EntitlementRecoveryResult.Failed(e.message ?: "Failed to fetch entitlement")
             }
-            is QueryEntitlementResult.Conflict ->
-                return ResetResult.Failure("Conflicting subscription record")
-            is QueryEntitlementResult.Expired ->
-                return ResetResult.Failure("Subscription is no longer active")
-            is QueryEntitlementResult.Failure, is QueryEntitlementResult.Transient -> {
-                Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: entitlement query not definitive (token=${purchaseToken.take(8)})")
-                return ResetResult.Failure("Failed to fetch entitlement from server")
+            when (queryResult) {
+                is QueryEntitlementResult.Success -> {
+                    freshPayload = queryResult.purchase.payload
+                    freshExpiry = queryResult.purchase.expiryTime
+                    if (queryResult.purchase.windowDays > 0) {
+                        freshWindowDays = queryResult.purchase.windowDays
+                    }
+                }
+                is QueryEntitlementResult.Unauthorized -> {
+                    InAppBillingHandler.handleUnauthorized401(
+                        ServerApiError.Operation.ACKNOWLEDGE, accountId, deviceId
+                    )
+                    return EntitlementRecoveryResult.Failed("Device authorization failed; try again later")
+                }
+                is QueryEntitlementResult.Conflict -> {
+                    InAppBillingHandler.handleConflict409(
+                        ServerApiError.Operation.ACKNOWLEDGE,
+                        accountId,
+                        deviceId,
+                        purchaseToken,
+                        skuForProductType(productType),
+                        "Conflict: 409"
+                    )
+                    return EntitlementRecoveryResult.Failed("Conflicting subscription record")
+                }
+                is QueryEntitlementResult.Expired -> {
+                    runCatching { subscriptionStateMachine.subscriptionExpired(purchaseToken) }
+                    return EntitlementRecoveryResult.StillExpired("Subscription is no longer active")
+                }
+                is QueryEntitlementResult.Failure,
+                is QueryEntitlementResult.Transient ->
+                    return EntitlementRecoveryResult.Failed("Failed to fetch entitlement from server")
             }
         }
 
-        if (updatedPurchase.payload.isEmpty()) {
-            Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: server returned empty payload")
-            return ResetResult.Failure("Server returned an empty entitlement")
+        if (freshPayload.isEmpty()) {
+            return EntitlementRecoveryResult.StillExpired("Server returned an empty entitlement")
+        }
+        if (!isPayloadUsable(freshPayload) || !isPayloadEntitlementCurrent(freshPayload)) {
+            return EntitlementRecoveryResult.StillExpired("Server did not return an active entitlement")
         }
 
-        try {
-            storeWinEntitlement(updatedPurchase.payload)
-            Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: new entitlement stored")
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: storeWinEntitlement failed: ${e.message}", e)
-            return ResetResult.Failure("Failed to store new entitlement")
-        }
+        val wasExpired = subscriptionStateMachine.currentMachineState().isExpired ||
+            dbSub?.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id ||
+            matchingDbSub?.status == SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
 
-        // Update state machine with fresh payload (non-fatal); token-strict and
-        // lock-serialized so a concurrent transition's status write is never reverted.
-        try {
-            val refreshed = subscriptionStateMachine.refreshPayloadForToken(
-                purchaseToken, updatedPurchase.payload, updatedPurchase)
-            if (refreshed) {
-                Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: machine+DB payload updated")
-            } else {
-                try {
-                    val targetSub = if (purchaseToken.isNotBlank()) {
-                        subscriptionStatusRepository.getByPurchaseToken(purchaseToken)
-                    } else null
-                    val targetRow = targetSub ?: sub
-                    subscriptionStatusRepository.updateDeveloperPayload(
-                        targetRow.id, updatedPurchase.payload, System.currentTimeMillis())
-                    Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: DB payload updated (machine not serving token)")
-                } catch (e: Exception) {
-                    Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: DB payload update failed (non-fatal): ${e.message}")
+        val wsBytes = ackWsBytes ?: extractWsObject(freshPayload)
+        val commitError = withContext(NonCancellable) {
+            if (resetIdentity) {
+                runCatching {
+                    val folder = getRpnFolder() ?: return@runCatching
+                    val stateFile = File(folder, getConfigFileName(WIN_ID))
+                    winFileMutex.withLock {
+                        if (stateFile.exists()) stateFile.delete()
+                    }
+                }.onFailure { e ->
+                    Logger.w(LOG_TAG_PROXY, "$TAG; $caller: failed clearing stale win_state.json: ${e.message}")
                 }
             }
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: state machine update failed (non-fatal): ${e.message}")
+            try {
+                storeWinEntitlement(freshPayload)
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_PROXY, "$TAG; $caller: storeWinEntitlement failed: ${e.message}", e)
+                return@withContext "Failed to store new entitlement"
+            }
+
+            val now = System.currentTimeMillis()
+            val restoredExpiry = when {
+                freshExpiry > now && freshExpiry != Long.MAX_VALUE -> freshExpiry
+                productType == BillingClient.ProductType.SUBS -> Long.MAX_VALUE
+                else -> matchingDbSub?.billingExpiry ?: 0L
+            }
+            val restoredDetail = candidateDetail.copy(
+                payload = freshPayload,
+                expiryTime = restoredExpiry,
+                isAutoRenewing = isAutoRenewing,
+                status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id,
+                windowDays = freshWindowDays
+            )
+
+            if (!resetIdentity || wasExpired || dbSub == null || matchingDbSub == null ||
+                !subscriptionStateMachine.hasValidSubscription()
+            ) {
+                if (!subscriptionStateMachine.recoverExpiredSubscription(restoredDetail)) {
+                    return@withContext "Unable to restore subscription state"
+                }
+                if (!appConfig.getBraveMode().isDnsFirewallMode()) {
+                    appConfig.changeBraveMode(AppConfig.BraveMode.DNS_FIREWALL.mode)
+                }
+                setRpnMode(RpnMode.ANTI_CENSORSHIP)
+                setRpnState(RpnState.ENABLED)
+            } else {
+                try {
+                    val refreshed = subscriptionStateMachine.refreshPayloadForToken(
+                        purchaseToken, freshPayload, restoredDetail
+                    )
+                    if (!refreshed) {
+                        runCatching {
+                            subscriptionStatusRepository.updateDeveloperPayload(
+                                matchingDbSub.id, freshPayload, System.currentTimeMillis()
+                            )
+                        }.onFailure { e ->
+                            Logger.w(LOG_TAG_PROXY, "$TAG; $caller: DB payload update failed (non-fatal): ${e.message}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_PROXY, "$TAG; $caller: state machine update failed (non-fatal): ${e.message}")
+                }
+            }
+            null
+        }
+        if (commitError != null) {
+            return EntitlementRecoveryResult.Failed(commitError)
         }
 
-        val entitlementBytes = getWinEntitlement()
+        if (!registerTunnel || !VpnController.hasTunnel()) {
+            return EntitlementRecoveryResult.Recovered(
+                tunnelRegistered = false,
+                deviceId = deviceId,
+                wsBytes = wsBytes
+            )
+        }
+
+        val entitlementBytes = wsBytes ?: getWinEntitlement()
+        val registered = if (entitlementBytes != null && entitlementBytes.isNotEmpty()) {
+            try {
+                registerOrUpdateUnderLock(
+                    entitlementBytes,
+                    serverVerifiedFresh = true,
+                    deviceId = deviceId,
+                    forceReRegister = true,
+                    freshEntitlement = true
+                )
+            } catch (e: Exception) {
+                Logger.e(LOG_TAG_PROXY, "$TAG; $caller: registration failed: ${e.message}", e)
+                false
+            }
+        } else {
+            false
+        }
+        if (registered) {
+            val cachedServers = runCatching { getCachedWinServers() }.getOrDefault(emptyList())
+            if (cachedServers.none { !it.id.equals(AUTO_SERVER_ID, true) }) {
+                val servers = runCatching { fetchAndConstructWinLocations().first }.getOrDefault(emptySet())
+                if (servers.isNotEmpty()) {
+                    runCatching { syncWinServers(servers) }
+                }
+            }
+            runCatching { VpnController.handleRpnProxies() }
+        }
+        return EntitlementRecoveryResult.Recovered(
+            tunnelRegistered = registered,
+            deviceId = deviceId,
+            wsBytes = wsBytes
+        )
+    }
+
+    /**
+     * Performs a full 5-step clean-slate RPN reset: recovers identity & entitlement via
+     * [recoverEntitlementLocked], re-registers WIN in the tunnel, clears user selections
+     * and RPN preferences, stops remote services, and syncs the server list.
+     */
+    suspend fun resetAndRefetchRpn(): ResetResult = entitlementRecoveryMutex.withLock {
+        Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: starting 5-step clean-slate reset")
+
+        val recovery = when (val res = recoverEntitlementLocked(registerTunnel = false, resetIdentity = true)) {
+            is EntitlementRecoveryResult.StillExpired -> return@withLock ResetResult.Failure(res.reason)
+            is EntitlementRecoveryResult.Failed -> return@withLock ResetResult.Failure(res.reason)
+            is EntitlementRecoveryResult.Recovered -> res
+        }
+        val deviceId = recovery.deviceId
+
+        val entitlementBytes = recovery.wsBytes ?: getWinEntitlement()
         if (entitlementBytes == null || entitlementBytes.isEmpty()) {
             Logger.e(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: entitlement bytes unavailable after store, cannot register")
-            return ResetResult.Failure("Failed to register with tunnel")
+            return@withLock ResetResult.Failure("Failed to register with tunnel")
         }
 
         val registered = try {
@@ -830,14 +1083,14 @@ object RpnProxyManager : KoinComponent {
             )
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: tunnel registration failed: ${e.message}", e)
-            return ResetResult.Failure("Failed to register with tunnel")
+            return@withLock ResetResult.Failure("Failed to register with tunnel")
         }
         if (!registered) {
             Logger.e(
                 LOG_TAG_PROXY,
                 "$TAG; resetAndRefetchRpn: tunnel registration failed (timed out or tunnel returned null after ${WIN_REGISTRATION_TIMEOUT_MS}ms)"
             )
-            return ResetResult.Failure("Failed to register with tunnel")
+            return@withLock ResetResult.Failure("Failed to register with tunnel")
         }
         Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: re-registered with tunnel")
 
@@ -878,8 +1131,10 @@ object RpnProxyManager : KoinComponent {
             Logger.w(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: no servers returned after reset")
         }
 
+        runCatching { VpnController.handleRpnProxies() }
+
         Logger.i(LOG_TAG_PROXY, "$TAG; resetAndRefetchRpn: complete, servers=${servers.size}")
-        return ResetResult.Success
+        ResetResult.Success
     }
 
     /**
@@ -1222,6 +1477,10 @@ object RpnProxyManager : KoinComponent {
 
     // This function is also called from RpnProxiesUpdateWorker
     suspend fun registerProxy(type: RpnType): Boolean {
+        return registerProxy(type, forceReRegister = false)
+    }
+
+    suspend fun registerProxy(type: RpnType, forceReRegister: Boolean): Boolean {
         // in case of update failure, call register with null
         Logger.i(LOG_TAG_PROXY, "$TAG; registerProxy: ENTER, type=$type")
         when (type) {
@@ -1404,19 +1663,25 @@ object RpnProxyManager : KoinComponent {
 
                 // bind the DID to the entitlement CID before registration.
                 val didResult = billingBackendClient.didForCid(payloadCid, mintIfMissing = true)
-                if (!didResult.isSuccess) {
-                    Logger.e(
-                        LOG_TAG_PROXY,
-                        "$TAG; registerProxy: no did bound to the entitlement's cid " +
-                            "(cid=${payloadCid.take(8)}, code=${didResult.errorCode}); refusing WIN " +
-                            "registration rather than sending a pair the server will reject"
-                    )
-                    if (payloadCid.isBlank() || didResult.errorCode != 401) {
-                        InAppBillingHandler.postDeviceNotRegisteredError(payloadCid, didResult.errorCode)
+                val deviceId = when {
+                    didResult.isSuccess -> didResult.deviceId
+                    didResult.errorCode == BillingBackendClient.DID_REBIND_REFUSED -> {
+                        resolveDeviceIdForServerCalls(payloadCid, "registerProxy", surfacing = true)
+                            ?: return false
                     }
-                    return false
+                    else -> {
+                        Logger.e(
+                            LOG_TAG_PROXY,
+                            "$TAG; registerProxy: no did bound to the entitlement's cid " +
+                                "(cid=${payloadCid.take(8)}, code=${didResult.errorCode}); refusing WIN " +
+                                "registration rather than sending a pair the server will reject"
+                        )
+                        if (payloadCid.isBlank() || didResult.errorCode != 401) {
+                            InAppBillingHandler.postDeviceNotRegisteredError(payloadCid, didResult.errorCode)
+                        }
+                        return false
+                    }
                 }
-                val deviceId = didResult.deviceId
                 Logger.i(
                     LOG_TAG_PROXY,
                     "$TAG; registerProxy: did resolved len=${deviceId.length} (payloadCidLen=${payloadCid.length}, ent bytes=${registrationBytes.size})"
@@ -1437,6 +1702,7 @@ object RpnProxyManager : KoinComponent {
                     finalBytes,
                     serverVerifiedFresh = entitlementFromServer,
                     deviceId = deviceId,
+                    forceReRegister = forceReRegister,
                     freshEntitlement = entitlementFromServer
                 )
                 if (!ok) return false
@@ -1549,7 +1815,7 @@ object RpnProxyManager : KoinComponent {
 
         data object StillStale : WinRefreshOutcome
 
-        data object ServerExpired : WinRefreshOutcome
+        data class ServerExpired(val token: String) : WinRefreshOutcome
 
         data object Unverified : WinRefreshOutcome
     }
@@ -1573,10 +1839,18 @@ object RpnProxyManager : KoinComponent {
             when (val result = billingBackendClient.queryEntitlement(accountId, deviceId, purchaseDetail, purchaseDetail.purchaseToken)) {
                 is QueryEntitlementResult.Success -> {
                     val p = result.purchase
-                    if (p.payload.isNotEmpty() && isPayloadEntitlementCurrent(p.payload)) {
-                        WinServerVerdict.Current(p)
-                    } else {
-                        WinServerVerdict.ServerExpired
+                    when {
+                        p.payload.isNotEmpty() && isPayloadEntitlementCurrent(p.payload) ->
+                            WinServerVerdict.Current(p)
+                        isPayloadDefinitivelyExpired(p.payload) ->
+                            WinServerVerdict.ServerExpired
+                        else -> {
+                            Logger.w(
+                                LOG_TAG_PROXY,
+                                "$TAG; queryWinEntitlementVerdict: HTTP 200 without valid or definitively expired payload for token=${purchaseDetail.purchaseToken.take(8)}"
+                            )
+                            WinServerVerdict.Unverified
+                        }
                     }
                 }
                 is QueryEntitlementResult.Expired -> WinServerVerdict.ServerExpired
@@ -1659,7 +1933,7 @@ object RpnProxyManager : KoinComponent {
                 }
                 WinServerVerdict.ServerExpired -> {
                     Logger.i(LOG_TAG_PROXY, "$TAG; refreshWinEntitlement($label): server entitlement missing or expired")
-                    return WinRefreshOutcome.ServerExpired
+                    return WinRefreshOutcome.ServerExpired(purchaseDetail.purchaseToken)
                 }
                 WinServerVerdict.Unverified -> return WinRefreshOutcome.Unverified
             }
@@ -1757,6 +2031,31 @@ object RpnProxyManager : KoinComponent {
      *
      * **Important:** AUTO is a local synthetic entry created by [ensureAutoServerExists].
      */
+    /**
+     * Returns real WIN servers from in-memory cache or DB only; never calls the tunnel.
+     * Used when RPN is stopped or subscription is expired.
+     */
+    suspend fun getCachedWinServers(): List<CountryConfig> {
+        winCacheMutex.withLock {
+            val realCached = winServersCache.filter { !it.id.equals(AUTO_SERVER_ID, true) }
+            if (realCached.isNotEmpty()) {
+                return winServersCache.toList()
+            }
+        }
+
+        val dbServers = countryConfigRepo.getAllConfigs()
+        val realDbServers = dbServers.filter { !it.id.equals(AUTO_SERVER_ID, true) }
+        if (realDbServers.isNotEmpty()) {
+            winCacheMutex.withLock {
+                winServersCache.clear()
+                winServersCache.addAll(dbServers)
+            }
+            return dbServers
+        }
+
+        return emptyList()
+    }
+
     suspend fun getWinServers(): List<CountryConfig> {
         // Return cached list only if it contains real (non-AUTO) servers.
         winCacheMutex.withLock {
@@ -1870,6 +2169,21 @@ object RpnProxyManager : KoinComponent {
     internal fun isPayloadEntitlementCurrent(payload: String): Boolean {
         if (payload.isBlank()) return false
         return isWsBytesEntitlementCurrent(extractWsObject(payload))
+    }
+
+    /** True only when [payload] parses to a ws object whose status is expired or expiry is in the past. */
+    internal fun isPayloadDefinitivelyExpired(payload: String): Boolean {
+        val wsBytes = extractWsObject(payload) ?: return false
+        if (wsBytes.isEmpty()) return false
+        return try {
+            val ws = JSONObject(String(wsBytes))
+            if (ws.optString("status", "").equals("expired", ignoreCase = true)) return true
+            val expiryMs = parseWsExpiryMs(ws) ?: return false
+            expiryMs <= System.currentTimeMillis()
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_PROXY, "$TAG; isPayloadDefinitivelyExpired: failed to parse ws: ${e.message}")
+            false
+        }
     }
 
     // entitlement ws bytes: file first, else DB developerPayload; null when neither parses
@@ -2298,27 +2612,33 @@ object RpnProxyManager : KoinComponent {
             return false
         }
 
-        val preserveManualStop = existingSubs != null && rpnMode().isNone()
-        val effectiveAutoEnable = autoEnableRpn && !preserveManualStop
-
         // This is the single point that writes the entitlement file and sets rpnState.
         // Calling it even when already-enabled ensures the file is present after app restart.
-        activateRpn(effectivePurchase, null, effectiveAutoEnable)
+        activateRpn(effectivePurchase, null, autoEnableRpn)
 
         // Activation alone doesn't touch the tunnel; register WIN now so UI variants
         // without a registration self-heal (e.g. TV) don't depend on a VPN restart.
-        if (effectiveAutoEnable || isRpnActive()) {
-            ensureWinRegisteredInTunnel(forceSetMode = effectiveAutoEnable)
+        if (autoEnableRpn || isRpnActive()) {
+            ensureWinRegisteredInTunnel(forceSetMode = autoEnableRpn)
         } else {
             Logger.i(
                 LOG_TAG_PROXY,
-                "$TAG; processRpnPurchase: effectiveAutoEnable=$effectiveAutoEnable (auto=$autoEnableRpn), mode=${rpnMode()}, state=${rpnState()}; skipping tunnel registration"
+                "$TAG; processRpnPurchase: autoEnableRpn=$autoEnableRpn, mode=${rpnMode()}, state=${rpnState()}; skipping tunnel registration"
             )
         }
 
         val storedOk = effectivePurchase.payload.isNotEmpty()
         Logger.i(LOG_TAG_PROXY, "$TAG; processRpnPurchase: complete, payloadStored=$storedOk, product=${purchase.productId}")
         return storedOk
+    }
+
+    suspend fun forceReRegisterWin(): Boolean {
+        if (!isRpnActive() || !VpnController.hasTunnel()) return false
+        val ok = registerProxy(RpnType.WIN, forceReRegister = true)
+        if (ok) {
+            runCatching { VpnController.handleRpnProxies() }
+        }
+        return ok
     }
 
     // best-effort tunnel registration; non-fatal when the VPN service isn't running
@@ -2345,7 +2665,7 @@ object RpnProxyManager : KoinComponent {
         if (payload.isEmpty()) return false
         return try {
             val ws = extractWsObject(payload) ?: return false
-            val ent = VpnController.getEntitlementDetails(ws, billingBackendClient.storedIdentityDidForCurrentEnv())
+            val ent = VpnController.getEntitlementDetails(ws, billingBackendClient.peekStoredDid())
             if (ent != null) {
                 Logger.i(LOG_TAG_PROXY, "$TAG; isPayloadUsable: extracted entitlement from payload, checking session token usability")
                 val sessionToken = ent.token() ?: ""
@@ -2643,25 +2963,36 @@ object RpnProxyManager : KoinComponent {
             // servers are re-added to the tunnel by the loop below.
         } else {
             // rotate the entitlement first; plain updateWin() never does
-            if (!maybeReRegisterStaleEntitlement()) {
-                when (val result = VpnController.updateWin()) {
-                    is WinUpdateResult.Updated -> {
-                        val persisted = updateWinConfigState(result.bytes)
-                        if (!persisted) {
-                            // only log the failure
-                            Logger.w(
-                                LOG_TAG_PROXY,
-                                "$TAG; updateWinProxy: failed to persist WIN config state (continuing)"
-                            )
+            when (val outcome = maybeReRegisterStaleEntitlement()) {
+                is WinRefreshOutcome.Fresh -> Unit
+                is WinRefreshOutcome.ServerExpired -> {
+                    runCatching {
+                        subscriptionStateMachine.subscriptionExpired(
+                            outcome.token.takeIf { it.isNotBlank() }
+                        )
+                    }
+                    return null
+                }
+                else -> {
+                    when (val result = VpnController.updateWin()) {
+                        is WinUpdateResult.Updated -> {
+                            val persisted = updateWinConfigState(result.bytes)
+                            if (!persisted) {
+                                // only log the failure
+                                Logger.w(
+                                    LOG_TAG_PROXY,
+                                    "$TAG; updateWinProxy: failed to persist WIN config state (continuing)"
+                                )
+                            }
                         }
-                    }
-                    // null without error: previous state stands, nothing to persist
-                    is WinUpdateResult.NoChange -> {
-                        Logger.i(LOG_TAG_PROXY, "$TAG; updateWinProxy: updateWin() reports no change, keeping previous state")
-                    }
-                    is WinUpdateResult.Failed -> {
-                        Logger.w(LOG_TAG_PROXY, "$TAG; updateWinProxy: updateWin() failed: ${result.reason}")
-                        return null
+                        // null without error: previous state stands, nothing to persist
+                        is WinUpdateResult.NoChange -> {
+                            Logger.i(LOG_TAG_PROXY, "$TAG; updateWinProxy: updateWin() reports no change, keeping previous state")
+                        }
+                        is WinUpdateResult.Failed -> {
+                            Logger.w(LOG_TAG_PROXY, "$TAG; updateWinProxy: updateWin() failed: ${result.reason}")
+                            return null
+                        }
                     }
                 }
             }
@@ -2770,17 +3101,14 @@ object RpnProxyManager : KoinComponent {
     }
 
     // re-registers the tunnel when its entitlement is stale; true skips plain updateWin()
-    private suspend fun maybeReRegisterStaleEntitlement(): Boolean {
-        if (!isTunnelEntitlementStale()) return false
+    private suspend fun maybeReRegisterStaleEntitlement(): WinRefreshOutcome {
+        if (!isTunnelEntitlementStale()) return WinRefreshOutcome.StillStale
         Logger.w(LOG_TAG_PROXY, "$TAG; maybeReRegisterStaleEntitlement: active WIN entitlement expired, refreshing registration")
         if (!isRpnEnabled()) {
             Logger.i(LOG_TAG_PROXY, "$TAG; maybeReRegisterStaleEntitlement: rpn disabled, skipping refresh")
-            return false
+            return WinRefreshOutcome.StillStale
         }
-        return when (refreshWinEntitlement("expiry-refresh", forceServerQuery = true, restoreMachine = false)) {
-            WinRefreshOutcome.Fresh -> true
-            else -> false
-        }
+        return refreshWinEntitlement("expiry-refresh", forceServerQuery = true, restoreMachine = false)
     }
 
     private fun io(f: suspend () -> Unit) {
@@ -3757,7 +4085,7 @@ object RpnProxyManager : KoinComponent {
                     }
                 }
             }
-            lockdown = config?.lockdown ?: false
+            lockdown = (config?.isEnabled == true) && config.lockdown
             if (lockdown) return true
         }
 
@@ -3794,17 +4122,18 @@ object RpnProxyManager : KoinComponent {
             for (pid in rpnProxyIdsForApp) {
                 val canUse = canUseConfig(pid, "app($uid)", usesMobileNw, isWifiActive, hasActiveNetwork, ssid)
                 if (canUse) {
-                    if (pid.contains(AUTO_SERVER_ID, true)) {
+                    val key = pid.removePrefix(Backend.RpnWin)
+                    val isAutoPid = pid == Backend.RpnWin ||
+                        key.equals(AUTO_SERVER_ID, ignoreCase = true) ||
+                        key == "**" ||
+                        key == "??"
+                    if (isAutoPid) {
                         val id = VpnController.getWinByKey("")?.id()
                         if (id != null) proxyIds.add(id)
                     } else {
                         proxyIds.add(pid)
                     }
                 }
-            }
-            if (isAnyProxyLockdown(rpnProxyIdsForApp) && !isAnyProxyLockdown(proxyIds)) {
-                Logger.w(LOG_TAG_PROXY, "$TAG lockdown rpn for app($uid) ineligible on current network => return Block")
-                return listOf(Backend.Block)
             }
         }
 
@@ -3816,14 +4145,12 @@ object RpnProxyManager : KoinComponent {
 
         // once the app-specific config is added, check if any catch-all config is enabled
         // if catch-all config is enabled, then add the config id to the list
-        val (cac, autoConfig) = winCacheMutex.withLock {
+        val cac = winCacheMutex.withLock {
             try {
-                val catchAll = winServersCache.filter { it.isEnabled && it.catchAll }.toList()
-                val auto = winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
-                Pair(catchAll, auto)
+                winServersCache.filter { it.isEnabled && it.catchAll }.toList()
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_PROXY, "$TAG; error filtering catch-all configs: ${e.message}", e)
-                Pair(emptyList(), null)
+                emptyList()
             }
         }
 
@@ -3831,17 +4158,15 @@ object RpnProxyManager : KoinComponent {
         cac.forEach {
             try {
                 val configId = Backend.RpnWin + it.key
-                val isAuto = it.id.equals(AUTO_SERVER_ID, true)
-                val automationConfig = if (!isAuto && it.hopEnabled) (autoConfig ?: it) else it
                 if (isEligibleForNetwork(
                         it.key,
                         usesMobileNw,
                         isWifiActive,
                         hasActiveNetwork,
                         ssid,
-                        automationConfig.mobileOnly,
-                        automationConfig.ssidBased,
-                        automationConfig.ssids
+                        it.mobileOnly,
+                        it.ssidBased,
+                        it.ssids
                     ) && !proxyIds.contains(configId)
                 ) {
                     val id = if (configId.contains(AUTO_SERVER_ID, true)) {
@@ -3901,7 +4226,7 @@ object RpnProxyManager : KoinComponent {
                     }
                 }
                 ?: run {
-                    Logger.e(LOG_TAG_PROXY, "matchesSsidListForConfig: config is null for id: $id")
+                    Logger.e(LOG_TAG_PROXY, "isEligibleForNetwork: config is null for id: $id")
                     return mobileOnlySetting && usesMobileNw
                 }
 
@@ -3917,20 +4242,6 @@ object RpnProxyManager : KoinComponent {
         ).canResume
     }
 
-    // returns true if the current ssid is allowed by the SSID list configured for the wireguard.
-    // when the config is not found, returns false (fail-closed).
-    private suspend fun matchesSsidListForConfig(id: String, ssid: String): Boolean {
-        val config = winCacheMutex.withLock {
-            if (id == Backend.RpnWin || id.equals(AUTO_SERVER_ID, true)) winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
-            else winServersCache.find { it.id == id || it.key == id }
-        }
-        if (config == null) {
-            Logger.e(LOG_TAG_PROXY, "matchesSsidListForConfig: config is null for id: $id")
-            return false
-        }
-        return matchesSsidList(config.ssids, ssid)
-    }
-
     private suspend fun canUseConfig(
         id: String,
         type: String,
@@ -3942,16 +4253,19 @@ object RpnProxyManager : KoinComponent {
         if (id.isEmpty()) {
             return false
         }
-        val actualId = id.substringAfter(Backend.RpnWin)
+        val actualId = id.removePrefix(Backend.RpnWin)
+        val isAutoPid = id == Backend.RpnWin ||
+            actualId == Backend.RpnWin ||
+            actualId.equals(AUTO_SERVER_ID, ignoreCase = true) ||
+            actualId == "**" ||
+            actualId == "??"
 
-        val (config, autoConfig) = winCacheMutex.withLock {
-            val cfg = if (actualId == Backend.RpnWin || actualId.equals(AUTO_SERVER_ID, true)) {
+        val config = winCacheMutex.withLock {
+            if (isAutoPid) {
                 winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
             } else {
                 winServersCache.find { it.id == id || it.id == actualId || it.key == id || it.key.equals(actualId, ignoreCase = true) }
             }
-            val auto = winServersCache.find { it.id.equals(AUTO_SERVER_ID, true) }
-            Pair(cfg, auto)
         }
 
         if (config == null) {
@@ -3961,17 +4275,20 @@ object RpnProxyManager : KoinComponent {
 
         Logger.vv(LOG_TAG_PROXY, "$TAG; config-details: $config")
 
-        val isAuto = config.id.equals(AUTO_SERVER_ID, true)
-        val automationConfig = if (!isAuto && config.hopEnabled) (autoConfig ?: config) else config
+        if (!config.isEnabled) {
+            Logger.v(LOG_TAG_PROXY, "$TAG wg for $type is disabled, skip id: $id")
+            return false
+        }
+
         val lockdown = config.lockdown
 
-        if (lockdown && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, automationConfig.mobileOnly, automationConfig.ssidBased, automationConfig.ssids)) {
+        if (lockdown && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.mobileOnly, config.ssidBased, config.ssids)) {
             Logger.d(LOG_TAG_PROXY, "$TAG; lockdown wg for $type => return $id")
             return true // no need to proceed further for lockdown
         }
 
         // check if the config is active and if it can be used on this network
-        if (config.isEnabled && isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, automationConfig.mobileOnly, automationConfig.ssidBased, automationConfig.ssids)) {
+        if (isEligibleForNetwork(actualId, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.mobileOnly, config.ssidBased, config.ssids)) {
             Logger.d(LOG_TAG_PROXY, "$TAG active wg for $type => add $id")
             return true
         }

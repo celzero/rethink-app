@@ -230,7 +230,12 @@ class StateMachineDatabaseSyncService : KoinComponent {
                 // but missing in DB. This handles the case where /g/ack returns the payload
                 // but handlePaymentSuccessful hasn't run yet.
                 var needsUpdate = false
-                if (purchaseDetail.payload.isNotEmpty() && existing.developerPayload != purchaseDetail.payload) {
+                val currentHasWs = RpnProxyManager.extractWsObject(existing.developerPayload) != null
+                val incomingHasWs = RpnProxyManager.extractWsObject(purchaseDetail.payload) != null
+                if (purchaseDetail.payload.isNotEmpty() &&
+                    existing.developerPayload != purchaseDetail.payload &&
+                    (!currentHasWs || incomingHasWs)
+                ) {
                     existing.developerPayload = purchaseDetail.payload
                     needsUpdate = true
                 }
@@ -270,7 +275,8 @@ class StateMachineDatabaseSyncService : KoinComponent {
                 val authoritativeInAppExpiry = isInApp && purchaseDetail.isPlanIdServerConfirmed
                 val existingFiniteExpiry = existing.billingExpiry.takeIf { it > 0L && it != Long.MAX_VALUE } ?: 0L
                 if (hasIncomingExpiry &&
-                    (authoritativeInAppExpiry || existingFiniteExpiry < purchaseDetail.expiryTime)
+                    (authoritativeInAppExpiry || existingFiniteExpiry < purchaseDetail.expiryTime) &&
+                    (existing.billingExpiry != purchaseDetail.expiryTime || existing.accountExpiry != purchaseDetail.expiryTime)
                 ) {
                     existing.billingExpiry = purchaseDetail.expiryTime
                     existing.accountExpiry = purchaseDetail.expiryTime
