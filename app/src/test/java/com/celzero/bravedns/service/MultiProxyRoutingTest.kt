@@ -18,6 +18,8 @@ package com.celzero.bravedns.service
 import android.app.NotificationManager
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.ConnTrackerMetaData
@@ -26,6 +28,7 @@ import com.celzero.bravedns.database.ProxyEndpoint.Companion.DEFAULT_PROXY_TYPE
 import com.celzero.bravedns.net.manager.ConnectionTracer
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.ui.activity.HttpProxyConfigActivity
+import com.celzero.bravedns.util.Constants
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.intra.Mark
 import io.mockk.clearMocks
@@ -126,6 +129,10 @@ class MultiProxyRoutingTest {
         coEvery { FirewallManager.getPackageNameByUid(any()) } returns "com.example.app"
         every { ProxyManager.getProxyIdsForApp(any()) } returns emptySet()
         every { RpnProxyManager.isRpnActive() } returns false
+        coEvery { RpnProxyManager.isAnyProxyLockdown(any()) } returns false
+        coEvery {
+            RpnProxyManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns emptyList()
         every { WireguardManager.oneWireGuardEnabled() } returns false
         every { WireguardManager.getOneWireGuardProxyId() } returns null
         every { WireguardManager.isAnyProxyLockdown(any()) } returns false
@@ -153,10 +160,15 @@ class MultiProxyRoutingTest {
         unmockkObject(RpnProxyManager)
     }
 
-    private fun createFlowContext(): TunFlowManager.FlowContext {
+    private fun createFlowContext(
+        cm: ConnectivityManager = mockk(relaxed = true),
+        underlyingNetworks: ConnectionMonitor.UnderlyingNetworks? = null,
+        observedNetworks: List<ConnectionMonitor.NetworkProperties> = emptyList(),
+        recentlyLostHandles: Set<Long> = emptySet(),
+    ): TunFlowManager.FlowContext {
         return TunFlowManager.FlowContext(
-            connectivityManager = mockk<ConnectivityManager>(relaxed = true),
-            underlyingNetworks = null,
+            connectivityManager = cm,
+            underlyingNetworks = underlyingNetworks,
             keyguardManager = null,
             vpnAdapter = null,
             connTracer = mockk<ConnectionTracer>(relaxed = true),
@@ -175,16 +187,144 @@ class MultiProxyRoutingTest {
             isIfaceMetered = { false },
             isActiveIfaceCellular = { false },
             isActiveIfaceMetered = { false },
+            observedNetworks = observedNetworks,
+            recentlyLostHandles = recentlyLostHandles,
         )
     }
 
-    private fun createConnMeta(uid: Int = 10150): ConnTrackerMetaData {
+    private fun networkWithHandle(handle: Long): Network {
+        return mockk {
+            every { networkHandle } returns handle
+        }
+    }
+
+    private fun capsFor(
+        hasWifi: Boolean = false,
+        hasCellular: Boolean = false,
+        hasVpn: Boolean = false,
+    ): NetworkCapabilities {
+        return mockk {
+            every { hasTransport(any()) } returns false
+            every { hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns hasWifi
+            every { hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) } returns hasCellular
+            every { hasTransport(NetworkCapabilities.TRANSPORT_VPN) } returns hasVpn
+            every { hasCapability(any()) } returns false
+            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } returns true
+            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns hasWifi
+        }
+    }
+
+    private fun netProp(
+        handle: Long,
+        hasWifi: Boolean,
+        ssid: String? = if (hasWifi) "HomeWifi" else null,
+    ): ConnectionMonitor.NetworkProperties {
+        return ConnectionMonitor.NetworkProperties(
+            network = networkWithHandle(handle),
+            capabilities = capsFor(hasWifi = hasWifi, hasCellular = !hasWifi),
+            linkProperties = null,
+            networkType = if (hasWifi) "WiFi" else "Cellular",
+            ssid = ssid
+        )
+    }
+
+    private fun underlyingNetworks(
+        v4: List<ConnectionMonitor.NetworkProperties> = emptyList(),
+        v6: List<ConnectionMonitor.NetworkProperties> = emptyList(),
+        useActive: Boolean = true,
+        activeSsid: String? = null,
+    ): ConnectionMonitor.UnderlyingNetworks {
+        return ConnectionMonitor.UnderlyingNetworks(
+            ipv4Net = v4,
+            ipv6Net = v6,
+            vpnRoutes = null,
+            useActive = useActive,
+            minMtu = 1500,
+            isActiveNetworkMetered = false,
+            isActiveNetworkCellular = false,
+            activeSsid = activeSsid,
+            lastUpdated = 1L,
+            dnsServers = emptyMap()
+        )
+    }
+
+    private fun stubDualCatchAllAutomationProxies(
+        enableWg: Boolean = true,
+        enableRpn: Boolean = false
+    ) {
+        val homeSsidRule = """[{"name":"HomeWifi","type":"equal_exact"}]"""
+        fun evaluateDualIds(
+            ssidProxyId: String,
+            mobileProxyId: String,
+            usesMobileNw: Boolean,
+            ssid: String,
+            isWifiActive: Boolean,
+            hasActiveNetwork: Boolean
+        ): List<String> {
+            val ids = mutableListOf<String>()
+            val ssidDecision = ProxyAutomationEvaluator.evaluate(
+                mobileOnly = false,
+                isMobileActive = usesMobileNw,
+                ssidBased = true,
+                isWifiActive = isWifiActive,
+                hasActiveNetwork = hasActiveNetwork,
+                configuredSsids = homeSsidRule,
+                ssid = ssid,
+                matchesSsidList = { _, current -> current.equals("HomeWifi", ignoreCase = true) }
+            )
+            if (ssidDecision.canResume) ids.add(ssidProxyId)
+            val mobileDecision = ProxyAutomationEvaluator.evaluate(
+                mobileOnly = true,
+                isMobileActive = usesMobileNw,
+                ssidBased = false,
+                isWifiActive = isWifiActive,
+                hasActiveNetwork = hasActiveNetwork,
+                configuredSsids = "",
+                ssid = ssid,
+                matchesSsidList = { _, _ -> false }
+            )
+            if (mobileDecision.canResume) ids.add(mobileProxyId)
+            return ids
+        }
+
+        if (enableWg) {
+            coEvery {
+                WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } answers {
+                evaluateDualIds(
+                    ssidProxyId = "wg1",
+                    mobileProxyId = "wg2",
+                    usesMobileNw = arg(4),
+                    ssid = arg(5),
+                    isWifiActive = arg(7),
+                    hasActiveNetwork = arg(8)
+                )
+            }
+        }
+        if (enableRpn) {
+            every { RpnProxyManager.isRpnActive() } returns true
+            coEvery {
+                RpnProxyManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any())
+            } answers {
+                evaluateDualIds(
+                    ssidProxyId = "${Backend.RpnWin}US",
+                    mobileProxyId = "${Backend.RpnWin}DE",
+                    usesMobileNw = arg(4),
+                    ssid = arg(5),
+                    isWifiActive = arg(6),
+                    hasActiveNetwork = arg(7)
+                )
+            }
+        }
+    }
+
+    private fun createConnMeta(uid: Int = 10150, destIP: String = "93.184.216.34"): ConnTrackerMetaData {
         return ConnTrackerMetaData(
             uid = uid,
             usrId = 0,
             sourceIP = "10.111.222.1",
             sourcePort = 54321,
-            destIP = "93.184.216.34",
+            destIP = destIP,
             destPort = 443,
             timestamp = System.currentTimeMillis(),
             isBlocked = false,
@@ -468,5 +608,208 @@ class MultiProxyRoutingTest {
 
         realConfig.activateCustomProxyEndpoint(s5Two)
         assertFalse(realConfig.isCustomSocks5AllApps())
+    }
+
+    @Test
+    fun `determineProxyDetails selects mobile-only proxy on transiently empty underlyingNetworks during Wi-Fi to Mobile handoff under global lockdown`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns true
+        stubDualCatchAllAutomationProxies()
+
+        val cell = netProp(101L, hasWifi = false)
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+        every { cm.activeNetwork } returns cell.network
+        every { cm.getNetworkCapabilities(cell.network) } returns cell.capabilities
+
+        // Transiently empty snapshot emitted by ConnectionMonitor when Wi-Fi drops before Cellular probes complete
+        val emptyCurnet = underlyingNetworks(v4 = emptyList(), v6 = emptyList(), useActive = false)
+        val meta = createConnMeta(10401)
+        val mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(cm = cm, underlyingNetworks = emptyCurnet),
+            meta,
+            rinr = false
+        )
+
+        assertFalse("Connection must not be blocked with RULE17 when cellular is already active", meta.isBlocked)
+        assertEquals("wg2", mark.pidcsv)
+    }
+
+    @Test
+    fun `determineProxyDetails selects mobile-only WG and RPN proxies on stale multi-network snapshot when wifi is recently lost under global lockdown`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns true
+        stubDualCatchAllAutomationProxies(enableWg = true, enableRpn = true)
+
+        val wifi = netProp(202L, hasWifi = true, ssid = "HomeWifi")
+        val cell = netProp(101L, hasWifi = false, ssid = null)
+        val vpn = networkWithHandle(999L)
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+        every { cm.activeNetwork } returns vpn
+        every { cm.getNetworkCapabilities(vpn) } returns capsFor(hasWifi = true, hasCellular = true, hasVpn = true)
+
+        // Stale ConnectionMonitor snapshot still has Wi-Fi ahead of Cellular; observer already lost Wi-Fi
+        val staleCurnet = underlyingNetworks(v4 = listOf(wifi, cell), v6 = listOf(wifi, cell), useActive = false, activeSsid = "HomeWifi")
+        val meta = createConnMeta(10402)
+        val mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = staleCurnet,
+                observedNetworks = listOf(cell),
+                recentlyLostHandles = setOf(wifi.network.networkHandle)
+            ),
+            meta,
+            rinr = false
+        )
+
+        assertFalse("Must not block during Wi-Fi->Mobile handoff", meta.isBlocked)
+        assertEquals("${Backend.RpnWin}DE,wg2", mark.pidcsv)
+    }
+
+    @Test
+    fun `determineProxyDetails selects mobile-only proxy on transiently empty underlyingNetworks with active VPN and observer cellular`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns true
+        stubDualCatchAllAutomationProxies(enableWg = true, enableRpn = true)
+
+        val cell = netProp(101L, hasWifi = false, ssid = null)
+        val vpn = networkWithHandle(999L)
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+        every { cm.activeNetwork } returns vpn
+        every { cm.getNetworkCapabilities(vpn) } returns capsFor(hasCellular = true, hasVpn = true)
+
+        val emptyCurnet = underlyingNetworks(v4 = emptyList(), v6 = emptyList(), useActive = false)
+        val meta = createConnMeta(10403)
+        val mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = emptyCurnet,
+                observedNetworks = listOf(cell)
+            ),
+            meta,
+            rinr = false
+        )
+
+        assertFalse(meta.isBlocked)
+        assertEquals("${Backend.RpnWin}DE,wg2", mark.pidcsv)
+    }
+
+    @Test
+    fun `determineProxyDetails selects SSID proxy on Mobile to Wi-Fi handoff when useMultipleNetworks is on under global lockdown`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns true
+        stubDualCatchAllAutomationProxies(enableWg = true, enableRpn = true)
+
+        val wifi = netProp(202L, hasWifi = true, ssid = "HomeWifi")
+        val cell = netProp(101L, hasWifi = false, ssid = null)
+        val vpn = networkWithHandle(999L)
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+        every { cm.activeNetwork } returns vpn
+        every { cm.getNetworkCapabilities(vpn) } returns capsFor(hasWifi = true, hasCellular = true, hasVpn = true)
+
+        // Stale ConnectionMonitor snapshot still lists only Cellular while observer has already seen Wi-Fi
+        val staleCellCurnet = underlyingNetworks(v4 = listOf(cell), v6 = listOf(cell), useActive = false)
+        val meta = createConnMeta(10404)
+        val mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = staleCellCurnet,
+                observedNetworks = listOf(wifi, cell)
+            ),
+            meta,
+            rinr = false
+        )
+
+        assertFalse(meta.isBlocked)
+        assertEquals("${Backend.RpnWin}US,wg1", mark.pidcsv)
+    }
+
+    @Test
+    fun `determineProxyDetails preserves split-family per-destination routing under useMultipleNetworks`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns true
+        stubDualCatchAllAutomationProxies(enableWg = true, enableRpn = false)
+
+        val wifi = netProp(202L, hasWifi = true, ssid = "HomeWifi")
+        val cell = netProp(101L, hasWifi = false, ssid = null)
+        val splitCurnet = underlyingNetworks(v4 = listOf(wifi), v6 = listOf(cell), useActive = false, activeSsid = "HomeWifi")
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+
+        val v4Meta = createConnMeta(10405, destIP = "93.184.216.34")
+        val v4Mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = splitCurnet,
+                observedNetworks = listOf(wifi, cell)
+            ),
+            v4Meta,
+            rinr = false
+        )
+        assertEquals("wg1", v4Mark.pidcsv)
+
+        val v6Meta = createConnMeta(10406, destIP = "2606:4700:4700::1111")
+        val v6Mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = splitCurnet,
+                observedNetworks = listOf(wifi, cell)
+            ),
+            v6Meta,
+            rinr = false
+        )
+        assertEquals("wg2", v6Mark.pidcsv)
+    }
+
+    @Test
+    fun `determineProxyDetails selects SSID proxy on Mobile to Wi-Fi handoff when useActive is true and activeNet is wifi`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns false
+        stubDualCatchAllAutomationProxies(enableWg = true, enableRpn = true)
+
+        val wifi = netProp(202L, hasWifi = true, ssid = "HomeWifi")
+        val cell = netProp(101L, hasWifi = false, ssid = null)
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+        every { cm.activeNetwork } returns wifi.network
+        every { cm.getNetworkCapabilities(wifi.network) } returns wifi.capabilities
+
+        val staleCellCurnet = underlyingNetworks(v4 = listOf(cell), v6 = listOf(cell), useActive = true)
+        val meta = createConnMeta(10407)
+        val mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = staleCellCurnet,
+                observedNetworks = listOf(wifi, cell)
+            ),
+            meta,
+            rinr = false
+        )
+
+        assertFalse(meta.isBlocked)
+        assertEquals("${Backend.RpnWin}US,wg1", mark.pidcsv)
+    }
+
+    @Test
+    fun `determineProxyDetails blocks with RULE17 when truly offline under global lockdown`() = runTest {
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.useMultipleNetworks } returns true
+        stubDualCatchAllAutomationProxies(enableWg = true, enableRpn = true)
+
+        val cm = mockk<ConnectivityManager>(relaxed = true)
+        every { cm.activeNetwork } returns null
+        val emptyCurnet = underlyingNetworks(v4 = emptyList(), v6 = emptyList(), useActive = false)
+        val meta = createConnMeta(10408)
+        val mark = TunFlowManager.determineProxyDetails(
+            createFlowContext(
+                cm = cm,
+                underlyingNetworks = emptyCurnet,
+                observedNetworks = emptyList(),
+                recentlyLostHandles = emptySet()
+            ),
+            meta,
+            rinr = false
+        )
+
+        assertTrue(meta.isBlocked)
+        assertEquals(FirewallRuleset.RULE17.id, meta.blockedByRule)
+        assertEquals(Backend.Block, mark.pidcsv)
     }
 }

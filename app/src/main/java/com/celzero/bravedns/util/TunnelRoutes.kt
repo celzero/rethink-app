@@ -16,6 +16,7 @@
 package com.celzero.bravedns.util
 
 import com.celzero.bravedns.util.IPUtil.CIDR
+import java.net.Inet4Address
 
 // ipv4 routes the tunnel claims, derived from the ranges it must not claim
 object TunnelRoutes {
@@ -92,9 +93,11 @@ object TunnelRoutes {
 
     // routes covering everything but the excluded ranges; the default route when nothing is excluded
     fun excluding(exclude: List<CIDR>): List<CIDR> {
-        val valid = exclude.filter { it.start != null && it.end != null }
+        val valid = exclude.filter {
+            it.address is Inet4Address && it.prefix in 0..32 && it.start != null && it.end != null
+        }
         if (valid.isEmpty()) {
-            return listOf(CIDR(Constants.UNSPECIFIED_IP_IPV4, Constants.UNSPECIFIED_PORT))
+            return listOf(CIDR(Constants.UNSPECIFIED_IP_IPV4, 0))
         }
 
         val routes = ArrayList<CIDR>()

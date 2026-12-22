@@ -321,112 +321,77 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             activeNetwork: Network?,
             activeCapabilities: NetworkCapabilities?,
             observedNetworks: Collection<ConnectionMonitor.NetworkProperties>,
-            useMultipleNetworks: Boolean
+            useMultipleNetworks: Boolean,
+            recentlyLostHandles: Set<Long> = emptySet(),
+            preferObserverFallback: Boolean = false
         ): ProxyNetworkState {
             val effectiveActiveNet =
                 activeNetwork?.takeIf {
-                    activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
+                    activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true &&
+                        it.networkHandle !in recentlyLostHandles
                 }
-
-            if (networks != null) {
-                if (networks.ipv4Net.isEmpty() && networks.ipv6Net.isEmpty()) {
-                    return ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+            if (networks != null && networks.ipv4Net.isEmpty() && networks.ipv6Net.isEmpty() && !preferObserverFallback) {
+                return ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+            }
+            fun refreshSsid(prop: ConnectionMonitor.NetworkProperties): ConnectionMonitor.NetworkProperties {
+                val updated = observedNetworks.firstOrNull { isNetworkSame(it.network, prop.network) }
+                return if (updated?.ssid != null && updated.ssid != prop.ssid) {
+                    prop.copy(ssid = updated.ssid)
+                } else {
+                    prop
                 }
-                if (networks.useActive) {
-                    if (effectiveActiveNet != null) {
-                        val prop =
-                            (networks.ipv4Net + networks.ipv6Net).firstOrNull {
+            }
+            val multiNet = networks?.let { !it.useActive } ?: useMultipleNetworks
+            if (!multiNet) {
+                if (effectiveActiveNet != null) {
+                    val observedMatch =
+                        observedNetworks.firstOrNull { isNetworkSame(it.network, effectiveActiveNet) }
+                    val underlyingMatch =
+                        networks?.let { nets ->
+                            (nets.ipv4Net + nets.ipv6Net).firstOrNull {
                                 isNetworkSame(it.network, effectiveActiveNet)
                             }
-                        if (prop != null) {
-                            return stateFromPrimaries(listOf(prop), networks.activeSsid)
                         }
-                        val isMobile =
-                            activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-                        val isWifi =
-                            activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                        val ssid = if (isWifi) networks.activeSsid.orEmpty() else ""
-                        return ProxyNetworkState(
-                            isMobileActive = isMobile,
-                            isWifiActive = isWifi,
-                            ssid = ssid,
-                            hasActiveNetwork = true
-                        )
+                    if (observedMatch != null) {
+                        val fallbackSsid =
+                            if (underlyingMatch != null) (underlyingMatch.ssid ?: networks.activeSsid) else null
+                        return stateFromPrimaries(listOf(observedMatch), fallbackSsid)
                     }
-                    val primary = networks.ipv4Net.firstOrNull() ?: networks.ipv6Net.firstOrNull()
-                    return if (primary != null) {
-                        stateFromPrimaries(listOf(primary), networks.activeSsid)
-                    } else {
-                        ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
-                    }
-                }
-                // useActive == false (useMultipleNetworks == true): Option A (per-family primaries)
-                val primaries =
-                    listOfNotNull(networks.ipv4Net.firstOrNull(), networks.ipv6Net.firstOrNull())
-                return stateFromPrimaries(primaries, networks.activeSsid)
-            }
-
-            // Startup before ConnectionMonitor delivers the first UnderlyingNetworks snapshot
-            if (effectiveActiveNet != null && activeCapabilities != null) {
-                val isMobile =
-                    activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                val isWifi = activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                val ssid =
-                    if (isWifi) {
-                        observedNetworks.firstOrNull {
-                            isNetworkSame(it.network, effectiveActiveNet)
-                        }?.ssid.orEmpty()
-                    } else {
-                        ""
-                    }
-                return ProxyNetworkState(isMobileActive = isMobile, isWifiActive = isWifi, ssid = ssid, hasActiveNetwork = true)
-            }
-            if (useMultipleNetworks && observedNetworks.isNotEmpty()) {
-                val nonMet =
-                    observedNetworks.firstOrNull {
-                        it.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    } ?: observedNetworks.first()
-                return stateFromPrimaries(listOf(nonMet))
-            }
-            val firstObserved = observedNetworks.firstOrNull()
-            return if (firstObserved != null) {
-                stateFromPrimaries(listOf(firstObserved))
-            } else {
-                ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
-            }
-        }
-
-        internal fun resolveObserverProxyNetworkState(
-            observedNetworks: Collection<ConnectionMonitor.NetworkProperties>,
-            recentlyLostHandles: Set<Long>,
-            underlyingNetworks: ConnectionMonitor.UnderlyingNetworks?,
-            activeNetwork: Network?,
-            activeCapabilities: NetworkCapabilities?,
-            useMultipleNetworks: Boolean,
-            eventNetwork: Network?,
-            eventType: NetworkLifecycleObserver.EventType
-        ): ProxyNetworkState {
-            val effectiveActiveNet =
-                activeNetwork?.takeIf {
-                    activeCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
-                }
-            if (!useMultipleNetworks) {
-                if (effectiveActiveNet != null) {
-                    val prop =
-                        observedNetworks.firstOrNull {
-                            isNetworkSame(it.network, effectiveActiveNet)
-                        }
-                    if (prop != null) {
-                        return stateFromPrimaries(listOf(prop))
+                    if (underlyingMatch != null) {
+                        return stateFromPrimaries(listOf(underlyingMatch), networks.activeSsid)
                     }
                     if (activeCapabilities != null) {
                         val isMobile =
                             activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                        val isWifi =
-                            activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                        return ProxyNetworkState(isMobileActive = isMobile, isWifiActive = isWifi, ssid = "", hasActiveNetwork = true)
+                        val isWifi = activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        return ProxyNetworkState(
+                            isMobileActive = isMobile,
+                            isWifiActive = isWifi,
+                            ssid = "",
+                            hasActiveNetwork = true
+                        )
                     }
-                    return ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+                }
+                val primary =
+                    networks?.ipv4Net?.firstOrNull { it.network.networkHandle !in recentlyLostHandles }
+                        ?: networks?.ipv6Net?.firstOrNull { it.network.networkHandle !in recentlyLostHandles }
+                if (primary != null) {
+                    val observedNonMetered =
+                        if (
+                            preferObserverFallback &&
+                                !primary.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                        ) {
+                            observedNetworks.firstOrNull {
+                                !isNetworkSame(it.network, primary.network) &&
+                                    it.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                            }
+                        } else {
+                            null
+                        }
+                    if (observedNonMetered != null) {
+                        return stateFromPrimaries(listOf(observedNonMetered))
+                    }
+                    return stateFromPrimaries(listOf(refreshSsid(primary)), networks?.activeSsid)
                 }
                 val firstObserved = observedNetworks.firstOrNull()
                 return if (firstObserved != null) {
@@ -436,45 +401,37 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 }
             }
 
-            // useMultipleNetworks == true (Option A)
-            if (underlyingNetworks != null && !underlyingNetworks.useActive) {
-                val v4Remaining =
-                    underlyingNetworks.ipv4Net.filterNot {
-                        it.network.networkHandle in recentlyLostHandles
-                    }
-                val v6Remaining =
-                    underlyingNetworks.ipv6Net.filterNot {
-                        it.network.networkHandle in recentlyLostHandles
-                    }
-                val eventAlreadyTracked =
-                    eventNetwork != null &&
-                        (v4Remaining.any { isNetworkSame(it.network, eventNetwork) } ||
-                            v6Remaining.any { isNetworkSame(it.network, eventNetwork) })
-                if ((v4Remaining.isNotEmpty() || v6Remaining.isNotEmpty()) &&
-                    (eventType == NetworkLifecycleObserver.EventType.NETWORK_LOST ||
-                        eventAlreadyTracked)
-                ) {
-                    val observedByHandle =
-                        observedNetworks.associateBy { it.network.networkHandle }
-                    val primaries =
-                        listOfNotNull(v4Remaining.firstOrNull(), v6Remaining.firstOrNull()).map { prop ->
-                            val updated = observedByHandle[prop.network.networkHandle]
-                            if (updated?.ssid != null && updated.ssid != prop.ssid) {
-                                prop.copy(ssid = updated.ssid)
-                            } else {
-                                prop
-                            }
+            // multiNet == true (Option A: per-family primaries)
+            if (networks != null) {
+                val hasUntrackedObserved =
+                    preferObserverFallback &&
+                        observedNetworks.any { obs ->
+                            networks.ipv4Net.none { isNetworkSame(it.network, obs.network) } &&
+                                networks.ipv6Net.none { isNetworkSame(it.network, obs.network) }
                         }
-                    return stateFromPrimaries(primaries)
+                if (!hasUntrackedObserved) {
+                    val v4Primary = networks.ipv4Net.firstOrNull { it.network.networkHandle !in recentlyLostHandles }
+                    val v6Primary = networks.ipv6Net.firstOrNull { it.network.networkHandle !in recentlyLostHandles }
+                    val primaries = listOfNotNull(v4Primary, v6Primary).map(::refreshSsid)
+                    if (primaries.isNotEmpty()) {
+                        return stateFromPrimaries(primaries, networks.activeSsid)
+                    }
                 }
             }
-
-            val firstObserved = observedNetworks.firstOrNull()
-            return if (firstObserved != null) {
-                stateFromPrimaries(listOf(firstObserved))
-            } else {
-                ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
+            if (observedNetworks.isNotEmpty()) {
+                val preferred =
+                    observedNetworks.firstOrNull {
+                        it.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    } ?: observedNetworks.first()
+                return stateFromPrimaries(listOf(preferred))
             }
+            if (effectiveActiveNet != null && activeCapabilities != null) {
+                val isMobile =
+                    activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                val isWifi = activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                return ProxyNetworkState(isMobileActive = isMobile, isWifiActive = isWifi, ssid = "", hasActiveNetwork = true)
+            }
+            return ProxyNetworkState(isMobileActive = false, isWifiActive = false, ssid = "", hasActiveNetwork = false)
         }
 
         internal fun resolveWifiLinkPrefixes(
@@ -787,8 +744,18 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     private var observedNetworks: LinkedHashSet<ConnectionMonitor.NetworkProperties> = linkedSetOf()
     @Volatile
     private var recentlyLostObservedHandles: LinkedHashSet<Long> = linkedSetOf()
+    // Lock-free immutable snapshots published on the serializer for hot-path readers
+    // (onQuery, getUnderlyingSsid, TunFlowManager.determineProxyDetails).
+    @Volatile
+    private var observedNetworksSnapshot: List<ConnectionMonitor.NetworkProperties> = emptyList()
+    @Volatile
+    private var recentlyLostHandlesSnapshot: Set<Long> = emptySet()
+
+    private fun publishObservedStateSnapshots() {
+        observedNetworksSnapshot = observedNetworks.toList()
+        recentlyLostHandlesSnapshot = recentlyLostObservedHandles.toSet()
+    }
     // Mutated only on the serializer.
-    private var lastObserverEventNetwork: Network? = null
     private var lastObserverEventType: NetworkLifecycleObserver.EventType =
         NetworkLifecycleObserver.EventType.NETWORK_LOST
     // Monotonic epoch incremented on the serializer when connectivity returns/updates so stale
@@ -1261,6 +1228,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 }
                 if (latestIp != wifiIp) {
                     Logger.i(LOG_TAG_VPN, "$TAG remote service LAN IP changed during rebind ($wifiIp -> $latestIp)")
+                    syncActiveRemoteServices(rebound)
+                    activeRemoteServiceIp = wifiIp
                     io("remoteSvcRebind") { reconcileRemoteServiceWithNetwork() }
                     return@withLock
                 }
@@ -2316,7 +2285,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                         "startFg1: systemExempted=[$err1], connectedDevice=[$err2]",
                         userInitiated = false
                     ) // notify and stop
-                    return START_STICKY
+                    stopSelf(startId)
+                    return START_NOT_STICKY
                 }
             }
         } else {
@@ -2324,7 +2294,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             if (err != null) {
                 Logger.w(LOG_TAG_VPN, "start service failed ( < U ), stopping service: $err")
                 signalStopService("startFg2: $err", userInitiated = false) // notify and stop
-                return START_STICKY
+                stopSelf(startId)
+                return START_NOT_STICKY
             }
         }
 
@@ -3862,7 +3833,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     }
 
     fun hasTunnel(): Boolean {
-        return vpnAdapter?.hasTunnel() == true
+        return vpnAdapter?.hasTunnel() == true && !vpnStopRequested.get()
     }
 
     fun isStartCommandInProgress(): Boolean {
@@ -3941,6 +3912,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     lastAdapterAction = "createAdapter"
                     io("tunInit") {
                         vpnAdapter?.initResolverProxiesPcap(opts, cause = why)
+                        setNetworkAndDefaultDnsIfNeeded(forceUpdate = true, cause = "createAdapter:$why")
                         resetBootstrapDnsHealthMonitor(dismissNotification = true)
                     }
                     io("rpnCheck") { checkForPlusSubscription() }
@@ -4012,6 +3984,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         underlyingNetworks = networks
         underlyingNetworks?.vpnLockdown = isLockdown()
         recentlyLostObservedHandles.clear()
+        publishObservedStateSnapshots()
 
         val underlyingNws = getUnderlays()
         withContext(Dispatchers.Main) {
@@ -4179,9 +4152,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // Apply observed-network updates directly on the single-threaded serializer in
         // strict callback arrival order, then coalesce proxy pause/resume onto IO.
         vpnScope.launch(CoroutineName("nwLifecycleState") + serializer) {
-            updateObservedNetworks(network, eventType, ssid)
-            observedNetworks = rearrangeObservedNetworks(observedNetworks)
-            lastObserverEventNetwork = network
+            val changed = updateObservedNetworks(network, eventType, ssid)
+            if (changed) {
+                observedNetworks = rearrangeObservedNetworks(observedNetworks)
+            }
+            publishObservedStateSnapshots()
+            if (!changed) return@launch
             lastObserverEventType = eventType
             if (eventType != NetworkLifecycleObserver.EventType.NETWORK_LOST) {
                 proxyConnectEpoch++
@@ -4269,6 +4245,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             networks.ipv4Net.forEach { currentHandles.add(it.network.networkHandle) }
             networks.ipv6Net.forEach { currentHandles.add(it.network.networkHandle) }
             recentlyLostObservedHandles.retainAll(currentHandles)
+            publishObservedStateSnapshots()
         }
 
         // always reset the system dns server ip of the active network with the tunnel
@@ -4340,6 +4317,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             refreshOrPauseOrResumeOrReAddProxies("nwChange") // takes care of adding the proxies if missing in tun
             eventLogger.logLow(EventType.PROXY_REFRESH, "refresh/pause/resume/readd proxies",
                 EventSource.SERVICE, userAction = false, "nwChange, $isBoundNetworksChanged, ssidChanged: $isSsidChanged, ssid: ${networks.activeSsid}, refresh/pause/resume/readd proxies")
+        } else {
+            io("reconcileProxyPause") { reconcileProxyPauseResume("nwConnect") }
         }
 
         underlyingNetworks?.ipv4Net?.forEach {
@@ -5048,7 +5027,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // reset the observer-tracked network set (observer is already stopped by now)
         observedNetworks = linkedSetOf()
         recentlyLostObservedHandles = linkedSetOf()
-        lastObserverEventNetwork = null
+        publishObservedStateSnapshots()
         lastObserverEventType = NetworkLifecycleObserver.EventType.NETWORK_LOST
         observerProxySyncPending.set(false)
 
@@ -5797,8 +5776,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     networks = underlyingNetworks,
                     activeNetwork = active,
                     activeCapabilities = activeCap,
-                    observedNetworks = emptyList(),
-                    useMultipleNetworks = persistentState.useMultipleNetworks
+                    observedNetworks = observedNetworksSnapshot,
+                    useMultipleNetworks = persistentState.useMultipleNetworks,
+                    recentlyLostHandles = recentlyLostHandlesSnapshot,
+                    preferObserverFallback = true
                 )
             val d = TunDnsManager.DnsParams(
                 origin,
@@ -5807,7 +5788,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 qtype,
                 isLockdown(),
                 proxyState.ssid.takeIf { it.isNotEmpty() },
-                isIfaceCellular(""),
+                proxyState.isMobileActive,
                 isCaptivePortal(),
                 fid,
                 isWifiActive = proxyState.isWifiActive,
@@ -5830,8 +5811,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             networks = underlyingNetworks,
             activeNetwork = active,
             activeCapabilities = activeCap,
-            observedNetworks = emptyList(),
-            useMultipleNetworks = persistentState.useMultipleNetworks
+            observedNetworks = observedNetworksSnapshot,
+            useMultipleNetworks = persistentState.useMultipleNetworks,
+            recentlyLostHandles = recentlyLostHandlesSnapshot,
+            preferObserverFallback = true
         ).ssid.takeIf { it.isNotEmpty() }
     }
 
@@ -6158,6 +6141,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             isIfaceMetered = { dst -> isIfaceMetered(dst) },
             isActiveIfaceCellular = { isActiveIfaceCellular() },
             isActiveIfaceMetered = { isActiveIfaceMetered() },
+            observedNetworks = observedNetworksSnapshot,
+            recentlyLostHandles = recentlyLostHandlesSnapshot,
         )
     }
 
@@ -6293,7 +6278,8 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 activeNetwork = active,
                 activeCapabilities = activeCap,
                 observedNetworks = observedNetworks.toList(),
-                useMultipleNetworks = persistentState.useMultipleNetworks
+                useMultipleNetworks = persistentState.useMultipleNetworks,
+                recentlyLostHandles = recentlyLostObservedHandles.toSet()
             )
         return Pair(state, vpnAdapter)
     }
@@ -6315,25 +6301,31 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         )
     }
 
+    private suspend fun reconcileProxyPauseResume(cause: String) {
+        proxyPauseResumeMutex.withLock {
+            val (state, adapter) =
+                withContext(CoroutineName("ref-pro") + serializer) {
+                    snapshotProxyNetworkState()
+                }
+            Logger.v(
+                LOG_TAG_VPN,
+                "reconcileProxyPauseResume($cause): mobile? ${state.isMobileActive}, wifi? ${state.isWifiActive}, curr-ssid: ${state.ssid}"
+            )
+            applyProxyPauseResume(adapter, state)
+        }
+    }
+
     suspend fun refreshOrPauseOrResumeOrReAddProxies(cause: String = "unknown") {
         logd("refresh wg config ($cause)")
         io("refreshWg") {
+            // Unpause newly-eligible proxies before refreshing Firestack so paused (TPU)
+            // proxies aren't skipped by refreshProxies(), while keeping slow Firestack I/O
+            // outside proxyPauseResumeMutex so observer transitions never stall.
+            reconcileProxyPauseResume(cause)
             val refreshAdapter =
                 withContext(CoroutineName("ref-pro-adp") + serializer) { vpnAdapter }
-            // Keep slow Firestack proxy refreshes and missing-proxy re-adds outside
-            // proxyPauseResumeMutex so fast observer pause/resume transitions are never stalled.
             refreshAdapter?.refreshAndReAddProxies(cause)
-            proxyPauseResumeMutex.withLock {
-                val (state, adapter) =
-                    withContext(CoroutineName("ref-pro") + serializer) {
-                        snapshotProxyNetworkState()
-                    }
-                Logger.v(
-                    LOG_TAG_VPN,
-                    "refreshOrPauseOrResumeOrReAddProxies: mobile? ${state.isMobileActive}, wifi? ${state.isWifiActive}, curr-ssid: ${state.ssid}"
-                )
-                applyProxyPauseResume(adapter, state)
-            }
+            reconcileProxyPauseResume(cause)
         }
     }
 
@@ -6354,15 +6346,14 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                             null
                         }
                     val resolved =
-                        resolveObserverProxyNetworkState(
-                            observedNetworks = observedNetworks.toList(),
-                            recentlyLostHandles = recentlyLostObservedHandles.toSet(),
-                            underlyingNetworks = underlyingNetworks,
+                        resolveProxyNetworkState(
+                            networks = underlyingNetworks,
                             activeNetwork = active,
                             activeCapabilities = activeCap,
+                            observedNetworks = observedNetworks.toList(),
                             useMultipleNetworks = persistentState.useMultipleNetworks,
-                            eventNetwork = lastObserverEventNetwork,
-                            eventType = lastObserverEventType
+                            recentlyLostHandles = recentlyLostObservedHandles.toSet(),
+                            preferObserverFallback = true
                         )
                     ObserverProxySnapshot(
                         state = resolved,
@@ -6391,27 +6382,36 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         network: Network,
         eventType: NetworkLifecycleObserver.EventType,
         ssid: String?
-    ) {
+    ): Boolean {
         when (eventType) {
             NetworkLifecycleObserver.EventType.NETWORK_LOST -> {
-                observedNetworks.removeIf { isNetworkSame(it.network, network) }
+                val removedObserved = observedNetworks.removeIf { isNetworkSame(it.network, network) }
+                val inUnderlying =
+                    underlyingNetworks?.ipv4Net?.any { isNetworkSame(it.network, network) } == true ||
+                        underlyingNetworks?.ipv6Net?.any { isNetworkSame(it.network, network) } == true
                 recentlyLostObservedHandles.remove(network.networkHandle)
                 while (recentlyLostObservedHandles.size >= 64) {
                     val oldest = recentlyLostObservedHandles.firstOrNull() ?: break
                     recentlyLostObservedHandles.remove(oldest)
                 }
                 recentlyLostObservedHandles.add(network.networkHandle)
+                return removedObserved || inUnderlying
             }
 
             NetworkLifecycleObserver.EventType.NETWORK_ADDED,
             NetworkLifecycleObserver.EventType.CAPABILITY_CHANGE -> {
                 recentlyLostObservedHandles.remove(network.networkHandle)
-                if (!::cm.isInitialized) return
+                if (!::cm.isInitialized) return false
                 val prevSsid =
                     observedNetworks.firstOrNull { isNetworkSame(it.network, network) }?.ssid
-                observedNetworks.removeIf { isNetworkSame(it.network, network) }
-                val cap = cm.safeGetNetworkCapabilities(network) ?: return
-                if (cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                val wasObserved = observedNetworks.removeIf { isNetworkSame(it.network, network) }
+                val cap = cm.safeGetNetworkCapabilities(network) ?: return wasObserved
+                if (
+                    cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                        !cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                ) {
+                    return wasObserved
+                }
                 val nwType = ConnectionMonitor.networkType(cap)
                 val resolvedSsid =
                     if (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
@@ -6424,10 +6424,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 observedNetworks.add(
                     ConnectionMonitor.NetworkProperties(network, cap, null, nwType, resolvedSsid)
                 )
+                return true
             }
 
             NetworkLifecycleObserver.EventType.LINK_PROPERTY_CHANGE -> {
                 // no-op: handled by the early-return in onNetworkEvent; kept exhaustive.
+                return false
             }
         }
     }

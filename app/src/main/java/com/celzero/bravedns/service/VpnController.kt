@@ -167,12 +167,12 @@ object VpnController : KoinComponent {
         val prevState = vpnState
         onConnectionStateChanged(null)
         val b = rvpn
+        if (prevState == null || b == null || serviceAppContext() == null) {
+            QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
+        }
         if (b == null) {
             persistentState.setVpnEnabled(false)
             return null
-        }
-        if (prevState == null || serviceAppContext() == null) {
-            QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
         }
         return b
     }

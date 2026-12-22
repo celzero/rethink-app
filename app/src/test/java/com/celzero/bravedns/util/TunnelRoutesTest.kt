@@ -153,4 +153,20 @@ class TunnelRoutesTest {
         }
         assertNull(TunnelRoutes.carrierName(0, 0))
     }
+
+    @Test
+    fun excludingFiltersMalformedAndNonIpv4Cidrs() {
+        val ipv6Cidr = CIDR(InetAddress.getByName("2001:db8::"), 32)
+        val badPrefix = CIDR(InetAddress.getByName("10.0.0.0"), 33)
+        val negativePrefix = CIDR(InetAddress.getByName("10.0.0.0"), -1)
+        val unparsed = CIDR(null as InetAddress?, 24)
+
+        assertEquals(
+            listOf("0.0.0.0/0"),
+            names(TunnelRoutes.excluding(listOf(ipv6Cidr, badPrefix, negativePrefix, unparsed)))
+        )
+
+        val mixed = TunnelRoutes.excluding(listOf(ipv6Cidr, badPrefix, cidr("10.0.0.0/8")))
+        assertCoversAllBut(listOf(cidr("10.0.0.0/8")), mixed)
+    }
 }

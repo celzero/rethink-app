@@ -144,6 +144,7 @@ class GoVpnAdapter : KoinComponent {
     private var context: Context
     private var externalScope: CoroutineScope
     private val customProxyMutex: Mutex = Mutex()
+    private val remoteServiceMutex: Mutex = Mutex()
 
     private val trackedRemoteServiceKeys: MutableSet<RemoteServiceKey> =
         ConcurrentHashMap.newKeySet()
@@ -1688,7 +1689,6 @@ class GoVpnAdapter : KoinComponent {
             if (!isOneWg) checkAndAddProxyForHopIfNeeded(id)
             val skipListenPort = !isOneWg && persistentState.randomizeListenPort
             val wgUserSpaceString = wgConfig?.toWgUserspaceString(skipListenPort)
-            Logger.i("wg2", "wg2:: $wgUserSpaceString")
             val p = getProxies()?.addProxy(id, wgUserSpaceString)
             // track the add so that the global proxy handler can re-add if it goes missing
             if (p != null) {
@@ -1807,64 +1807,27 @@ class GoVpnAdapter : KoinComponent {
      * custom SOCKS5/HTTP/Orbot proxies without modifying pause/resume state.
      */
     suspend fun refreshAndReAddProxies(cause: String = "unknown") {
-        refreshProxiesAndReAdd(cause = cause)
-    }
-
-    private suspend fun refreshProxiesAndReAdd(
-        extraLogContext: String = "",
-        cause: String = "unknown"
-    ): Pair<List<Config>, Set<CountryConfig>>? {
         if (!tunnel.isConnected) {
             Logger.e(LOG_TAG_VPN, "$TAG no tunnel, skip refreshing proxies ($cause)")
-            return null
-        }
-        return try {
-            // refresh proxies should never return error/exception
-            val res = getProxies()?.refreshProxies()
-            Logger.i(LOG_TAG_VPN, "$TAG wg refresh proxies ($cause): $res$extraLogContext")
-            // re-add the proxies if the not available in the tunnel
-            val wgConfigs: List<Config> = WireguardManager.getActiveConfigs()
-            val rpnConfigs: Set<CountryConfig> = RpnProxyManager.getEnabledConfigs()
-            // first, refresh or re-add any missing/degraded proxies (including custom S5/HTTP/Orbot)
-            refreshOrReAddProxies(wgConfigs, rpnConfigs, cause)
-            Pair(wgConfigs, rpnConfigs)
-        } catch (e: Exception) {
-            Logger.e(LOG_TAG_VPN, "$TAG err refreshing proxies ($cause): ${e.message}", e)
-            logEvent(Severity.HIGH, "refresh proxies error", "err refreshing proxies ($cause), reason: ${e.message}")
-            null
-        }
-    }
-
-    suspend fun refreshOrPauseOrResumeOrReAddProxies(
-        isMobileActive: Boolean,
-        isWifiActive: Boolean,
-        ssid: String,
-        hasActiveNetwork: Boolean = isMobileActive || isWifiActive,
-        cause: String = "unknown"
-    ) {
-        val (wgConfigs, rpnConfigs) =
-            refreshProxiesAndReAdd(", mobile? $isMobileActive, wifi? $isWifiActive, ssid? $ssid", cause)
-                ?: return
-        if (wgConfigs.isEmpty() && rpnConfigs.isEmpty()) {
-            Logger.i(LOG_TAG_VPN, "$TAG no active wg/rpn configs found for pause/resume")
             return
         }
         try {
-            // then, pause or resume the proxies based on the mobile/wifi/ssid conditions
-            // mostly this should be no-op, as the proxies are already paused/resumed from
-            // NetworkLifecycleObserver's callbacks
-            pauseAndResumeProxies(wgConfigs, rpnConfigs, isMobileActive, isWifiActive, ssid, hasActiveNetwork)
+            // refresh proxies should never return error/exception
+            val res = getProxies()?.refreshProxies()
+            Logger.i(LOG_TAG_VPN, "$TAG wg refresh proxies ($cause): $res")
+            // re-add the proxies if not available in the tunnel
+            val wgConfigs: List<Config> = WireguardManager.getActiveConfigs()
+            val rpnConfigs: Set<CountryConfig> = RpnProxyManager.getEnabledConfigs()
+            refreshOrReAddProxies(wgConfigs, rpnConfigs, cause)
         } catch (e: Exception) {
-            Logger.e(LOG_TAG_VPN, "$TAG err refreshing proxies: ${e.message}", e)
-            logEvent(Severity.HIGH, "refresh proxies error", "err refreshing proxies, reason: ${e.message}")
+            Logger.e(LOG_TAG_VPN, "$TAG err refreshing proxies ($cause): ${e.message}", e)
+            logEvent(Severity.HIGH, "refresh proxies error", "err refreshing proxies ($cause), reason: ${e.message}")
         }
     }
 
     /**
      * Refreshes or re-adds the wireguard and rpn proxies that are missing (null) or in a
      * degraded state (TNT: proxy UP but not responding).
-     *
-     * Encapsulates the refresh/re-add half of [refreshOrPauseOrResumeOrReAddProxies].
      */
     private suspend fun refreshOrReAddProxies(
         wgConfigs: List<Config>,
@@ -1951,33 +1914,9 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    private fun evaluateProxyAutomation(
-        mobileOnly: Boolean,
-        isMobileActive: Boolean,
-        ssidBased: Boolean,
-        isWifiActive: Boolean,
-        hasActiveNetwork: Boolean,
-        configuredSsids: String,
-        ssid: String,
-        matchesSsidList: (String, String) -> Boolean
-    ): ProxyAutomationEvaluator.Decision {
-        return ProxyAutomationEvaluator.evaluate(
-            mobileOnly = mobileOnly,
-            isMobileActive = isMobileActive,
-            ssidBased = ssidBased,
-            isWifiActive = isWifiActive,
-            hasActiveNetwork = hasActiveNetwork,
-            configuredSsids = configuredSsids,
-            ssid = ssid,
-            matchesSsidList = matchesSsidList
-        )
-    }
-
     /**
      * Pauses or resumes the wireguard and rpn proxies based on the active network state
      * (mobile data active / wifi active / current ssid).
-     *
-     * Encapsulates the pause/resume half of [refreshOrPauseOrResumeOrReAddProxies].
      */
     suspend fun pauseAndResumeProxies(
         wgConfigs: List<Config>,
@@ -2010,7 +1949,7 @@ class GoVpnAdapter : KoinComponent {
             val useOnlyOnSsid = files?.ssidEnabled == true && !files.oneWireGuard
             val configuredSsids = files?.ssids.orEmpty()
             val decision =
-                evaluateProxyAutomation(
+                ProxyAutomationEvaluator.evaluate(
                     mobileOnly = isWireGuardMobileOnly,
                     isMobileActive = isMobileActive,
                     ssidBased = useOnlyOnSsid,
@@ -2082,7 +2021,7 @@ class GoVpnAdapter : KoinComponent {
             val useOnlyOnSsid = automationConfig?.ssidBased == true
             val configuredSsids = automationConfig?.ssids.orEmpty()
             val decision =
-                evaluateProxyAutomation(
+                ProxyAutomationEvaluator.evaluate(
                     mobileOnly = isRpnMobileOnly,
                     isMobileActive = isMobileActive,
                     ssidBased = useOnlyOnSsid,
@@ -3847,14 +3786,14 @@ class GoVpnAdapter : KoinComponent {
         config: RemoteServiceConfig,
         serverKey: String = AUTO_SERVER_ID,
         bindHost: String = ""
-    ): RemoteServiceInfo? {
+    ): RemoteServiceInfo? = remoteServiceMutex.withLock {
         if (!tunnel.isConnected) {
             Logger.e(LOG_TAG_VPN, "$TAG no tunnel, skip start remote service")
-            return null
+            return@withLock null
         }
         if (!config.isValid) {
             Logger.e(LOG_TAG_VPN, "$TAG invalid remote service config(${type.name}), skip start")
-            return null
+            return@withLock null
         }
 
         val key = RemoteServiceKey.of(serverKey, type)
@@ -3887,7 +3826,7 @@ class GoVpnAdapter : KoinComponent {
                         )
                         discardRemoteService(tunnel.services, existing, existingSid)
                         removeTrackedRemoteServiceKey(key)
-                        return null
+                        return@withLock null
                     }
                     val rebridged = try {
                         tunnel.services?.bridge(existingSid, existingWin)
@@ -3905,7 +3844,7 @@ class GoVpnAdapter : KoinComponent {
                         trackedRemoteServiceKeys.add(key)
                         trackedRemoteServiceSpecs[key] = requestedSpec
                         Logger.i(LOG_TAG_VPN, "$TAG remote service(${key.serverKey}/${type.name}) already running, skip start")
-                        return existingInfo
+                        return@withLock existingInfo
                     }
                 }
             } catch (e: CancellationException) {
@@ -3926,12 +3865,12 @@ class GoVpnAdapter : KoinComponent {
         var sid = ""
         var addAttempted = false
         var started = false
-        return try {
+        try {
             // bridge requires the target rpn win proxy id; the service is useless without it
             val win = resolveRemoteServiceProxyId(key.serverKey)
             if (win.isNullOrEmpty()) {
                 Logger.e(LOG_TAG_VPN, "$TAG no win(rpn) id for ${key.serverKey}, skip start remote service")
-                return null
+                return@withLock null
             }
             val url = when (type) {
                 RemoteServiceType.SOCKS5 -> config.url("socks5", bindHost)
@@ -3939,7 +3878,7 @@ class GoVpnAdapter : KoinComponent {
             }
             if (url.isEmpty()) {
                 Logger.e(LOG_TAG_VPN, "$TAG empty remote service (svc) url(${type.name}), skip start")
-                return null
+                return@withLock null
             }
             services = tunnel.services
             addAttempted = services != null
@@ -3948,13 +3887,13 @@ class GoVpnAdapter : KoinComponent {
             sid = server?.id().orEmpty()
             if (server == null || sid.isEmpty()) {
                 Logger.e(LOG_TAG_VPN, "$TAG addServer(svc) returned no id, skip start remote service")
-                return null
+                return@withLock null
             }
             services?.bridge(sid, win)
             if (!listen(server, type, config)) {
-                return null
+                return@withLock null
             }
-            if (!tunnel.isConnected) return null
+            if (!tunnel.isConnected) return@withLock null
             val info = serviceInfo(type, server, config.port, key.serverKey, requestedSpec.bindHost)
             if (info.port.isEmpty()) {
                 Logger.e(
@@ -3966,7 +3905,7 @@ class GoVpnAdapter : KoinComponent {
                     "remote service start error",
                     "remote service(${key.serverKey}/${type.name}) did not report a valid local port"
                 )
-                return null
+                return@withLock null
             }
             trackedRemoteServiceKeys.add(key)
             trackedRemoteServiceSpecs[key] = requestedSpec
@@ -4016,6 +3955,13 @@ class GoVpnAdapter : KoinComponent {
     suspend fun stopRemoteService(
         type: RemoteServiceType,
         serverKey: String = AUTO_SERVER_ID
+    ) = remoteServiceMutex.withLock {
+        stopRemoteServiceLocked(type, serverKey)
+    }
+
+    private fun stopRemoteServiceLocked(
+        type: RemoteServiceType,
+        serverKey: String = AUTO_SERVER_ID
     ) {
         val key = RemoteServiceKey.of(serverKey, type)
         val keysToStop = linkedSetOf(key.serverKey)
@@ -4047,7 +3993,7 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    suspend fun stopRemoteServicesForServer(serverKey: String) {
+    suspend fun stopRemoteServicesForServer(serverKey: String) = remoteServiceMutex.withLock {
         val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
         val keysToStop = linkedSetOf(norm)
         trackedRemoteServiceKeys
@@ -4055,12 +4001,12 @@ class GoVpnAdapter : KoinComponent {
             .forEach { keysToStop.add(it.serverKey) }
         for (srvKey in keysToStop) {
             for (type in RemoteServiceType.entries) {
-                stopRemoteService(type, srvKey)
+                stopRemoteServiceLocked(type, srvKey)
             }
         }
     }
 
-    suspend fun stopAllRemoteServices() {
+    suspend fun stopAllRemoteServices() = remoteServiceMutex.withLock {
         val keys = trackedRemoteServiceKeys.toMutableSet()
         RemoteServiceType.entries.forEach { keys.add(RemoteServiceKey.of(AUTO_SERVER_ID, it)) }
         clearTrackedRemoteServices()
@@ -4070,7 +4016,7 @@ class GoVpnAdapter : KoinComponent {
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "$TAG err removeAll remote services when disconnected: ${e.message}")
             }
-            return
+            return@withLock
         }
         try {
             for (key in keys) {
@@ -4085,81 +4031,28 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    private fun rebridgeActiveRemoteService(rpn: com.celzero.firestack.backend.Rpn) {
+    private fun rebridgeRemoteServiceKeysLocked(
+        keys: Collection<RemoteServiceKey>,
+        pid: String?,
+        logTargetLabel: String
+    ): Set<RemoteServiceKey> {
         val discarded = linkedSetOf<RemoteServiceKey>()
-        val winId = try {
-            rpn.win()?.id()
-        } catch (e: Exception) {
-            Logger.w(LOG_TAG_VPN, "$TAG err getting win id for re-bridge: ${e.message}")
-            null
-        }
-        if (winId.isNullOrEmpty()) {
-            for (type in RemoteServiceType.entries) {
-                val key = RemoteServiceKey.of(AUTO_SERVER_ID, type)
+        if (pid.isNullOrEmpty()) {
+            for (key in keys) {
                 val wasTracked = trackedRemoteServiceKeys.contains(key)
                 removeTrackedRemoteServiceKey(key)
-                val server = getRemoteServer(type, AUTO_SERVER_ID)
+                val server = getRemoteServer(key.type, key.serverKey)
                 if (wasTracked || server != null) {
                     discarded.add(key)
                 }
                 if (server != null) {
-                    val sid = server.id().orEmpty().ifEmpty { serverId(type, AUTO_SERVER_ID) }
+                    val sid = server.id().orEmpty().ifEmpty { serverId(key.type, key.serverKey) }
                     discardRemoteService(tunnel.services, server, sid)
                 }
             }
-            if (discarded.isNotEmpty()) {
-                remoteServiceDiscardedListener?.invoke(discarded)
-            }
-            return
+            return discarded
         }
-        for (type in RemoteServiceType.entries) {
-            val key = RemoteServiceKey.of(AUTO_SERVER_ID, type)
-            val server = getRemoteServer(type, AUTO_SERVER_ID) ?: continue
-            val sid = server.id().orEmpty().ifEmpty { serverId(type, AUTO_SERVER_ID) }
-            if (isRemoteServiceStopped(statusOf(server))) {
-                removeTrackedRemoteServiceKey(key)
-                discarded.add(key)
-                discardRemoteService(tunnel.services, server, sid)
-                continue
-            }
-            try {
-                tunnel.services?.bridge(sid, winId)
-                Logger.i(LOG_TAG_VPN, "$TAG re-bridged remote service($sid) to win: $winId")
-            } catch (e: Exception) {
-                Logger.w(LOG_TAG_VPN, "$TAG err re-bridging remote service($sid): ${e.message}")
-                removeTrackedRemoteServiceKey(key)
-                discarded.add(key)
-                discardRemoteService(tunnel.services, server, sid)
-            }
-        }
-        if (discarded.isNotEmpty()) {
-            remoteServiceDiscardedListener?.invoke(discarded)
-        }
-    }
-
-    private suspend fun rebridgeRemoteServicesForServer(serverKey: String) {
-        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
-        if (norm == AUTO_SERVER_ID) return
-        val activeForServer = trackedRemoteServiceKeys.filter {
-            it.serverKey.equals(norm, ignoreCase = true)
-        }
-        if (activeForServer.isEmpty()) return
-        val discarded = linkedSetOf<RemoteServiceKey>()
-        val pid = resolveRemoteServiceProxyId(norm)
-        if (pid.isNullOrEmpty()) {
-            for (key in activeForServer) {
-                removeTrackedRemoteServiceKey(key)
-                discarded.add(key)
-                val server = getRemoteServer(key.type, key.serverKey) ?: continue
-                val sid = server.id().orEmpty().ifEmpty { serverId(key.type, key.serverKey) }
-                discardRemoteService(tunnel.services, server, sid)
-            }
-            if (discarded.isNotEmpty()) {
-                remoteServiceDiscardedListener?.invoke(discarded)
-            }
-            return
-        }
-        for (key in activeForServer) {
+        for (key in keys) {
             val server = getRemoteServer(key.type, key.serverKey) ?: continue
             val sid = server.id().orEmpty().ifEmpty { serverId(key.type, key.serverKey) }
             if (isRemoteServiceStopped(statusOf(server))) {
@@ -4170,13 +4063,47 @@ class GoVpnAdapter : KoinComponent {
             }
             try {
                 tunnel.services?.bridge(sid, pid)
-                Logger.i(LOG_TAG_VPN, "$TAG re-bridged remote service($sid) to child win: $pid")
+                Logger.i(LOG_TAG_VPN, "$TAG re-bridged remote service($sid) to $logTargetLabel: $pid")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "$TAG err re-bridging remote service($sid): ${e.message}")
                 removeTrackedRemoteServiceKey(key)
                 discarded.add(key)
                 discardRemoteService(tunnel.services, server, sid)
             }
+        }
+        return discarded
+    }
+
+    internal suspend fun rebridgeActiveRemoteService(rpn: com.celzero.firestack.backend.Rpn) {
+        val discarded = remoteServiceMutex.withLock {
+            val winId = try {
+                rpn.win()?.id()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(LOG_TAG_VPN, "$TAG err getting win id for re-bridge: ${e.message}")
+                null
+            }
+            val keys = RemoteServiceType.entries.map { RemoteServiceKey.of(AUTO_SERVER_ID, it) }
+            rebridgeRemoteServiceKeysLocked(keys, winId, "win")
+        }
+        if (discarded.isNotEmpty()) {
+            remoteServiceDiscardedListener?.invoke(discarded)
+        }
+    }
+
+    private suspend fun rebridgeRemoteServicesForServer(serverKey: String) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == AUTO_SERVER_ID) return
+        val discarded = remoteServiceMutex.withLock {
+            val activeForServer = trackedRemoteServiceKeys.filter {
+                it.serverKey.equals(norm, ignoreCase = true)
+            }
+            if (activeForServer.isEmpty()) return@withLock emptySet()
+            val pid = resolveRemoteServiceProxyId(norm)
+            rebridgeRemoteServiceKeysLocked(activeForServer, pid, "child win")
         }
         if (discarded.isNotEmpty()) {
             remoteServiceDiscardedListener?.invoke(discarded)

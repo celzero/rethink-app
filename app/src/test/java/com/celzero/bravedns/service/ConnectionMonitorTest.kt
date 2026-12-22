@@ -1376,4 +1376,40 @@ class ConnectionMonitorTest {
                 monitoredScope.cancel()
             }
         }
+
+    @Test
+    fun `isCaptivePortalTransition tracks per-handle state when active network is VPN`() {
+        val monitor = newMonitor()
+        setField(monitor, "cm", cm)
+        val vpnNw = mockNetwork(9100L)
+        val vpnCap = mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasVpn = true)
+        val wifiNw = mockNetwork(9101L)
+        val wifiCaptiveCap = mockNetworkCapabilities(hasInternet = true, hasWifi = true).apply {
+            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) } returns true
+        }
+        val cellNw = mockNetwork(9102L)
+        val cellCleanCap = mockNetworkCapabilities(hasInternet = true, hasCellular = true)
+
+        every { cm.activeNetwork } returns vpnNw
+        every { cm.getNetworkCapabilities(vpnNw) } returns vpnCap
+
+        val m = monitor.javaClass.getDeclaredMethod(
+            "isCaptivePortalTransition",
+            Network::class.java,
+            NetworkCapabilities::class.java
+        )
+        m.isAccessible = true
+
+        // Initial captive state on Wi-Fi transitions, then alternating Wi-Fi (captive) and Cell (clean)
+        // callbacks must not flap each other's state.
+        assertTrue(m.invoke(monitor, wifiNw, wifiCaptiveCap) as Boolean)
+        assertFalse(m.invoke(monitor, cellNw, cellCleanCap) as Boolean)
+        assertFalse(m.invoke(monitor, wifiNw, wifiCaptiveCap) as Boolean)
+        assertFalse(m.invoke(monitor, cellNw, cellCleanCap) as Boolean)
+
+        // When Wi-Fi later clears captive state, it transitions back once.
+        val wifiCleanCap = mockNetworkCapabilities(hasInternet = true, hasWifi = true)
+        assertTrue(m.invoke(monitor, wifiNw, wifiCleanCap) as Boolean)
+        assertFalse(m.invoke(monitor, wifiNw, wifiCleanCap) as Boolean)
+    }
 }

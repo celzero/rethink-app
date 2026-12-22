@@ -70,17 +70,20 @@ class NetworkLifecycleObserver(
         LINK_PROPERTY_CHANGE
     }
 
-    // Transport types are used to filter network requests. Only transport types are required here
-    // (no NET_CAPABILITY_INTERNET) so the observer acts purely on network type. Two requests
-    // are used because transport types within one NetworkRequest are ANDed.
+    // Transport types are used to filter network requests. NET_CAPABILITY_INTERNET is also
+    // required so non-internet carrier/local networks (IMS/VoLTE/MMS/SUPL, P2P) never drive
+    // proxy pause/resume state. Two requests are used because transport types within one
+    // NetworkRequest are ANDed.
     private val wifiNetworkRequest: NetworkRequest =
         NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
     private val cellularNetworkRequest: NetworkRequest =
         NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
 

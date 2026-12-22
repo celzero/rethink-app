@@ -199,6 +199,10 @@ class GoVpnAdapterTest : KoinTest {
             isAccessible = true
             set(adapter, kotlinx.coroutines.sync.Mutex())
         }
+        GoVpnAdapter::class.java.getDeclaredField("remoteServiceMutex").apply {
+            isAccessible = true
+            set(adapter, kotlinx.coroutines.sync.Mutex())
+        }
 
         return adapter
     }
@@ -587,11 +591,7 @@ class GoVpnAdapterTest : KoinTest {
         assertNotNull(starting.await())
 
         adapter.refreshProxies()
-        adapter.refreshOrPauseOrResumeOrReAddProxies(
-            isMobileActive = false,
-            isWifiActive = false,
-            ssid = ""
-        )
+        adapter.refreshAndReAddProxies(cause = "test")
         assertTrue(adapter.refreshRpnProxy(""))
 
         verify(exactly = 0) { services.refreshServers() }
@@ -619,12 +619,7 @@ class GoVpnAdapterTest : KoinTest {
             every { win.id() } returns "win-new"
             every { rpn.win() } returns win
 
-            val rebridgeMethod = GoVpnAdapter::class.java.getDeclaredMethod(
-                "rebridgeActiveRemoteService",
-                com.celzero.firestack.backend.Rpn::class.java
-            )
-            rebridgeMethod.isAccessible = true
-            rebridgeMethod.invoke(adapter, rpn)
+            adapter.rebridgeActiveRemoteService(rpn)
 
             verify { services.bridge(Backend.SVCSOCKS5, "win-new") }
             verify { services.bridge(Backend.SVCHTTP, "win-new") }
@@ -817,12 +812,7 @@ class GoVpnAdapterTest : KoinTest {
         every { rpn.win() } returns win
         every { services.bridge(Backend.SVCSOCKS5, "win-broken") } throws IllegalStateException("bridge failed")
 
-        val rebridgeMethod = GoVpnAdapter::class.java.getDeclaredMethod(
-            "rebridgeActiveRemoteService",
-            com.celzero.firestack.backend.Rpn::class.java
-        )
-        rebridgeMethod.isAccessible = true
-        rebridgeMethod.invoke(adapter, rpn)
+        adapter.rebridgeActiveRemoteService(rpn)
 
         verify { services.removeServer(Backend.SVCSOCKS5) }
         verify { server.stop() }
@@ -1431,7 +1421,7 @@ class GoVpnAdapterTest : KoinTest {
     }
 
     @Test
-    fun `refreshOrPauseOrResumeOrReAddProxies readds custom proxies when wg and rpn lists are empty`() = runTest {
+    fun `refreshAndReAddProxies readds custom proxies when wg and rpn lists are empty`() = runTest {
         GlobalProxyHandler.stop()
         mockkObject(WireguardManager)
         mockkObject(RpnProxyManager)
@@ -1483,11 +1473,7 @@ class GoVpnAdapterTest : KoinTest {
         )
 
         val adapter = newAdapter(tunnel)
-        adapter.refreshOrPauseOrResumeOrReAddProxies(
-            isMobileActive = false,
-            isWifiActive = false,
-            ssid = ""
-        )
+        adapter.refreshAndReAddProxies(cause = "test")
 
         verify(exactly = 1) { proxies.addProxy(ProxyManager.ID_S5_BASE, "socks5://127.0.0.1:1080") }
         verify(exactly = 1) { proxies.addProxy(ProxyManager.ID_HTTP_BASE, "http://127.0.0.1:8118") }

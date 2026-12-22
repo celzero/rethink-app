@@ -108,6 +108,8 @@ object TunFlowManager : KoinComponent {
         val isIfaceMetered: (String) -> Boolean,
         val isActiveIfaceCellular: () -> Boolean,
         val isActiveIfaceMetered: () -> Boolean,
+        val observedNetworks: List<ConnectionMonitor.NetworkProperties> = emptyList(),
+        val recentlyLostHandles: Set<Long> = emptySet(),
     )
 
     // IPv4 VPN constants
@@ -1156,76 +1158,100 @@ object TunFlowManager : KoinComponent {
 
         val curnet = ctx.underlyingNetworks
         val useActive = curnet == null || curnet.useActive
-        val usesMobileNw =
+        val observed = ctx.observedNetworks
+        val recentlyLost = ctx.recentlyLostHandles
+        val activeNet = ctx.connectivityManager.safeActiveNetwork()
+        val activeCaps = activeNet?.let { ctx.connectivityManager.safeGetNetworkCapabilities(it) }
+        val flowNetworkState =
             if (!useActive || isLockdown(ctx)) {
-                ctx.isIfaceCellular(connTracker.destIP)
-            } else {
-                ctx.isActiveIfaceCellular()
-            }
-        val effectiveActiveNet =
-            ctx.connectivityManager.safeActiveNetwork()?.takeIf {
-                ctx.connectivityManager.safeGetNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
-            }
-        val activeCaps = effectiveActiveNet?.let { ctx.connectivityManager.safeGetNetworkCapabilities(it) }
-        val (isWifiActive, hasActiveNetwork) =
-            if (curnet != null) {
-                val nonEmpty = curnet.ipv4Net.isNotEmpty() || curnet.ipv6Net.isNotEmpty()
-                val wifi =
-                    if (!nonEmpty) {
-                        false
-                    } else if (!useActive || isLockdown(ctx)) {
-                        val dest = IPAddressString(connTracker.destIP)
-                        val primary =
-                            if (!dest.isEmpty && (dest.isZero || dest.isIPv6)) {
-                                curnet.ipv6Net.firstOrNull() ?: curnet.ipv4Net.firstOrNull()
-                            } else {
-                                curnet.ipv4Net.firstOrNull() ?: curnet.ipv6Net.firstOrNull()
-                            }
-                        primary?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                    } else if (usesMobileNw) {
-                        false
-                    } else if (effectiveActiveNet != null) {
-                        val prop =
-                            (curnet.ipv4Net + curnet.ipv6Net).firstOrNull {
-                                Utilities.isNetworkSame(it.network, effectiveActiveNet)
-                            }
-                        (prop?.capabilities ?: activeCaps)
-                            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                    } else {
-                        val primary = curnet.ipv4Net.firstOrNull() ?: curnet.ipv6Net.firstOrNull()
-                        primary?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                    }
-                wifi to nonEmpty
-            } else if (
-                activeCaps != null &&
-                    (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                        activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                        activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-            ) {
-                (!usesMobileNw && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) to true
-            } else {
-                (!usesMobileNw) to true
-            }
-        val ssid =
-            when {
-                usesMobileNw -> ""
-                !isWifiActive -> ""
-                useActive -> curnet?.activeSsid.orEmpty()
-                else -> {
-                    val dest = IPAddressString(connTracker.destIP)
-                    val primary =
-                        if (!dest.isEmpty && (dest.isZero || dest.isIPv6)) {
-                            curnet?.ipv6Net?.firstOrNull() ?: curnet?.ipv4Net?.firstOrNull()
-                        } else {
-                            curnet?.ipv4Net?.firstOrNull() ?: curnet?.ipv6Net?.firstOrNull()
+                val hasUntrackedObserved =
+                    curnet != null &&
+                        observed.any { obs ->
+                            curnet.ipv4Net.none { Utilities.isNetworkSame(it.network, obs.network) } &&
+                                curnet.ipv6Net.none { Utilities.isNetworkSame(it.network, obs.network) }
                         }
-                    if (primary?.capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                        (primary.ssid ?: curnet?.activeSsid).orEmpty()
+                val v4Primary = curnet?.ipv4Net?.firstOrNull { it.network.networkHandle !in recentlyLost }
+                val v6Primary = curnet?.ipv6Net?.firstOrNull { it.network.networkHandle !in recentlyLost }
+                val dest = IPAddressString(connTracker.destIP)
+                val familyPrimary =
+                    if (!dest.isEmpty && (dest.isZero || dest.isIPv6)) {
+                        v6Primary ?: v4Primary
                     } else {
-                        ""
+                        v4Primary ?: v6Primary
+                    }
+                if (curnet != null && familyPrimary != null && !hasUntrackedObserved) {
+                    val refreshedSsid =
+                        observed
+                            .firstOrNull { Utilities.isNetworkSame(it.network, familyPrimary.network) }
+                            ?.ssid
+                            ?: familyPrimary.ssid
+                    val mobile =
+                        familyPrimary.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    val wifi =
+                        !mobile &&
+                            familyPrimary.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    val resolvedSsid =
+                        if (wifi) {
+                            (refreshedSsid ?: curnet.activeSsid).orEmpty()
+                        } else {
+                            ""
+                        }
+                    BraveVPNService.Companion.ProxyNetworkState(
+                        isMobileActive = mobile,
+                        isWifiActive = wifi,
+                        ssid = resolvedSsid,
+                        hasActiveNetwork = true
+                    )
+                } else {
+                    val resolved =
+                        BraveVPNService.resolveProxyNetworkState(
+                            networks = curnet,
+                            activeNetwork = activeNet,
+                            activeCapabilities = activeCaps,
+                            observedNetworks = observed,
+                            useMultipleNetworks = !useActive,
+                            recentlyLostHandles = recentlyLost,
+                            preferObserverFallback = true
+                        )
+                    if (curnet == null && !resolved.hasActiveNetwork) {
+                        val mobile = ctx.isIfaceCellular(connTracker.destIP)
+                        BraveVPNService.Companion.ProxyNetworkState(
+                            isMobileActive = mobile,
+                            isWifiActive = !mobile,
+                            ssid = "",
+                            hasActiveNetwork = true
+                        )
+                    } else {
+                        resolved
                     }
                 }
+            } else {
+                val resolved =
+                    BraveVPNService.resolveProxyNetworkState(
+                        networks = curnet,
+                        activeNetwork = activeNet,
+                        activeCapabilities = activeCaps,
+                        observedNetworks = observed,
+                        useMultipleNetworks = false,
+                        recentlyLostHandles = recentlyLost,
+                        preferObserverFallback = true
+                    )
+                if (curnet == null && !resolved.hasActiveNetwork) {
+                    val mobile = ctx.isActiveIfaceCellular()
+                    BraveVPNService.Companion.ProxyNetworkState(
+                        isMobileActive = mobile,
+                        isWifiActive = !mobile,
+                        ssid = "",
+                        hasActiveNetwork = true
+                    )
+                } else {
+                    resolved
+                }
             }
+        val usesMobileNw = flowNetworkState.isMobileActive
+        val isWifiActive = flowNetworkState.isWifiActive
+        val hasActiveNetwork = flowNetworkState.hasActiveNetwork
+        val ssid = flowNetworkState.ssid
 
         val packageName = FirewallManager.getPackageNameByUid(uid)
         val appMappedPids = ProxyManager.getProxyIdsForApp(uid)
