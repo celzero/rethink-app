@@ -305,11 +305,16 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
         val maxFormatted = fmt(RulesImportHelper.MAX_UNIVERSAL_RULES)
         when (importType) {
             ImportType.DOMAIN -> {
-                b.bsirTitle.text = getString(
+                val title = getString(
                     R.string.three_argument,
                     getString(R.string.lbl_import),
                     getString(R.string.firewall_act_universal_tab),
                     getString(R.string.lbl_domain_rules)
+                )
+                b.bsirTitle.text = getString(
+                    R.string.two_argument_space,
+                    title,
+                    getString(R.string.lbl_experimental)
                 )
                 b.bsirBadgeAllow.setText(R.string.ci_trust_initial)
                 b.bsirBadgeAllow.textSize = 12f
@@ -317,11 +322,16 @@ class RulesImportBottomSheet : BaseBottomSheetDialogFragment() {
                 b.bsirGuideBody.text = getString(R.string.import_rules_guide_domain, maxFormatted)
             }
             ImportType.IP -> {
-                b.bsirTitle.text = getString(
+                val title = getString(
                     R.string.three_argument,
                     getString(R.string.lbl_import),
                     getString(R.string.firewall_act_universal_tab),
                     getString(R.string.lbl_ip_rules)
+                )
+                b.bsirTitle.text = getString(
+                    R.string.two_argument_space,
+                    title,
+                    getString(R.string.lbl_experimental)
                 )
                 b.bsirBadgeAllow.setText(R.string.ci_bypass_universal_initial)
                 b.bsirBadgeAllow.textSize = 11f

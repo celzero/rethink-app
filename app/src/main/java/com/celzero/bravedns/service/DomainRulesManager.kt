@@ -30,6 +30,8 @@ import com.celzero.bravedns.util.Utilities.isAtleastR
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RadixTree
 import inet.ipaddr.IPAddressString
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.net.IDN
@@ -69,6 +71,7 @@ object DomainRulesManager : KoinComponent {
     private const val BULK_CHUNK_SIZE = 2_500
     private const val TEMP_REMAP_UID_BASE = -100_000_000
     @Volatile private var loaded = false
+    private val loadMutex = Mutex()
 
     enum class Status(val id: Int) {
         NONE(0),
@@ -160,11 +163,21 @@ object DomainRulesManager : KoinComponent {
 
     suspend fun ensureLoaded() {
         if (!loaded) {
-            load()
+            loadMutex.withLock {
+                if (!loaded) {
+                    loadLocked()
+                }
+            }
         }
     }
 
     suspend fun load(): Long {
+        return loadMutex.withLock {
+            loadLocked()
+        }
+    }
+
+    private suspend fun loadLocked(): Long {
         trie.clear()
         trustedTrie.clear()
         trustedMap.clear()
@@ -379,14 +392,14 @@ object DomainRulesManager : KoinComponent {
         val cd = mkCustomDomain(domain, uid, ips, type, status.id)
         dbInsertOrUpdate(cd)
         updateTrie(cd)
-        maybeUpdateTrustedMap(uid, domain, status)
+        maybeUpdateTrustedMap(uid, cd.domain, status)
     }
 
     suspend fun block(domain: String, uid: Int, ips: String = "", type: DomainType) {
         val cd = mkCustomDomain(domain, uid, ips, type, Status.BLOCK.id)
         dbInsertOrUpdate(cd)
         updateTrie(cd)
-        maybeUpdateTrustedMap(uid, domain, Status.BLOCK)
+        maybeUpdateTrustedMap(uid, cd.domain, Status.BLOCK)
     }
 
     suspend fun block(cd: CustomDomain) {

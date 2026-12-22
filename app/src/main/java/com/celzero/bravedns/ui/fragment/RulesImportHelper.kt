@@ -25,6 +25,7 @@ import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -107,6 +108,9 @@ object RulesImportHelper {
     private val backgroundImportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _uiImportState = MutableStateFlow<UiImportState>(UiImportState.Idle)
     val uiImportState: StateFlow<UiImportState> = _uiImportState.asStateFlow()
+
+    /** Thrown when importing the remaining rules would exceed the universal quota limit. */
+    internal class QuotaExceededException(message: String) : IllegalStateException(message)
 
     /** Determines which universal rule table is being imported. */
     enum class ImportType { IP, DOMAIN }
@@ -224,13 +228,15 @@ object RulesImportHelper {
                     idnConvertedCount = plan.parsed.idnConvertedCount,
                     nonAsciiInvalidCount = plan.parsed.nonAsciiInvalidCount
                 )
-            } catch (e: IllegalStateException) {
+            } catch (e: QuotaExceededException) {
                 Logger.w(LOG_TAG_UI, "RulesImportHelper: import rejected due to quota: ${e.message}")
                 _uiImportState.value = UiImportState.Failed(
                     importType = importType,
                     parsed = plan.parsed,
                     isQuotaExceeded = true
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(LOG_TAG_UI, "RulesImportHelper: err importing universal rules", e)
                 _uiImportState.value = UiImportState.Failed(
@@ -276,6 +282,8 @@ object RulesImportHelper {
 
         val stream = try {
             context.contentResolver.openInputStream(uri)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return@withContext null
         } ?: return@withContext null
@@ -423,6 +431,8 @@ object RulesImportHelper {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return@withContext null
         }
@@ -690,7 +700,7 @@ object RulesImportHelper {
             (added > 0 || seenInCall.size > maxAllowed) &&
             finalActiveCount > maxAllowed
         ) {
-            throw IllegalStateException(
+            throw QuotaExceededException(
                 "Universal IP rule limit exceeded ($finalActiveCount > $maxAllowed)"
             )
         }
@@ -807,7 +817,7 @@ object RulesImportHelper {
             (added > 0 || seenInCall.size > maxAllowed) &&
             finalCount > maxAllowed
         ) {
-            throw IllegalStateException(
+            throw QuotaExceededException(
                 "Universal domain rule limit exceeded ($finalCount > $maxAllowed)"
             )
         }

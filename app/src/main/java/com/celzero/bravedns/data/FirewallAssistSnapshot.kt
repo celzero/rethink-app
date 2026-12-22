@@ -30,6 +30,7 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_FIREWALL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -546,6 +547,17 @@ fun nextInternetProtocolId(currentId: Int): Int {
     }
 }
 
+private inline fun <T> safeAssistQuery(label: String, block: () -> List<T>): List<T> {
+    return try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.w(LOG_TAG_FIREWALL, "assist $label query failed: ${e.message}")
+        emptyList()
+    }
+}
+
 /** Loads a fresh [FirewallAssistSnapshot] on [Dispatchers.IO] using current DB and app state. */
 suspend fun loadFirewallAssistSnapshot(
     connectionTrackerRepository: ConnectionTrackerRepository,
@@ -558,35 +570,23 @@ suspend fun loadFirewallAssistSnapshot(
         DomainRulesManager.ensureLoaded()
         val sinceTime = nowMs - FIREWALL_ASSIST_WINDOW_MS
         val tempAllowedRows =
-            runCatching { appInfoRepository.getAllTempAllowedApps(nowMs) }
-                .getOrElse {
-                    Logger.w(LOG_TAG_FIREWALL, "assist temp-allow query failed: ${it.message}")
-                    emptyList()
-                }
+            safeAssistQuery("temp-allow") { appInfoRepository.getAllTempAllowedApps(nowMs) }
         val connBlocked =
-            runCatching { connectionTrackerRepository.getAllRecentlyBlockedApps(sinceTime) }
-                .getOrElse {
-                    Logger.w(LOG_TAG_FIREWALL, "assist conn-blocked query failed: ${it.message}")
-                    emptyList()
-                }
+            safeAssistQuery("conn-blocked") {
+                connectionTrackerRepository.getAllRecentlyBlockedApps(sinceTime)
+            }
         val dnsBlocked =
-            runCatching { dnsLogRepository.getAllRecentlyBlockedDnsApps(sinceTime) }
-                .getOrElse {
-                    Logger.w(LOG_TAG_FIREWALL, "assist dns-blocked query failed: ${it.message}")
-                    emptyList()
-                }
+            safeAssistQuery("dns-blocked") {
+                dnsLogRepository.getAllRecentlyBlockedDnsApps(sinceTime)
+            }
         val connBlockedDomains =
-            runCatching { connectionTrackerRepository.getAllRecentlyBlockedDomains(sinceTime) }
-                .getOrElse {
-                    Logger.w(LOG_TAG_FIREWALL, "assist conn-blocked-domains query failed: ${it.message}")
-                    emptyList()
-                }
+            safeAssistQuery("conn-blocked-domains") {
+                connectionTrackerRepository.getAllRecentlyBlockedDomains(sinceTime)
+            }
         val dnsBlockedDomains =
-            runCatching { dnsLogRepository.getAllRecentlyBlockedDnsDomains(sinceTime) }
-                .getOrElse {
-                    Logger.w(LOG_TAG_FIREWALL, "assist dns-blocked-domains query failed: ${it.message}")
-                    emptyList()
-                }
+            safeAssistQuery("dns-blocked-domains") {
+                dnsLogRepository.getAllRecentlyBlockedDnsDomains(sinceTime)
+            }
 
         val tempAllowedUids =
             tempAllowedRows.asSequence()
@@ -623,8 +623,9 @@ suspend fun loadFirewallAssistSnapshot(
             if (FirewallManager.hasUid(uid)) {
                 knownUids.add(uid)
                 if (
-                    FirewallManager.appStatus(uid) == FirewallManager.FirewallStatus.ISOLATE ||
-                        FirewallManager.connectionStatus(uid) == FirewallManager.ConnectionStatus.BOTH
+                    uid !in tempAllowedUids &&
+                        (FirewallManager.appStatus(uid) == FirewallManager.FirewallStatus.ISOLATE ||
+                            FirewallManager.connectionStatus(uid) == FirewallManager.ConnectionStatus.BOTH)
                 ) {
                     appBlockedDomainUids.add(uid)
                 }
