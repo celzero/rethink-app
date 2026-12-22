@@ -25,11 +25,20 @@ val fdroidBuild = taskNames.contains("fdroid")
 // for alpha builds generate universal apk only
 val alphaBuild = taskNames.contains("alpha")
 
+if (playBuild && (fdroidBuild || alphaBuild)) {
+    throw GradleException(
+        "Cannot mix Play tasks with F-Droid or Alpha tasks in a single Gradle invocation " +
+            "(Firebase plugins and google-services.json are configured per invocation). " +
+            "Run them as separate Gradle commands."
+    )
+}
+
 // check for fdroidserver value is set in system env
 val fdroidBuildServer: String? = System.getenv("fdroidserver")
 val isFdroidBuildServer = !fdroidBuildServer.isNullOrEmpty() && fdroidBuildServer != "null"
 val deGoogled = !playBuild || fdroidBuild || isFdroidBuildServer || alphaBuild
-val shouldSplit = !alphaBuild
+val bundleBuild = taskNames.contains("bundle")
+val shouldSplit = !alphaBuild && !bundleBuild
 
 // Pass -PwebsiteDegoogled=true when building the fdroid flavor with our own keys.
 // Official F-Droid builds omit this flag and will be labeled as "fdroid".
@@ -48,8 +57,20 @@ fun findMethodByName(receiver: Any, name: String): Method? =
 // local dev: copy from the sibling ../firebase/{debug,release} directory (gitignored, outside repo).
 // CI: the secret is written to app/src/google-services.json by GitHub Actions, so no local copy is needed.
 if (!deGoogled) {
-    val isRelease =
-        gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+    val playTasks = gradle.startParameter.taskNames.filter { it.contains("play", ignoreCase = true) }
+    val hasPlayRelease = playTasks.any {
+        it.contains("release", ignoreCase = true) && !it.contains("releasedebug", ignoreCase = true)
+    }
+    val hasPlayNonRelease = playTasks.any {
+        it.contains("debug", ignoreCase = true) || it.contains("leakcanary", ignoreCase = true)
+    }
+    if (hasPlayRelease && hasPlayNonRelease) {
+        throw GradleException(
+            "Cannot mix Play release and debug/releaseDebug tasks in a single Gradle invocation " +
+                "because they share app/google-services.json. Run them as separate Gradle commands."
+        )
+    }
+    val isRelease = hasPlayRelease
     val buildTypeName = if (isRelease) "release" else "debug"
     val sourceFile = file("${rootDir.parent}/firebase/$buildTypeName/google-services.json")
     val targetFile = file("$projectDir/google-services.json")
@@ -57,10 +78,19 @@ if (!deGoogled) {
     when {
         sourceFile.exists() -> {
             sourceFile.copyTo(targetFile, overwrite = true)
-            logger.lifecycle("google-services.json: copied from $sourceFile")
+            logger.lifecycle("google-services.json ($buildTypeName): copied from $sourceFile")
         }
 
-        targetFile.exists() -> logger.lifecycle("google-services.json: using existing $targetFile")
+        targetFile.exists() -> {
+            if (isRelease && targetFile.readText().contains("\"rethink-dns-firewall-test\"")) {
+                throw GradleException(
+                    "Refusing to build Play release with debug google-services.json " +
+                        "(project_id 'rethink-dns-firewall-test') at $targetFile.\n" +
+                        "  Place the production google-services.json at $sourceFile."
+                )
+            }
+            logger.warn("google-services.json ($buildTypeName): reusing existing $targetFile")
+        }
         else -> {
             val srcDir = file("src")
             val hasSrcSetFile = srcDir.listFiles()?.any {
@@ -84,7 +114,7 @@ if (!deGoogled) {
 
 logger.info("app-task names: '$taskNames'")
 logger.info("gradle deGoogled? $deGoogled (playBuild: $playBuild, fdroidBuild: $fdroidBuild, fdroidBuildServer: $isFdroidBuildServer)")
-logger.info("gradle alphaBuild? $alphaBuild, should split? $shouldSplit")
+logger.info("gradle alphaBuild? $alphaBuild, bundleBuild? $bundleBuild, should split? $shouldSplit")
 
 // don't apply firebase plugins for fdroid CLI builds
 if (!deGoogled) {
@@ -205,7 +235,10 @@ android {
     splits {
         abi {
             if (!shouldSplit) {
-                logger.warn("universal apk only (splits disabled)")
+                logger.warn(
+                    if (bundleBuild) "app bundle build (APK ABI splits disabled)"
+                    else "universal apk only (splits disabled)"
+                )
                 isEnable = false
             } else {
                 logger.warn("split apks and universal apk (splits enabled)")
@@ -216,6 +249,13 @@ android {
                 // generates a universal APK in addition to per-ABI apks
                 isUniversalApk = true
             }
+        }
+    }
+
+    bundle {
+        language {
+            // Keep all locales in the base APK for in-app language switching
+            enableSplit = false
         }
     }
 
