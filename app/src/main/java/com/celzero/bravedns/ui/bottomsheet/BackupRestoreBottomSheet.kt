@@ -302,10 +302,15 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
                     workManager.pruneWork()
                 }
                 WorkInfo.State.CANCELLED, WorkInfo.State.FAILED -> {
-                    isCancelable = true
                     setWorkInProgressUi(false)
                     val reason = workInfo.outputData.getString(DATA_ERROR_REASON)
-                    showRestoreFailureDialog(reason)
+                    if (BackupHelper.isRestoreRestartPending) {
+                        isCancelable = false
+                        schedulePendingFailureRestart(reason)
+                    } else {
+                        isCancelable = true
+                        showRestoreFailureDialog(reason)
+                    }
                     workManager.pruneWork()
                 }
                 else -> {
@@ -689,9 +694,8 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
 
     private fun showRestoreSuccessUi(logsSkipped: Boolean = false) {
         if (BackupHelper.isRestoreRestartScheduled || restoreRestartScheduled) return
-        BackupHelper.isRestoreRestartScheduled = true
-        restoreRestartScheduled = true
         val appContext = context?.applicationContext ?: return
+        restoreRestartScheduled = true
         val msgRes =
             if (logsSkipped) R.string.brbs_restore_complete_logs_skipped_toast
             else R.string.brbs_restore_complete_toast
@@ -700,9 +704,20 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             getString(msgRes),
             Toast.LENGTH_LONG
         )
-        delay(TimeUnit.MILLISECONDS.toMillis(1000), lifecycleScope) {
-            BackupHelper.restartApp(appContext)
-        }
+        BackupHelper.scheduleAppRestart(appContext)
+    }
+
+    private fun schedulePendingFailureRestart(reason: String? = null) {
+        if (BackupHelper.isRestoreRestartScheduled || restoreRestartScheduled) return
+        val appContext = context?.applicationContext ?: return
+        restoreRestartScheduled = true
+        val msgRes = BackupHelper.resolveRestoreErrorMessageRes(reason)
+        Utilities.showToastUiCentered(
+            appContext,
+            getString(msgRes),
+            Toast.LENGTH_LONG
+        )
+        BackupHelper.scheduleAppRestart(appContext)
     }
 
     private fun showRestoreFailureDialog(reason: String? = null) {

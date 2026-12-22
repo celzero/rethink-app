@@ -19,7 +19,7 @@ import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
 import android.content.Context
 import android.content.SharedPreferences
-import android.database.sqlite.SQLiteFullException
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.net.toUri
@@ -52,8 +52,10 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
 import com.celzero.bravedns.backup.BackupHelper.Companion.deleteResidue
 import com.celzero.bravedns.backup.BackupHelper.Companion.getFileNameFromPath
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
+import com.celzero.bravedns.backup.BackupHelper.Companion.isStorageFullError
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
+import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.WireguardConfigFileManager
@@ -194,6 +196,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 val file = File(filePath)
                 deleteResidue(file)
             }
+            deleteResidue(File(tempDir, TEMP_ZIP_FILE_NAME))
             Utilities.deleteRecursive(File(tempDir, BACKUP_WG_DIR))
             filesPathToZip.clear()
         }
@@ -322,7 +325,11 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 errorReason = ERR_INVALID_INPUT
                 return false
             }
-            val outputStream = context.contentResolver.openOutputStream(dest) ?: run {
+            val outputStream = try {
+                context.contentResolver.openOutputStream(dest, "wt")
+            } catch (_: Exception) {
+                null
+            } ?: context.contentResolver.openOutputStream(dest) ?: run {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to open output stream for $dest")
                 errorReason = ERR_BACKUP_WRITE_FAILED
                 return false
@@ -390,6 +397,10 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         try {
             db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(dest.path))
             if (dest.exists() && AppDatabase.isValidSQLiteFile(dest)) {
+                if (dbName == AppDatabase.DATABASE_NAME && !sanitizeAppDatabaseSnapshot(dest)) {
+                    deleteResidue(dest)
+                    return false
+                }
                 Logger.i(
                     LOG_TAG_BACKUP_RESTORE,
                     "$dbName snapshotted via VACUUM INTO, size: ${dest.length()}"
@@ -426,8 +437,11 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to copy $dbName after checkpoint")
                 deleteResidue(dest)
                 false
-            } else if (!AppDatabase.isValidSQLiteFile(dest)) {
+            } else if (!AppDatabase.isValidSQLiteFile(dest) || !isIntegrityOk(dest)) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "copied snapshot for $dbName is not valid SQLite")
+                deleteResidue(dest)
+                false
+            } else if (dbName == AppDatabase.DATABASE_NAME && !sanitizeAppDatabaseSnapshot(dest)) {
                 deleteResidue(dest)
                 false
             } else {
@@ -448,6 +462,69 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
+    private fun isIntegrityOk(dbFile: File): Boolean {
+        return try {
+            SQLiteDatabase.openDatabase(
+                dbFile.path,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("PRAGMA quick_check", null).use { cursor ->
+                    cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)
+                }
+            }
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "quick_check failed for ${dbFile.name}: ${e.message}")
+            false
+        }
+    }
+
+    private fun sanitizeAppDatabaseSnapshot(snapshotFile: File): Boolean {
+        return try {
+            SQLiteDatabase.openDatabase(
+                snapshotFile.path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE
+            ).use { db ->
+                db.beginTransaction()
+                try {
+                    db.execSQL("DELETE FROM RpnProxy")
+                    val nonInAppIds = mutableListOf<Int>()
+                    db.rawQuery("SELECT id, productId FROM SubscriptionStatus", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getInt(0)
+                            val productId = cursor.getString(1).orEmpty()
+                            if (!SubscriptionStateMachineV2.isInAppProduct(productId)) {
+                                nonInAppIds.add(id)
+                            }
+                        }
+                    }
+                    nonInAppIds.forEach { id ->
+                        db.execSQL("DELETE FROM SubscriptionStatus WHERE id = ?", arrayOf(id))
+                    }
+                    db.execSQL("UPDATE SubscriptionStatus SET sessionToken = '', developerPayload = ''")
+                    db.execSQL(
+                        "DELETE FROM SubscriptionStateHistory WHERE subscriptionId NOT IN (SELECT id FROM SubscriptionStatus)"
+                    )
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+            listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                deleteResidue(File(snapshotFile.path + suffix))
+            }
+            true
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "failed sanitizing app database snapshot: ${e.message}",
+                e
+            )
+            false
+        }
+    }
+
     private suspend fun checkpointWal(db: RoomDatabase, mode: String): Boolean {
         repeat(CHECKPOINT_RETRY_COUNT) { attempt ->
             val busy = db.openHelper.writableDatabase
@@ -459,22 +536,6 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             if (attempt < CHECKPOINT_RETRY_COUNT - 1) {
                 delay(CHECKPOINT_RETRY_DELAY_MS)
             }
-        }
-        return false
-    }
-
-    private fun isStorageFullError(e: Throwable?): Boolean {
-        var current = e
-        while (current != null) {
-            if (current is SQLiteFullException) return true
-            val msg = current.message.orEmpty()
-            if (msg.contains("ENOSPC", ignoreCase = true) ||
-                msg.contains("No space left", ignoreCase = true) ||
-                msg.contains("database or disk is full", ignoreCase = true)
-            ) {
-                return true
-            }
-            current = current.cause
         }
         return false
     }
@@ -517,13 +578,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             output = ObjectOutputStream(FileOutputStream(prefFile))
             val exportablePrefs =
                 HashMap(
-                    sharedPrefs.all.filterKeys { key ->
-                        !key.contains("androidx.security", ignoreCase = true) &&
-                            !key.contains("keyset", ignoreCase = true) &&
-                            !key.contains("master_key", ignoreCase = true) &&
-                            key !in RestoreAgent.DEVICE_LOCAL_PREF_KEYS &&
-                            key != BackupHelper.PREF_PENDING_POST_RESTORE
-                    }
+                    sharedPrefs.all.filterKeys { key -> RestoreAgent.isBackupablePref(key) }
                 )
             output.writeObject(exportablePrefs)
         } catch (e: Exception) {

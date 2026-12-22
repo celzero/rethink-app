@@ -18,11 +18,10 @@ package com.celzero.bravedns.backup
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteFullException
 import android.net.Uri
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
+import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -49,8 +48,8 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FI
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
+import com.celzero.bravedns.backup.BackupHelper.Companion.isStorageFullError
 import com.celzero.bravedns.backup.BackupHelper.Companion.unzip
-import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
@@ -65,8 +64,6 @@ import com.celzero.bravedns.util.Utilities.deleteRecursive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import org.koin.core.component.KoinComponent
-import org.koin.core.component.inject
 import org.koin.core.context.GlobalContext
 import java.io.File
 import java.io.FileInputStream
@@ -76,14 +73,14 @@ import java.io.ObjectInputStream
 import java.io.ObjectStreamClass
 
 class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
-    CoroutineWorker(context, workerParams), KoinComponent {
+    CoroutineWorker(context, workerParams) {
 
-    private val appConfig by inject<AppConfig>()
     internal var lastErrorReason: String = ERR_UNKNOWN
         private set
     internal var logsSkipped: Boolean = false
         private set
     private var lastProbeOneTimeCount: Int = 0
+    private var closedLiveDbsForRestore: Boolean = false
 
     companion object {
         const val TAG = "RestoreAgent"
@@ -159,7 +156,14 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             "memory_profile_dir_uri",
             "prev_trace_timestamp",
             "last_reported_tombstone_file",
-            "tv_self_exemption_done"
+            "tv_self_exemption_done",
+            "pcap_start_time",
+            "rdns_plus_apply_pending",
+            "biometric_auth_time",
+            "remote_svc_socks5_user",
+            "remote_svc_socks5_password",
+            "remote_svc_http_user",
+            "remote_svc_http_password"
         )
 
         /**
@@ -173,7 +177,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             reconcileSubscriptionEntriesAndCountOneTime(appDb)
         }
 
-        internal suspend fun reconcileSubscriptionEntriesAndCountOneTime(appDb: AppDatabase): Int {
+        internal suspend fun reconcileSubscriptionEntriesAndCountOneTime(appDb: AppDatabase): Int? {
             return try {
                 val statusDao = appDb.subscriptionStatusDao()
                 val historyDao = appDb.subscriptionStateHistoryDao()
@@ -205,8 +209,16 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                     "err while reconciling subscription entries during restore, reason? ${e.message}",
                     e
                 )
-                0
+                null
             }
+        }
+
+        internal fun isBackupablePref(key: String): Boolean {
+            return !key.contains("androidx.security", ignoreCase = true) &&
+                !key.contains("keyset", ignoreCase = true) &&
+                !key.contains("master_key", ignoreCase = true) &&
+                key !in DEVICE_LOCAL_PREF_KEYS &&
+                key != BackupHelper.PREF_PENDING_POST_RESTORE
         }
 
         internal fun clearStaleWinFiles(context: Context) {
@@ -254,6 +266,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     private suspend fun startRestore(importUri: Uri?, importPath: String? = null): Boolean {
         lastErrorReason = ERR_UNKNOWN
         logsSkipped = false
+        closedLiveDbsForRestore = false
         // a failed restore must not leave a previously-running tunnel down
         val vpnWasRunning = VpnController.hasTunnel()
         VpnController.stopAwait("bkup", context)
@@ -270,12 +283,17 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             )
             false
         }
-        if (!restored && vpnWasRunning) BackupHelper.startVpn(context)
+        if (!restored && vpnWasRunning && !closedLiveDbsForRestore) {
+            BackupHelper.startVpn(context)
+        } else if (!restored && closedLiveDbsForRestore) {
+            BackupHelper.isRestoreRestartPending = true
+        }
         return restored
     }
 
     private fun doRestore(importUri: Uri?, importPath: String?): Boolean {
         lastProbeOneTimeCount = 0
+        closedLiveDbsForRestore = false
         val tempDir = getTempDir(context)
         // clear leftovers of a previously failed restore so a partial unzip of
         // one backup cannot contaminate the next
@@ -287,93 +305,98 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
         Logger.d(LOG_TAG_BACKUP_RESTORE, "restore process, temp file dir: ${tempDir.path}")
 
-        var unzipped = false
-        if (importPath != null) {
-            FileInputStream(File(importPath)).use { input ->
-                unzipped = unzip(input, tempDir.path)
+        try {
+            var unzipped = false
+            if (importPath != null) {
+                FileInputStream(File(importPath)).use { input ->
+                    unzipped = unzip(input, tempDir.path)
+                }
+            } else {
+                context.contentResolver.openInputStream(importUri ?: run {
+                    lastErrorReason = ERR_INVALID_INPUT
+                    return false
+                })?.use { input ->
+                    unzipped = unzip(input, tempDir.path)
+                }
             }
-        } else {
-            context.contentResolver.openInputStream(importUri ?: run {
-                lastErrorReason = ERR_INVALID_INPUT
+            if (!unzipped) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
+                lastErrorReason = ERR_UNZIP_FAILED
                 return false
-            })?.use { input ->
-                unzipped = unzip(input, tempDir.path)
             }
-        }
-        if (!unzipped) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to unzip the backup into ${tempDir.path}")
-            lastErrorReason = ERR_UNZIP_FAILED
-            return false
-        }
 
-        // Parse shared preferences once with restricted class allowlist; reuse for metadata version and commit.
-        val parsedPrefs = readAndValidateSharedPreferences(tempDir)
+            // Parse shared preferences once with restricted class allowlist; reuse for metadata version and commit.
+            val parsedPrefs = readAndValidateSharedPreferences(tempDir)
 
-        if (!validateMetadata(tempDir, parsedPrefs)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "backup metadata missing or unsupported version")
-            return false
+            if (!validateMetadata(tempDir, parsedPrefs)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "backup metadata missing or unsupported version")
+                return false
+            }
+
+            if (parsedPrefs == null) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to read shared preferences from backup")
+                lastErrorReason = ERR_PREFS_FAILED
+                return false
+            }
+
+            // 1. Validate database backup verdicts (and reconcile subscription rows on staged probe) before mutating on-disk state
+            val usableDatabases = validateDatabaseBackup(tempDir) ?: run {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "database backup validation failed; aborting restore")
+                return false
+            }
+
+            // 2. Checkpoint & close live Room singletons before capturing rollback copies so WAL frames are flushed
+            val includeLogDb = usableDatabases.any { it.name == LogDatabase.LOGS_DATABASE_NAME }
+            closedLiveDbsForRestore = true
+            checkpointAndCloseLiveDatabases(includeLogDb = includeLogDb)
+            val rollbacks = createDbRollbacks(usableDatabases)
+            if (rollbacks.any { it.existedBefore && it.rollbackFile == null }) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create database rollback copies; aborting restore")
+                cleanupDbRollbacks(rollbacks)
+                lastErrorReason = ERR_DB_SWAP_FAILED
+                return false
+            }
+
+            // 3. Atomically swap validated database files
+            if (!applyValidatedDatabaseRestore(usableDatabases)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases; rolling back")
+                restoreDbRollbacks(rollbacks)
+                lastErrorReason = ERR_DB_SWAP_FAILED
+                return false
+            }
+
+            // 4. Commit shared preferences only after DB swap succeeds, preserving device-local keys
+            //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
+            //    runs any required version migrations after process restart.
+            if (!applySharedPreferences(parsedPrefs)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences; rolling back databases")
+                restoreDbRollbacks(rollbacks)
+                lastErrorReason = ERR_PREFS_FAILED
+                return false
+            }
+
+            cleanupDbRollbacks(rollbacks)
+            if (lastProbeOneTimeCount == 0) {
+                clearStaleWinFiles(context)
+            }
+            if (!restoreWireGuardFiles(tempDir)) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; post-restore refresh will clean missing entries")
+            }
+
+            BackupHelper.isRestoreRestartScheduled = false
+            BackupHelper.isRestoreRestartPending = true
+            return true
+        } finally {
+            deleteRecursive(tempDir)
         }
-
-        // 1. Validate database backup verdicts (and reconcile subscription rows on staged probe) before mutating on-disk state
-        val usableDatabases = validateDatabaseBackup(tempDir) ?: run {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "database backup validation failed; aborting restore")
-            return false
-        }
-
-        if (parsedPrefs == null) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to read shared preferences from backup")
-            lastErrorReason = ERR_PREFS_FAILED
-            return false
-        }
-
-        // 2. Capture rollback copies & close live Room singletons before touching on-disk DB files
-        val rollbacks = createDbRollbacks(usableDatabases)
-        closeLiveDatabases(includeLogDb = usableDatabases.any { it.name == LogDatabase.LOGS_DATABASE_NAME })
-
-        // 3. Atomically swap validated database files
-        if (!applyValidatedDatabaseRestore(usableDatabases)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases; rolling back")
-            restoreDbRollbacks(rollbacks)
-            lastErrorReason = ERR_DB_SWAP_FAILED
-            return false
-        }
-
-        // 4. Commit shared preferences only after DB swap succeeds, preserving device-local keys
-        //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
-        //    runs any required version migrations after process restart.
-        if (!applySharedPreferences(parsedPrefs)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences; rolling back databases")
-            restoreDbRollbacks(rollbacks)
-            lastErrorReason = ERR_PREFS_FAILED
-            return false
-        }
-
-        cleanupDbRollbacks(rollbacks)
-        if (lastProbeOneTimeCount == 0) {
-            clearStaleWinFiles(context)
-        }
-        if (!restoreWireGuardFiles(tempDir)) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; post-restore refresh will clean missing entries")
-        }
-
-        deleteRecursive(tempDir)
-        BackupHelper.isRestoreRestartScheduled = false
-        BackupHelper.isRestoreRestartPending = true
-        return true
     }
 
     internal fun validateMetadata(
         tempDir: File,
         preParsedPrefs: Map<String, Any?>? = null
     ): Boolean {
-        val prefsVersion =
-            if (preParsedPrefs != null) {
-                preParsedPrefs[PersistentState.APP_VERSION] as? Int
-            } else {
-                readPrefsBackupVersion(tempDir)
-            }
-        val metadataVersion = readMetadataVersion(tempDir)
-        val version = prefsVersion ?: metadataVersion
+        val prefsVersion = preParsedPrefs?.get(PersistentState.APP_VERSION) as? Int
+        val version = prefsVersion ?: readMetadataVersion(tempDir)
         if (version == null) {
             lastErrorReason = ERR_UNSUPPORTED_VERSION
             return false
@@ -383,24 +406,6 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             return false
         }
         return true
-    }
-
-    private fun readPrefsBackupVersion(tempDir: File): Int? {
-        return try {
-            RestrictedPrefsObjectInputStream(
-                FileInputStream(File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME))
-            ).use { input ->
-                @Suppress("UNCHECKED_CAST")
-                val prefs = input.readObject() as? Map<String, *>
-                prefs?.get(PersistentState.APP_VERSION) as? Int
-            }
-        } catch (e: Exception) {
-            Logger.i(
-                LOG_TAG_BACKUP_RESTORE,
-                "no readable shared-prefs version in backup, will check metadata file: ${e.message}"
-            )
-            null
-        }
     }
 
     private fun readMetadataVersion(tempDir: File): Int? {
@@ -455,25 +460,28 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
             // Snapshot device-local / security entries before clear() so they survive restore
             val preservedEntries = prefs.all.filterKeys { !shouldRestorePref(it) }
-            prefs.edit(commit = true) {
-                clear()
-                backup.forEach { (key, value) ->
-                    if (!shouldRestorePref(key)) {
-                        Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping protected/local pref: $key")
-                        return@forEach
-                    }
-                    putPrefValue(this, key, value)
+            val editor = prefs.edit()
+            editor.clear()
+            backup.forEach { (key, value) ->
+                if (!shouldRestorePref(key)) {
+                    Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping protected/local pref: $key")
+                    return@forEach
                 }
-                preservedEntries.forEach { (key, value) ->
-                    putPrefValue(this, key, value)
-                }
-                // Force RPN state disabled until billing/server reconciliation confirms entitlement
-                putInt(PersistentState.USE_RPN, RpnProxyManager.RpnState.DISABLED.id)
-                // Restored installs must never fall back into first-time onboarding
-                putBoolean(PREF_FIRST_TIME_LAUNCH, false)
-                // Persisted across process restart so HomeScreenActivity reconciles even if
-                // INTENT_RESTART_APP is dropped by launcher/singleTask intent routing
-                putBoolean(PREF_PENDING_POST_RESTORE, true)
+                putPrefValue(editor, key, value)
+            }
+            preservedEntries.forEach { (key, value) ->
+                putPrefValue(editor, key, value)
+            }
+            // Force RPN state disabled until billing/server reconciliation confirms entitlement
+            editor.putInt(PersistentState.USE_RPN, RpnProxyManager.RpnState.DISABLED.id)
+            // Restored installs must never fall back into first-time onboarding
+            editor.putBoolean(PREF_FIRST_TIME_LAUNCH, false)
+            // Persisted across process restart so HomeScreenActivity reconciles even if
+            // INTENT_RESTART_APP is dropped by launcher/singleTask intent routing
+            editor.putBoolean(PREF_PENDING_POST_RESTORE, true)
+            if (!editor.commit()) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to commit restored shared preferences")
+                return false
             }
             Logger.i(LOG_TAG_BACKUP_RESTORE, "restored ${backup.size} shared pref entries")
             true
@@ -508,12 +516,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     // Encryption key material, device-local tokens, and restore-control flags must never
     // be overwritten from a backup archive.
     private fun shouldRestorePref(key: String): Boolean {
-        return !key.contains("androidx.security", ignoreCase = true) &&
-            !key.contains("keyset", ignoreCase = true) &&
-            !key.contains("master_key", ignoreCase = true) &&
-            key !in DEVICE_LOCAL_PREF_KEYS &&
-            key != PREF_FIRST_TIME_LAUNCH &&
-            key != PREF_PENDING_POST_RESTORE
+        return isBackupablePref(key) && key != PREF_FIRST_TIME_LAUNCH
     }
 
     // verdict for a single database file from the backup
@@ -607,11 +610,33 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun closeLiveDatabases(includeLogDb: Boolean) {
+    private fun checkpointAndCloseLiveDatabases(includeLogDb: Boolean) {
         val koin = runCatching { GlobalContext.getOrNull() }.getOrNull() ?: return
-        runCatching { koin.getOrNull<AppDatabase>()?.close() }
+        runCatching {
+            koin.getOrNull<AppDatabase>()?.let { db ->
+                if (db.isOpen) {
+                    runCatching {
+                        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use {
+                            it.moveToFirst()
+                        }
+                    }
+                }
+                db.close()
+            }
+        }
         if (includeLogDb) {
-            runCatching { koin.getOrNull<LogDatabase>()?.close() }
+            runCatching {
+                koin.getOrNull<LogDatabase>()?.let { db ->
+                    if (db.isOpen) {
+                        runCatching {
+                            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use {
+                                it.moveToFirst()
+                            }
+                        }
+                    }
+                    db.close()
+                }
+            }
         }
     }
 
@@ -714,22 +739,6 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun isStorageFullError(e: Throwable?): Boolean {
-        var current = e
-        while (current != null) {
-            if (current is SQLiteFullException) return true
-            val msg = current.message.orEmpty()
-            if (msg.contains("ENOSPC", ignoreCase = true) ||
-                msg.contains("No space left", ignoreCase = true) ||
-                msg.contains("database or disk is full", ignoreCase = true)
-            ) {
-                return true
-            }
-            current = current.cause
-        }
-        return false
-    }
-
     // Rehearse the restore on a throwaway copy: the backup file is copied to a
     // private probe name and opened through Room with the app's real migration
     // chain. Room migrates the copy from whatever version the backup carries up
@@ -745,16 +754,27 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             return false
         }
 
+        var probeDb: RoomDatabase? = null
         try {
-            val probeDb = when (file.name) {
+            probeDb = when (file.name) {
                 AppDatabase.DATABASE_NAME -> AppDatabase.restoreProbeBuilder(context, probeName)
                 else -> LogDatabase.restoreProbeBuilder(context, probeName)
             }
             probeDb.openHelper.writableDatabase // runs migrations + Room schema validation
             if (probeDb is AppDatabase) {
-                lastProbeOneTimeCount = runBlocking { reconcileSubscriptionEntriesAndCountOneTime(probeDb) }
+                val oneTimeCount = runBlocking { reconcileSubscriptionEntriesAndCountOneTime(probeDb) }
+                if (oneTimeCount == null) {
+                    Logger.w(
+                        LOG_TAG_BACKUP_RESTORE,
+                        "subscription reconciliation failed during restore probe for ${file.name}"
+                    )
+                    return false
+                }
+                lastProbeOneTimeCount = oneTimeCount
                 runCatching {
-                    probeDb.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").close()
+                    probeDb.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use {
+                        it.moveToFirst()
+                    }
                 }
                 probeDb.close()
                 if (!Utilities.copy(probeFile.path, file.path)) {
@@ -777,6 +797,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             )
             return false
         } finally {
+            runCatching { probeDb?.close() }
             deleteDatabaseFilesByName(probeName)
         }
     }

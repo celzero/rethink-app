@@ -18,12 +18,16 @@ package com.celzero.bravedns.backup
 import com.celzero.bravedns.util.Logger
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteFullException
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.AppDatabase
+import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.service.VpnController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -146,6 +150,14 @@ class BackupHelper {
             mainIntent.putExtra(INTENT_RESTART_APP, true)
             appContext.startActivity(mainIntent)
             Runtime.getRuntime().exit(0)
+        }
+
+        fun scheduleAppRestart(context: Context, delayMs: Long = 1000L): Boolean {
+            if (isRestoreRestartScheduled) return false
+            isRestoreRestartScheduled = true
+            val appContext = context.applicationContext
+            Handler(Looper.getMainLooper()).postDelayed({ restartApp(appContext) }, delayMs)
+            return true
         }
 
         // metadata constants
@@ -279,21 +291,40 @@ class BackupHelper {
                                 )
                                 return false
                             }
+                            val isOptionalLogEntry =
+                                outFile.parentFile == canonicalDest &&
+                                    outFile.name == LogDatabase.LOGS_DATABASE_NAME
+                            var entryWritten = 0L
+                            var skippedOptional = false
                             FileOutputStream(outFile).use { fout ->
                                 var count: Int
                                 while (zis.read(buffer).also { count = it } != -1) {
-                                    totalBytes += count
-                                    if (totalBytes > MAX_UNZIP_BYTES) {
+                                    if (totalBytes + count > MAX_UNZIP_BYTES) {
+                                        if (isOptionalLogEntry) {
+                                            skippedOptional = true
+                                            break
+                                        }
                                         Logger.w(
                                             Logger.LOG_TAG_BACKUP_RESTORE,
                                             "unzip: exceeded max extracted size ($MAX_UNZIP_BYTES bytes)"
                                         )
                                         return false
                                     }
+                                    totalBytes += count
+                                    entryWritten += count
                                     fout.write(buffer, 0, count)
                                 }
                             }
-                            extractedCount++
+                            if (skippedOptional) {
+                                totalBytes = (totalBytes - entryWritten).coerceAtLeast(0L)
+                                outFile.delete()
+                                Logger.w(
+                                    Logger.LOG_TAG_BACKUP_RESTORE,
+                                    "unzip: skipped oversized optional log entry (${ze.name})"
+                                )
+                            } else {
+                                extractedCount++
+                            }
                         }
                         zis.closeEntry()
                         ze = zis.nextEntry
@@ -354,6 +385,22 @@ class BackupHelper {
                 Logger.w(Logger.LOG_TAG_BACKUP_RESTORE, "err querying uri name: ${e.message}")
             }
             return uri.lastPathSegment?.substringAfterLast('/') ?: ""
+        }
+
+        fun isStorageFullError(e: Throwable?): Boolean {
+            var current = e
+            while (current != null) {
+                if (current is SQLiteFullException) return true
+                val msg = current.message.orEmpty()
+                if (msg.contains("ENOSPC", ignoreCase = true) ||
+                    msg.contains("No space left", ignoreCase = true) ||
+                    msg.contains("database or disk is full", ignoreCase = true)
+                ) {
+                    return true
+                }
+                current = current.cause
+            }
+            return false
         }
     }
 }
