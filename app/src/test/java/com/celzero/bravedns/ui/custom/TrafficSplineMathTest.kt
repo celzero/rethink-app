@@ -349,4 +349,36 @@ class TrafficSplineMathTest {
 
         assertEquals(0f, tangents[1], 0f)
     }
+
+    @Test
+    fun `computeLaneHudLayout keeps requested sizes within single-row headroom`() {
+        val laneHeight = 75.5f
+        val layout = computeLaneHudLayout(
+            laneHeightPx = laneHeight,
+            requestedTotalTextPx = 13f,
+            requestedQuantTextPx = 8.75f,
+            rowHeightForTotal = { it * 1.18f + 2f },
+            plotGapPx = 2f
+        )
+
+        assertEquals(13f, layout.totalTextSizePx, 0.001f)
+        assertEquals(8.75f, layout.quantTextSizePx, 0.001f)
+        assertTrue(layout.headroomPx <= laneHeight * 0.32f)
+    }
+
+    @Test
+    fun `computeLaneHudLayout scales smoothly at 200 percent font scale`() {
+        val laneHeight = 75.5f
+        val layout = computeLaneHudLayout(
+            laneHeightPx = laneHeight,
+            requestedTotalTextPx = 26f,
+            requestedQuantTextPx = 17.5f,
+            rowHeightForTotal = { it * 1.18f + 2f },
+            plotGapPx = 2f
+        )
+
+        assertTrue(layout.totalTextSizePx < 21.14f)
+        assertEquals(laneHeight * 0.16f, layout.quantTextSizePx, 0.001f)
+        assertTrue(layout.headroomPx <= laneHeight * 0.32f)
+    }
 }

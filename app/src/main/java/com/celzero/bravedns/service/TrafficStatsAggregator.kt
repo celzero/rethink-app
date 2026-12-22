@@ -998,6 +998,9 @@ class TrafficStatsAggregator(
      * samples leaves the ended bucket's percentiles untouched.
      */
     private suspend fun advanceTo(target: Long) {
+        var rowToPersist: TrafficStatsBucket? = null
+        var pctForLog: TrafficPercentiles? = null
+        var advanced = false
         mutex.withLock {
             if (target <= currentBucketStart) return@withLock
             val snapshot = quantiles.reset()
@@ -1006,19 +1009,26 @@ class TrafficStatsAggregator(
                     windowSamples > 0 && belongsToBucket(it, currentBucketStart)
                 }
             windowSamples = 0
-            val deltaBuckets = ((target - currentBucketStart) / BUCKET_MS).toInt()
+            val deltaBuckets =
+                ((target - currentBucketStart) / BUCKET_MS)
+                    .coerceAtMost(TOTAL_SLOTS.toLong())
+                    .toInt()
             // the snapshot belongs to the bucket that just ended
             applyPercentilesLocked(TOTAL_SLOTS - 1, pct)
-            persistSlotLocked(TOTAL_SLOTS - 1)
+            rowToPersist = buildSlotRowLocked(TOTAL_SLOTS - 1)
             slideLocked(deltaBuckets)
             currentBucketStart = target
             loaded = true
             publishLocked()
-            Logger.d(
-                LOG_TAG_VPN,
-                "$TAG boundary bucket=$target txP50=${pct?.txP50} rxP50=${pct?.rxP50}"
-            )
+            pctForLog = pct
+            advanced = true
         }
+        if (!advanced) return
+        rowToPersist?.let { trafficStatsRepository.upsert(it) }
+        Logger.d(
+            LOG_TAG_VPN,
+            "$TAG boundary bucket=$target txP50=${pctForLog?.txP50} rxP50=${pctForLog?.rxP50}"
+        )
     }
 
     // splits a late tick's bytes over the buckets the gap overlaps; clamps
@@ -1116,15 +1126,17 @@ class TrafficStatsAggregator(
 
     // stop-time drain: persists rate percentiles and/or gap-only bytes in the partial bucket
     private suspend fun finalizeCurrentBucket(pct: TrafficPercentiles?) {
+        var rowToPersist: TrafficStatsBucket? = null
         mutex.withLock {
             val last = TOTAL_SLOTS - 1
             val applicablePct = pct?.takeIf { windowSamples > 0 && belongsToBucket(it, currentBucketStart) }
             val hasBytes = txBytes[last] > 0L || rxBytes[last] > 0L
             if (applicablePct == null && !hasBytes) return@withLock
             applyPercentilesLocked(last, applicablePct)
-            persistSlotLocked(last)
+            rowToPersist = buildSlotRowLocked(last)
             publishLocked()
         }
+        rowToPersist?.let { trafficStatsRepository.upsert(it) }
     }
 
     // caller holds [mutex]; keeps the slot's values when [pct] is null
@@ -1158,10 +1170,6 @@ class TrafficStatsAggregator(
             sampleCount = sampleCounts[index],
             updatedAt = clock.millis()
         )
-    }
-
-    private suspend fun persistSlotLocked(index: Int) {
-        buildSlotRowLocked(index)?.let { trafficStatsRepository.upsert(it) }
     }
 
     private fun slideLocked(deltaBuckets: Int) {

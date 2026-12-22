@@ -162,14 +162,17 @@ class TrafficSplineView @JvmOverloads constructor(
     private var seriesTxP99: FloatArray = FloatArray(0)
     private var stoppedBands: List<Pair<Int, Int>> = emptyList()
 
+    private var hudTotalBaseSizePx = 0f
+    private var hudQuantBaseSizePx = 0f
+
     // Reusable per-frame scratch and cached display structures (no allocations in onDraw)
     private class CachedHudDisplay(
         val hud: LaneHud,
         val windowBadge: String?,
-        val leftRuns: List<HudTextRun>,
+        val leftText: String,
         val windowText: String?,
-        val liveRateRunsFull: List<HudTextRun>?,
-        val liveRateRunsCompact: List<HudTextRun>?,
+        val liveRateTextFull: String?,
+        val liveRateTextCompact: String?,
         val qRunsFull: Array<List<HudTextRun>>,
         val qRunsCompact: Array<List<HudTextRun>>
     )
@@ -211,12 +214,10 @@ class TrafficSplineView @JvmOverloads constructor(
         return CachedHudDisplay(
             hud = hud,
             windowBadge = windowBadge,
-            leftRuns = splitValueAndUnitRuns(hud.totalLabel),
+            leftText = hud.totalLabel,
             windowText = windowBadge?.let { " · $it" },
-            liveRateRunsFull =
-                liveRate?.let { splitValueAndUnitRuns(formatCompactRate(it, includePerSec = true)) },
-            liveRateRunsCompact =
-                liveRate?.let { splitValueAndUnitRuns(formatCompactRate(it, includePerSec = false)) },
+            liveRateTextFull = liveRate?.let { formatCompactRate(it, includePerSec = true) },
+            liveRateTextCompact = liveRate?.let { formatCompactRate(it, includePerSec = false) },
             qRunsFull = arrayOf(
                 splitValueAndUnitRuns(formatCompactRate(hud.p25, includePerSec = true)),
                 splitValueAndUnitRuns(formatCompactRateRange(hud.p50, hud.p75, includePerSec = true)),
@@ -281,6 +282,9 @@ class TrafficSplineView @JvmOverloads constructor(
         strokeWidth = resources.displayMetrics.density
     }
     private val hudTotalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+    private val hudWindowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
     private val hudQuantLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -622,16 +626,34 @@ class TrafficSplineView @JvmOverloads constructor(
 
         // Reserve room at the upper edge of each lane for the embedded HUD pills
         // so Y-axis max labels and peak callouts never collide with the HUD.
-        val maxHudTextPx = laneHeight * 0.25f
-        val refTotalSize = TypedValue.applyDimension(
+        val dm = resources.displayMetrics
+        val requestedTotalPx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             HUD_TOTAL_SIZE_SP,
-            resources.displayMetrics
-        ).coerceAtMost(maxHudTextPx)
-        hudTotalPaint.textSize = refTotalSize
-        val refFm = hudTotalPaint.fontMetrics
-        val refPillHeight = (refFm.descent - refFm.ascent) + HUD_PILL_PAD_V_DP * 2f * density
-        val hudHeadroom = (refPillHeight + HUD_PLOT_GAP_DP * density).coerceAtMost(laneHeight * 0.30f)
+            dm
+        )
+        val requestedQuantPx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            HUD_QUANT_SIZE_SP,
+            dm
+        )
+        val hudLayout = computeLaneHudLayout(
+            laneHeightPx = laneHeight,
+            requestedTotalTextPx = requestedTotalPx,
+            requestedQuantTextPx = requestedQuantPx,
+            rowHeightForTotal = { px ->
+                hudTotalPaint.textSize = px
+                val fm = hudTotalPaint.fontMetrics
+                (fm.descent - fm.ascent) + HUD_PILL_PAD_V_DP * 2f * density
+            },
+            plotGapPx = HUD_PLOT_GAP_DP * density,
+            maxTotalLaneRatio = HUD_TOTAL_MAX_LANE_RATIO,
+            maxQuantLaneRatio = HUD_QUANT_MAX_LANE_RATIO,
+            maxHeadroomRatio = HUD_HEADROOM_MAX_RATIO
+        )
+        hudTotalBaseSizePx = hudLayout.totalTextSizePx
+        hudQuantBaseSizePx = hudLayout.quantTextSizePx
+        val hudHeadroom = hudLayout.headroomPx
 
         txLaneTop = topPad
         txLaneBottom = txLaneTop + laneHeight
@@ -1075,55 +1097,40 @@ class TrafficSplineView @JvmOverloads constructor(
         peakSwatchColor: Int,
         windowBadge: String?,
         laneTop: Float,
-        laneHeight: Float
+        @Suppress("UNUSED_PARAMETER") laneHeight: Float
     ) {
         val density = resources.displayMetrics.density
         val inset = HUD_INSET_DP * density
-        val maxHudTextPx = laneHeight * 0.25f
-
-        var totalTextSize = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP,
-            HUD_TOTAL_SIZE_SP,
-            resources.displayMetrics
-        ).coerceAtMost(maxHudTextPx)
-        var quantTextSize = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP,
-            HUD_QUANT_SIZE_SP,
-            resources.displayMetrics
-        ).coerceAtMost(maxHudTextPx * 0.9f)
+        var totalTextSize = hudTotalBaseSizePx
+        var quantTextSize = hudQuantBaseSizePx
 
         val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val hudDisplay = getOrUpdateHudDisplay(isUp, hud, windowBadge)
-        val leftValue = hud.totalLabel
-        val leftRuns = hudDisplay.leftRuns
+        val leftText = hudDisplay.leftText
         val windowText = hudDisplay.windowText
-        var liveRateRuns = hudDisplay.liveRateRunsFull
+        var liveRateText = hudDisplay.liveRateTextFull
 
         val qLabels = hudStatLabels
         var qValueRuns = hudDisplay.qRunsFull
 
         val available = (width - inset * 2f).coerceAtLeast(1f)
-        val minCenterGap = 8f * density
+        val minCenterGap = (HUD_PILL_PAD_H_DP * 2f + 2f) * density
         var scaleFactor = 1f
         var pairGap = 5.5f * density
         var kvGap = 2f * density
-        var prefixGap = 3f * density
+        var prefixGap = 3.5f * density
         var valueUnitGap = VALUE_UNIT_GAP_DP * density
         var swatchW = HUD_SWATCH_WIDTH_DP * density
         var swatchGap = HUD_SWATCH_GAP_DP * density
 
-        // First compact pass: drop "ps" suffix if full strip is tight on narrow screens / large fonts
-        val fullStartW = measureHudStartWidth(
+        var startWidth = measureHudStartWidth(
             totalTextSize = totalTextSize,
-            quantTextSize = quantTextSize,
             prefixGap = prefixGap,
-            valueUnitGap = valueUnitGap,
-            leftValue = leftValue,
-            leftRuns = leftRuns,
+            leftText = leftText,
             windowText = windowText,
-            liveRateRuns = liveRateRuns
+            liveRateText = liveRateText
         )
-        val fullQuantW = measureHudQuantilesWidth(
+        var quantWidth = measureHudQuantilesWidth(
             quantTextSize = quantTextSize,
             pairGap = pairGap,
             kvGap = kvGap,
@@ -1133,157 +1140,143 @@ class TrafficSplineView @JvmOverloads constructor(
             qLabels = qLabels,
             qValueRuns = qValueRuns
         )
-        if (fullStartW + minCenterGap + fullQuantW > available) {
+        if (startWidth + minCenterGap + quantWidth > available) {
             pairGap = 4f * density
-            liveRateRuns = hudDisplay.liveRateRunsCompact
             qValueRuns = hudDisplay.qRunsCompact
+            quantWidth = measureHudQuantilesWidth(
+                quantTextSize = quantTextSize,
+                pairGap = pairGap,
+                kvGap = kvGap,
+                valueUnitGap = valueUnitGap,
+                swatchW = swatchW,
+                swatchGap = swatchGap,
+                qLabels = qLabels,
+                qValueRuns = qValueRuns
+            )
         }
-
-        val compactStartW = measureHudStartWidth(
-            totalTextSize = totalTextSize,
-            quantTextSize = quantTextSize,
-            prefixGap = prefixGap,
-            valueUnitGap = valueUnitGap,
-            leftValue = leftValue,
-            leftRuns = leftRuns,
-            windowText = windowText,
-            liveRateRuns = liveRateRuns
-        )
-        val compactQuantW = measureHudQuantilesWidth(
-            quantTextSize = quantTextSize,
-            pairGap = pairGap,
-            kvGap = kvGap,
-            valueUnitGap = valueUnitGap,
-            swatchW = swatchW,
-            swatchGap = swatchGap,
-            qLabels = qLabels,
-            qValueRuns = qValueRuns
-        )
-
-        // Second pass: proportionally scale HUD font and swatches down cleanly if still wider than available
-        val needed = compactStartW + minCenterGap + compactQuantW
-        if (needed > available) {
-            scaleFactor = (available / needed).coerceIn(0.60f, 1f)
-            totalTextSize *= scaleFactor
+        if (startWidth + minCenterGap + quantWidth > available && liveRateText != null) {
+            liveRateText = hudDisplay.liveRateTextCompact
+            startWidth = measureHudStartWidth(
+                totalTextSize = totalTextSize,
+                prefixGap = prefixGap,
+                leftText = leftText,
+                windowText = windowText,
+                liveRateText = liveRateText
+            )
+        }
+        if (startWidth + minCenterGap + quantWidth > available) {
+            val quantBudget = (available - startWidth - minCenterGap).coerceAtLeast(1f)
+            scaleFactor = (quantBudget / quantWidth.coerceAtLeast(1f)).coerceIn(0.72f, 1f)
             quantTextSize *= scaleFactor
             pairGap *= scaleFactor
             kvGap *= scaleFactor
-            prefixGap *= scaleFactor
             valueUnitGap *= scaleFactor
             swatchW *= scaleFactor
             swatchGap *= scaleFactor
+            quantWidth = measureHudQuantilesWidth(
+                quantTextSize = quantTextSize,
+                pairGap = pairGap,
+                kvGap = kvGap,
+                valueUnitGap = valueUnitGap,
+                swatchW = swatchW,
+                swatchGap = swatchGap,
+                qLabels = qLabels,
+                qValueRuns = qValueRuns
+            )
+        }
+        if (startWidth + minCenterGap + quantWidth > available) {
+            val startBudget = (available - quantWidth - minCenterGap).coerceAtLeast(1f)
+            val startScale = (startBudget / startWidth.coerceAtLeast(1f)).coerceIn(0.65f, 1f)
+            totalTextSize *= startScale
+            prefixGap *= startScale
+            startWidth = measureHudStartWidth(
+                totalTextSize = totalTextSize,
+                prefixGap = prefixGap,
+                leftText = leftText,
+                windowText = windowText,
+                liveRateText = liveRateText
+            )
         }
 
-        val startWidth = measureHudStartWidth(
-            totalTextSize = totalTextSize,
-            quantTextSize = quantTextSize,
-            prefixGap = prefixGap,
-            valueUnitGap = valueUnitGap,
-            leftValue = leftValue,
-            leftRuns = leftRuns,
-            windowText = windowText,
-            liveRateRuns = liveRateRuns
-        )
-        val quantWidth = measureHudQuantilesWidth(
-            quantTextSize = quantTextSize,
-            pairGap = pairGap,
-            kvGap = kvGap,
-            valueUnitGap = valueUnitGap,
-            swatchW = swatchW,
-            swatchGap = swatchGap,
-            qLabels = qLabels,
-            qValueRuns = qValueRuns
-        )
-        val arrowSize = totalTextSize * HUD_ARROW_SIZE_RATIO
-
+        val row1Top = laneTop + 1f * density
         hudTotalPaint.textSize = totalTextSize
+        val row1Fm = hudTotalPaint.fontMetrics
+        val row1Baseline = row1Top + HUD_PILL_PAD_V_DP * density - row1Fm.ascent
+        val row1Bottom = row1Top + (row1Fm.descent - row1Fm.ascent) + HUD_PILL_PAD_V_DP * 2f * density
+        val row1CenterY = (row1Top + row1Bottom) / 2f
+
         hudQuantLabelPaint.textSize = quantTextSize * 0.92f
         hudQuantValuePaint.textSize = quantTextSize
-
-        val fm = hudTotalPaint.fontMetrics
-        val pillTop = laneTop + 1f * density
-        val textHeight = fm.descent - fm.ascent
-        val baseline = pillTop + HUD_PILL_PAD_V_DP * density - fm.ascent
-        val pillBottom = pillTop + textHeight + HUD_PILL_PAD_V_DP * 2f * density
-        val pillPadH = HUD_PILL_PAD_H_DP * density
-        val pillRadius = (pillBottom - pillTop) / 2f
+        val row2Fm = hudQuantValuePaint.fontMetrics
+        val row2Height = (row2Fm.descent - row2Fm.ascent) + HUD_PILL_PAD_V_DP * 2f * density
+        val row2Top = row1CenterY - row2Height / 2f
+        val row2Bottom = row2Top + row2Height
+        val row2Baseline = row2Top + HUD_PILL_PAD_V_DP * density - row2Fm.ascent
 
         val startX: Float
         val quantX: Float
         if (isRtl) {
             quantX = inset
-            startX = (width - inset - startWidth).coerceAtLeast(quantX + quantWidth + 4f * density)
+            startX = (width - inset - startWidth).coerceAtLeast(quantX + quantWidth + minCenterGap)
         } else {
             startX = inset
-            quantX = (width - inset - quantWidth).coerceAtLeast(startX + startWidth + 4f * density)
+            quantX = (width - inset - quantWidth).coerceAtLeast(startX + startWidth + minCenterGap)
         }
+
+        val arrowSize = totalTextSize * HUD_ARROW_SIZE_RATIO
+        val pillPadH = HUD_PILL_PAD_H_DP * density
+        val row1Radius = (row1Bottom - row1Top) / 2f
+        val row2Radius = (row2Bottom - row2Top) / 2f
 
         // Subtle surface scrim behind both HUD segments so tall max bursts
         // passing underneath never degrade text contrast.
         hudScrimPaint.color = colorHudScrim
         scrimRect.set(
             (startX - pillPadH).coerceAtLeast(0f),
-            pillTop,
+            row1Top,
             (startX + startWidth + pillPadH).coerceAtMost(width.toFloat()),
-            pillBottom
+            row1Bottom
         )
-        canvas.drawRoundRect(scrimRect, pillRadius, pillRadius, hudScrimPaint)
+        canvas.drawRoundRect(scrimRect, row1Radius, row1Radius, hudScrimPaint)
 
         scrimRect.set(
             (quantX - pillPadH).coerceAtLeast(0f),
-            pillTop,
+            row2Top,
             (quantX + quantWidth + pillPadH).coerceAtMost(width.toFloat()),
-            pillBottom
+            row2Bottom
         )
-        canvas.drawRoundRect(scrimRect, pillRadius, pillRadius, hudScrimPaint)
+        canvas.drawRoundRect(scrimRect, row2Radius, row2Radius, hudScrimPaint)
 
-        // Draw start badge: directional up/down icon + byte total (+ live rate or inspected window)
+        // Draw start badge: directional up/down icon + bold monospace byte total (+ live rate or inspected window)
         var cursorX = startX
-        val arrowCenterY = baseline - totalTextSize * 0.36f
+        val arrowCenterY = row1Baseline - totalTextSize * 0.36f
         drawDirectionArrow(canvas, cursorX, arrowCenterY, arrowSize, isUp, accentColor)
         cursorX += arrowSize
-        if (leftValue.isNotEmpty() || windowText != null || liveRateRuns != null) {
+        if (leftText.isNotEmpty() || windowText != null || liveRateText != null) {
             cursorX += prefixGap
         }
-        if (leftValue.isNotEmpty()) {
-            cursorX += drawStyledValue(
-                canvas = canvas,
-                runs = leftRuns,
-                startX = cursorX,
-                baseline = baseline,
-                valuePaint = hudTotalPaint,
-                valueColor = colorHudTotal,
-                unitColor = colorHudUnit,
-                unitSize = totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
-                sepSize = totalTextSize * HUD_SEP_SIZE_RATIO,
-                valueUnitGap = valueUnitGap
-            )
+        if (leftText.isNotEmpty()) {
+            hudTotalPaint.color = colorHudTotal
+            canvas.drawText(leftText, cursorX, row1Baseline, hudTotalPaint)
+            cursorX += hudTotalPaint.measureText(leftText)
         }
         if (windowText != null) {
-            hudQuantLabelPaint.color = colorHudLabel
-            canvas.drawText(windowText, cursorX, baseline, hudQuantLabelPaint)
-        } else if (liveRateRuns != null) {
-            hudQuantLabelPaint.color = colorHudLabel
-            canvas.drawText(LIVE_SEPARATOR, cursorX, baseline, hudQuantLabelPaint)
-            cursorX += hudQuantLabelPaint.measureText(LIVE_SEPARATOR)
-            drawStyledValue(
-                canvas = canvas,
-                runs = liveRateRuns,
-                startX = cursorX,
-                baseline = baseline,
-                valuePaint = hudTotalPaint,
-                valueColor = accentColor,
-                unitColor = colorHudUnit,
-                unitSize = totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
-                sepSize = totalTextSize * HUD_SEP_SIZE_RATIO,
-                valueUnitGap = valueUnitGap
-            )
+            hudWindowPaint.textSize = totalTextSize * HUD_WINDOW_SIZE_RATIO
+            hudWindowPaint.color = colorHudLabel
+            canvas.drawText(windowText, cursorX, row1Baseline, hudWindowPaint)
+        } else if (liveRateText != null) {
+            hudWindowPaint.textSize = totalTextSize * HUD_SEP_SIZE_RATIO
+            hudWindowPaint.color = colorHudLabel
+            canvas.drawText(LIVE_SEPARATOR, cursorX, row1Baseline, hudWindowPaint)
+            cursorX += hudWindowPaint.measureText(LIVE_SEPARATOR)
+            hudTotalPaint.color = accentColor
+            canvas.drawText(liveRateText, cursorX, row1Baseline, hudTotalPaint)
         }
 
         // Draw end stat strip with lane-colored pattern swatches:
         // "[■] min 96 kbps  [—] avg 48 kb–180 kbps  [--] max 2.4 mbps"
         var qx = quantX
-        val swatchCenterY = baseline - quantTextSize * 0.34f
+        val swatchCenterY = row2Baseline - quantTextSize * 0.34f
         val bandH = (HUD_SWATCH_BAND_HEIGHT_DP * density * scaleFactor).coerceAtLeast(2f * density)
         val bandCorner = 1f * density * scaleFactor
         for (i in qLabels.indices) {
@@ -1303,7 +1296,7 @@ class TrafficSplineView @JvmOverloads constructor(
             )
             qx += swatchW + swatchGap
             hudQuantLabelPaint.color = colorHudLabel
-            canvas.drawText(qLabels[i], qx, baseline, hudQuantLabelPaint)
+            canvas.drawText(qLabels[i], qx, row2Baseline, hudQuantLabelPaint)
             qx += hudQuantLabelPaint.measureText(qLabels[i]) + kvGap
             // Subtle accent emphasis on avg value, calm primary text on min/max,
             // with smaller, softer lowercase unit suffixes.
@@ -1311,7 +1304,7 @@ class TrafficSplineView @JvmOverloads constructor(
                 canvas = canvas,
                 runs = qValueRuns[i],
                 startX = qx,
-                baseline = baseline,
+                baseline = row2Baseline,
                 valuePaint = hudQuantValuePaint,
                 valueColor = if (i == 1) accentColor else colorHudValue,
                 unitColor = colorHudUnit,
@@ -1400,7 +1393,7 @@ class TrafficSplineView @JvmOverloads constructor(
         hudIconPaint.style = Paint.Style.STROKE
         hudIconPaint.strokeCap = Paint.Cap.ROUND
         hudIconPaint.strokeJoin = Paint.Join.ROUND
-        hudIconPaint.strokeWidth = max(1.2f * density, size * 0.16f)
+        hudIconPaint.strokeWidth = max(1.6f * density, size * 0.16f)
         hudIconPaint.color = color
 
         hudArrowPath.reset()
@@ -1728,41 +1721,27 @@ class TrafficSplineView @JvmOverloads constructor(
 
     private fun measureHudStartWidth(
         totalTextSize: Float,
-        quantTextSize: Float,
         prefixGap: Float,
-        valueUnitGap: Float,
-        leftValue: String,
-        leftRuns: List<HudTextRun>,
+        leftText: String,
         windowText: String?,
-        liveRateRuns: List<HudTextRun>?
+        liveRateText: String?
     ): Float {
         hudTotalPaint.textSize = totalTextSize
-        hudQuantLabelPaint.textSize = quantTextSize * 0.92f
         val arrowW = totalTextSize * HUD_ARROW_SIZE_RATIO
         var w = arrowW
-        if (leftValue.isNotEmpty() || windowText != null || liveRateRuns != null) {
+        if (leftText.isNotEmpty() || windowText != null || liveRateText != null) {
             w += prefixGap
         }
-        if (leftValue.isNotEmpty()) {
-            w += measureStyledValue(
-                leftRuns,
-                hudTotalPaint,
-                totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
-                totalTextSize * HUD_SEP_SIZE_RATIO,
-                valueUnitGap
-            )
+        if (leftText.isNotEmpty()) {
+            w += hudTotalPaint.measureText(leftText)
         }
         if (windowText != null) {
-            w += hudQuantLabelPaint.measureText(windowText)
-        } else if (liveRateRuns != null) {
-            w += hudQuantLabelPaint.measureText(LIVE_SEPARATOR)
-            w += measureStyledValue(
-                liveRateRuns,
-                hudTotalPaint,
-                totalTextSize * HUD_TOTAL_UNIT_SIZE_RATIO,
-                totalTextSize * HUD_SEP_SIZE_RATIO,
-                valueUnitGap
-            )
+            hudWindowPaint.textSize = totalTextSize * HUD_WINDOW_SIZE_RATIO
+            w += hudWindowPaint.measureText(windowText)
+        } else if (liveRateText != null) {
+            hudWindowPaint.textSize = totalTextSize * HUD_SEP_SIZE_RATIO
+            w += hudWindowPaint.measureText(LIVE_SEPARATOR)
+            w += hudTotalPaint.measureText(liveRateText)
         }
         return w
     }
@@ -1904,12 +1883,15 @@ class TrafficSplineView @JvmOverloads constructor(
         private const val HUD_INSET_DP = 4f
         private const val HUD_PILL_PAD_H_DP = 3.5f
         private const val HUD_PILL_PAD_V_DP = 1f
-        private const val HUD_TOTAL_SIZE_SP = 10f
+        private const val HUD_TOTAL_SIZE_SP = 13f
         private const val HUD_QUANT_SIZE_SP = 8.75f
-        private const val HUD_TOTAL_UNIT_SIZE_RATIO = 0.78f
+        private const val HUD_WINDOW_SIZE_RATIO = 0.78f
         private const val HUD_QUANT_UNIT_SIZE_RATIO = 0.84f
         private const val HUD_SEP_SIZE_RATIO = 0.90f
         private const val HUD_ARROW_SIZE_RATIO = 0.85f
+        private const val HUD_TOTAL_MAX_LANE_RATIO = 0.28f
+        private const val HUD_QUANT_MAX_LANE_RATIO = 0.16f
+        private const val HUD_HEADROOM_MAX_RATIO = 0.32f
         private const val HUD_SWATCH_WIDTH_DP = 8f
         private const val HUD_SWATCH_BAND_HEIGHT_DP = 5f
         private const val HUD_SWATCH_GAP_DP = 2.5f
@@ -1975,7 +1957,7 @@ class TrafficSplineView @JvmOverloads constructor(
         private const val CURSOR_ALPHA_DARK = 0x70
         private const val MEDIAN_HALO_ALPHA = 0x3D
 
-        private const val HUD_TOTAL_ALPHA = 0xF5
+        private const val HUD_TOTAL_ALPHA = 0xFF
         private const val HUD_LABEL_ALPHA_LIGHT = 0xCC
         private const val HUD_LABEL_ALPHA_DARK = 0xB8
         private const val HUD_VALUE_ALPHA_LIGHT = 0xEB

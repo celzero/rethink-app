@@ -33,6 +33,43 @@ internal data class QuantileSummary(
     val p99: Long
 )
 
+internal data class LaneHudLayout(
+    val totalTextSizePx: Float,
+    val quantTextSizePx: Float,
+    val headroomPx: Float
+)
+
+/**
+ * Resolves single-row HUD sizing once per geometry pass so lanes stay
+ * vertically steady during live-rate updates.
+ */
+internal fun computeLaneHudLayout(
+    laneHeightPx: Float,
+    requestedTotalTextPx: Float,
+    requestedQuantTextPx: Float,
+    rowHeightForTotal: (Float) -> Float,
+    plotGapPx: Float,
+    maxTotalLaneRatio: Float = 0.28f,
+    maxQuantLaneRatio: Float = 0.16f,
+    maxHeadroomRatio: Float = 0.32f
+): LaneHudLayout {
+    var totalPx = requestedTotalTextPx.coerceAtMost(laneHeightPx * maxTotalLaneRatio).coerceAtLeast(1f)
+    val quantPx = requestedQuantTextPx.coerceAtMost(laneHeightPx * maxQuantLaneRatio).coerceAtLeast(1f)
+    var rowH = rowHeightForTotal(totalPx)
+    val maxHeadroom = laneHeightPx * maxHeadroomRatio
+    if (rowH + plotGapPx > maxHeadroom) {
+        val usableRow = (maxHeadroom - plotGapPx).coerceAtLeast(1f)
+        val scale = (usableRow / rowH.coerceAtLeast(1f)).coerceIn(0.55f, 1f)
+        totalPx = (totalPx * scale).coerceAtLeast(1f)
+        rowH = rowHeightForTotal(totalPx)
+    }
+    return LaneHudLayout(
+        totalTextSizePx = totalPx,
+        quantTextSizePx = quantPx,
+        headroomPx = (rowH + plotGapPx).coerceAtMost(maxHeadroom)
+    )
+}
+
 /**
  * Sanitizes and smooths all four quantile series with identical 3-bucket
  * weights so the P50 median always stays inside P25–P75 and P75 stays inside
