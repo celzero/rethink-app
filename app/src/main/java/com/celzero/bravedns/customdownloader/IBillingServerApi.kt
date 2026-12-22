@@ -40,18 +40,15 @@ interface IBillingServerApi {
 
     /*
       * Register or resolve a customer account with the server.
-      * URL shape: /d/acc
+      * URL shape: /d/acc?vcode=<int>&clientkind=0&devicekind=<0|1>
       *
       * CID and DID are sent as request headers (omitted when blank so the server
       * assigns fresh IDs for first-time registrations):
       *   x-rethink-app-cid: <existing account id, or absent for new accounts>
       *   x-rethink-app-did: <existing device id,  or absent for new devices>
       *
-      * Request body (JSON): well-formed JSON is enough to register a new customer
-      *   {
-      *     "model":      "Manufacturer Model",
-      *     "appVersion": <int>
-      *   }
+      * Request body (JSON): {"client": {...}, "device": {...}} with model,
+      * appVersion, and androidVersion.
       *
       * Response (JSON):
       * {
@@ -70,12 +67,14 @@ interface IBillingServerApi {
         @Header("x-rethink-app-cid") accountId: String?,
         @Header("x-rethink-app-did") deviceId: String?,
         @Query("vcode") vcode: String,
+        @Query("clientkind") clientKind: Int = 0,
+        @Query("devicekind") deviceKind: Int,
         @Body meta: JsonObject
     ): Response<JsonObject?>?
 
     /*
       * Register a device with the given account ID.
-      * URL shape: /d/reg
+      * URL shape: /d/reg?vcode=<int>&clientkind=0&devicekind=<0|1>
       *
       * Headers:
       *   x-rethink-app-cid: <account id>         (required; non-blank)
@@ -94,6 +93,8 @@ interface IBillingServerApi {
         @Header("x-rethink-app-cid") accountId: String,
         @Header("x-rethink-app-did") deviceId: String?,
         @Query("vcode") vcode: String,
+        @Query("clientkind") clientKind: Int = 0,
+        @Query("devicekind") deviceKind: Int,
         @Body meta: JsonObject? = null
     ): Response<JsonObject?>?
 

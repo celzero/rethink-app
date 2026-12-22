@@ -97,7 +97,7 @@ object InAppBillingHandler {
     suspend fun getObfuscatedDeviceId(): String = ""
 
     @Suppress("UNUSED_PARAMETER")
-    suspend fun getStoredDeviceIdForCid(accountId: String): String = ""
+    suspend fun getStoredDeviceIdForCid(accountId: String?): String = ""
 
     /** Stub: no billing server in this build; a did can never be linked to a cid. */
     @Suppress("UNUSED_PARAMETER")
@@ -169,6 +169,34 @@ object InAppBillingHandler {
         accountId: String,
         deviceId: String
     ) { /* no-op */ }
+
+    /** No-op: F-Droid build has no billing server to return 409 conflicts. */
+    @Suppress("UNUSED_PARAMETER")
+    internal suspend fun handleConflict409(
+        operation: ServerApiError.Operation,
+        accountId: String,
+        deviceId: String,
+        purchaseToken: String,
+        sku: String,
+        serverMsg: String?
+    ): Pair<Boolean, String> = Pair(false, "Not supported in this build")
+
+    /** Returns null: F-Droid build has no Play subscriptions. */
+    fun getLatestPlayActiveSubscription(): PlayActiveSubscriptionSnapshot? = null
+
+    /** Returns null: F-Droid build has no Play BillingClient to query. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun queryPlayActiveSubscription(timeoutMs: Long = 5_000L): PlayActiveSubscriptionSnapshot? = null
+
+    /** Returns null: F-Droid build has no Play BillingClient to query. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun queryPlayActivePurchase(timeoutMs: Long = 5_000L): PlayActiveSubscriptionSnapshot? = null
+
+    /** No-op: F-Droid build stores no billing identity to rebind. */
+    internal suspend fun rebindDidForCid(
+        @Suppress("UNUSED_PARAMETER") cid: String,
+        @Suppress("UNUSED_PARAMETER") caller: String
+    ): String? = null
 
     /** No-op: F-Droid build stores no billing identity to reset. */
     suspend fun resetIdentityForRebind(@Suppress("UNUSED_PARAMETER") entitlementCid: String): Boolean =

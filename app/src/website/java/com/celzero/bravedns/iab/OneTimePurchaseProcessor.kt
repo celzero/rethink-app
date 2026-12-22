@@ -190,7 +190,15 @@ internal class OneTimePurchaseProcessor(
         val allowCooldownWrite = purchase.isAcknowledged || serverAckPayload.isNotEmpty()
         val orderHistoryDetail = enrichFromOrderHistory(withStoredIdentity, allowCooldownWrite)
         val now = System.currentTimeMillis()
-        if (orderHistoryDetail.expiryTime < now) {
+        val expiryUpperBound =
+            if (productId == InAppBillingHandler.ONE_TIME_PRODUCT_ID &&
+                !orderHistoryDetail.isPlanIdServerConfirmed
+            ) {
+                maxOf(orderHistoryDetail.expiryTime, expiryForPeriod(purchase.purchaseTime, "P5Y"))
+            } else {
+                orderHistoryDetail.expiryTime
+            }
+        if (expiryUpperBound < now) {
             logd(mname, "INAPP purchase expired: productId=$productId, " +
                 "purchaseTime=${purchase.purchaseTime}, expiryTime=${orderHistoryDetail.expiryTime}, now=$now; returning null")
             return null
@@ -205,6 +213,20 @@ internal class OneTimePurchaseProcessor(
             return null
         }
         val enriched = preservePlanAndExpiry(validatedDetail, orderHistoryDetail)
+        val effectiveExpiry =
+            if (productId == InAppBillingHandler.ONE_TIME_PRODUCT_ID &&
+                !enriched.isPlanIdServerConfirmed &&
+                validatedDetail.payload.isEmpty()
+            ) {
+                maxOf(enriched.expiryTime, expiryUpperBound)
+            } else {
+                enriched.expiryTime
+            }
+        if (effectiveExpiry in 1L until now) {
+            logd(mname, "INAPP purchase expired after validation: productId=$productId, " +
+                "expiryTime=${enriched.expiryTime}, effectiveExpiry=$effectiveExpiry, now=$now; returning null")
+            return null
+        }
         Logger.i(LOG_IAB, "$TAG $mname: final detail: planId=${enriched.planId}, title=${enriched.productTitle}, " +
             "expiry=${enriched.expiryTime}, token=${enriched.purchaseToken.take(8)}")
         return enriched
@@ -466,6 +488,21 @@ internal class OneTimePurchaseProcessor(
             orderHistoryAttempts.remove(purchase.purchaseToken)
         }
 
+        if (ackResult is AckResult.PermanentFailure) {
+            loge(mname, "server ack permanent failure: ${ackResult.reason}")
+            val transitioned = subscriptionStateMachine.serverAckFailed(
+                "Server acknowledgement failed: ${ackResult.reason}"
+            )
+            if (!transitioned) {
+                try {
+                    onAckFailed?.invoke(purchase, ackResult.reason)
+                } catch (e: Exception) {
+                    loge(mname, "onAckFailed callback failed (non-fatal): ${e.message}", e)
+                }
+            }
+            return
+        }
+
         val currentStoredDetail = subscriptionStateMachine.getPersistedInAppPurchaseDetail(purchase.purchaseToken)
             ?.let { detail ->
                 if (purchaseCid.accountId.isBlank()) detail
@@ -506,19 +543,7 @@ internal class OneTimePurchaseProcessor(
                 subscriptionStateMachine.completePurchase(pd)
             }
 
-            is AckResult.PermanentFailure -> {
-                loge(mname, "server ack permanent failure: ${ackResult.reason}")
-                val transitioned = subscriptionStateMachine.serverAckFailed(
-                    "Server acknowledgement failed: ${ackResult.reason}"
-                )
-                if (!transitioned) {
-                    try {
-                        onAckFailed?.invoke(purchase, ackResult.reason)
-                    } catch (e: Exception) {
-                        loge(mname, "onAckFailed callback failed (non-fatal): ${e.message}", e)
-                    }
-                }
-            }
+            is AckResult.PermanentFailure -> Unit
         }
     }
 

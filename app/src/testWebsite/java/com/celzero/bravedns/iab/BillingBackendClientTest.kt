@@ -15,8 +15,12 @@
  */
 package com.celzero.bravedns.iab
 
+import android.os.Build
 import com.celzero.bravedns.customdownloader.RetrofitManager
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.util.Utilities
+import com.google.gson.JsonParser
+import okio.Buffer
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -73,7 +77,10 @@ class BillingBackendClientTest : KoinTest {
         val path: String,
         val cidHeader: String?,
         val didHeader: String?,
-        val testParameterPresent: Boolean
+        val testParameterPresent: Boolean,
+        val bodyJson: String? = null,
+        val clientKindParam: String? = null,
+        val deviceKindParam: String? = null
     )
 
     private val capturedRequests = mutableListOf<CapturedRequest>()
@@ -141,12 +148,20 @@ class BillingBackendClientTest : KoinTest {
         val recordingClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val request = chain.request()
+                val bodyJson = request.body?.let { body ->
+                    val buffer = Buffer()
+                    body.writeTo(buffer)
+                    buffer.readUtf8()
+                }
                 capturedRequests.add(
                     CapturedRequest(
                         path = request.url.encodedPath,
                         cidHeader = request.header("x-rethink-app-cid"),
                         didHeader = request.header("x-rethink-app-did"),
-                        testParameterPresent = request.url.queryParameterNames.contains("test")
+                        testParameterPresent = request.url.queryParameterNames.contains("test"),
+                        bodyJson = bodyJson,
+                        clientKindParam = request.url.queryParameter("clientkind"),
+                        deviceKindParam = request.url.queryParameter("devicekind")
                     )
                 )
                 script(request)
@@ -994,5 +1009,200 @@ class BillingBackendClientTest : KoinTest {
 
         check(caught != null) { "expected cancelled IOException to be rethrown" }
         verify(exactly = 1) { mockChain.proceed(any()) }
+    }
+
+    @Test
+    fun `getDeviceIdForCid returns empty when store holds orphan cid and did`() = runTest {
+        storedCid = "27d1bdf001c553644492d4cbd45931f2d86c1a0f11837150d43f722d5236b7c9"
+        storedDid = "04ebe2624d12c5ef31614994ee26b9c4"
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+
+        val did = client.getDeviceIdForCid(playCid)
+
+        check(did.isEmpty()) { "foreign stored DID must never be paired with playCid, got $did" }
+        check(capturedRequests.isEmpty()) { "read-only lookup must not hit network" }
+    }
+
+    @Test
+    fun `ensureDeviceRegistration without purchase on empty store does not mint orphan identity`() = runTest {
+        storedCid = null
+        storedDid = null
+        every { mockPersistentState.deviceRegistrationTimestamp } returns 0L
+        var registered = false
+
+        client.ensureDeviceRegistration(
+            primaryPurchase = null,
+            refreshIntervalMs = 60_000L,
+            onDeviceNotRegistered = { error("must not alert when no purchase exists") },
+            register = { _, _, _ -> registered = true }
+        )
+
+        check(!registered) { "must not register without an existing identity or purchase" }
+        check(capturedRequests.isEmpty()) {
+            "empty store with no purchase must not call /d/acc or /d/reg: ${capturedRequests.map { it.path }}"
+        }
+        check(storedCid == null && storedDid == null) {
+            "store must remain empty, got ($storedCid, $storedDid)"
+        }
+    }
+
+    @Test
+    fun `ensureDeviceRegistration with foreign stored identity auto-rebinds for playCid`() = runTest {
+        val orphanCid = "27d1bdf001c553644492d4cbd45931f2d86c1a0f11837150d43f722d5236b7c9"
+        val orphanDid = "04ebe2624d12c5ef31614994ee26b9c4"
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        val freshDid = "fresh-did-for-play-cid-1234567890"
+        storedCid = orphanCid
+        storedDid = orphanDid
+        every { mockPersistentState.deviceRegistrationTimestamp } returns 0L
+
+        script = { request ->
+            when (request.url.encodedPath) {
+                "/d/reg" -> okResponse(request, """{"did":"$freshDid"}""")
+                else -> error("unexpected path ${request.url.encodedPath}")
+            }
+        }
+
+        val purchase = PurchaseDetail(
+            productId = "standard.tier", planId = "standard.tier", productTitle = "",
+            state = 1, planTitle = "", purchaseToken = "tok-play", productType = "subs",
+            purchaseTime = "", purchaseTimeMillis = 0L, isAutoRenewing = true,
+            accountId = playCid, deviceId = "", payload = "", expiryTime = 0L,
+            status = 1, windowDays = 3, orderId = "GPA.1"
+        )
+        var registeredPair: Pair<String, String>? = null
+        var alertedCid: String? = null
+
+        client.ensureDeviceRegistration(
+            primaryPurchase = purchase,
+            refreshIntervalMs = 60_000L,
+            onDeviceNotRegistered = { alertedCid = it },
+            register = { acc, dev, _ -> registeredPair = acc to dev }
+        )
+
+        check(alertedCid == null) { "auto-rebind succeeded so must not alert, got $alertedCid" }
+        check(registeredPair == playCid to freshDid) {
+            "expected registration with ($playCid, $freshDid), got $registeredPair"
+        }
+        check(capturedRequests.none { it.path == "/d/acc" }) { "must not mint a new CID" }
+        val regReq = capturedRequests.single { it.path == "/d/reg" }
+        check(regReq.cidHeader == playCid) { "expected /d/reg cid=$playCid, got ${regReq.cidHeader}" }
+        check(regReq.didHeader == null) { "must not send stale orphan did header, got ${regReq.didHeader}" }
+        check(storedCid == playCid && storedDid == freshDid) {
+            "store must hold rebound pair, got ($storedCid, $storedDid)"
+        }
+    }
+
+    @Test
+    fun `ensureDeviceRegistration restores previous pair and alerts when auto-rebind fails`() = runTest {
+        val orphanCid = "27d1bdf001c553644492d4cbd45931f2d86c1a0f11837150d43f722d5236b7c9"
+        val orphanDid = "04ebe2624d12c5ef31614994ee26b9c4"
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        storedCid = orphanCid
+        storedDid = orphanDid
+        every { mockPersistentState.deviceRegistrationTimestamp } returns 0L
+
+        script = { request -> unauthorizedResponse(request) }
+
+        val purchase = PurchaseDetail(
+            productId = "standard.tier", planId = "standard.tier", productTitle = "",
+            state = 1, planTitle = "", purchaseToken = "tok-play", productType = "subs",
+            purchaseTime = "", purchaseTimeMillis = 0L, isAutoRenewing = true,
+            accountId = playCid, deviceId = "", payload = "", expiryTime = 0L,
+            status = 1, windowDays = 3, orderId = "GPA.1"
+        )
+        var alertedCid: String? = null
+        var registered = false
+
+        client.ensureDeviceRegistration(
+            primaryPurchase = purchase,
+            refreshIntervalMs = 60_000L,
+            onDeviceNotRegistered = { alertedCid = it },
+            register = { _, _, _ -> registered = true }
+        )
+
+        check(!registered) { "must not register when auto-rebind failed" }
+        check(alertedCid == playCid) { "must alert device-not-registered for $playCid, got $alertedCid" }
+        check(capturedRequests.map { it.path } == listOf("/d/reg")) {
+            "must attempt auto-rebind via /d/reg before alerting: ${capturedRequests.map { it.path }}"
+        }
+        check(capturedRequests.single().cidHeader == playCid) {
+            "auto-rebind /d/reg must target $playCid, got ${capturedRequests.single().cidHeader}"
+        }
+        check(capturedRequests.single().didHeader == null) {
+            "auto-rebind /d/reg must omit stale orphan didHeader"
+        }
+        check(storedCid == orphanCid && storedDid == orphanDid) {
+            "previous pair must be restored on failed auto-rebind, got ($storedCid, $storedDid)"
+        }
+    }
+
+    private fun assertBaseMeta(obj: com.google.gson.JsonObject) {
+        check(obj.get("model")?.asString == "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        check(obj.get("appVersion")?.asInt == 69)
+        check(obj.get("androidVersion")?.asString == Build.VERSION.RELEASE.orEmpty())
+        check(!obj.has("sdkInt") && !obj.has("deviceName"))
+    }
+
+    @Test
+    fun `createOrRegisterCid sends client and device meta with androidVersion and devicekind`() = runTest {
+        script = { request -> okResponse(request, """{"cid":"cid-meta","did":"did-meta"}""") }
+
+        check(client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD).isSuccess)
+        check(client.createOrRegisterCid(env = SecureIdentityStore.Env.TEST).isSuccess)
+        mockkObject(Utilities)
+        every { Utilities.isTvFlavour() } returns true
+        check(client.createOrRegisterCid(env = SecureIdentityStore.Env.PROD).isSuccess)
+
+        val expectedKinds = listOf("0", "0", "1")
+        check(capturedRequests.size == 3)
+        capturedRequests.forEachIndexed { idx, req ->
+            check(
+                req.path == "/d/acc" &&
+                    req.didHeader == null &&
+                    req.clientKindParam == "0" &&
+                    req.deviceKindParam == expectedKinds[idx]
+            )
+            val body = JsonParser.parseString(requireNotNull(req.bodyJson)).asJsonObject
+            check(body.keySet() == setOf("client", "device"))
+            assertBaseMeta(body.getAsJsonObject("client"))
+            assertBaseMeta(body.getAsJsonObject("device"))
+        }
+        val built = client.buildCustomerMeta()
+        check(built.getAsJsonObject("client") !== built.getAsJsonObject("device"))
+    }
+
+    @Test
+    fun `device registration sends wrapped device meta with optional purchasedProdId`() = runTest {
+        script = { request -> okResponse(request, """{"did":"did-meta-1"}""") }
+
+        check(client.createOrRegisterDid("cid-1", env = SecureIdentityStore.Env.PROD).isSuccess)
+        check(client.createOrRegisterDid("cid-1", env = SecureIdentityStore.Env.TEST).isSuccess)
+        check(client.registerDevice("cid-1", "did-1").isSuccess)
+        check(client.registerDeviceWithDeviceMeta("cid-1", "did-1").isSuccess)
+        check(client.registerDevice("cid-1", "did-1", client.buildDeviceMeta("standard.tier")).isSuccess)
+        mockkObject(Utilities)
+        every { Utilities.isTvFlavour() } returns true
+        check(client.createOrRegisterDid("cid-1", env = SecureIdentityStore.Env.PROD).isSuccess)
+
+        val expectedDeviceKinds = listOf("0", "0", "0", "0", "0", "1")
+        check(capturedRequests.size == 6)
+        capturedRequests.forEachIndexed { idx, req ->
+            check(
+                req.path == "/d/reg" &&
+                    req.clientKindParam == "0" &&
+                    req.deviceKindParam == expectedDeviceKinds[idx]
+            )
+            val body = JsonParser.parseString(requireNotNull(req.bodyJson)).asJsonObject
+            check(body.keySet() == setOf("device"))
+            val device = body.getAsJsonObject("device")
+            assertBaseMeta(device)
+            if (idx == 4) {
+                check(device.get("purchasedProdId")?.asString == "standard.tier")
+            } else {
+                check(!device.has("purchasedProdId"))
+            }
+        }
+        check(!client.buildDeviceMeta("   ").getAsJsonObject("device").has("purchasedProdId"))
     }
 }

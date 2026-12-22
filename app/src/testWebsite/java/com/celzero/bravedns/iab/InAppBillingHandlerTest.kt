@@ -150,7 +150,8 @@ class InAppBillingHandlerTest : KoinTest {
         every { mockPersistentState.iabEmptySubsFirstSeenTs } answers { firstSeenTsState }
         every { mockPersistentState.iabEmptySubsFirstSeenTs = any() } answers { firstSeenTsState = firstArg() }
         setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 0)
-        setPrivateField(InAppBillingHandler, "consecutiveEmptyInAppQueries", 0)
+        setPrivateField(InAppBillingHandler, "lastAutoRebindFailureAtMs", 0L)
+        setPrivateField(InAppBillingHandler, "initialFetchJob", null)
         // isInitialized is an AtomicBoolean; reset its value rather than replacing the field.
         @Suppress("UNCHECKED_CAST")
         val initFlag = getPrivateField<java.util.concurrent.atomic.AtomicBoolean>(InAppBillingHandler, "isInitialized")
@@ -363,6 +364,57 @@ class InAppBillingHandlerTest : KoinTest {
     }
 
     @Test
+    fun `getStoredDeviceIdForCid delegates strictly read-only without resolveIdentity`() = runTest {
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        coEvery { mockBillingBackendClient.getDeviceIdForCid(playCid) } returns ""
+
+        val did = InAppBillingHandler.getStoredDeviceIdForCid(playCid)
+
+        assertEquals("", did)
+        coVerify(exactly = 1) { mockBillingBackendClient.getDeviceIdForCid(playCid) }
+        coVerify(exactly = 0) { mockBillingBackendClient.resolveIdentity() }
+    }
+
+    @Test
+    fun `inline PurchaseDetail builders never call resolveIdentity on empty store`() = runTest {
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        coEvery { mockBillingBackendClient.getDeviceIdForCid(playCid) } returns ""
+
+        val subsPurchase = mockMockPurchase(InAppBillingHandler.STD_PRODUCT_ID, token = "tok-subs-1").apply {
+            every { accountIdentifiers?.obfuscatedAccountId } returns playCid
+            every { purchaseTime } returns System.currentTimeMillis()
+            every { isAutoRenewing } returns true
+            every { developerPayload } returns ""
+            every { orderId } returns "GPA.SUBS"
+        }
+        val inAppPurchase = mockMockPurchase(InAppBillingHandler.ONE_TIME_PRODUCT_2YRS, token = "tok-inapp-1").apply {
+            every { accountIdentifiers?.obfuscatedAccountId } returns playCid
+            every { purchaseTime } returns System.currentTimeMillis()
+            every { isAutoRenewing } returns false
+            every { developerPayload } returns ""
+            every { orderId } returns "GPA.INAPP"
+        }
+
+        suspend fun callInlineBuilder(name: String, purchase: Purchase): Any? =
+            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn { cont ->
+                InAppBillingHandler::class.java
+                    .getDeclaredMethod(name, Purchase::class.java, Continuation::class.java)
+                    .apply { isAccessible = true }
+                    .invoke(InAppBillingHandler, purchase, cont)
+            }
+
+        val subsDetail = callInlineBuilder("buildSubsPurchaseDetailInline", subsPurchase) as PurchaseDetail
+        val inAppDetail = callInlineBuilder("buildInAppPurchaseDetailInline", inAppPurchase) as PurchaseDetail?
+        val fallbackDetail = callInlineBuilder("buildFallbackPurchaseDetail", subsPurchase) as PurchaseDetail
+
+        assertEquals("", subsDetail.deviceId)
+        assertNotNull(inAppDetail)
+        assertEquals("", inAppDetail?.deviceId)
+        assertEquals("", fallbackDetail.deviceId)
+        coVerify(exactly = 0) { mockBillingBackendClient.resolveIdentity() }
+    }
+
+    @Test
     fun `did mint failure alerts only for definitive server errors`() {
         // Transport blanks and 5xx are transient: silent retry, no user alert.
         assertFalse(InAppBillingHandler.isDefinitiveDidFailure(-1))
@@ -400,7 +452,7 @@ class InAppBillingHandlerTest : KoinTest {
     @Test
     fun `resolveDidForServerCalls background failure stays silent`() = runTest {
         InAppBillingHandler.serverApiErrorLiveData.value = null
-        coEvery { mockBillingBackendClient.reconcileDidForCid("cid-silent") } returns DidResult.error(-2)
+        coEvery { mockBillingBackendClient.reconcileDidForCid("cid-silent") } returns DidResult.error(403)
 
         val did = InAppBillingHandler.resolveDidForServerCalls("cid-silent", "test", surfacing = false)
 
@@ -429,7 +481,7 @@ class InAppBillingHandlerTest : KoinTest {
     @Test
     fun `resolveDidForServerCalls surfacing posts device-not-registered for definitive failure`() = runTest {
         InAppBillingHandler.serverApiErrorLiveData.value = null
-        coEvery { mockBillingBackendClient.reconcileDidForCid("cid-loud") } returns DidResult.error(-2)
+        coEvery { mockBillingBackendClient.reconcileDidForCid("cid-loud") } returns DidResult.error(403)
 
         val did = InAppBillingHandler.resolveDidForServerCalls("cid-loud", "test", surfacing = true)
 
@@ -438,6 +490,42 @@ class InAppBillingHandlerTest : KoinTest {
         val posted = InAppBillingHandler.serverApiErrorLiveData.value
         assertTrue(posted is ServerApiError.DeviceNotRegistered)
         assertEquals("cid-loud", (posted as ServerApiError.DeviceNotRegistered).entitlementCid)
+    }
+
+    @Test
+    fun `resolveDidForServerCalls auto-rebinds on DID_REBIND_REFUSED and returns fresh did`() = runTest {
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        InAppBillingHandler.serverApiErrorLiveData.value =
+            ServerApiError.DeviceNotRegistered(playCid, "27d1bdf0", "")
+        coEvery { mockBillingBackendClient.reconcileDidForCid(playCid) } returns
+            DidResult.error(BillingBackendClient.DID_REBIND_REFUSED)
+        coEvery { mockBillingBackendClient.resetAndClaimIdentityResult(playCid) } returns
+            DidResult("did-rebound-fresh")
+
+        val did = InAppBillingHandler.resolveDidForServerCalls(playCid, "processRpnPurchase", surfacing = false)
+
+        assertEquals("did-rebound-fresh", did)
+        coVerify(exactly = 1) { mockBillingBackendClient.resetAndClaimIdentityResult(playCid) }
+        assertNull(InAppBillingHandler.serverApiErrorLiveData.value)
+    }
+
+    @Test
+    fun `resolveDidForServerCalls posts DeviceNotRegistered when DID_REBIND_REFUSED auto-rebind fails`() = runTest {
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        InAppBillingHandler.serverApiErrorLiveData.value = null
+        coEvery { mockBillingBackendClient.reconcileDidForCid(playCid) } returns
+            DidResult.error(BillingBackendClient.DID_REBIND_REFUSED)
+        coEvery { mockBillingBackendClient.resetAndClaimIdentityResult(playCid) } returns
+            DidResult.error(403)
+
+        val did = InAppBillingHandler.resolveDidForServerCalls(playCid, "processRpnPurchase", surfacing = false)
+
+        assertNull(did)
+        coVerify(exactly = 1) { mockBillingBackendClient.resetAndClaimIdentityResult(playCid) }
+        awaitUntil { InAppBillingHandler.serverApiErrorLiveData.value is ServerApiError.DeviceNotRegistered }
+        val posted = InAppBillingHandler.serverApiErrorLiveData.value
+        assertTrue(posted is ServerApiError.DeviceNotRegistered)
+        assertEquals(playCid, (posted as ServerApiError.DeviceNotRegistered).entitlementCid)
     }
 
     // =========================================================================
@@ -2909,6 +2997,9 @@ class InAppBillingHandlerTest : KoinTest {
         every { p.purchaseToken } returns token
         every { p.purchaseState } returns Purchase.PurchaseState.PURCHASED
         every { p.accountIdentifiers?.obfuscatedAccountId } returns "acc-1"
+        every { p.purchaseTime } returns 0L
+        every { p.orderId } returns ""
+        every { p.isAutoRenewing } returns true
         return p
     }
 

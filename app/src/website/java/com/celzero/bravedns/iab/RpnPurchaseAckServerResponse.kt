@@ -272,8 +272,15 @@ data class ResponseErr(
                 error.equals("purchase expired", ignoreCase = true))
 
     override fun toString(): String =
-        "PlayErr(http=$httpCode, error='$error', state=$state, status=$status, sku=$sku, ray=$ray)"
+        "PlayErr(http=$httpCode, error='$error', details=$details, cid=${redactPrefix(cid)}, sku=$sku, " +
+            "purchaseId=${redactPrefix(purchaseId)}, orderId=$orderId, state=$state, status=$status, " +
+            "test=$test, expiry=$expiry, start=$start, windowDays=$windowDays, " +
+            "allProducts=$allProducts, unconsumedProducts=$unconsumedProducts, " +
+            "linkedPurchaseId=${redactPrefix(linkedPurchaseId)}, ray=$ray)"
 }
+
+private fun redactPrefix(value: String?): String? =
+    value?.let { if (it.length > 8) "${it.take(8)}..." else it }
 
 /** Returns the string value for [key], or null if missing, JSON null, or empty. */
 private fun JSONObject.optStringOrNull(key: String): String? =

@@ -66,17 +66,14 @@ interface IBillingServerApiTest {
 
     /*
       * Register or resolve a customer account with the server (test path).
-      * URL shape: /d/acc?test=<value>
+      * URL shape: /d/acc?vcode=<int>&clientkind=0&devicekind=<0|1>&test=<value>
       *
       * Headers:
       *   x-rethink-app-cid: <existing account id, or absent for new accounts>
       *   x-rethink-app-did: <existing device id,  or absent for new devices>
       *
-      * Request body (JSON):
-      *   {
-      *     "model":      "Manufacturer Model",
-      *     "appVersion": <int>
-      *   }
+      * Request body (JSON): {"client": {...}, "device": {...}} with model,
+      * appVersion, and androidVersion.
       *
       * Response (JSON):
       * {
@@ -95,6 +92,8 @@ interface IBillingServerApiTest {
         @Header("x-rethink-app-cid") accountId: String?,
         @Header("x-rethink-app-did") deviceId: String?,
         @Query("vcode") vcode: String,
+        @Query("clientkind") clientKind: Int = 0,
+        @Query("devicekind") deviceKind: Int,
         @Query("test") test: String,
         @Body meta: JsonObject
     ): Response<JsonObject?>?
@@ -102,7 +101,7 @@ interface IBillingServerApiTest {
 
     /*
       * Register a device with the given account ID (test path).
-      * URL shape: /d/reg?test=<value>
+      * URL shape: /d/reg?vcode=<int>&clientkind=0&devicekind=<0|1>&test=<value>
       *
       * Headers:
       *   x-rethink-app-cid: <account id>         (required; non-blank)
@@ -123,6 +122,8 @@ interface IBillingServerApiTest {
         @Header("x-rethink-app-cid") accountId: String,
         @Header("x-rethink-app-did") deviceId: String?,
         @Query("vcode") vcode: String,
+        @Query("clientkind") clientKind: Int = 0,
+        @Query("devicekind") deviceKind: Int,
         @Query("test") test: String,
         @Body meta: JsonObject? = null
     ): Response<JsonObject?>?

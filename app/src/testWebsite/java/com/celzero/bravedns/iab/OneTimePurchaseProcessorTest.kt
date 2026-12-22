@@ -245,6 +245,23 @@ class OneTimePurchaseProcessorTest {
     }
 
     @Test
+    fun `unconfirmed five year purchase at year 2_5 is not expired while offline`() = runBlocking {
+        val now = System.currentTimeMillis()
+        val purchaseTime = now - (2L * 365L + 180L) * 24 * 60 * 60 * 1000L
+        val token = "token-unconfirmed-5y-offline"
+        val processor = processor(
+            cachedPlanId = "proxy-yearly-2",
+            fetchOrder = { _, _ -> null },
+            validatePayload = { it }
+        )
+
+        val detail = processor.buildPurchaseDetail(mockPurchase(token, "cid-1", purchaseTime))
+
+        assertNotNull("Expected unconfirmed 5Y purchase to survive year 2.5 when server is offline", detail)
+        assertEquals(token, detail?.purchaseToken)
+    }
+
+    @Test
     fun `onPurchaseSucceeded fires after paymentSuccessful on acknowledged and server-acked paths`() = runBlocking {
         val now = System.currentTimeMillis()
         val machine = mockk<SubscriptionStateMachineV2>(relaxed = true)
