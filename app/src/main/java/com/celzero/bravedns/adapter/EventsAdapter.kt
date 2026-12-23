@@ -93,6 +93,7 @@ class EventsAdapter(private val context: Context) :
 
             // Handle details
             if (!event.details.isNullOrBlank()) {
+                binding.expandIcon.visibility = View.VISIBLE
                 binding.detailsText.text = event.details
                 // Make card clickable to expand
                 binding.root.setOnClickListener {

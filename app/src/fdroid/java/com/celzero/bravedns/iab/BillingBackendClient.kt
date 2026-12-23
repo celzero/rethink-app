@@ -31,6 +31,9 @@ class BillingBackendClient(
     companion object {
         @Suppress("UNUSED_PRIVATE_PROPERTY")
         private const val TAG = "BillingBackendClient(stub)"
+        internal const val ACK_MARKER_UNAUTHORIZED = "Unauthorized: 401"
+        internal const val ACK_MARKER_CONFLICT = "Conflict: 409"
+        internal const val DID_REBIND_REFUSED = -2
     }
 
     suspend fun getAccountId(): String = ""
@@ -85,6 +88,13 @@ class BillingBackendClient(
         @Suppress("UNUSED_PARAMETER") accountId: String,
         @Suppress("UNUSED_PARAMETER") deviceId: String
     ): RegisterDeviceResult = RegisterDeviceResult.Failure(0, "Not supported in F-Droid build")
+
+    suspend fun acknowledgePurchase(
+        @Suppress("UNUSED_PARAMETER") accountId: String,
+        @Suppress("UNUSED_PARAMETER") deviceId: String,
+        @Suppress("UNUSED_PARAMETER") purchaseToken: String,
+        @Suppress("UNUSED_PARAMETER") productType: String
+    ): Pair<Boolean, String> = Pair(false, "Not supported in F-Droid build")
 
     suspend fun queryEntitlement(
         @Suppress("UNUSED_PARAMETER") accountId: String,

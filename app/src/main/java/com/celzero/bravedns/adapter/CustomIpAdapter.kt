@@ -608,7 +608,6 @@ class CustomIpAdapter(private val context: Context, private val type: CustomRule
         }
 
         dBind.daciCancelBtn.setOnClickListener { dialog.dismiss() }
-        dialog.show()
     }
 
     private fun handleIp(
@@ -629,7 +628,10 @@ class CustomIpAdapter(private val context: Context, private val type: CustomRule
                 port = ipPair.second
             }
 
-            if (ip == null || ipString.isEmpty()) {
+            if (ip == null ||
+                ipString.isEmpty() ||
+                !IpRulesManager.isValidExplicitPort(ipString, port ?: 0)
+            ) {
                 dBind.daciFailureTextView.text =
                     context.getString(R.string.ci_dialog_error_invalid_ip)
                 dBind.daciFailureTextView.visibility = View.VISIBLE
@@ -662,7 +664,7 @@ class CustomIpAdapter(private val context: Context, private val type: CustomRule
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Custom IP", EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Custom IP", EventSource.UI, true, details)
     }
 
     private suspend fun ioCtx(f: suspend () -> Unit) {

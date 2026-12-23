@@ -128,13 +128,6 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!--
-        Import FAB — DEBUG builds only.
-        Visibility is set to GONE here; CustomIpFragment shows it at runtime
-        only when BuildConfig.DEBUG / RethinkDnsApplication.DEBUG is true.
-        This prevents the button from being reachable in release builds
-        even if the layout resource is included.
-    -->
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/cip_import_fab"
         android:layout_width="wrap_content"
@@ -144,7 +137,7 @@
         android:clickable="true"
         android:focusable="true"
         android:padding="10dp"
-        android:contentDescription="@string/import_rules_fab_desc"
+        android:contentDescription="@string/lbl_import"
         android:src="@drawable/ic_import_conf"
         android:visibility="gone"
         app:fabSize="mini"

@@ -98,6 +98,8 @@ class TcpProxyMainActivity : BaseActivity(R.layout.activity_tcp_proxy) {
         b.tcpProxySwitch.setOnCheckedChangeListener { _, checked ->
             io {
                 val isActive = true
+                ProxyManager.ensureLoaded()
+                val apps = ProxyManager.isAnyAppSelected(ProxyManager.ID_TCP_BASE)
                 uiCtx {
                     if (checked && isActive) {
                         b.tcpProxySwitch.isChecked = false
@@ -108,8 +110,6 @@ class TcpProxyMainActivity : BaseActivity(R.layout.activity_tcp_proxy) {
                         )
                         return@uiCtx
                     }
-
-                    val apps = ProxyManager.isAnyAppSelected(ProxyManager.ID_TCP_BASE)
 
                     if (!apps) {
                         Utilities.showToastUiCentered(

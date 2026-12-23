@@ -21,6 +21,9 @@ import androidx.lifecycle.MutableLiveData
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.DnsCryptRelayEndpoint
+import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServicePortPair
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.ui.activity.AntiCensorshipActivity
 import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet
@@ -57,8 +60,13 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val LOCAL_BLOCK_LIST_UPDATE = "local_block_list_downloaded_time"
         const val PROXY_TYPE = "proxy_proxytype"
         const val CUSTOM_SOCKS5_ENABLED = "proxy_custom_socks5_enabled"
+        const val CUSTOM_HTTP_ENABLED = "proxy_custom_http_enabled"
+        const val ORBOT_ENABLED = "proxy_orbot_enabled"
+        const val ORBOT_PROXY_TYPE = "proxy_orbot_type"
         const val NETWORK = "add_all_networks_to_vpn"
         const val NOTIFICATION_ACTION = "notification_action"
+        const val SHOW_NOTIFICATION_TRAFFIC_STATS = "show_notification_traffic_stats"
+        const val LOCAL_LOGS = "local_logs"
         const val DNS_CHANGE = "connected_dns_name"
         const val INTERNET_PROTOCOL = "internet_protocol"
         const val PROTOCOL_TRANSLATION = "protocol_translation"
@@ -68,11 +76,18 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         const val PCAP_START_TIME = "pcap_start_time"
         const val REMOTE_BLOCKLIST_UPDATE = "remote_block_list_downloaded_time"
         const val DNS_ALG = "dns_alg"
+        const val SPLIT_DNS = "split_dns"
+        const val PROXY_DNS = "proxy_dns"
+        const val BLOCK_FREE_DNS_MODE = "block_free_dns_mode"
+        const val APP_TRIGGER_PACKAGES = "app_trigger_packages"
+        const val DNS_TASKER_AUTOMATION_ENABLED = "dns_tasker_automation_enabled"
         const val APP_VERSION = "app_version"
         const val PRIVATE_IPS = "private_ips"
+        const val EXCLUDE_CARRIER_IPS = "exclude_carrier_ips"
         const val RETHINK_IN_RETHINK = "route_rethink_in_rethink"
         const val PREVENT_DNS_LEAKS = "prevent_dns_leaks"
         const val CONNECTIVITY_CHECKS = "connectivity_check"
+        const val PERFORM_AUTO_NETWORK_CONNECTIVITY_CHECKS = "perform_auto_network_connectivity_checks"
         const val NOTIFICATION_PERMISSION = "notification_permission_request"
         const val EXCLUDE_APPS_IN_PROXY = "exclude_apps_in_proxy"
         const val BIOMETRIC_AUTH = "biometric_authentication"
@@ -106,6 +121,15 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         // CSV of DnsMode.tunType values selected in the multi-select DNS filter UI
         // e.g. "default", "privacy,family", "privacy,family,security"
         const val RPN_DNS_TUN_TYPES = "rpn_dns_tun_types"
+
+        // debug-only remote service (connect a laptop) listener settings
+        const val REMOTE_SVC_SOCKS5_PORT = "remote_svc_socks5_port"
+        const val REMOTE_SVC_SOCKS5_USER = "remote_svc_socks5_user"
+        const val REMOTE_SVC_SOCKS5_PASSWORD = "remote_svc_socks5_password"
+        const val REMOTE_SVC_HTTP_PORT = "remote_svc_http_port"
+        const val REMOTE_SVC_HTTP_USER = "remote_svc_http_user"
+        const val REMOTE_SVC_HTTP_PASSWORD = "remote_svc_http_password"
+        const val REMOTE_SVC_SERVER_PORTS = "remote_svc_server_ports"
 
         // -1 = no override; other values = ProtoTranslationMode.id override
         const val ADV_SETTINGS_FORCE_PT_MODE_ID = "adv_setting_force_pt_mode_id"
@@ -162,8 +186,11 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // One among AppConfig.BraveMode enum; 2's default, which is BraveMode.DNS_FIREWAL
     var braveMode by intPref("brave_mode").withDefault<Int>(AppConfig.BraveMode.DNS_FIREWALL.mode)
 
+    // Default duration (in minutes) when pausing protection directly from Home
+    var pauseDurationMinutes by intPref("pause_duration_minutes").withDefault<Int>(15)
+
     // enable / disable logging dns and tcp/udp connections to db
-    var logsEnabled by booleanPref("local_logs").withDefault<Boolean>(true)
+    var logsEnabled by booleanPref(LOCAL_LOGS).withDefault<Boolean>(true)
 
     // the last-set app version; useful to detect an update where the current
     // app version is going to be greater than the one stored, and so, update flow
@@ -209,6 +236,126 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // user set http proxy ip / hostname
     var httpProxyHostAddress by
         stringPref("http_proxy_ipaddress").withDefault<String>("http://127.0.0.1:8118")
+
+    // debug-only remote service listener settings; port 0 lets go pick a free port
+    var remoteSvcSocks5Port by intPref(REMOTE_SVC_SOCKS5_PORT).withDefault<Int>(RemoteServiceConfig.AUTO_PORT)
+    var remoteSvcSocks5User by stringPref(REMOTE_SVC_SOCKS5_USER).withDefault<String>("")
+    var remoteSvcSocks5Password by stringPref(REMOTE_SVC_SOCKS5_PASSWORD).withDefault<String>("")
+    var remoteSvcHttpPort by intPref(REMOTE_SVC_HTTP_PORT).withDefault<Int>(RemoteServiceConfig.AUTO_PORT)
+    var remoteSvcHttpUser by stringPref(REMOTE_SVC_HTTP_USER).withDefault<String>("")
+    var remoteSvcHttpPassword by stringPref(REMOTE_SVC_HTTP_PASSWORD).withDefault<String>("")
+    var remoteSvcServerPortsJson by stringPref(REMOTE_SVC_SERVER_PORTS).withDefault<String>("")
+
+    fun getRemoteServiceGlobalUser(): String {
+        if (remoteSvcSocks5User.isNotBlank() && remoteSvcSocks5Password.isNotBlank()) {
+            return remoteSvcSocks5User.trim()
+        }
+        if (remoteSvcHttpUser.isNotBlank() && remoteSvcHttpPassword.isNotBlank()) {
+            return remoteSvcHttpUser.trim()
+        }
+        return ""
+    }
+
+    fun getRemoteServiceGlobalPassword(): String {
+        if (remoteSvcSocks5User.isNotBlank() && remoteSvcSocks5Password.isNotBlank()) {
+            return remoteSvcSocks5Password
+        }
+        if (remoteSvcHttpUser.isNotBlank() && remoteSvcHttpPassword.isNotBlank()) {
+            return remoteSvcHttpPassword
+        }
+        return ""
+    }
+
+    fun hasRemoteServiceGlobalAuth(): Boolean {
+        return getRemoteServiceGlobalUser().isNotBlank() &&
+            getRemoteServiceGlobalPassword().isNotBlank()
+    }
+
+    fun setRemoteServiceGlobalAuth(user: String, password: String) {
+        val trimmedUser = user.trim()
+        val effectiveUser = if (trimmedUser.isNotEmpty() && password.isNotBlank()) trimmedUser else ""
+        val effectivePass = if (effectiveUser.isNotEmpty()) password else ""
+        remoteSvcSocks5User = effectiveUser
+        remoteSvcSocks5Password = effectivePass
+        remoteSvcHttpUser = effectiveUser
+        remoteSvcHttpPassword = effectivePass
+    }
+
+    fun getRemoteServicePort(
+        serverKey: String,
+        type: GoVpnAdapter.RemoteServiceType
+    ): Int {
+        return RemoteServiceConfig.configuredPort(
+            serverKey = serverKey,
+            type = type,
+            autoSocks5Port = remoteSvcSocks5Port,
+            autoHttpPort = remoteSvcHttpPort,
+            serverPortsJson = remoteSvcServerPortsJson
+        )
+    }
+
+    fun getAllRemoteServicePorts(): Map<String, RemoteServicePortPair> {
+        val map = linkedMapOf<String, RemoteServicePortPair>()
+        map[RemoteServiceConfig.AUTO_KEY] = RemoteServicePortPair(
+            socks5Port = remoteSvcSocks5Port,
+            httpPort = remoteSvcHttpPort
+        )
+        map.putAll(RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson))
+        return map
+    }
+
+    fun setRemoteServicePorts(
+        serverKey: String,
+        socks5Port: Int,
+        httpPort: Int
+    ) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == RemoteServiceConfig.AUTO_KEY) {
+            remoteSvcSocks5Port = socks5Port
+            remoteSvcHttpPort = httpPort
+            return
+        }
+        val map = RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson).toMutableMap()
+        val matchingKeys = map.keys.filter { it.equals(norm, ignoreCase = true) }
+        matchingKeys.forEach { map.remove(it) }
+        val pair = RemoteServicePortPair(socks5Port = socks5Port, httpPort = httpPort)
+        if (!pair.isAllAuto) {
+            map[norm] = pair
+        }
+        remoteSvcServerPortsJson = RemoteServiceConfig.encodeServerPortsJson(map)
+    }
+
+    fun removeRemoteServicePorts(serverKey: String) {
+        val norm = RemoteServiceConfig.normalizeServerKey(serverKey)
+        if (norm == RemoteServiceConfig.AUTO_KEY) return
+        val map = RemoteServiceConfig.parseServerPortsJson(remoteSvcServerPortsJson).toMutableMap()
+        val matchingKeys = map.keys.filter { it.equals(norm, ignoreCase = true) }
+        if (matchingKeys.isNotEmpty()) {
+            matchingKeys.forEach { map.remove(it) }
+            remoteSvcServerPortsJson = RemoteServiceConfig.encodeServerPortsJson(map)
+        }
+    }
+
+    fun clearNonAutoRemoteServicePorts() {
+        remoteSvcServerPortsJson = ""
+    }
+
+    fun buildRemoteServiceConfig(
+        serverKey: String,
+        type: GoVpnAdapter.RemoteServiceType
+    ): RemoteServiceConfig? {
+        val hasHalfSocksAuth = remoteSvcSocks5User.isNotBlank() != remoteSvcSocks5Password.isNotBlank()
+        val hasHalfHttpAuth = remoteSvcHttpUser.isNotBlank() != remoteSvcHttpPassword.isNotBlank()
+        if (!hasRemoteServiceGlobalAuth() && (hasHalfSocksAuth || hasHalfHttpAuth)) {
+            return null
+        }
+        val config = RemoteServiceConfig(
+            port = getRemoteServicePort(serverKey, type),
+            userName = getRemoteServiceGlobalUser(),
+            password = getRemoteServiceGlobalPassword()
+        )
+        return if (config.isValid) config else null
+    }
 
     // whether the apps can bypass the tunnel on-demand
     // default: true for play store flavor
@@ -258,12 +405,36 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // alongside wireguard (or any other provider); see AppConfig#isCustomSocks5Enabled
     var customSocks5Enabled by booleanPref(CUSTOM_SOCKS5_ENABLED).withDefault<Boolean>(false)
 
-    // simple mode: custom socks5 takes every app no wireguard config routes, instead of only
-    // the apps picked for it (advanced mode)
+    // when true, custom socks5 routes all apps alongside any other active proxies
     var customSocks5AllApps by booleanPref("proxy_custom_socks5_all_apps").withDefault<Boolean>(false)
 
     // set once the legacy CUSTOM/SOCKS5 provider state has been moved to customSocks5Enabled
     var customSocks5Migrated by booleanPref("proxy_custom_socks5_migrated").withDefault<Boolean>(false)
+
+    // custom http is tracked apart from proxyProvider/proxyType so it can run alongside all other proxies
+    var customHttpEnabled by booleanPref(CUSTOM_HTTP_ENABLED).withDefault<Boolean>(false)
+
+    // when true, custom http routes all apps alongside any other active proxies
+    var customHttpAllApps by booleanPref("proxy_custom_http_all_apps").withDefault<Boolean>(false)
+
+    // comma-separated per-profile custom proxy IDs (e.g. "S51,HTTP2") with route-all-apps enabled
+    var customProxyAllAppsIds by stringPref("proxy_custom_all_apps_ids").withDefault<String>("")
+
+    // set once legacy per-protocol all-apps flags have been migrated into customProxyAllAppsIds
+    var customProxyAllAppsMigrated by booleanPref("proxy_custom_all_apps_migrated").withDefault<Boolean>(false)
+
+    // orbot is tracked apart from proxyProvider/proxyType so it can run alongside all other proxies
+    var orbotEnabled by booleanPref(ORBOT_ENABLED).withDefault<Boolean>(false)
+
+    // selected orbot mode (SOCKS5, HTTP, HTTP_SOCKS5, NONE)
+    var orbotProxyType by
+        stringPref(ORBOT_PROXY_TYPE).withDefault<String>(AppConfig.ProxyType.NONE.name)
+
+    // wireguard active state persisted independently of proxyProvider/proxyType
+    var wireguardEnabled by booleanPref("proxy_wireguard_enabled").withDefault<Boolean>(false)
+
+    // set once legacy WIREGUARD, CUSTOM/HTTP, and ORBOT provider states have been migrated
+    var multiProxyMigrated by booleanPref("proxy_multi_migrated").withDefault<Boolean>(false)
 
     // the last collected app exit info's timestamp
     var lastAppExitInfoTimestamp by longPref("prev_trace_timestamp").withDefault<Long>(INIT_TIME_MS)
@@ -345,6 +516,10 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // make notification persistent (Android 13 and above), default false
     var persistentNotification by booleanPref("persistent_notification").withDefault<Boolean>(false)
 
+    // show traffic and blocked activity summary in the ongoing VPN notification
+    var showNotificationTrafficStats by
+        booleanPref(SHOW_NOTIFICATION_TRAFFIC_STATS).withDefault<Boolean>(true)
+
     // biometric authentication TODO: remove this
     var biometricAuth by booleanPref("biometric_authentication").withDefault<Boolean>(false)
 
@@ -372,6 +547,9 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // private ips, default false (route private ips to tunnel)
     var privateIps by booleanPref("private_ips").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
 
+    // do not route the sim carrier's wi-fi calling ip ranges, on by default only on play-store builds
+    var excludeCarrierIps by booleanPref("exclude_carrier_ips").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
+
     // biometric last auth time
     var biometricAuthTime by longPref("biometric_auth_time").withDefault<Long>(INIT_TIME_MS)
 
@@ -395,7 +573,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         booleanPref("connectivity_check").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
 
     // proxy dns requests over proxy
-    var proxyDns by booleanPref("proxy_dns").withDefault<Boolean>(true)
+    var proxyDns by booleanPref(PROXY_DNS).withDefault<Boolean>(true)
 
     // exclude apps which are configured in proxy (socks5, http, dns proxy)
     var excludeAppsInProxy by booleanPref("exclude_apps_in_proxy").withDefault<Boolean>(true)
@@ -426,7 +604,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var tcpKeepAlive by booleanPref("tcp_keep_alive").withDefault<Boolean>(false)
 
     // enable split dns, default on Android R and above, as we can identify app which is sending dns
-    var splitDns by booleanPref("split_dns").withDefault<Boolean>(isAtleastR())
+    var splitDns by booleanPref(SPLIT_DNS).withDefault<Boolean>(isAtleastR())
 
     // use system dns for undelegatedDomains
     var useSystemDnsForUndelegatedDomains by booleanPref("use_system_dns_for_undelegated_domains").withDefault<Boolean>(false)
@@ -453,13 +631,16 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var downloadIpInfo by booleanPref("download_ip_info").withDefault<Boolean>(Utilities.isPlayStoreFlavour())
 
     // user setting to allow only added packages can trigger the app
-    var appTriggerPackages by stringPref("app_trigger_packages").withDefault<String>("")
+    var appTriggerPackages by stringPref(APP_TRIGGER_PACKAGES).withDefault<String>("")
 
     // external automation for wireguard related actions (via broadcasts)
     var wgTaskerAutomationEnabled by booleanPref("wg_tasker_automation_enabled").withDefault<Boolean>(false)
 
+    // external automation for dns related actions (via broadcasts)
+    var dnsTaskerAutomationEnabled by booleanPref(DNS_TASKER_AUTOMATION_ENABLED).withDefault<Boolean>(false)
+
     // perform auto or manual network connectivity checks
-    var performAutoNetworkConnectivityChecks by booleanPref("perform_auto_network_connectivity_checks").withDefault<Boolean>(true)
+    var performAutoNetworkConnectivityChecks by booleanPref(PERFORM_AUTO_NETWORK_CONNECTIVITY_CHECKS).withDefault<Boolean>(true)
 
     // stall on no network
     // TODO: add routes as normal but do not send fd to netstack
@@ -479,7 +660,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // DNS bypass mode for block-free DNS: 1=fallback, 2=global, 3=auto
     // Default is FALLBACK on Android < 11 (API < 30), AUTO on Android 11+
-    var blockFreeDnsMode by intPref("block_free_dns_mode").withDefault<Int>(
+    var blockFreeDnsMode by intPref(BLOCK_FREE_DNS_MODE).withDefault<Int>(
         if (isAtleastR()) BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.AUTO.mode
         else BlockFreeDnsModeBottomSheet.BlockFreeDnsMode.FALLBACK.mode)
 
@@ -679,51 +860,44 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     }
 
     fun updateProxyStatus(): MutableLiveData<Int> {
-        var status =
-            when (AppConfig.ProxyProvider.getProxyProvider(proxyProvider)) {
-                AppConfig.ProxyProvider.WIREGUARD -> {
-                    R.string.lbl_wireguard
-                }
-                AppConfig.ProxyProvider.ORBOT -> {
-                    R.string.orbot
-                }
-                AppConfig.ProxyProvider.TCP -> {
-                    R.string.orbot_socks5
-                }
-                AppConfig.ProxyProvider.CUSTOM -> {
-                    val type = AppConfig.ProxyType.of(proxyType)
-                    when (type) {
-                        AppConfig.ProxyType.SOCKS5 -> {
-                            R.string.lbl_socks5
-                        }
-                        AppConfig.ProxyType.HTTP -> {
-                            R.string.lbl_http
-                        }
-                        else -> {
-                            R.string.lbl_http_socks5
-                        }
-                    }
-                }
-                else -> {
-                    -1
-                }
+        val wgOn =
+            wireguardEnabled ||
+                WireguardManager.isAnyWgActive() ||
+                AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.WIREGUARD
+        val s5On =
+            customSocks5Enabled ||
+                (AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.CUSTOM &&
+                    AppConfig.ProxyType.of(proxyType).isSocks5Enabled())
+        val httpOn =
+            customHttpEnabled ||
+                (AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.CUSTOM &&
+                    AppConfig.ProxyType.of(proxyType).isProxyTypeHasHttp())
+        val orbotOn =
+            orbotEnabled ||
+                AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                    AppConfig.ProxyProvider.ORBOT
+        val tcpOn =
+            AppConfig.ProxyProvider.getProxyProvider(proxyProvider) ==
+                AppConfig.ProxyProvider.TCP
+        val rpnOn = RpnProxyManager.isRpnActive()
+
+        val activeCount = listOf(wgOn, s5On, httpOn, orbotOn, tcpOn, rpnOn).count { it }
+        val status =
+            when {
+                activeCount == 0 -> -1
+                activeCount == 1 && wgOn -> R.string.lbl_wireguard
+                activeCount == 1 && s5On -> R.string.lbl_socks5
+                activeCount == 1 && httpOn -> R.string.lbl_http
+                activeCount == 1 && orbotOn -> R.string.orbot
+                activeCount == 1 && tcpOn -> R.string.orbot_socks5
+                activeCount == 1 && rpnOn -> R.string.rpn_title
+                activeCount == 2 && wgOn && s5On -> R.string.lbl_wireguard_socks5
+                activeCount == 2 && httpOn && s5On -> R.string.lbl_http_socks5
+                else -> R.string.settings_proxy_header
             }
-        // custom socks5 runs independent of the provider slot, so fold it into the label
-        if (customSocks5Enabled) {
-            status =
-                when (status) {
-                    -1 -> R.string.lbl_socks5
-                    R.string.lbl_wireguard -> R.string.lbl_wireguard_socks5
-                    R.string.lbl_http -> R.string.lbl_http_socks5
-                    else -> status
-                }
-        }
-        // work around for now to check RPN proxy as well
-        if (status == -1) {
-            if (RpnProxyManager.isRpnActive()) {
-                status = R.string.rpn_title
-            }
-        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             proxyStatus.value = status
         } else {
@@ -927,6 +1101,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         useMultipleNetworks = false
         // flavour dependent: on by default only on play-store builds
         privateIps = Utilities.isPlayStoreFlavour()
+        excludeCarrierIps = Utilities.isPlayStoreFlavour()
         excludeAppsInProxy = true
         protocolTranslationType = false
         treatOnlyMobileNetworkAsMetered = false

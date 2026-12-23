@@ -515,19 +515,6 @@ class OneWgConfigAdapter(private val context: Context, private val listener: Dns
                 return
             }
 
-            if (WireguardManager.isSocks5AllAppsOn()) {
-                Logger.i(LOG_TAG_PROXY, "socks5 routes all apps, cannot enable one-wg")
-                uiCtx {
-                    b.oneWgCheck.isChecked = false
-                    Utilities.showToastUiCentered(
-                        context,
-                        context.getString(R.string.wireguard_socks5_all_apps_conflict),
-                        Toast.LENGTH_LONG
-                    )
-                }
-                return
-            }
-
             if (!WireguardManager.isValidConfig(config.id)) {
                 Logger.i(LOG_TAG_PROXY, "invalid WireGuard config")
                 uiCtx {
@@ -624,7 +611,7 @@ class OneWgConfigAdapter(private val context: Context, private val listener: Dns
     }
 
     private fun logEvent(msg: String, details: String) {
-        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, false, details)
+        eventLogger.log(EventType.PROXY_SWITCH, Severity.LOW, msg, EventSource.UI, true, details)
     }
 
     private suspend fun uiCtx(f: suspend () -> Unit) {

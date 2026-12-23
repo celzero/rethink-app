@@ -362,7 +362,7 @@ class AppDownloadManager(
         forceInApp: Boolean = false
     ): DownloadManagerStatus {
         // local blocklist available only in fdroid and website version
-        if (!Utilities.isWebsiteFlavour() && !Utilities.isFdroidFlavour()) {
+        if ((!Utilities.isWebsiteFlavour() && !Utilities.isFdroidFlavour()) || Utilities.isTvFlavour()) {
             val msg = context.getString(R.string.download_err_flavor_not_supported)
             downloadState.postValue(DownloadState.Error(msg))
             return DownloadManagerStatus.FAILURE

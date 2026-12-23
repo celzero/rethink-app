@@ -104,14 +104,17 @@ class RethinkLogFragment :
         b.connectionCardViewTop.visibility = View.VISIBLE
 
         b.recyclerConnection.setHasFixedSize(true)
-        layoutManager = LinearLayoutManager(requireContext())
+        layoutManager = LinearLayoutManager(requireContext()).apply {
+            isItemPrefetchEnabled = true
+        }
         b.recyclerConnection.layoutManager = layoutManager
+        b.recyclerConnection.itemAnimator = null
+        b.recyclerConnection.layoutAnimation = null
         val recyclerAdapter = RethinkLogAdapter(requireContext())
         viewModel.rlogList.observe(viewLifecycleOwner) {
             recyclerAdapter.submitData(viewLifecycleOwner.lifecycle, it)
         }
         b.recyclerConnection.adapter = recyclerAdapter
-        b.recyclerConnection.layoutAnimation = null
 
         setupRecyclerScrollListener()
         b.connectionSearch.setOnQueryTextListener(this)

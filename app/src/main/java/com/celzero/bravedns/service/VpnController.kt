@@ -29,6 +29,8 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.RpnLog
 import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.net.go.RemoteServiceConfig
+import com.celzero.bravedns.net.go.RemoteServiceStartResult
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
@@ -70,10 +72,22 @@ object VpnController : KoinComponent {
         vpnStartElapsedTime = SystemClock.elapsedRealtime()
     }
 
+    private fun serviceAppContext(): Context? {
+        return try {
+            rvpn?.applicationContext
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun onVpnDestroyed() {
+        val ctx = serviceAppContext()
         rvpn = null
+        vpnState = null
         states = null
         vpnStartElapsedTime = SystemClock.elapsedRealtime()
+        connectionStatus.postValue(null)
+        ctx?.let { QuickSettingsTileHelper.requestTileUpdate(it) }
     }
 
     fun uptimeMs(): Long {
@@ -106,8 +120,12 @@ object VpnController : KoinComponent {
     }
 
     private fun updateState(state: BraveVPNService.State?) {
+        val prevState = vpnState
         vpnState = state
         connectionStatus.postValue(state)
+        if (prevState != state) {
+            serviceAppContext()?.let { QuickSettingsTileHelper.requestTileUpdate(it) }
+        }
     }
 
     fun start(context: Context, autoAttempt: Boolean = false) {
@@ -122,14 +140,10 @@ object VpnController : KoinComponent {
             persistentState.setVpnEnabled(true)
             return
         }
-        // below check is to avoid multiple calls to start the vpn when always-on is enabled
-        // case: after a device reboot, vpn?.isAlwaysOnEnabled() may return false even though
-        // always-on is actually enabled; this causes the VPN to start twice and fails doing so.
-        // one approach is to store the always-on state in persistent state and check it here.
-        // another is to check whether the vpn is already running.
-        // todo: see whether changing the persistent state is really necessary.
-        if (b != null && autoAttempt) {
-            Logger.i(LOG_TAG_VPN, "vpn service already running, no need to start")
+        // Avoid duplicate auto-start intents while the service is already processing one.
+        // A live service without a tunnel must still receive a start intent so it can recover.
+        if (b != null && autoAttempt && b.isStartCommandInProgress()) {
+            Logger.i(LOG_TAG_VPN, "vpn service start already in progress, skipping duplicate auto-start")
             return
         }
         try {
@@ -149,29 +163,29 @@ object VpnController : KoinComponent {
         }
     }
 
-    fun stop(reason: String, context: Context, userInitiated: Boolean = true) {
-        Logger.i(LOG_TAG_VPN, "VPN Controller stop with context: $context")
-        vpnState = null
+    private fun prepareStop(context: Context): BraveVPNService? {
+        val prevState = vpnState
         onConnectionStateChanged(null)
         val b = rvpn
+        if (prevState == null || b == null || serviceAppContext() == null) {
+            QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
+        }
         if (b == null) {
             persistentState.setVpnEnabled(false)
-            return
+            return null
         }
-        b.signalStopService(reason, userInitiated)
+        return b
+    }
+
+    fun stop(reason: String, context: Context, userInitiated: Boolean = true) {
+        Logger.i(LOG_TAG_VPN, "VPN Controller stop with context: $context")
+        prepareStop(context)?.signalStopService(reason, userInitiated)
     }
 
     // stop that suspends until the vpn adapter teardown completes
     suspend fun stopAwait(reason: String, context: Context, userInitiated: Boolean = true) {
         Logger.i(LOG_TAG_VPN, "VPN Controller stop-await with context: $context")
-        vpnState = null
-        onConnectionStateChanged(null)
-        val b = rvpn
-        if (b == null) {
-            persistentState.setVpnEnabled(false)
-            return
-        }
-        b.signalStopServiceAwait(reason, userInitiated)
+        prepareStop(context)?.signalStopServiceAwait(reason, userInitiated)
     }
 
     @Suppress("DEPRECATION")
@@ -188,8 +202,8 @@ object VpnController : KoinComponent {
         return hasTunnel()
     }
 
-    suspend fun refreshResolvers() {
-        rvpn?.refreshResolvers()
+    suspend fun refreshResolvers(cause: String = "unknown") {
+        rvpn?.refreshResolvers(cause)
     }
 
     suspend fun refreshProxies() {
@@ -227,7 +241,7 @@ object VpnController : KoinComponent {
     }
 
     fun getPauseCountDownObserver(): MutableLiveData<Long>? {
-        return rvpn?.getPauseCountDownObserver()
+        return rvpn?.getPauseCountDownObserver() ?: PauseTimer.getPauseCountDownObserver()
     }
 
     fun increasePauseDuration(durationMs: Long) {
@@ -246,24 +260,49 @@ object VpnController : KoinComponent {
         return rvpn?.getProxyAddrById(id)
     }
 
-    suspend fun startRemoteService(type: GoVpnAdapter.RemoteServiceType): GoVpnAdapter.RemoteServiceInfo? {
-        return rvpn?.startRemoteService(type)
+    fun getRemoteServiceLanIp(): String? {
+        return rvpn?.getRemoteServiceLanIp()
     }
 
-    suspend fun stopRemoteService(type: GoVpnAdapter.RemoteServiceType) {
-        rvpn?.stopRemoteService(type)
+    suspend fun startRemoteService(
+        type: GoVpnAdapter.RemoteServiceType,
+        config: RemoteServiceConfig,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ): RemoteServiceStartResult {
+        return rvpn?.startRemoteService(type, config, serverKey) ?: RemoteServiceStartResult.NoTunnel
+    }
+
+    suspend fun stopRemoteService(
+        type: GoVpnAdapter.RemoteServiceType,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ) {
+        rvpn?.stopRemoteService(type, serverKey)
+    }
+
+    suspend fun stopRemoteServicesForServer(serverKey: String) {
+        rvpn?.stopRemoteServicesForServer(serverKey)
     }
 
     suspend fun stopAllRemoteServices() {
         rvpn?.stopAllRemoteServices()
     }
 
-    suspend fun remoteServiceStatus(type: GoVpnAdapter.RemoteServiceType): Int? {
-        return rvpn?.remoteServiceStatus(type)
+    suspend fun remoteServiceStatus(
+        type: GoVpnAdapter.RemoteServiceType,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ): Int? {
+        return rvpn?.remoteServiceStatus(type, serverKey)
     }
 
-    fun remoteServiceInfo(type: GoVpnAdapter.RemoteServiceType): GoVpnAdapter.RemoteServiceInfo? {
-        return rvpn?.remoteServiceInfo(type)
+    fun remoteServiceInfo(
+        type: GoVpnAdapter.RemoteServiceType,
+        serverKey: String = com.celzero.bravedns.rpnproxy.RpnProxyManager.AUTO_SERVER_ID
+    ): GoVpnAdapter.RemoteServiceInfo? {
+        return rvpn?.remoteServiceInfo(type, serverKey)
+    }
+
+    suspend fun getActiveRemoteServices(): Map<GoVpnAdapter.RemoteServiceKey, Pair<Int, GoVpnAdapter.RemoteServiceInfo>> {
+        return rvpn?.getActiveRemoteServices() ?: emptyMap()
     }
 
     suspend fun getProxyStats(id: String): RouterStats? {
@@ -395,8 +434,8 @@ object VpnController : KoinComponent {
         rvpn?.resumeWireGuardProxy(id)
     }
 
-    suspend fun refreshOrPauseOrResumeOrReAddProxies() {
-        rvpn?.refreshOrPauseOrResumeOrReAddProxies()
+    suspend fun refreshOrPauseOrResumeOrReAddProxies(cause: String = "unknown") {
+        rvpn?.refreshOrPauseOrResumeOrReAddProxies(cause)
     }
 
     suspend fun readdCustomProxy() {
@@ -413,6 +452,14 @@ object VpnController : KoinComponent {
 
     suspend fun readdHttpProxy() {
         rvpn?.readdHttpProxy()
+    }
+
+    fun onCustomHttpForwarderChanged() {
+        rvpn?.onCustomHttpForwarderChanged()
+    }
+
+    suspend fun readdOrbotProxy() {
+        rvpn?.readdOrbotProxy()
     }
 
     fun closeConnectionsIfNeeded(uid: Int = INVALID_UID, reason: String) {
@@ -461,6 +508,10 @@ object VpnController : KoinComponent {
 
     suspend fun registerAndFetchWinConfig(entitlementBytes: ByteArray?, stateBytes: ByteArray?, deviceId: String): ByteArray? {
         return rvpn?.registerAndFetchWinIfNeeded(entitlementBytes, stateBytes, deviceId)
+    }
+
+    fun notifyDnsConfigChanged() {
+        rvpn?.refreshDnsOnConfigUpdate()
     }
 
     suspend fun updateWin(): WinUpdateResult {
@@ -539,8 +590,8 @@ object VpnController : KoinComponent {
         return rvpn?.removeWinServer(key) ?: Pair(false, "vpn service not available")
     }
 
-    suspend fun refreshRpnProxy(id: String): Boolean {
-        return rvpn?.refreshRpnProxy(id) ?: false
+    suspend fun refreshRpnProxy(id: String, cause: String = "unknown"): Boolean {
+        return rvpn?.refreshRpnProxy(id, cause) ?: false
     }
 
     suspend fun stopRpnProxy(): Boolean {

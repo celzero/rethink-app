@@ -69,16 +69,18 @@ interface SubscriptionStatusDao {
     suspend fun getCurrentSubscription(): SubscriptionStatus?
 
     /**
-     * Returns the current *valid* subscription: one whose status is Active (1),
-     * Cancelled (2), Purchased (5), AckPending (6), Grace (9), OnHold (10), or Paused (11).
-     * Prefers active rows; falls back to the most recently updated row of any status.
+     * Returns the current *entitled* subscription: one whose status is Active (1),
+     * Cancelled (2), Grace (9), OnHold (10), or Paused (11). Prefers Active rows;
+     * otherwise returns the most recently updated entitled row.
      *
-     * This avoids the bug where [getCurrentSubscription] returns a stale Expired row
-     * that was recently touched by expiry-sweep methods.
+     * Non-entitled pending statuses (Purchased = 5, AckPending = 6) are intentionally
+     * excluded so an abandoned older pending row cannot shadow a newer Expired or
+     * Revoked subscription; a genuinely newer pending row still wins through
+     * [getCurrentSubscription]'s `ORDER BY lastUpdatedTs DESC` fallback.
      */
     @Query("""
         SELECT * FROM SubscriptionStatus
-        WHERE status IN (1, 2, 5, 6, 9, 10, 11)
+        WHERE status IN (1, 2, 9, 10, 11)
         ORDER BY CASE WHEN status = 1 THEN 0 ELSE 1 END, lastUpdatedTs DESC
         LIMIT 1
     """)
@@ -125,8 +127,8 @@ interface SubscriptionStatusDao {
         UPDATE SubscriptionStatus 
         SET status = 3, lastUpdatedTs = :currentTime 
         WHERE billingExpiry > 0 AND billingExpiry < :currentTime 
-        AND status NOT IN (3, 10)
-        AND (productId LIKE '%onetime%' OR productId LIKE '%inapp%' OR productId = 'test_product')
+        AND status NOT IN (3, 7)
+        AND (productId LIKE '%onetime%' OR productId LIKE '%inapp%' OR productId LIKE 'proxy-yearly-%' OR productId = 'test_product')
     """
     )
     suspend fun markExpiredSubscriptions(currentTime: Long): Int

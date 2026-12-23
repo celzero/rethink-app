@@ -56,10 +56,10 @@ class SubscriptionCheckWorker(
                     Logger.i(LOG_IAB, "$TAG; doWork: RPN not active, skipping")
                     return@withContext Result.success()
                 }
-                checkAndRegisterDeviceIfNeeded()
-
-                // billing fetch
+                // billing fetch before device registration so primary purchase CID is known
                 initiateAndFetchPurchases()
+
+                checkAndRegisterDeviceIfNeeded()
 
                 // validate one-time purchases and consume expired ones
                 validateAndConsumeExpiredOneTimePurchases()

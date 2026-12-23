@@ -24,10 +24,10 @@ import com.celzero.bravedns.customdownloader.IBillingServerApi
 import com.celzero.bravedns.customdownloader.IBillingServerApiTest
 import com.celzero.bravedns.customdownloader.RetrofitManager
 import com.celzero.bravedns.customdownloader.SafeResponseConverterFactory
-import com.celzero.bravedns.iab.BillingBackendClient.Companion.DB_SESSION_UNCONSTRAINED
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
+import com.celzero.bravedns.util.Utilities
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -122,6 +122,11 @@ class BillingBackendClient(
 
     /** Serializes identity writes and network operations to prevent concurrent CID/DID updates. */
     private val identityMutex = Mutex()
+
+    private val prodApiWithRinR: IBillingServerApi by lazy { buildProductionApi(true) }
+    private val prodApiDirect: IBillingServerApi by lazy { buildProductionApi(false) }
+    private val testApiWithRinR: IBillingServerApiTest by lazy { buildTestApi(true) }
+    private val testApiDirect: IBillingServerApiTest by lazy { buildTestApi(false) }
 
     /**
      * Returns the [SecureIdentityStore.Env] that corresponds to the current app mode.
@@ -307,8 +312,10 @@ class BillingBackendClient(
     /**
      * Clears all stored identities and claims the store for [entitlementCid].
      * Restores the previous identities if the claim fails.
+     *
+     * @return the resulting [DidResult] so callers can inspect the minted DID or error code.
      */
-    suspend fun resetAndClaimIdentity(entitlementCid: String): Boolean {
+    suspend fun resetAndClaimIdentityResult(entitlementCid: String): DidResult {
         return identityMutex.withLock {
             withContext(NonCancellable) {
                 val previous = SecureIdentityStore.Env.entries.associateWith { env ->
@@ -322,12 +329,11 @@ class BillingBackendClient(
                     if (!restoreLocked(previous)) {
                         Logger.e(LOG_IAB, "$TAG resetAndClaim: previous identity NOT restored after blank cid")
                     }
-                    return@withContext false
+                    return@withContext DidResult.error(-1)
                 }
                 val claimed = adoptCidLocked(entitlementCid)
                 if (claimed.isSuccess) {
                     Logger.i(LOG_IAB, "$TAG resetAndClaim: store re-claimed for cid=${entitlementCid.take(8)}")
-                    true
                 } else {
                     Logger.e(LOG_IAB, "$TAG resetAndClaim: claim failed (code=${claimed.errorCode}) for " +
                         "cid=${entitlementCid.take(8)}; restoring previous identity")
@@ -335,11 +341,18 @@ class BillingBackendClient(
                         Logger.e(LOG_IAB, "$TAG resetAndClaim: previous identity NOT restored after " +
                             "failed claim (code=${claimed.errorCode}) for cid=${entitlementCid.take(8)}")
                     }
-                    false
                 }
+                claimed
             }
         }
     }
+
+    /**
+     * Clears all stored identities and claims the store for [entitlementCid].
+     * Restores the previous identities if the claim fails.
+     */
+    suspend fun resetAndClaimIdentity(entitlementCid: String): Boolean =
+        resetAndClaimIdentityResult(entitlementCid).isSuccess
 
     /**
      * Restores previously stored identities after a failed reset. Caller must hold [identityMutex].
@@ -386,11 +399,21 @@ class BillingBackendClient(
         val accountId: String
         val deviceId: String
         if (purchaseCid != null) {
-            val didResult = didForCid(purchaseCid, mintIfMissing = true)
+            var didResult = didForCid(purchaseCid, mintIfMissing = true)
+            var attemptedAutoRebind = false
+            if (didResult.errorCode == DID_REBIND_REFUSED) {
+                attemptedAutoRebind = true
+                Logger.w(LOG_IAB, "$TAG $mname: foreign stored identity blocks cid=${purchaseCid.take(8)}; attempting auto-rebind")
+                didResult = resetAndClaimIdentityResult(purchaseCid)
+                if (didResult.isSuccess) {
+                    persistentState.deviceRegistrationTimestamp = 0L
+                    persistentState.identityRecoveryAttemptTs = 0L
+                }
+            }
             if (!didResult.isSuccess) {
-                if (isDefinitiveDidFailure(didResult.errorCode)) {
+                if (attemptedAutoRebind || isDefinitiveDidFailure(didResult.errorCode)) {
                     Logger.e(LOG_IAB, "$TAG $mname: no did bound to primary cid=${purchaseCid.take(8)} " +
-                        "(code=${didResult.errorCode}); surfacing device-not-registered, skipping registration")
+                        "(code=${didResult.errorCode}, autoRebind=$attemptedAutoRebind); surfacing device-not-registered, skipping registration")
                     onDeviceNotRegistered(purchaseCid)
                 } else {
                     // retry on the next worker pass without notifying the user.
@@ -402,13 +425,14 @@ class BillingBackendClient(
             accountId = purchaseCid
             deviceId = didResult.deviceId
         } else {
-            val identity = resolveIdentity()
-            if (identity !is RefreshIdentityResult.Success) {
-                Logger.w(LOG_IAB, "$TAG $mname: identity unavailable, skipping registration")
+            ensureIdentityMigrated()
+            val (storedCid, storedDid) = identityStore.get(currentEnv())
+            if (storedCid.isNullOrBlank() || storedDid.isNullOrBlank()) {
+                Logger.d(LOG_IAB, "$TAG $mname: no primary purchase and no stored identity; skipping registration without minting")
                 return
             }
-            accountId = identity.cid
-            deviceId = identity.did
+            accountId = storedCid
+            deviceId = storedDid
         }
 
         val isStale = (System.currentTimeMillis() - persistentState.deviceRegistrationTimestamp) >
@@ -483,11 +507,12 @@ class BillingBackendClient(
             // assign a fresh CID.  A non-blank value asks the server to confirm/correct it.
             val cidHeader = existingCid.takeIf { it.isNotBlank() }
             val vcode = persistentState.appVersion.toString()
+            val deviceKind = if (Utilities.isTvFlavour()) 1 else 0
             Logger.v(LOG_IAB, "$TAG $mname [${env.label}]: calling /d/acc, cidHeader=${if (cidHeader != null) "present(len=${cidHeader.length})" else "absent"}")
             val response = if (env == SecureIdentityStore.Env.TEST) {
-                buildTestApi().registerCustomer(cidHeader, "",  vcode, test = "", meta)
+                getOrCreateTestApi().registerCustomer(cidHeader, null, vcode, deviceKind = deviceKind, test = "", meta = meta)
             } else {
-                buildProductionApi().registerCustomer(cidHeader, "", vcode, meta)
+                getOrCreateProductionApi().registerCustomer(cidHeader, null, vcode, deviceKind = deviceKind, meta = meta)
             }
             return@withContext when {
                 response == null -> {
@@ -563,16 +588,17 @@ class BillingBackendClient(
             return@withContext DidResult.error(-1)
         }
         try {
-            val meta = buildCustomerMeta()
+            val meta = buildDeviceMeta()
             // Pass null for did when blank so Retrofit omits the header, letting the server
             // assign a fresh DID.  accountId is always required and sent as a non-null header.
             val didHeader = existingDeviceId.takeIf { it.isNotBlank() }
             val vcode = persistentState.appVersion.toString()
+            val deviceKind = if (Utilities.isTvFlavour()) 1 else 0
             Logger.v(LOG_IAB, "$TAG $mname [${env.label}]: calling /d/reg, cidLen=${accountId.length}, didHeader=${if (didHeader != null) "present(len=${didHeader.length})" else "absent"}")
             val response = if (env == SecureIdentityStore.Env.TEST) {
-                buildTestApi().registerDevice(accountId, didHeader, vcode, test = "", meta = meta)
+                getOrCreateTestApi().registerDevice(accountId, didHeader, vcode, deviceKind = deviceKind, test = "", meta = meta)
             } else {
-                buildProductionApi().registerDevice(accountId, didHeader, vcode, meta = meta)
+                getOrCreateProductionApi().registerDevice(accountId, didHeader, vcode, deviceKind = deviceKind, meta = meta)
             }
             return@withContext when {
                 response == null -> {
@@ -774,9 +800,10 @@ class BillingBackendClient(
     }
 
     /**
-     * Calls `POST /g/device` to register [accountId] + [deviceId] with the server.
+     * Calls `POST /d/reg` to register [accountId] + [deviceId] with the server.
      *
-     * @param m Optional JSON body (appVersion, productId, planId, orderId).
+     * @param m Optional JSON body (wrapped under `"device"` with model, appVersion,
+     *   androidVersion, and optional purchasedProdId). Defaults to [buildDeviceMeta].
      * @return [RegisterDeviceResult.Success] on HTTP 2xx.
      *   [RegisterDeviceResult.Unauthorized] on HTTP 401 (device not authorized).
      *   [RegisterDeviceResult.Conflict] on HTTP 409 (device already registered).
@@ -792,12 +819,13 @@ class BillingBackendClient(
             Logger.e(LOG_IAB, "$TAG $mname: blank accountId or deviceId skipping")
             return@withContext RegisterDeviceResult.Failure(-1, "blank accountId or deviceId")
         }
-        val meta = m ?: buildCustomerMeta()
+        val meta = m ?: buildDeviceMeta()
         try {
             val handle = resolveApi(accountId)
+            val deviceKind = if (Utilities.isTvFlavour()) 1 else 0
             val response = when (handle) {
-                is ApiHandle.Production -> handle.api.registerDevice(accountId, deviceId, vcode = persistentState.appVersion.toString(), meta = meta)
-                is ApiHandle.Test -> handle.api.registerDevice(accountId, deviceId, vcode = persistentState.appVersion.toString(), test = "", meta = meta)
+                is ApiHandle.Production -> handle.api.registerDevice(accountId, deviceId, vcode = persistentState.appVersion.toString(), deviceKind = deviceKind, meta = meta)
+                is ApiHandle.Test -> handle.api.registerDevice(accountId, deviceId, vcode = persistentState.appVersion.toString(), deviceKind = deviceKind, test = "", meta = meta)
             }
             when {
                 response == null -> {
@@ -1060,7 +1088,10 @@ class BillingBackendClient(
                 }
                 is RpnPurchaseAckServerResponse.Err -> {
                     Logger.e(LOG_IAB, "$TAG $mname [${handle.envLabel}]: server business error, ${result.payload}")
-                    if (result.payload.isSubscriptionExpired || result.payload.isPurchaseCancelled) {
+                    if (result.payload.isSubscriptionExpired ||
+                        result.payload.isPurchaseCancelled ||
+                        result.payload.isEntitlementExpired
+                    ) {
                         // Server definitively confirmed the purchase is no longer valid —
                         // callers must NOT preserve the old purchase or entitlement.
                         Logger.w(LOG_IAB, "$TAG $mname [${handle.envLabel}]: purchase definitively expired/cancelled on server " +
@@ -1327,36 +1358,24 @@ class BillingBackendClient(
         }
     }
 
-    /**
-     * Builds the device-registration meta JSON (deviceName + appVersion).
-     */
-    fun buildDeviceMeta(prodId: String = ""): JsonObject {
-        val meta = JsonObject()
-        meta.addProperty("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
-        meta.addProperty("appVersion", persistentState.appVersion)
-        meta.addProperty("purchasedProdId", prodId)
-        return meta
+    private fun buildBaseMeta(): JsonObject = JsonObject().apply {
+        addProperty("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        addProperty("appVersion", persistentState.appVersion)
+        addProperty("androidVersion", Build.VERSION.RELEASE.orEmpty())
     }
 
-    /**
-     * Builds the meta JSON body for `POST /d/acc` and `POST /d/reg`.
-     *
-     * CID and DID are sent as HTTP headers (`x-rethink-app-cid` / `x-rethink-app-did`)
-     * by [createOrRegisterCid] and [createOrRegisterDid]; this body carries supplementary
-     * device correlation data only:
-     *
-     * ```json
-     * {
-     *   "model":      "Manufacturer Model",
-     *   "appVersion": "<int>"
-     * }
-     * ```
-     */
-    fun buildCustomerMeta(): JsonObject {
-        return JsonObject().apply {
-            addProperty("model", Build.MANUFACTURER + " " + Build.MODEL)
-            addProperty("appVersion", persistentState.appVersion)
+    /** Builds `POST /d/reg` meta wrapped under `"device"` (adds `purchasedProdId` when non-blank). */
+    fun buildDeviceMeta(prodId: String = ""): JsonObject {
+        val device = buildBaseMeta().apply {
+            if (prodId.isNotBlank()) addProperty("purchasedProdId", prodId)
         }
+        return JsonObject().apply { add("device", device) }
+    }
+
+    /** Builds `POST /d/acc` meta with separate `"client"` and `"device"` objects. */
+    fun buildCustomerMeta(): JsonObject = JsonObject().apply {
+        add("client", buildBaseMeta())
+        add("device", buildBaseMeta())
     }
 
     /**
@@ -1407,16 +1426,22 @@ class BillingBackendClient(
     private fun apiForEnvironment(env: SecureIdentityStore.Env): ApiHandle =
         if (env == SecureIdentityStore.Env.TEST) {
             Logger.d(LOG_IAB, "$TAG resolveApi: using TEST interface")
-            ApiHandle.Test(buildTestApi(), true)
+            ApiHandle.Test(getOrCreateTestApi(), true)
         } else {
             Logger.d(LOG_IAB, "$TAG resolveApi: using PROD interface")
-            ApiHandle.Production(buildProductionApi())
+            ApiHandle.Production(getOrCreateProductionApi())
         }
 
+    private fun getOrCreateProductionApi(): IBillingServerApi =
+        if (persistentState.routeRethinkInRethink) prodApiWithRinR else prodApiDirect
+
+    private fun getOrCreateTestApi(): IBillingServerApiTest =
+        if (persistentState.routeRethinkInRethink) testApiWithRinR else testApiDirect
+
     /** Builds a Retrofit instance for the production billing API. */
-    private fun buildProductionApi(): IBillingServerApi {
+    private fun buildProductionApi(isRinRActive: Boolean): IBillingServerApi {
         val client = RetrofitManager
-            .okHttpClient(persistentState.routeRethinkInRethink)
+            .okHttpClient(isRinRActive)
             .newBuilder()
             // Outermost: on 5xx or network IOException, transparently retries against
             // RPN_FALLBACK_URL before the response surfaces to Retrofit. Must be added
@@ -1445,9 +1470,9 @@ class BillingBackendClient(
      * [Constants.RPN_TEST_BASE_URL] as the primary, and transparently fall back to
      * [Constants.RPN_TEST_FALLBACK_URL] on 5xx or network errors.
      */
-    private fun buildTestApi(): IBillingServerApiTest {
+    private fun buildTestApi(isRinRActive: Boolean): IBillingServerApiTest {
         val client = RetrofitManager
-            .okHttpClient(persistentState.routeRethinkInRethink)
+            .okHttpClient(isRinRActive)
             .newBuilder()
             .addInterceptor(buildFallbackInterceptor(
                 Constants.RPN_TEST_BASE_URL, Constants.RPN_TEST_FALLBACK_URL
@@ -1512,6 +1537,9 @@ class BillingBackendClient(
                 response
             }
         } catch (e: IOException) {
+            if (chain.call().isCanceled()) {
+                throw e
+            }
             Logger.w(LOG_IAB, "$TAG fallback: network error (${e.message}) on ${request.url}, retrying with fallback URL")
             val fallbackRequest = request.newBuilder()
                 .url(request.url.toString().replace(baseUrl, fallbackUrl))

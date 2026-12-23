@@ -35,9 +35,26 @@ interface CustomDomainDAO {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun insert(customDomain: CustomDomain): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertAll(customDomains: List<CustomDomain>)
+
     @Delete fun delete(customDomain: CustomDomain)
 
     @Delete fun deleteAll(customDomains: List<CustomDomain>)
+
+    @Transaction
+    fun replaceRulesInChunks(
+        toDelete: List<CustomDomain>,
+        toInsert: List<CustomDomain>,
+        chunkSize: Int = 2_500
+    ) {
+        if (toDelete.isNotEmpty()) {
+            toDelete.chunked(chunkSize).forEach { deleteAll(it) }
+        }
+        if (toInsert.isNotEmpty()) {
+            toInsert.chunked(chunkSize).forEach { insertAll(it) }
+        }
+    }
 
     @Transaction
     @Query("select * from CustomDomain order by modifiedTs desc")
@@ -61,6 +78,9 @@ interface CustomDomainDAO {
     @Query("select * from CustomDomain where uid = :uid order by modifiedTs desc")
     fun observeDomainsByUID(uid: Int): Flow<List<CustomDomain>>
 
+    @Query("select * from CustomDomain order by modifiedTs desc")
+    fun observeAllDomains(): Flow<List<CustomDomain>>
+
     @Transaction
     fun updateUid(uid: Int, newUid: Int) {
         // Use INSERT OR REPLACE to handle conflicts properly
@@ -68,6 +88,27 @@ interface CustomDomainDAO {
         insertOrReplaceWithNewUid(uid, newUid)
         // Then delete the original entries
         deleteRulesByUid(uid)
+    }
+
+    @Transaction
+    fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        pairs.forEachIndexed { index, (oldUid, _) ->
+            val tempUid = tempBase - index
+            insertOrReplaceWithNewUid(oldUid, tempUid)
+        }
+        pairs.map { it.first }.distinct().forEach { oldUid ->
+            deleteRulesByUid(oldUid)
+        }
+        pairs.forEachIndexed { index, (_, newUid) ->
+            val tempUid = tempBase - index
+            updateUid(tempUid, newUid)
+        }
+    }
+
+    @Transaction
+    fun replaceDomain(prevDomain: CustomDomain, newDomain: CustomDomain) {
+        delete(prevDomain)
+        insert(newDomain)
     }
 
     @Query("""

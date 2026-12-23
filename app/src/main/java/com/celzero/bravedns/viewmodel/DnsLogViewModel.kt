@@ -38,8 +38,10 @@ class DnsLogViewModel(private val dnsLogDAO: DnsLogDAO) : ViewModel() {
     private val pagingConfig: PagingConfig
     private var isWireGuardLogs = false
     private var isRpnLogs = false
+    private var isProxyLogs = false
     private var wgDnsId: String = ""
     private var rpnDnsId: String = ""
+    private var proxyDnsId: String = ""
 
     init {
         filteredList.value = ""
@@ -62,6 +64,8 @@ class DnsLogViewModel(private val dnsLogDAO: DnsLogDAO) : ViewModel() {
             return getWgDnsLogs(wgDnsId)
         } else if (isRpnLogs) {
             return getRpnDnsLogs(rpnDnsId)
+        } else if (isProxyLogs) {
+            return getProxyDnsLogs(proxyDnsId)
         }
         return when (filterType) {
             DnsLogFragment.DnsLogFilter.ALL -> {
@@ -105,6 +109,14 @@ class DnsLogViewModel(private val dnsLogDAO: DnsLogDAO) : ViewModel() {
     private fun getRpnDnsLogs(rpnId: String): LiveData<PagingData<DnsLog>> {
         return Pager(pagingConfig) {
             dnsLogDAO.getDnsLogsForRpn(rpnId)
+        }
+            .liveData
+            .cachedIn(viewModelScope)
+    }
+
+    private fun getProxyDnsLogs(proxyId: String): LiveData<PagingData<DnsLog>> {
+        return Pager(pagingConfig) {
+            dnsLogDAO.getDnsLogsForProxy(proxyId, "%,$proxyId,%")
         }
             .liveData
             .cachedIn(viewModelScope)
@@ -175,6 +187,12 @@ class DnsLogViewModel(private val dnsLogDAO: DnsLogDAO) : ViewModel() {
     fun setIsRpnLogs(isRLogs: Boolean, rpnId: String) {
         isRpnLogs = isRLogs
         rpnDnsId = "%$rpnId%"
+        filteredList.value = filteredList.value
+    }
+
+    fun setIsProxyLogs(enabled: Boolean, proxyId: String) {
+        isProxyLogs = enabled
+        proxyDnsId = proxyId.trim()
         filteredList.value = filteredList.value
     }
 }

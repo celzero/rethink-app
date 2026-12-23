@@ -26,6 +26,7 @@ import androidx.annotation.LayoutRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowInsetsControllerCompat
 import com.celzero.bravedns.R
+import com.celzero.bravedns.backup.BackupHelper
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -107,6 +108,19 @@ abstract class BaseActivity(@LayoutRes contentLayoutId: Int = 0) :
         super.onPostCreate(savedInstanceState)
         // applyMaxContentWidth()
         TextSelectionGuard.apply(findViewById(android.R.id.content))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (BackupHelper.isRestoreRestartPending && !BackupHelper.isRestoreRestartScheduled) {
+            onPendingRestoreRestart()
+        }
+    }
+
+    /** Hook invoked when a background restore finished and requires a process restart. */
+    protected open fun onPendingRestoreRestart() {
+        BackupHelper.isRestoreRestartScheduled = true
+        BackupHelper.restartApp(applicationContext)
     }
 
     /**

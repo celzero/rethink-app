@@ -17,6 +17,7 @@ package com.celzero.bravedns.receiver
 
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -32,6 +33,13 @@ class UserPresentReceiver : BroadcastReceiver() {
             Intent.ACTION_USER_PRESENT -> {
                 VpnController.screenUnlock()
                 Logger.v(LOG_TAG_UI, "user-present: action user present, inform vpn service")
+            }
+            Intent.ACTION_SCREEN_ON -> {
+                val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                if (km?.isKeyguardLocked != true) {
+                    VpnController.screenUnlock()
+                    Logger.v(LOG_TAG_UI, "user-present: action screen on (unlocked), inform vpn service")
+                }
             }
             Intent.ACTION_SCREEN_OFF -> {
                 VpnController.screenLock()

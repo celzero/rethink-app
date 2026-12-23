@@ -16,18 +16,10 @@
 
 package com.celzero.bravedns.receiver
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.celzero.bravedns.R
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
-import com.celzero.bravedns.util.Utilities
-import com.celzero.bravedns.util.Utilities.isAtleastO
-import com.celzero.bravedns.util.notifySafely
 
 /**
  * Surfaces wireguard automation commands that could not be carried out (see
@@ -65,78 +57,43 @@ object WgAutomationNotifier {
             return
         }
 
-        val nm = notificationManager(context) ?: run {
-            Logger.w(LOG_TAG_VPN, "$TAG: no notification service, skipping failure alert")
-            return
-        }
-        if (!canPost(context, nm)) {
-            Logger.i(
-                LOG_TAG_VPN,
-                "$TAG: notifications or the $CHANNEL_ID channel are blocked, skipping failure alert"
+        AutomationNotificationHelper.postFailureAlert(
+            context = context,
+            logTag = TAG,
+            channelId = CHANNEL_ID,
+            channelNameRes = R.string.notif_channel_wg_automation,
+            channelDescRes = R.string.notif_channel_desc_wg_automation,
+            notifTag = NOTIF_TAG,
+            notifId = NOTIF_ID,
+        ) {
+            val actionLabel = actionLabel(context, action) ?: run {
+                // unknown action - nothing to report
+                Logger.w(LOG_TAG_VPN, "$TAG: unknown wg action: $action, skipping alert")
+                return@postFailureAlert null
+            }
+
+            // plural selection keys on the total: "1 of 3 configs" is plural
+            val summary = context.resources.getQuantityString(
+                R.plurals.wg_automation_notif_summary, total, actionLabel, failures.size, total
             )
-            return
+            val lines = failures.take(AutomationNotificationHelper.MAX_SHOWN_FAILURES).map { f ->
+                context.getString(
+                    R.string.wg_automation_notif_item, f.id, context.getString(f.error.msgRes)
+                )
+            }
+            AutomationNotificationHelper.AlertContent(
+                titleRes = R.string.wg_automation_notif_title,
+                summary = summary,
+                formattedFailureLines = lines,
+                totalFailureCount = failures.size,
+                logDescription = "posted wg automation failure alert, action: $action, failures: $failures"
+            )
         }
-
-        val actionLabel = actionLabel(context, action)
-        if (actionLabel == null) {
-            // unknown action - nothing to report
-            Logger.w(LOG_TAG_VPN, "$TAG: unknown wg action: $action, skipping alert")
-            return
-        }
-        // plural selection keys on the total: "1 of 3 configs" is plural
-        val summary = context.resources.getQuantityString(
-            R.plurals.wg_automation_notif_summary, total, actionLabel, failures.size, total
-        )
-
-        val contentIntent = launchAppIntent(context)
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_icon)
-            .setContentTitle(context.getString(R.string.wg_automation_notif_title))
-            .setContentText(summary)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(buildDetails(context, summary, failures)))
-            .setAutoCancel(true)
-            .setCategory(NotificationCompat.CATEGORY_ERROR)
-        if (contentIntent != null) {
-            builder.setContentIntent(contentIntent)
-        }
-
-        nm.notifySafely(NOTIF_TAG, NOTIF_ID, builder.build())
-        Logger.i(
-            LOG_TAG_VPN,
-            "$TAG: posted wg automation failure alert, action: $action, failures: $failures"
-        )
     }
 
     /** Removes the failure notification, e.g. when a later command succeeds. */
     fun clear(context: Context) {
-        val nm = notificationManager(context) ?: return
-        nm.cancel(NOTIF_TAG, NOTIF_ID)
-    }
-
-    /**
-     * True when notifications are enabled for the app and this channel is not
-     * blocked (importance NONE means the user silenced the channel).
-     */
-    private fun canPost(context: Context, nm: NotificationManager): Boolean {
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-        // channel APIs below are only reached on API 26+
-        if (!isAtleastO()) return true
-
-        var channel = nm.getNotificationChannel(CHANNEL_ID)
-        if (channel == null) {
-            // first post (or the user deleted the channel); recreate it
-            val name: CharSequence = context.getString(R.string.notif_channel_wg_automation)
-            val description: String = context.getString(R.string.notif_channel_desc_wg_automation)
-            val created = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_DEFAULT)
-            created.description = description
-            nm.createNotificationChannel(created)
-            channel = nm.getNotificationChannel(CHANNEL_ID)
-        }
-        return channel?.importance != NotificationManager.IMPORTANCE_NONE
-    }
-
-    private fun notificationManager(context: Context): NotificationManager? {
-        return context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        AutomationNotificationHelper.clear(context, NOTIF_TAG, NOTIF_ID)
     }
 
     private fun actionLabel(context: Context, action: String?): String? {
@@ -148,44 +105,4 @@ object WgAutomationNotifier {
             else -> null
         }
     }
-
-    /**
-     * Compact summary in the collapsed view, per-config reasons expanded. The
-     * list is capped so a large batch never turns the notification into a wall
-     * of text.
-     */
-    private fun buildDetails(
-        context: Context,
-        summary: String,
-        failures: List<WgCommands.Failure>
-    ): String {
-        val sb = StringBuilder(summary)
-        val shown = failures.take(MAX_SHOWN_FAILURES)
-        shown.forEach { f ->
-            sb.append("\n")
-            sb.append(
-                context.getString(
-                    R.string.wg_automation_notif_item, f.id, context.getString(f.error.msgRes)
-                )
-            )
-        }
-        val remaining = failures.size - shown.size
-        if (remaining > 0) {
-            sb.append("\n")
-            sb.append(context.getString(R.string.wg_automation_notif_more, remaining))
-        }
-        return sb.toString()
-    }
-
-    private fun launchAppIntent(context: Context): PendingIntent? {
-        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
-        return Utilities.getActivityPendingIntent(
-            context,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT,
-            mutable = false
-        )
-    }
-
-    private const val MAX_SHOWN_FAILURES = 4
 }

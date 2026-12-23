@@ -10,28 +10,40 @@
 package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
@@ -40,9 +52,9 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.iab.AckFailureInfo
 import com.celzero.bravedns.iab.InAppBillingHandler
+import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
-import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.Surface
@@ -54,6 +66,7 @@ import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import androidx.tv.material3.Text
+import kotlinx.coroutines.CancellationException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,20 +76,43 @@ internal enum class RpnStatusKind { GOOD, BAD, DIM }
 
 private const val TAG = "RpnTv;"
 
+internal suspend fun toggleRpn(): Boolean {
+    return try {
+        if (RpnProxyManager.isRpnActive()) {
+            RpnProxyManager.stopProxy()
+            true
+        } else if (RpnProxyManager.getSubscriptionState().hasValidSubscription) {
+            RpnProxyManager.startProxy()
+            true
+        } else {
+            false
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.w(LOG_TAG_PROXY, "$TAG err changing RPN state: ${e.message}")
+        false
+    }
+}
+
 /**
  * Registers the WIN proxy in the tunnel when RPN is active but missing.
  * TV screens have no phone-style refresh self-heal, so the catalog fetch
  * would otherwise fail with "rpn not found" until the next VPN restart.
+ * Returns whether the proxy is registered after the attempt.
  */
-internal suspend fun ensureWinRegisteredForUi() {
-    try {
+internal suspend fun ensureWinRegisteredForUi(): Boolean {
+    return try {
         val rpnActive = RpnProxyManager.isRpnActive()
         val hasTunnel = VpnController.hasTunnel()
-        if (!rpnActive || !hasTunnel || VpnController.isWinRegistered()) return
+        if (!rpnActive || !hasTunnel) return false
+        if (VpnController.isWinRegistered()) return true
         Logger.i(LOG_TAG_PROXY, "$TAG win(rpn) not registered, attempting registration")
         RpnProxyManager.registerProxy(RpnProxyManager.RpnType.WIN)
+        VpnController.isWinRegistered()
     } catch (e: Exception) {
         Logger.w(LOG_TAG_PROXY, "$TAG err win(rpn) registration: ${e.message}")
+        false
     }
 }
 
@@ -101,27 +137,23 @@ internal fun RpnActionRow(
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = if (destructive) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = if (destructive) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = if (destructive) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = if (destructive) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-        ),
+        colors = if (destructive) {
+            TvSurfaceStyles.destructiveButtonColors()
+        } else {
+            TvSurfaceStyles.rowColors()
+        },
+        border = if (destructive) {
+            TvSurfaceStyles.primaryButtonBorder()
+        } else {
+            TvSurfaceStyles.interactiveBorder()
+        },
         modifier = modifier
             .fillMaxWidth()
-            .height(84.dp),
+            .height(72.dp),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = TvSpacing.ContentHorizontal),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -129,6 +161,11 @@ internal fun RpnActionRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
+                    tint = when {
+                        !enabled -> TvColors.DisabledContent
+                        destructive -> TvColors.OnErrorContainer
+                        else -> TvColors.OnSurfaceVariant
+                    },
                     modifier = Modifier.size(TvSizes.LeadingIcon),
                 )
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
@@ -137,6 +174,7 @@ internal fun RpnActionRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -156,6 +194,7 @@ internal fun RpnActionRow(
                 Text(
                     text = trailing,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -168,28 +207,27 @@ internal fun RpnActionRow(
 @Composable
 internal fun RpnStatusChip(text: String, kind: RpnStatusKind) {
     val container = when (kind) {
-        RpnStatusKind.GOOD -> TvColors.Success
-        RpnStatusKind.BAD -> MaterialTheme.colorScheme.error
-        RpnStatusKind.DIM -> MaterialTheme.colorScheme.surfaceVariant
+        RpnStatusKind.GOOD -> TvColors.SuccessContainer
+        RpnStatusKind.BAD -> TvColors.ErrorContainer
+        RpnStatusKind.DIM -> TvColors.SurfaceContainerHighest
     }
     val content = when (kind) {
-        RpnStatusKind.GOOD -> TvColors.OnSuccess
-        RpnStatusKind.BAD -> MaterialTheme.colorScheme.onError
+        RpnStatusKind.GOOD -> TvColors.OnSuccessContainer
+        RpnStatusKind.BAD -> TvColors.OnErrorContainer
         RpnStatusKind.DIM -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
-        colors = androidx.tv.material3.SurfaceDefaults.colors(
-            containerColor = container,
-            contentColor = content,
-        ),
+    Box(
+        modifier = Modifier
+            .background(container, TvShapes.ExtraSmall)
+            .border(1.dp, content.copy(alpha = 0.24f), TvShapes.ExtraSmall)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
+        Text(
+            text = text,
+            color = content,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -207,23 +245,36 @@ internal fun TvMessageDialog(
     confirmLabel: String,
     onConfirm: (() -> Unit)?,
     dismissLabel: String? = null,
+    onDismissButton: (() -> Unit)? = null,
     icon: ImageVector? = null,
     spinner: Boolean = false,
     destructive: Boolean = false,
 ) {
-    Dialog(onDismissRequest = { if (!spinner) onDismiss() }) {
+    val initialFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(onConfirm != null, dismissLabel != null) {
+        if (onConfirm != null || dismissLabel != null) {
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
+    Dialog(
+        onDismissRequest = { if (!spinner) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         androidx.tv.material3.Surface(
-            shape = TvShapes.Medium,
+            shape = TvShapes.ExtraLarge,
             colors = androidx.tv.material3.SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = TvColors.SurfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
+            border = TvSurfaceStyles.cardBorder(TvShapes.ExtraLarge),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 48.dp),
+                .padding(horizontal = 48.dp, vertical = 24.dp),
         ) {
             Column(
-                modifier = Modifier.padding(28.dp),
+                modifier = Modifier
+                    .padding(28.dp)
+                    .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -244,14 +295,20 @@ internal fun TvMessageDialog(
                     if (spinner || icon != null) Spacer(Modifier.width(TvSpacing.CardGap))
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                     )
                 }
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (onConfirm != null || dismissLabel != null) {
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap)) {
@@ -260,13 +317,19 @@ internal fun TvMessageDialog(
                                 label = confirmLabel,
                                 onClick = onConfirm,
                                 destructive = destructive,
+                                modifier = Modifier.focusRequester(initialFocusRequester),
                             )
                         }
                         if (dismissLabel != null) {
                             TvDialogButton(
                                 label = dismissLabel,
-                                onClick = onDismiss,
+                                onClick = onDismissButton ?: onDismiss,
                                 subtle = true,
+                                modifier = if (onConfirm == null) {
+                                    Modifier.focusRequester(initialFocusRequester)
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     }
@@ -283,36 +346,28 @@ private fun TvDialogButton(
     onClick: () -> Unit,
     destructive: Boolean = false,
     subtle: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.ExtraSmall),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = when {
-                destructive -> MaterialTheme.colorScheme.error
-                subtle -> MaterialTheme.colorScheme.surfaceVariant
-                else -> MaterialTheme.colorScheme.primary
-            },
-            contentColor = when {
-                destructive -> MaterialTheme.colorScheme.onError
-                subtle -> MaterialTheme.colorScheme.onSurfaceVariant
-                else -> MaterialTheme.colorScheme.onPrimary
-            },
-            focusedContainerColor = when {
-                destructive -> MaterialTheme.colorScheme.error
-                subtle -> MaterialTheme.colorScheme.primaryContainer
-                else -> MaterialTheme.colorScheme.primaryContainer
-            },
-            focusedContentColor = when {
-                destructive -> MaterialTheme.colorScheme.onError
-                else -> MaterialTheme.colorScheme.onPrimaryContainer
-            },
-        ),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = when {
+            destructive -> TvSurfaceStyles.destructiveButtonColors()
+            subtle -> TvSurfaceStyles.secondaryButtonColors()
+            else -> TvSurfaceStyles.primaryButtonColors()
+        },
+        border = if (subtle) {
+            TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small)
+        } else {
+            TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small)
+        },
+        modifier = modifier,
     ) {
-        Box(modifier = Modifier.padding(horizontal = TvSpacing.ContentHorizontal, vertical = 10.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -330,10 +385,10 @@ internal fun AckFailureBanner(info: AckFailureInfo, onSupport: () -> Unit) {
         onClick = onSupport,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-            contentColor = MaterialTheme.colorScheme.onError,
-            focusedContainerColor = MaterialTheme.colorScheme.error,
-            focusedContentColor = MaterialTheme.colorScheme.onError,
+            containerColor = TvColors.ErrorContainer,
+            contentColor = TvColors.OnErrorContainer,
+            focusedContainerColor = TvColors.Error,
+            focusedContentColor = TvColors.OnError,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -519,3 +574,45 @@ internal fun heroDateFormat(): SimpleDateFormat = SimpleDateFormat("MMM d, yyyy"
 
 internal fun formatHeroDate(fmt: SimpleDateFormat, epochMs: Long): String? =
     if (epochMs > 0) fmt.format(Date(epochMs)) else null
+
+/**
+ * Formats an RPN server's link speed in Mbps into human-readable Mbps / Gbps
+ * (e.g. `10000` → `"10 Gbps"`, `2500` → `"2.5 Gbps"`, `500` → `"500 Mbps"`).
+ */
+internal fun formatRpnLinkSpeed(linkMbps: Int): String =
+    com.celzero.bravedns.tv.ui.common.formatLinkSpeedMbps(linkMbps)
+
+internal data class RpnServerErrorDialogUi(val title: String, val message: String)
+
+internal fun mapRpnServerApiError(context: Context, error: ServerApiError): RpnServerErrorDialogUi? =
+    when (error) {
+        is ServerApiError.Conflict409 -> RpnServerErrorDialogUi(
+            title = context.getString(R.string.conflict_title_cancel),
+            message = context.getString(
+                R.string.tv_rpn_err_conflict_msg,
+                error.operation.name.lowercase(),
+                error.sku,
+            ),
+        )
+        is ServerApiError.Unauthorized401 -> RpnServerErrorDialogUi(
+            title = context.getString(R.string.device_auth_error_title),
+            message = context.getString(
+                R.string.tv_rpn_err_auth_msg,
+                error.accountId,
+                error.deviceIdPrefix,
+            ),
+        )
+        is ServerApiError.DeviceNotRegistered -> RpnServerErrorDialogUi(
+            title = context.getString(R.string.device_not_registered_title),
+            message = context.getString(
+                R.string.tv_rpn_err_not_reg_msg,
+                error.entitlementCid,
+                error.deviceIdPrefix,
+            ),
+        )
+        is ServerApiError.GenericError,
+        is ServerApiError.NetworkError,
+        is ServerApiError.None,
+        -> null
+    }
+

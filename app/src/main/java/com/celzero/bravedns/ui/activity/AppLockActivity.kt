@@ -41,7 +41,9 @@ import com.celzero.bravedns.ui.LauncherSwitcher
 import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Themes.Companion.getCurrentTheme
+import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.isAtleastQ
+import com.celzero.bravedns.util.Utilities.isTvFlavour
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import org.koin.android.ext.android.inject
@@ -59,6 +61,8 @@ class AppLockActivity : BaseActivity(R.layout.activity_app_lock) {
         private const val TAG = "AppLockUi"
         const val APP_LOCK_ALIAS = ".ui.activity.LauncherAliasAppLock"
         const val HOME_ALIAS = ".ui.LauncherAliasHome"
+        // class name, not a class literal: tv source set is absent in phone variants
+        private const val TV_HOME_ACTIVITY_CLASS = "com.celzero.bravedns.tv.ui.TvHomeActivity"
     }
 
     // TODO - #324 - Usage of isDarkTheme() in all activities.
@@ -78,6 +82,12 @@ class AppLockActivity : BaseActivity(R.layout.activity_app_lock) {
             val controller = WindowInsetsControllerCompat(window, window.decorView)
             controller.isAppearanceLightNavigationBars = Themes.isActivityLightTheme(isDarkThemeOn(), persistentState.theme)
             window.isNavigationBarContrastEnforced = false
+        }
+
+        // tv builds have no app lock and no phone home screen
+        if (isTvFlavour()) {
+            startHomeActivity()
+            return
         }
 
         if (!isBiometricEnabled() || isAppRunningOnTv()) {
@@ -171,7 +181,20 @@ class AppLockActivity : BaseActivity(R.layout.activity_app_lock) {
         // on API < 29 (Android 6). Post the navigation so onCreate() completes first.
         Handler(Looper.getMainLooper()).post {
             if (isDestroyed || isFinishing) return@post
+            // tv builds have a compose launcher instead of the touch home screen
+            if (isTvFlavour()) {
+                val tv = Intent().apply { setClassName(packageName, TV_HOME_ACTIVITY_CLASS) }
+                tv.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                startActivity(tv)
+                finish()
+                return@post
+            }
             val i = Intent(this, HomeScreenActivity::class.java).apply {
+                action = intent.action
+                if (intent.data != null) {
+                    setDataAndType(intent.data, intent.type)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 putExtras(intent)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }

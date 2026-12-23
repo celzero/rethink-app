@@ -5,12 +5,10 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <LinearLayout
+    <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/fhs_logs_header"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:gravity="bottom"
-        android:orientation="horizontal"
         android:layout_marginEnd="8dp"
         app:layout_constraintEnd_toStartOf="@id/fhs_logs_toggle_group"
         app:layout_constraintHorizontal_bias="0"
@@ -21,8 +19,17 @@
             android:id="@+id/fhs_logs_allowed_header"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
-            android:orientation="vertical">
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/fhs_logs_blocked_header"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintHorizontal_chainStyle="packed"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/fhs_card_allowed_logs_count"
@@ -31,30 +38,54 @@
                 android:ellipsize="end"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:textColor="?attr/primaryTextColor"
+                android:textColor="?attr/colorOnSurface"
                 android:textSize="@dimen/heading_font_text_view"
+                android:textStyle="bold"
                 tools:text="62K" />
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/fhs_card_allowed_logs_label"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:alpha="0.8"
-                android:ellipsize="end"
-                android:letterSpacing="0.15"
-                android:maxLines="1"
-                android:text="@string/lbl_allowed"
-                android:textAllCaps="true"
-                android:textColor="?attr/primaryLightColorText"
-                android:textSize="@dimen/small_font_text_view" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/fhs_logs_allowed_dot"
+                    android:layout_width="5dp"
+                    android:layout_height="5dp"
+                    android:background="@drawable/ic_circle"
+                    android:backgroundTint="?attr/accentInfo"
+                    android:importantForAccessibility="no" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_card_allowed_logs_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:ellipsize="end"
+                    android:letterSpacing="0.12"
+                    android:maxLines="1"
+                    android:text="@string/lbl_allowed"
+                    android:textAllCaps="true"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/small_font_subheading_text" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/fhs_logs_blocked_header"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:orientation="vertical">
+            android:layout_marginStart="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/fhs_logs_allowed_header"
+            app:layout_constraintTop_toTopOf="parent">
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/fhs_card_blocked_logs_count"
@@ -63,33 +94,50 @@
                 android:ellipsize="end"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:textColor="?attr/primaryLightColorText"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="@dimen/heading_font_text_view"
+                android:textStyle="bold"
                 tools:text="65K" />
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/fhs_card_blocked_logs_label"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:alpha="0.8"
-                android:ellipsize="end"
-                android:letterSpacing="0.15"
-                android:maxLines="1"
-                android:text="@string/lbl_blocked"
-                android:textAllCaps="true"
-                android:textColor="?attr/primaryLightColorText"
-                android:textSize="@dimen/small_font_text_view" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/fhs_logs_blocked_dot"
+                    android:layout_width="5dp"
+                    android:layout_height="5dp"
+                    android:background="@drawable/ic_circle"
+                    android:backgroundTint="?attr/accentBad"
+                    android:importantForAccessibility="no" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/fhs_card_blocked_logs_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:ellipsize="end"
+                    android:letterSpacing="0.12"
+                    android:maxLines="1"
+                    android:text="@string/lbl_blocked"
+                    android:textAllCaps="true"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/small_font_subheading_text" />
+            </LinearLayout>
         </LinearLayout>
 
-    </LinearLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
 
     <com.google.android.material.chip.ChipGroup
         android:id="@+id/fhs_logs_toggle_group"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         app:chipSpacingHorizontal="4dp"
+        app:layout_constraintBottom_toBottomOf="@id/fhs_logs_header"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintTop_toTopOf="@id/fhs_logs_header"
         app:selectionRequired="true"
         app:singleSelection="true">
 
@@ -105,6 +153,7 @@
             android:textSize="@dimen/small_font_text_view"
             app:chipBackgroundColor="?attr/homeScreenBtnBackground"
             app:chipEndPadding="4dp"
+            app:chipMinHeight="24dp"
             app:chipStartPadding="4dp"
             app:chipStrokeColor="@color/chip_toggle_stroke"
             app:chipStrokeWidth="1dp" />
@@ -126,55 +175,48 @@
             app:chipStrokeWidth="1dp" />
     </com.google.android.material.chip.ChipGroup>
 
-    <androidx.appcompat.widget.AppCompatTextView
-        android:id="@+id/fhs_card_logs_duration"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:alpha="0.8"
-        android:layout_marginEnd="4dp"
-        android:ellipsize="end"
-        android:gravity="end"
-        android:maxLines="1"
-        android:text="@string/logs_card_heatmap_window"
-        android:textColor="?attr/primaryLightColorText"
-        android:textSize="@dimen/extra_small_font_text_view"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="1"
-        app:layout_constraintStart_toStartOf="@id/fhs_logs_toggle_group"
-        app:layout_constraintTop_toBottomOf="@id/fhs_logs_toggle_group"
-        tools:text="Last 24 hours" />
-
     <androidx.constraintlayout.widget.Barrier
         android:id="@+id/fhs_logs_top_barrier"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         app:barrierDirection="bottom"
-        app:constraint_referenced_ids="fhs_logs_header,fhs_card_logs_duration" />
+        app:constraint_referenced_ids="fhs_logs_header,fhs_logs_toggle_group" />
+
+    <com.celzero.bravedns.ui.custom.ActivityDotHeatmapView
+        android:id="@+id/fhs_logs_grid"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:contentDescription="@string/logs_card_grid_desc"
+        app:layout_constraintBottom_toTopOf="@id/fhs_logs_hour_axis"
+        app:layout_constraintHeight_min="68dp"
+        app:layout_constraintTop_toBottomOf="@id/fhs_logs_top_barrier" />
 
     <LinearLayout
         android:id="@+id/fhs_logs_hour_axis"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
+        android:importantForAccessibility="noHideDescendants"
+        android:layoutDirection="ltr"
         android:orientation="horizontal"
         android:weightSum="8"
-        app:layout_constraintTop_toBottomOf="@id/fhs_logs_top_barrier"
+        app:layout_constraintBottom_toBottomOf="parent"
         tools:ignore="HardcodedText">
 
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/fhs_logs_hour_start"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:alpha="0.55"
             android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:alpha="0.72"
             android:fontFamily="monospace"
             android:gravity="start"
             android:letterSpacing="0.05"
             android:maxLines="1"
-            android:text="24"
-            android:textColor="?attr/primaryLightColorText"
+            android:text="24h"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/extra_small_font_text_view" />
 
         <androidx.appcompat.widget.AppCompatTextView
@@ -182,13 +224,13 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="2"
-            android:alpha="0.55"
+            android:alpha="0.72"
             android:fontFamily="monospace"
             android:gravity="center"
             android:letterSpacing="0.05"
             android:maxLines="1"
-            android:text="18"
-            android:textColor="?attr/primaryLightColorText"
+            android:text="18h"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/extra_small_font_text_view" />
 
         <androidx.appcompat.widget.AppCompatTextView
@@ -196,13 +238,13 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="2"
-            android:alpha="0.55"
+            android:alpha="0.72"
             android:fontFamily="monospace"
             android:gravity="center"
             android:letterSpacing="0.05"
             android:maxLines="1"
-            android:text="12"
-            android:textColor="?attr/primaryLightColorText"
+            android:text="12h"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/extra_small_font_text_view" />
 
         <androidx.appcompat.widget.AppCompatTextView
@@ -210,39 +252,28 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="2"
-            android:alpha="0.55"
+            android:alpha="0.72"
             android:fontFamily="monospace"
             android:gravity="center"
             android:letterSpacing="0.05"
             android:maxLines="1"
-            android:text="6"
-            android:textColor="?attr/primaryLightColorText"
+            android:text="6h"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/extra_small_font_text_view" />
 
         <androidx.appcompat.widget.AppCompatTextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:alpha="0.55"
+            android:alpha="0.72"
             android:fontFamily="monospace"
             android:gravity="end"
-            android:layout_marginEnd="4dp"
             android:letterSpacing="0.05"
             android:maxLines="1"
             android:text="now"
-            android:textColor="?attr/primaryLightColorText"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="@dimen/extra_small_font_text_view" />
     </LinearLayout>
-
-    <GridLayout
-        android:id="@+id/fhs_logs_grid"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:columnCount="24"
-        android:rowCount="6"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintHeight_min="60dp"
-        app:layout_constraintTop_toBottomOf="@id/fhs_logs_hour_axis" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

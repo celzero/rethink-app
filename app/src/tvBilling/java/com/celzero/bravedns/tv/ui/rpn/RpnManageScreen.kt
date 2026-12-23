@@ -10,6 +10,8 @@
 package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -54,14 +57,19 @@ import androidx.tv.material3.SurfaceDefaults
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.SubscriptionStatus
 import com.celzero.bravedns.database.SubscriptionStatusRepository
+import com.celzero.bravedns.iab.DeviceNotRegisteredNotifier
 import com.celzero.bravedns.iab.InAppBillingHandler
+import com.celzero.bravedns.iab.PurchaseConflictNotifier
+import com.celzero.bravedns.iab.ServerApiError
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
+import com.celzero.bravedns.tv.ui.common.TvQrDialog
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.canResolveNonStubActivity
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import androidx.tv.material3.Text
@@ -75,10 +83,9 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 private const val TAG = "RpnTvManage"
-private const val ROW_DISABLED_ALPHA = 0.38f
 
 /** Render model for the manage hero + gated action rows. */
-private data class ManageUi(
+internal data class ManageUi(
     val statusText: String,
     val statusKind: RpnStatusKind,
     val planName: String,
@@ -113,6 +120,34 @@ fun RpnManageScreen(navController: NavController) {
     var opMessage by remember { mutableStateOf<String?>(null) }
     var opIsCancel by remember { mutableStateOf(false) }
     var alreadyEnded by remember { mutableStateOf(false) }
+    var playSubsQrUrl by remember { mutableStateOf<String?>(null) }
+
+    val serverApiError by InAppBillingHandler.serverApiErrorLiveData.observeAsState()
+    var shownServerError by remember { mutableStateOf<ManageServerErrorUi?>(null) }
+    LaunchedEffect(serverApiError) {
+        val error = serverApiError ?: return@LaunchedEffect
+        InAppBillingHandler.serverApiErrorLiveData.value = null
+        when (error) {
+            is ServerApiError.Conflict409,
+            is ServerApiError.Unauthorized401,
+            is ServerApiError.DeviceNotRegistered -> {
+                if (error is ServerApiError.Conflict409) {
+                    PurchaseConflictNotifier.cancel(context)
+                } else if (error is ServerApiError.DeviceNotRegistered) {
+                    DeviceNotRegisteredNotifier.cancel(context)
+                }
+                mapRpnServerApiError(context, error)?.let { errUi ->
+                    shownServerError = ManageServerErrorUi(title = errUi.title, message = errUi.message)
+                }
+            }
+            is ServerApiError.GenericError -> tvToast(context, error.message)
+            is ServerApiError.NetworkError -> tvToast(
+                context,
+                error.message ?: context.getString(R.string.subscription_action_failed),
+            )
+            is ServerApiError.None -> {}
+        }
+    }
 
     val ui by produceState<ManageUi?>(initialValue = null, reloadKey) {
         RpnProxyManager.collectSubscriptionState().collect { st ->
@@ -127,6 +162,7 @@ fun RpnManageScreen(navController: NavController) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                reloadKey++
                 InAppBillingHandler.fetchPurchases(
                     listOf(
                         InAppBillingHandler.PRODUCT_TYPE_SUBS,
@@ -169,6 +205,7 @@ fun RpnManageScreen(navController: NavController) {
                         context,
                         state.serverMessage ?: context.getString(state.messageRes),
                     )
+                    reloadKey++
                     vm.resetOperationState()
                 }
                 is ManagePurchaseViewModel.OperationState.AlreadyEnded -> {
@@ -183,7 +220,7 @@ fun RpnManageScreen(navController: NavController) {
 
     val m = ui
     TvScreenScaffold(
-        title = "Manage purchase",
+        title = stringResource(R.string.manage_purchase_title),
         subtitle = when {
             m == null -> stringResource(R.string.rpn_status_syncing)
             else -> m.statusText
@@ -201,10 +238,10 @@ fun RpnManageScreen(navController: NavController) {
 
             ManageHeroCard(m)
 
-            SettingSectionHeader("Purchase")
+            SettingSectionHeader(stringResource(R.string.tv_rpn_manage_section_purchase))
 
             RpnActionRow(
-                label = "Order history",
+                label = stringResource(R.string.server_order_title),
                 icon = Icons.AutoMirrored.Filled.ReceiptLong,
                 enabled = m?.hasPurchaseRow == true,
                 onClick = { navController.navigate("rpn/orders") },
@@ -212,22 +249,29 @@ fun RpnManageScreen(navController: NavController) {
 
             if (m?.isOneTime == false) {
                 RpnActionRow(
-                    label = "Manage subscription on Google Play",
-                    support = "Change payment method or cancel auto-renew on the Play Store.",
+                    label = stringResource(R.string.manage_on_google_play),
+                    support = stringResource(R.string.rpn_overhauled_manage_google_play_desc),
                     icon = Icons.Filled.Shop,
                     enabled = m.model !is PurchaseUiModel.NoPurchase,
-                    onClick = { manageOnPlay(context) },
+                    onClick = {
+                        val link = buildPlayManageUrl(context)
+                        if (link == null) {
+                            tvToast(context, context.getString(R.string.error_loading_manage_subscription))
+                        } else {
+                            playSubsQrUrl = link
+                        }
+                    },
                 )
             }
 
             RpnActionRow(
-                label = "Report billing issue",
+                label = stringResource(R.string.tv_rpn_manage_report_issue),
                 icon = Icons.Filled.SupportAgent,
                 onClick = { navController.navigate("rpn/support") },
             )
 
             if (m != null && (m.showRefund || m.showCancel)) {
-                SettingSectionHeader("Ending your plan")
+                SettingSectionHeader(stringResource(R.string.rpn_overhauled_ending_plan_header))
                 if (m.showRefund) {
                     RpnActionRow(
                         label = stringResource(R.string.revoke_subscription),
@@ -248,11 +292,11 @@ fun RpnManageScreen(navController: NavController) {
                 }
             }
 
-            if (m?.isActive == true) {
-                SettingSectionHeader("Extend")
+            if (m?.isActive == true && m.isOneTime) {
+                SettingSectionHeader(stringResource(R.string.tv_rpn_manage_section_extend))
                 RpnActionRow(
-                    label = "Extend current plan",
-                    support = "Buy additional access time before expiry.",
+                    label = stringResource(R.string.tv_rpn_dash_extend_title),
+                    support = stringResource(R.string.tv_rpn_dash_extend_desc),
                     icon = Icons.Filled.AddCard,
                     onClick = { navController.navigate("rpn/checkout?extend=true") },
                 )
@@ -305,6 +349,42 @@ fun RpnManageScreen(navController: NavController) {
             onConfirm = { alreadyEnded = false },
         )
     }
+
+    shownServerError?.let { err ->
+        TvMessageDialog(
+            title = err.title,
+            message = err.message,
+            onDismiss = { shownServerError = null },
+            confirmLabel = stringResource(R.string.contact_support_title),
+            onConfirm = {
+                shownServerError = null
+                navController.navigate("rpn/support")
+            },
+            dismissLabel = stringResource(R.string.lbl_dismiss),
+        )
+    }
+
+    playSubsQrUrl?.let { link ->
+        val canOpenTv = remember(link) {
+            canResolveNonStubActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        }
+        TvQrDialog(
+            title = stringResource(R.string.manage_on_google_play),
+            subtitle = stringResource(R.string.tv_qr_play_subs_subtitle),
+            qrPayload = link,
+            displayValue = link,
+            onDismiss = { playSubsQrUrl = null },
+            secondaryLabel = if (canOpenTv) stringResource(R.string.tv_open_on_tv) else null,
+            onSecondaryAction = if (canOpenTv) {
+                {
+                    playSubsQrUrl = null
+                    openPlayManageOnTv(context, link)
+                }
+            } else {
+                null
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -321,7 +401,7 @@ private fun ManageHeroCard(ui: ManageUi?) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(200.dp)
+                .heightIn(min = 180.dp)
                 .padding(horizontal = 24.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.Start,
@@ -338,6 +418,13 @@ private fun ManageHeroCard(ui: ManageUi?) {
                     text = stringResource(R.string.rpn_overhauled_purchased_date_label, ui.purchasedDate),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (ui.who.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = ui.who,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 if (ui.identityLine.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -360,7 +447,7 @@ private fun ManageHeroCard(ui: ManageUi?) {
  * row-gating rules (effectively-cancelled guard, revoke window, one-time
  * product checks).
  */
-private suspend fun buildManageUi(
+internal suspend fun buildManageUi(
     ctx: Context,
     repo: SubscriptionStatusRepository,
     state: SubscriptionStateMachineV2.SubscriptionState,
@@ -368,8 +455,15 @@ private suspend fun buildManageUi(
     return withContext(Dispatchers.IO) {
         val sub = runCatching { repo.getCurrentSubscription() }.getOrNull()
         val data = RpnProxyManager.getSubscriptionData()
-        val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
-        val expiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
+        val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
+        val tunnelExpiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
+        val expiry = when {
+            tunnelExpiry > 0L -> tunnelExpiry
+            sub?.accountExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.accountExpiry
+            sub?.billingExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.billingExpiry
+            else -> 0L
+        }
+        val expiryHex = expiry.takeIf { it > 0L }?.toString(16).orEmpty()
         val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
 
         val model = SubscriptionUiStateResolver.resolve(state, sub)
@@ -407,7 +501,7 @@ private suspend fun buildManageUi(
                     model.sub?.purchaseToken.orEmpty(),
                     model.sub?.accountId.orEmpty(),
                     deviceId,
-                    expiry.toString(16),
+                    expiryHex,
                 )
             }
             is PurchaseUiModel.Valid -> {
@@ -418,12 +512,15 @@ private suspend fun buildManageUi(
                     sub?.purchaseToken.orEmpty(),
                     sub?.accountId.orEmpty(),
                     deviceId,
-                    expiry.toString(16),
+                    expiryHex,
                 )
             }
         }
 
-        val activeAndNotEnding = state.isActive && !effectivelyCancelled
+        val activeOrGrace =
+            state is SubscriptionStateMachineV2.SubscriptionState.Active ||
+                state is SubscriptionStateMachineV2.SubscriptionState.Grace
+        val activeAndNotEnding = activeOrGrace && !effectivelyCancelled
         val canRevoke = canRevokePurchase(data)
 
         ManageUi(
@@ -436,7 +533,7 @@ private suspend fun buildManageUi(
             model = model,
             state = state,
             isOneTime = isOneTime,
-            showRefund = activeAndNotEnding && canRevoke,
+            showRefund = state.isActive && !effectivelyCancelled && canRevoke,
             showCancel = activeAndNotEnding && !canRevoke && !isOneTime,
             isActive = state.isActive && !effectivelyCancelled,
             hasPurchaseRow = sub != null,
@@ -444,17 +541,17 @@ private suspend fun buildManageUi(
     }
 }
 
-/** Opens the Play subscriptions page; purchases re-sync on ON_RESUME. */
-private fun manageOnPlay(context: Context) {
+private fun buildPlayManageUrl(context: Context): String? {
+    val productId = RpnProxyManager.getRpnProductId()
+    if (productId.isEmpty()) return null
+    return InAppBillingHandler.PLAY_SUBS_LINK
+        .replace("$1", productId)
+        .replace("$2", context.packageName)
+}
+
+/** Opens the Play subscriptions page on TV if a non-stub handler exists; purchases re-sync on ON_RESUME. */
+private fun openPlayManageOnTv(context: Context, link: String) {
     try {
-        val productId = RpnProxyManager.getRpnProductId()
-        if (productId.isEmpty()) {
-            tvToast(context, context.getString(R.string.error_loading_manage_subscription))
-            return
-        }
-        val link = InAppBillingHandler.PLAY_SUBS_LINK
-            .replace("$1", productId)
-            .replace("$2", context.packageName)
         UIUtils.openUrl(context, link)
     } catch (e: Exception) {
         Logger.e(LOG_TAG_UI, "$TAG err managing play store subs: ${e.message}", e)
@@ -462,12 +559,14 @@ private fun manageOnPlay(context: Context) {
     }
 }
 
+private data class ManageServerErrorUi(val title: String, val message: String)
+
 private fun stepLabel(ctx: Context, step: ManagePurchaseViewModel.Step): String = when (step) {
-    ManagePurchaseViewModel.Step.VALIDATING -> "Validating current subscription…"
-    ManagePurchaseViewModel.Step.CONTACTING_SERVER -> "Contacting the Rethink server…"
-    ManagePurchaseViewModel.Step.UPDATING_LOCAL -> "Updating local state…"
-    ManagePurchaseViewModel.Step.REFRESHING -> "Refreshing purchase data…"
-    ManagePurchaseViewModel.Step.DONE -> "Done"
+    ManagePurchaseViewModel.Step.VALIDATING -> ctx.getString(R.string.progress_step_validating)
+    ManagePurchaseViewModel.Step.CONTACTING_SERVER -> ctx.getString(R.string.progress_step_contacting_server)
+    ManagePurchaseViewModel.Step.UPDATING_LOCAL -> ctx.getString(R.string.progress_step_updating)
+    ManagePurchaseViewModel.Step.REFRESHING -> ctx.getString(R.string.progress_step_refreshing)
+    ManagePurchaseViewModel.Step.DONE -> ctx.getString(R.string.finish)
 }
 
 private fun tvToast(ctx: Context, msg: String) {

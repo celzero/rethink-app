@@ -396,187 +396,241 @@
                         app:trackColor="@android:color/transparent"
                         app:trackThickness="3dp" />
 
-                    <HorizontalScrollView
+                    <LinearLayout
                         android:id="@+id/quick_settings_row"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:layout_marginBottom="10dp"
-                        android:overScrollMode="never"
-                        android:scrollbars="none">
-
-                        <LinearLayout
-                            android:id="@+id/quick_settings_pills"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_gravity="center_horizontal"
-                            android:baselineAligned="false"
-                            android:orientation="horizontal">
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
 
                         <LinearLayout
                             android:id="@+id/qs_relay_tile"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:background="@drawable/bg_qs_action_pill"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_qs_dock_tile"
                             android:clickable="true"
                             android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="11dp"
+                            android:gravity="center"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingStart="4dp"
                             android:paddingTop="8dp"
-                            android:paddingEnd="11dp"
+                            android:paddingEnd="4dp"
                             android:paddingBottom="8dp">
 
-                            <androidx.appcompat.widget.AppCompatImageView
-                                android:id="@+id/qs_relay_icon"
-                                android:layout_width="14dp"
-                                android:layout_height="14dp"
-                                android:alpha="0.5"
-                                android:src="@drawable/ic_hop"
-                                android:tint="?attr/primaryLightColorText" />
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <androidx.appcompat.widget.AppCompatImageView
+                                    android:id="@+id/qs_relay_icon"
+                                    android:layout_width="14dp"
+                                    android:layout_height="14dp"
+                                    android:alpha="0.75"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_hop"
+                                    android:tint="?attr/primaryLightColorText" />
+
+                                <androidx.appcompat.widget.AppCompatTextView
+                                    android:id="@+id/qs_relay_state"
+                                    style="@style/RethinkPlus.TileValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="4dp"
+                                    android:alpha="1"
+                                    android:textColor="?attr/primaryTextColor"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold"
+                                    tools:text="2/3" />
+
+                            </LinearLayout>
 
                             <androidx.appcompat.widget.AppCompatTextView
                                 android:id="@+id/qs_relay_label"
                                 style="@style/RethinkPlus.TileLabel"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="4dp"
+                                android:gravity="center"
                                 android:text="@string/cd_dns_crypt_relay_heading" />
-
-                            <androidx.appcompat.widget.AppCompatTextView
-                                android:id="@+id/qs_relay_state"
-                                style="@style/RethinkPlus.TileValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                tools:text="2/3" />
 
                         </LinearLayout>
 
                         <LinearLayout
                             android:id="@+id/qs_bypass_apps_tile"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
-                            android:background="@drawable/bg_qs_action_pill"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_qs_dock_tile"
                             android:clickable="true"
                             android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="11dp"
+                            android:gravity="center"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingStart="4dp"
                             android:paddingTop="8dp"
-                            android:paddingEnd="11dp"
+                            android:paddingEnd="4dp"
                             android:paddingBottom="8dp">
 
-                            <androidx.appcompat.widget.AppCompatImageView
-                                android:layout_width="14dp"
-                                android:layout_height="14dp"
-                                android:src="@drawable/ic_bypass"
-                                android:tint="?attr/primaryLightColorText" />
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <androidx.appcompat.widget.AppCompatImageView
+                                    android:layout_width="14dp"
+                                    android:layout_height="14dp"
+                                    android:alpha="0.75"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_bypass"
+                                    android:tint="?attr/primaryLightColorText" />
+
+                                <androidx.appcompat.widget.AppCompatTextView
+                                    android:id="@+id/qs_bypass_apps_state"
+                                    style="@style/RethinkPlus.TileValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="4dp"
+                                    android:alpha="1"
+                                    android:textColor="?attr/primaryTextColor"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold"
+                                    tools:text="345/462" />
+
+                            </LinearLayout>
 
                             <androidx.appcompat.widget.AppCompatTextView
                                 style="@style/RethinkPlus.TileLabel"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="4dp"
+                                android:gravity="center"
                                 android:text="@string/fapps_bypass_block_dialog_title" />
-
-                            <androidx.appcompat.widget.AppCompatTextView
-                                android:id="@+id/qs_bypass_apps_state"
-                                style="@style/RethinkPlus.TileValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                tools:text="345/462" />
 
                         </LinearLayout>
 
                         <LinearLayout
                             android:id="@+id/qs_stats_tile"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
-                            android:background="@drawable/bg_qs_action_pill"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_qs_dock_tile"
                             android:clickable="true"
                             android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="11dp"
+                            android:gravity="center"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingStart="4dp"
                             android:paddingTop="8dp"
-                            android:paddingEnd="11dp"
+                            android:paddingEnd="4dp"
                             android:paddingBottom="8dp">
 
-                            <androidx.appcompat.widget.AppCompatImageView
-                                android:id="@+id/qs_stats_icon"
-                                android:layout_width="14dp"
-                                android:layout_height="14dp"
-                                android:alpha="0.5"
-                                android:src="@drawable/ic_statistics"
-                                android:tint="?attr/primaryLightColorText" />
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <androidx.appcompat.widget.AppCompatImageView
+                                    android:id="@+id/qs_stats_icon"
+                                    android:layout_width="14dp"
+                                    android:layout_height="14dp"
+                                    android:alpha="0.75"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_statistics"
+                                    android:tint="?attr/primaryLightColorText" />
+
+                                <androidx.appcompat.widget.AppCompatTextView
+                                    android:id="@+id/qs_stats_state"
+                                    style="@style/RethinkPlus.TileValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="4dp"
+                                    android:alpha="1"
+                                    android:textColor="?attr/primaryTextColor"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold"
+                                    tools:text="2.4K" />
+
+                            </LinearLayout>
 
                             <androidx.appcompat.widget.AppCompatTextView
                                 style="@style/RethinkPlus.TileLabel"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="4dp"
+                                android:gravity="center"
                                 android:text="@string/title_statistics" />
-
-                            <androidx.appcompat.widget.AppCompatTextView
-                                android:id="@+id/qs_stats_state"
-                                style="@style/RethinkPlus.TileValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                tools:text="2.4K" />
 
                         </LinearLayout>
 
                         <LinearLayout
                             android:id="@+id/qs_remote_service_tile"
-                            android:layout_width="wrap_content"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
-                            android:background="@drawable/bg_qs_action_pill"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_qs_dock_tile"
                             android:clickable="true"
                             android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="11dp"
+                            android:gravity="center"
+                            android:minHeight="52dp"
+                            android:orientation="vertical"
+                            android:paddingStart="4dp"
                             android:paddingTop="8dp"
-                            android:paddingEnd="11dp"
+                            android:paddingEnd="4dp"
                             android:paddingBottom="8dp"
-                            android:visibility="gone"
-                            tools:visibility="visible">
+                            android:visibility="visible">
 
-                            <androidx.appcompat.widget.AppCompatImageView
-                                android:id="@+id/qs_remote_service_icon"
-                                android:layout_width="14dp"
-                                android:layout_height="14dp"
-                                android:alpha="0.5"
-                                android:src="@drawable/ic_laptop"
-                                android:tint="?attr/primaryLightColorText" />
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <androidx.appcompat.widget.AppCompatImageView
+                                    android:id="@+id/qs_remote_service_icon"
+                                    android:layout_width="14dp"
+                                    android:layout_height="14dp"
+                                    android:alpha="0.75"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_laptop"
+                                    android:tint="?attr/primaryLightColorText" />
+
+                                <androidx.appcompat.widget.AppCompatTextView
+                                    android:id="@+id/qs_remote_service_state"
+                                    style="@style/RethinkPlus.TileValue"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="4dp"
+                                    android:alpha="1"
+                                    android:textColor="?attr/primaryTextColor"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold"
+                                    tools:text="Off" />
+
+                            </LinearLayout>
 
                             <androidx.appcompat.widget.AppCompatTextView
                                 android:id="@+id/qs_remote_service_label"
                                 style="@style/RethinkPlus.TileLabel"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="4dp"
+                                android:gravity="center"
                                 android:text="@string/qs_remote_service_label" />
-
-                            <androidx.appcompat.widget.AppCompatTextView
-                                android:id="@+id/qs_remote_service_state"
-                                style="@style/RethinkPlus.TileValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                tools:text="Off" />
 
                         </LinearLayout>
 
                     </LinearLayout>
-
-                    </HorizontalScrollView>
 
                 </LinearLayout>
 
@@ -655,6 +709,7 @@
                         android:padding="16dp">
 
                         <androidx.appcompat.widget.AppCompatImageView
+                            android:id="@+id/empty_selection_icon"
                             android:layout_width="28dp"
                             android:layout_height="28dp"
                             android:layout_marginEnd="12dp"
@@ -663,20 +718,38 @@
                             android:tint="?attr/primaryLightColorText" />
 
                         <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/empty_selection_title"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="2"
                             android:text="@string/server_selection_tap_to_select"
                             android:textColor="?attr/primaryLightColorText"
                             android:textSize="16sp" />
 
                         <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/empty_selection_meta"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:alpha="0.7"
                             android:text="@string/server_selection_max_info"
                             android:textColor="?attr/primaryLightColorText"
                             android:textSize="11sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/empty_selection_action_btn"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:minHeight="40dp"
+                            android:text="@string/resubscribe_title"
+                            android:textAllCaps="false"
+                            android:textColor="?attr/colorOnPrimary"
+                            android:visibility="gone"
+                            app:backgroundTint="?attr/colorPrimary"
+                            app:cornerRadius="16dp" />
 
                     </LinearLayout>
 

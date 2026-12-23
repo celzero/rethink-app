@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:clickable="true"
+    android:focusable="true"
+    android:minHeight="60dp">
+
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/assist_blocked_icon"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="12dp"
+        android:importantForAccessibility="no"
+        app:layout_constraintBottom_toTopOf="@id/assist_row_divider"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:src="@drawable/default_app_icon" />
+
+    <LinearLayout
+        android:id="@+id/assist_blocked_text_col"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="10dp"
+        android:orientation="vertical"
+        app:layout_constraintBottom_toTopOf="@id/assist_row_divider"
+        app:layout_constraintEnd_toStartOf="@id/assist_blocked_allow_btn"
+        app:layout_constraintStart_toEndOf="@id/assist_blocked_icon"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/assist_blocked_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textColor="?attr/primaryTextColor"
+            android:textSize="14sp"
+            tools:text="Firefox" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/assist_blocked_meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="?attr/primaryLightColorText"
+            android:textSize="11.5sp"
+            tools:text="5 blocked · Firewall · 2 min ago" />
+    </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/assist_blocked_allow_btn"
+        style="@style/Widget.Material3.Button.TonalButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:insetTop="6dp"
+        android:insetBottom="6dp"
+        android:minWidth="0dp"
+        android:minHeight="48dp"
+        android:paddingHorizontal="12dp"
+        android:text="@string/bubble_allow_btn"
+        android:textAllCaps="false"
+        android:textColor="?attr/chipTextPositive"
+        android:textSize="12sp"
+        app:backgroundTint="?attr/chipBgColorPositive"
+        app:cornerRadius="18dp"
+        app:elevation="0dp"
+        app:layout_constraintBottom_toTopOf="@id/assist_row_divider"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <View
+        android:id="@+id/assist_row_divider"
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_marginStart="62dp"
+        android:layout_marginEnd="14dp"
+        android:alpha="0.7"
+        android:background="?attr/colorSurfaceVariant"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

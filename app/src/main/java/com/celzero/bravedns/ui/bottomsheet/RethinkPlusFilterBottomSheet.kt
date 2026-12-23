@@ -23,7 +23,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CompoundButton
-import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.FileTag
 import com.celzero.bravedns.databinding.BottomSheetRethinkPlusFilterBinding
@@ -31,6 +30,7 @@ import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.ui.fragment.RethinkBlocklistFragment
 import com.celzero.bravedns.viewmodel.RethinkBlocklistViewModel
 import com.celzero.bravedns.util.Themes
+import com.celzero.bravedns.util.UIUtils
 import com.google.android.material.chip.Chip
 import org.koin.android.ext.android.inject
 
@@ -145,7 +145,7 @@ class RethinkPlusFilterBottomSheet : BaseBottomSheetDialogFragment() {
     private fun colorUpChipIcon(chip: Chip) {
         val colorFilter =
             PorterDuffColorFilter(
-                ContextCompat.getColor(requireContext(), R.color.primaryText),
+                UIUtils.fetchColor(requireContext(), R.attr.primaryTextColor),
                 PorterDuff.Mode.SRC_IN
             )
         chip.checkedIcon?.colorFilter = colorFilter

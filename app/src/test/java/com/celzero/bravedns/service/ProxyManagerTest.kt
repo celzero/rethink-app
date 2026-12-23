@@ -226,8 +226,7 @@ class ProxyManagerTest : KoinTest {
     private fun resetProxyManagerState() {
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        (field.get(ProxyManager) as CopyOnWriteArraySet<*>).clear()
+        field.set(ProxyManager, emptySet<ProxyManager.ProxyAppMapTuple>())
     }
 
     /**
@@ -240,18 +239,18 @@ class ProxyManagerTest : KoinTest {
         // Also pre-populate pamSet directly so tests don't need ProxyManager.load().
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        val pamSet = field.get(ProxyManager) as CopyOnWriteArraySet<ProxyManager.ProxyAppMapTuple>
-        rows.forEach { row ->
-            pamSet.add(ProxyManager.ProxyAppMapTuple(row.uid, row.packageName, row.proxyId))
-        }
+        val initial =
+            rows.mapTo(HashSet()) { row ->
+                ProxyManager.ProxyAppMapTuple(row.uid, row.packageName, row.proxyId)
+            }
+        field.set(ProxyManager, initial.toSet())
     }
 
     private fun pamSetSize(): Int {
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        return (field.get(ProxyManager) as CopyOnWriteArraySet<*>).size
+        return (field.get(ProxyManager) as Set<*>).size
     }
 
     // ========================================================================
@@ -419,51 +418,60 @@ class ProxyManagerTest : KoinTest {
     // ========================================================================
 
     @Test
-    fun `app routed via one WG tunnel cannot be added to another`() = runBlocking {
+    fun `app routed via one WG tunnel can also be added to another WG tunnel`() = runBlocking {
         loadMappings(pam(uid1, pkg1, ""))
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
-        assertFalse(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId1, "T1"))
-        assertEquals(setOf(wgProxyId0), ProxyManager.getProxyIdsForApp(uid1))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId1, "T1"))
+        assertEquals(setOf(wgProxyId0, wgProxyId1), ProxyManager.getProxyIdsForApp(uid1))
     }
 
     @Test
-    fun `WG and custom socks5 share one exclusive app assignment`() = runBlocking {
+    fun `app can be assigned simultaneously to WG, SOCKS5, HTTP, Orbot, and RPN`() = runBlocking {
         val s5 = ProxyManager.ID_S5_BASE
+        val http = ProxyManager.ID_HTTP_BASE
+        val orbot = ProxyManager.ID_ORBOT_BASE
         loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""))
-        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
-        assertTrue(ProxyManager.addProxyToApp(uid2, pkg2, s5, "SOCKS5"))
 
-        assertFalse(ProxyManager.addProxyToApp(uid1, pkg1, s5, "SOCKS5"))
-        assertFalse(ProxyManager.addProxyToApp(uid2, pkg2, wgProxyId0, "T0"))
-        assertEquals(wgProxyId0, ProxyManager.getExclusiveOwner(uid1, s5))
-        assertEquals(s5, ProxyManager.getExclusiveOwner(uid2, wgProxyId1))
-        assertTrue(ProxyManager.isAppRoutedViaSocks5(uid2))
-        assertFalse(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, s5, "SOCKS5"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, http, "HTTP"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, orbot, "Orbot"))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, rpnProxyId, rpnServerKey))
+
+        assertTrue(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertTrue(ProxyManager.isAppRoutedViaHttp(uid1))
+        assertTrue(ProxyManager.isAppRoutedViaOrbot(uid1))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5(uid2))
+        assertFalse(ProxyManager.isAppRoutedViaHttp(uid2))
+        assertFalse(ProxyManager.isAppRoutedViaOrbot(uid2))
+        assertEquals(
+            setOf(wgProxyId0, s5, http, orbot, rpnProxyId),
+            ProxyManager.getProxyIdsForApp(uid1)
+        )
     }
 
     @Test
-    fun `packages sharing a uid share one exclusive owner`() = runBlocking {
+    fun `packages sharing a uid can each be assigned to multiple proxies`() = runBlocking {
         val s5 = ProxyManager.ID_S5_BASE
         val sharedPkg = "com.example.shared"
         loadMappings(pam(uid1, pkg1, ""), pam(uid1, sharedPkg, ""))
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0"))
-
-        // the other package of the uid would be routed via wg0 anyway
-        assertFalse(ProxyManager.addProxyToApp(uid1, sharedPkg, s5, "SOCKS5"))
-        assertEquals(wgProxyId0, ProxyManager.getExclusiveOwner(uid1, s5))
-        assertFalse(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertTrue(ProxyManager.addProxyToApp(uid1, sharedPkg, s5, "SOCKS5"))
+        assertTrue(ProxyManager.isAppRoutedViaSocks5(uid1))
+        assertEquals(setOf(wgProxyId0, s5), ProxyManager.getProxyIdsForApp(uid1))
     }
 
     @Test
-    fun `exclusive owner is released when the app is removed from it`() = runBlocking {
+    fun `removing one proxy from multi-proxy app keeps remaining proxies intact`() = runBlocking {
         loadMappings(pam(uid1, pkg1, ""))
         ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0")
+        ProxyManager.addProxyToApp(uid1, pkg1, ProxyManager.ID_S5_BASE, "SOCKS5")
         ProxyManager.removeProxyFromApp(uid1, pkg1, wgProxyId0)
-        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, ProxyManager.ID_S5_BASE, "SOCKS5"))
+        assertEquals(setOf(ProxyManager.ID_S5_BASE), ProxyManager.getProxyIdsForApp(uid1))
     }
 
     @Test
-    fun `rpn still chains with an exclusive WG assignment`() = runBlocking {
+    fun `rpn chains with WG and local proxies simultaneously`() = runBlocking {
         loadMappings(pam(uid1, pkg1, ""))
         ProxyManager.addProxyToApp(uid1, pkg1, wgProxyId0, "T0")
         assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, rpnProxyId, rpnServerKey))
@@ -471,7 +479,7 @@ class ProxyManagerTest : KoinTest {
     }
 
     @Test
-    fun `setProxyIdForAllApps skips apps owned by another exclusive proxy`() = runBlocking {
+    fun `setProxyIdForAllApps includes apps already assigned to other proxies`() = runBlocking {
         val s5 = ProxyManager.ID_S5_BASE
         loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""), pam(uid1, pkg1, wgProxyId0))
         coEvery { FirewallManager.getAllApps() } returns
@@ -481,7 +489,7 @@ class ProxyManagerTest : KoinTest {
 
         ProxyManager.setProxyIdForAllApps(s5, "SOCKS5")
 
-        assertFalse(ProxyManager.getProxyIdsForApp(uid1).contains(s5))
+        assertTrue(ProxyManager.getProxyIdsForApp(uid1).containsAll(listOf(wgProxyId0, s5)))
         assertTrue(ProxyManager.getProxyIdsForApp(uid2).contains(s5))
     }
 
@@ -742,6 +750,31 @@ class ProxyManagerTest : KoinTest {
 
         coVerify(exactly = 0) { mockDb.insert(any()) }
         assertTrue(ProxyManager.getProxyIdsForApp(uid1).isEmpty())
+    }
+
+    @Test
+    fun `batch setProxyIdForUnselectedApps and setProxyIdForAllApps create missing base rows and update proxyNamesMap`() = runBlocking {
+        val corpS5 = ProxyManager.s5ProxyId(99)
+        val corpHttp = ProxyManager.httpProxyId(88)
+        loadMappings(pam(uid1, pkg1, rpnProxyId))
+        stubFwApps(
+            FirewallManager.AppInfoTuple(uid1, pkg1),
+            FirewallManager.AppInfoTuple(uid2, pkg2)
+        )
+
+        ProxyManager.setProxyIdForUnselectedApps(corpS5, "CorpS5")
+        assertFalse(ProxyManager.getProxyIdsForApp(uid1).contains(corpS5))
+        assertTrue(ProxyManager.getProxyIdsForApp(uid2).contains(corpS5))
+        assertEquals("SOCKS5 (CorpS5)", ProxyManager.proxyDisplayName(corpS5))
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid2 && it.proxyId == "" }) }
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid2 && it.proxyId == corpS5 }) }
+
+        ProxyManager.setProxyIdForAllApps(corpHttp, "CorpHttp")
+        assertTrue(ProxyManager.getProxyIdsForApp(uid1).containsAll(listOf(rpnProxyId, corpHttp)))
+        assertTrue(ProxyManager.getProxyIdsForApp(uid2).containsAll(listOf(corpS5, corpHttp)))
+        assertEquals("HTTP (CorpHttp)", ProxyManager.proxyDisplayName(corpHttp))
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid1 && it.proxyId == "" }) }
+        coVerify(exactly = 1) { mockDb.insert(match { it.uid == uid1 && it.proxyId == corpHttp }) }
     }
 
     // ========================================================================
@@ -1387,6 +1420,35 @@ class ProxyManagerTest : KoinTest {
         assertEquals(rpnServerKey, captured[1].proxyName)
     }
 
+    @Test
+    fun `per-profile SOCKS5 and HTTP proxy IDs isolate app routing and resolve display names`() = runBlocking {
+        val s5Profile1 = ProxyManager.s5ProxyId(1)
+        val s5Profile2 = ProxyManager.s5ProxyId(2)
+        val httpProfile5 = ProxyManager.httpProxyId(5)
+
+        assertTrue(ProxyManager.isS5ProxyId(s5Profile1))
+        assertTrue(ProxyManager.isS5ProxyId(ProxyManager.ID_S5_BASE))
+        assertFalse(ProxyManager.isS5ProxyId(httpProfile5))
+        assertTrue(ProxyManager.isHttpProxyId(httpProfile5))
+        assertTrue(ProxyManager.isHttpProxyId(ProxyManager.ID_HTTP_BASE))
+        assertFalse(ProxyManager.isHttpProxyId(s5Profile1))
+
+        loadMappings(pam(uid1, pkg1, ""), pam(uid2, pkg2, ""))
+        assertTrue(ProxyManager.addProxyToApp(uid1, pkg1, s5Profile1, "Home SOCKS"))
+        assertTrue(ProxyManager.addProxyToApp(uid2, pkg2, httpProfile5, "Work HTTP"))
+
+        assertTrue(ProxyManager.isAppRoutedViaSocks5Profile(uid1, 1))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5Profile(uid1, 2))
+        assertFalse(ProxyManager.isAppRoutedViaSocks5Profile(uid2, 1))
+
+        assertTrue(ProxyManager.isAppRoutedViaHttpProfile(uid2, 5))
+        assertFalse(ProxyManager.isAppRoutedViaHttpProfile(uid1, 5))
+
+        assertEquals("SOCKS5 (Home SOCKS)", ProxyManager.proxyDisplayName(s5Profile1))
+        assertEquals("HTTP (Work HTTP)", ProxyManager.proxyDisplayName(httpProfile5))
+        assertEquals("SOCKS5", ProxyManager.proxyDisplayName(s5Profile2))
+    }
+
     // --- helper -------------------------------------------------------------------------
 
     /** True if the in-memory pamSet contains the given (uid, packageName, proxyId) tuple. */
@@ -1394,7 +1456,7 @@ class ProxyManagerTest : KoinTest {
         val field = ProxyManager::class.java.getDeclaredField("pamSet")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        val set = field.get(ProxyManager) as CopyOnWriteArraySet<ProxyManager.ProxyAppMapTuple>
+        val set = field.get(ProxyManager) as Set<ProxyManager.ProxyAppMapTuple>
         return set.any { it.uid == uid && it.packageName == pkg && it.proxyId == proxyId }
     }
 }

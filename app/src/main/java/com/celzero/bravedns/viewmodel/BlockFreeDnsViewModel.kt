@@ -135,10 +135,11 @@ class BlockFreeDnsViewModel(
             odohDao.getAll().forEach { ep ->
                 items.add(
                     BlockFreeDnsItem(
-                        key = BlockFreeDnsType.buildKey(BlockFreeDnsType.ODOH, ep.proxy),
+                        key = BlockFreeDnsType.odohKey(ep.proxy, ep.resolver),
                         type = BlockFreeDnsType.ODOH,
                         name = ep.name,
-                        url = ep.resolver
+                        url = ep.resolver,
+                        legacyKeys = setOf(BlockFreeDnsType.legacyOdohKey(ep.proxy))
                     )
                 )
             }

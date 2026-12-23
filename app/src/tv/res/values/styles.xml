@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppThemeTv" parent="AppThemeInitial">
+        <item name="android:windowBackground">@color/tv_window_background</item>
+        <item name="android:colorBackground">@color/tv_window_background</item>
+        <item name="svgStrokeColor">@android:color/white</item>
+        <item name="svgFillColor">@android:color/transparent</item>
+    </style>
+</resources>

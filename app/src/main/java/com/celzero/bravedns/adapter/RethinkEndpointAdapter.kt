@@ -44,6 +44,7 @@ import com.celzero.bravedns.service.IpRulesManager
 import com.celzero.bravedns.service.RethinkBlocklistManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.ConfigureRethinkBasicActivity
+import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.UIUtils.clipboardCopy
@@ -62,6 +63,13 @@ class RethinkEndpointAdapter(private val context: Context, private val appConfig
     ) {
 
     var lifecycleOwner: LifecycleOwner? = null
+
+    private var allGlobalEndpoints: List<RethinkDnsEndpoint> = emptyList()
+
+    fun setGlobalEndpoints(endpoints: List<RethinkDnsEndpoint>) {
+        allGlobalEndpoints = endpoints
+        notifyDataSetChanged()
+    }
 
     // RecyclerView callbacks run on the main thread, so no synchronization is needed.
     private val activeHolders = mutableSetOf<RethinkEndpointViewHolder>()
@@ -219,6 +227,19 @@ class RethinkEndpointAdapter(private val context: Context, private val appConfig
 
         private fun displayDetails(endpoint: RethinkDnsEndpoint) {
             b.rethinkEndpointListUrlName.text = endpoint.name
+            val globalScope = allGlobalEndpoints.ifEmpty { snapshot().items }
+            val automationId = if (endpoint.uid == Constants.MISSING_UID) {
+                RethinkDnsEndpoint.automationId(endpoint, globalScope)
+            } else {
+                -1
+            }
+            if (automationId > 0) {
+                b.rethinkEndpointListIdText.text =
+                    context.getString(R.string.single_argument_parenthesis, automationId.toString())
+                b.rethinkEndpointListIdText.visibility = View.VISIBLE
+            } else {
+                b.rethinkEndpointListIdText.visibility = View.GONE
+            }
             b.root.contentDescription =
                 context.getString(
                     if (endpoint.isActive) R.string.dns_list_item_selected_cd
@@ -274,7 +295,21 @@ class RethinkEndpointAdapter(private val context: Context, private val appConfig
         private fun showDohMetadataDialog(endpoint: RethinkDnsEndpoint) {
             val builder = MaterialAlertDialogBuilder(context, R.style.App_Dialog_NoDim)
             builder.setTitle(endpoint.name)
-            builder.setMessage(endpoint.url + "\n\n" + endpoint.desc)
+            val globalScope = allGlobalEndpoints.ifEmpty { snapshot().items }
+            val automationId = if (endpoint.uid == Constants.MISSING_UID) {
+                RethinkDnsEndpoint.automationId(endpoint, globalScope)
+            } else {
+                -1
+            }
+            val msg = buildString {
+                append(endpoint.url)
+                if (endpoint.desc.isNotEmpty()) append("\n\n").append(endpoint.desc)
+                if (automationId > 0) {
+                    append("\n\n")
+                    append(context.getString(R.string.dns_automation_endpoint_info, "rdns", automationId))
+                }
+            }
+            builder.setMessage(msg)
             builder.setCancelable(true)
             if (endpoint.isEditable(context)) {
                 builder.setPositiveButton(context.getString(R.string.rt_edit_dialog_positive)) { _, _ ->

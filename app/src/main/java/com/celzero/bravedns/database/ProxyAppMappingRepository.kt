@@ -55,6 +55,11 @@ class ProxyAppMappingRepository(
         proxyApplicationMappingDAO.updateProxyNameForProxyId(proxyId, proxyName)
     }
 
+    suspend fun migrateProxyId(oldId: String, newId: String) {
+        if (oldId == newId) return
+        proxyApplicationMappingDAO.migrateProxyId(oldId, newId)
+    }
+
     suspend fun updateUidForApp(oldUid: Int, newUid: Int, packageName: String) {
         if (oldUid == newUid) {
             Logger.w(LOG_TAG_PROXY, "updateUidForApp: oldUid == newUid ($oldUid) for $packageName; skipping")

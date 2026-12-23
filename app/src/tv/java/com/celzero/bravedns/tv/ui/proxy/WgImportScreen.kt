@@ -13,6 +13,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.io.BufferedReader
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -36,25 +37,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.Text
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.wireguard.Config
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.canResolveNonStubActivity
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
 import java.io.StringReader
-import androidx.compose.material3.Text as M3Text
 
 /**
  * WireGuard tunnel import screen.
@@ -69,7 +71,7 @@ import androidx.compose.material3.Text as M3Text
  *    blob (Interface + Peer sections). Compose's
  *    `OutlinedTextField` handles this — Bluetooth keyboards on TV
  *    can paste with the standard shortcut, and remote-clipboard
- *    apps (e.g. Google TV's app launcher) inject text the same way.
+ *    apps inject text the same way.
  *  * Optional name field — defaults to upstream's `${WG}{id}`.
  *
  * SAF flow:
@@ -95,20 +97,22 @@ fun WgImportScreen(navController: NavController? = null) {
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
+        error = null
         scope.launch(Dispatchers.IO) {
-            error = null
             try {
                 val text = readUri(context, uri)
                 withContext(Dispatchers.Main) { configText = text }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { error = e.message ?: "Could not read file" }
+                withContext(Dispatchers.Main) {
+                    error = e.message ?: context.getString(R.string.tv_wg_import_err_read)
+                }
             }
         }
     }
 
     TvScreenScaffold(
-        title = "Add WireGuard tunnel",
-        subtitle = "Paste a tunnel .conf or pick a file from storage.",
+        title = stringResource(R.string.tv_wg_import_title),
+        subtitle = stringResource(R.string.tv_wg_import_subtitle),
     ) {
         Column(
             modifier = Modifier
@@ -119,7 +123,7 @@ fun WgImportScreen(navController: NavController? = null) {
             // Source row — paste-from-clipboard + open-file shortcuts.
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 SecondaryButton(
-                    label = "Paste from clipboard",
+                    label = stringResource(R.string.tv_wg_import_paste),
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         val pasted = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
@@ -127,21 +131,29 @@ fun WgImportScreen(navController: NavController? = null) {
                             configText = pasted
                             error = null
                         } else {
-                            error = "Clipboard is empty or not text."
+                            error = context.getString(R.string.tv_wg_import_err_clipboard)
                         }
                     },
                 )
                 SecondaryButton(
-                    label = "Open .conf file",
+                    label = stringResource(R.string.tv_wg_import_open_file),
                     onClick = {
                         // Accept */* because the WireGuard MIME isn't
                         // standardised — letting the user pick any file
                         // and parsing the contents is more reliable on
                         // TV than filtering by extension.
+                        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        if (!canResolveNonStubActivity(context, openDocIntent)) {
+                            error = context.getString(R.string.brbs_no_file_picker_restore)
+                            return@SecondaryButton
+                        }
                         runCatching {
                             openDocLauncher.launch(arrayOf("*/*"))
                         }.onFailure {
-                            error = "No file picker available on this device."
+                            error = context.getString(R.string.brbs_no_file_picker_restore)
                         }
                     },
                 )
@@ -149,32 +161,42 @@ fun WgImportScreen(navController: NavController? = null) {
 
             // Name + body fields.
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                M3Text(
-                    text = "Tunnel name (optional)",
+                Text(
+                    text = stringResource(R.string.tv_wg_import_name_label),
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 OutlinedTextField(
                     value = tunnelName,
                     onValueChange = { tunnelName = it },
-                    placeholder = { M3Text("e.g. mullvad-us-nyc") },
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.tv_wg_import_name_hint),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
                     singleLine = true,
+                    colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                M3Text(
-                    text = "Tunnel configuration",
+                Text(
+                    text = stringResource(R.string.tv_wg_import_config_label),
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 OutlinedTextField(
                     value = configText,
                     onValueChange = { configText = it },
                     placeholder = {
-                        M3Text(
-                            "[Interface]\nPrivateKey = …\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = …\nEndpoint = host:port\nAllowedIPs = 0.0.0.0/0",
+                        Text(
+                            text = "[Interface]\nPrivateKey = …\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = …\nEndpoint = host:port\nAllowedIPs = 0.0.0.0/0",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     },
+                    colors = TvSurfaceStyles.outlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 220.dp, max = 360.dp),
@@ -182,7 +204,7 @@ fun WgImportScreen(navController: NavController? = null) {
             }
 
             error?.let { msg ->
-                M3Text(
+                Text(
                     text = msg,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
@@ -192,7 +214,7 @@ fun WgImportScreen(navController: NavController? = null) {
             Spacer(Modifier.height(TvSpacing.RowGap))
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap)) {
                 PrimaryButton(
-                    label = if (saving) "Saving…" else "Import tunnel",
+                    label = stringResource(if (saving) R.string.lbl_saving else R.string.tv_wg_import_btn),
                     enabled = !saving && configText.isNotBlank(),
                     onClick = {
                         saving = true
@@ -207,7 +229,7 @@ fun WgImportScreen(navController: NavController? = null) {
                                 }
                             } catch (e: Exception) {
                                 withContext(Dispatchers.Main) {
-                                    error = e.message ?: "Could not import tunnel"
+                                    error = e.message ?: context.getString(R.string.tv_wg_import_err_failed)
                                 }
                             } finally {
                                 withContext(Dispatchers.Main) { saving = false }
@@ -216,7 +238,7 @@ fun WgImportScreen(navController: NavController? = null) {
                     },
                 )
                 SecondaryButton(
-                    label = "Cancel",
+                    label = stringResource(R.string.lbl_cancel),
                     onClick = { navController?.popBackStack() },
                 )
             }
@@ -226,9 +248,25 @@ fun WgImportScreen(navController: NavController? = null) {
     }
 }
 
+private const val MAX_WG_IMPORT_BYTES = 256 * 1024
+
 private fun readUri(context: Context, uri: Uri): String {
-    context.contentResolver.openInputStream(uri).use { stream ->
-        return BufferedReader(InputStreamReader(stream)).readText()
+    val stream = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException(context.getString(R.string.tv_wg_import_err_open))
+    stream.use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_WG_IMPORT_BYTES) {
+                throw IllegalArgumentException(context.getString(R.string.tv_wg_import_err_too_large))
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 }
 
@@ -239,16 +277,8 @@ private fun PrimaryButton(label: String, enabled: Boolean, onClick: () -> Unit) 
         onClick = onClick,
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-        ),
+        colors = TvSurfaceStyles.primaryButtonColors(),
+        border = TvSurfaceStyles.primaryButtonBorder(),
     ) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
@@ -262,14 +292,8 @@ private fun SecondaryButton(label: String, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primary,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = MaterialTheme.colorScheme.primary,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
+        colors = TvSurfaceStyles.secondaryButtonColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
     ) {
         Box(modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)) {
             Text(label, style = MaterialTheme.typography.titleSmall)

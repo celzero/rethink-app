@@ -13,17 +13,29 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.celzero.bravedns.BuildConfig
+import com.celzero.bravedns.data.AppConfig
+import com.celzero.bravedns.database.RethinkRemoteFileTagDao
+import com.celzero.bravedns.database.SmartDnsEndpoint
+import com.celzero.bravedns.database.SmartDnsEndpointRepository
+import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.service.FirewallManager
+import com.celzero.bravedns.service.InAppMessageProvider
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.RethinkBlocklistManager
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.tv.ui.nav.TvNavScaffold
+import com.celzero.bravedns.tv.ui.nav.TvPaidRoutes
 import com.celzero.bravedns.ui.NotificationHandlerActivity
+import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
+import com.celzero.bravedns.util.RemoteFileTagUtil
+import com.celzero.bravedns.util.Utilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -59,12 +71,23 @@ import org.koin.android.ext.android.inject
 class TvHomeActivity : ComponentActivity() {
 
     private val persistentState by inject<PersistentState>()
+    private val inAppMessageProvider by inject<InAppMessageProvider>()
+    private val appConfig by inject<AppConfig>()
+    private val smartDnsEndpointRepository by inject<SmartDnsEndpointRepository>()
+    private val remoteFileTagDao by inject<RethinkRemoteFileTagDao>()
 
     private var pendingRoute by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        applyOverlayWindowGuard()
         initAppVersion()
+        if (TvPaidRoutes.isInstalled && !Utilities.isFdroidFlavour()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { InAppBillingHandler.initiate(applicationContext) }
+            }
+        }
         pendingRoute = intent.getStringExtra(NotificationHandlerActivity.EXTRA_RPN_ROUTE)
         setContent {
             TvNavScaffold(
@@ -75,6 +98,20 @@ class TvHomeActivity : ComponentActivity() {
                     intent.removeExtra(NotificationHandlerActivity.EXTRA_RPN_ROUTE)
                 },
             )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inAppMessageProvider.showMessages(this)
+    }
+
+    private fun applyOverlayWindowGuard() {
+        if (!Utilities.isAtleastS()) return
+        try {
+            window.setHideOverlayWindows(true)
+        } catch (e: SecurityException) {
+            Logger.e(Logger.LOG_TAG_UI, "tv launcher: err hiding overlay windows: ${e.message}", e)
         }
     }
 
@@ -124,9 +161,67 @@ class TvHomeActivity : ComponentActivity() {
         }
 
         // Parity with HomeScreenActivity: purge pre-v055o WARP/SEC_WARP
-        // residue rows so they never surface in the TV tunnel lists.
+        // residue rows so they never surface in the TV tunnel lists, unpack
+        // bundled remote blocklists, and initialize Play Smart DNS default.
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { WireguardManager.deleteResidueWgs() }
+            ensureRemoteBlocklistsSeeded()
+            if (prevVersion == 0 && Utilities.isPlayStoreFlavour()) {
+                setDefaultSmartDnsPrivacyForNewInstalls()
+            } else if (prevVersion != 0) {
+                migrateSmartDnsSelectionIfNeeded()
+            }
+        }
+    }
+
+    private suspend fun ensureRemoteBlocklistsSeeded() {
+        runCatching {
+            val ts = persistentState.remoteBlocklistTimestamp
+            if (ts <= Constants.PACKAGED_REMOTE_FILETAG_TIMESTAMP) {
+                RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                return
+            }
+            val filePresent = Utilities.hasRemoteBlocklists(applicationContext, ts)
+            val tagsEmpty = remoteFileTagDao.getAllTags().isEmpty()
+            if (tagsEmpty && filePresent) {
+                RethinkBlocklistManager.readJson(
+                    applicationContext,
+                    RethinkBlocklistManager.DownloadType.REMOTE,
+                    ts,
+                )
+            } else if (!filePresent) {
+                RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+            }
+        }.onFailure { e ->
+            Logger.w(Logger.LOG_TAG_UI, "tv launcher: err seeding remote blocklists: ${e.message}")
+        }
+    }
+
+    private suspend fun setDefaultSmartDnsPrivacyForNewInstalls() {
+        try {
+            if (!appConfig.isRethinkDnsConnected()) return
+            val privacy = smartDnsEndpointRepository.getSmartDnsEndpoints()
+                .firstOrNull { SmartDnsEndpoint.isPrivacyMode(it.dnsMode) } ?: return
+            Logger.i(Logger.LOG_TAG_UI, "tv launcher: defaulting new install to smart dns privacy (id: ${privacy.id})")
+            appConfig.enableSmartDns(privacy.id)
+        } catch (e: Exception) {
+            Logger.w(Logger.LOG_TAG_UI, "tv launcher: err setting default smart dns: ${e.message}", e)
+        }
+    }
+
+    private suspend fun migrateSmartDnsSelectionIfNeeded() {
+        try {
+            if (!appConfig.isSmartDnsEnabled()) return
+            val endpoints = smartDnsEndpointRepository.getSmartDnsEndpoints()
+            val target = endpoints.firstOrNull { SmartDnsEndpoint.isPrivacyMode(it.dnsMode) } ?: return
+            val selected = appConfig.getSelectedSmartDnsEndpoint()
+            if (selected != null) {
+                return
+            }
+            Logger.i(Logger.LOG_TAG_UI, "tv launcher: migrating smart dns selection (id: ${target.id})")
+            appConfig.enableSmartDns(target.id)
+        } catch (e: Exception) {
+            Logger.w(Logger.LOG_TAG_UI, "tv launcher: err migrating smart dns selection: ${e.message}", e)
         }
     }
 }

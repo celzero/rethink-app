@@ -15,11 +15,8 @@
  */
 package com.celzero.bravedns.database
 
-import com.celzero.bravedns.util.Logger
-import com.celzero.bravedns.util.Logger.LOG_TAG_APP_DB
 import android.content.Context
-import android.database.Cursor
-import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -27,12 +24,27 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.util.Constants.Companion.EMPTY_PACKAGE_NAME
-import com.celzero.bravedns.util.Utilities
+import com.celzero.bravedns.util.Logger
+import com.celzero.bravedns.util.Logger.LOG_TAG_APP_DB
+import org.koin.core.context.GlobalContext
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 @Database(
-    entities = [ConnectionTracker::class, DnsLog::class, RethinkLog::class, IpInfo::class, Event::class],
-    version = 16,
+    entities = [
+        ConnectionTracker::class,
+        DnsLog::class,
+        RethinkLog::class,
+        IpInfo::class,
+        Event::class,
+        TrafficStatsBucket::class,
+        RemoteServiceLog::class
+    ],
+    version = 18,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -40,18 +52,33 @@ abstract class LogDatabase : RoomDatabase() {
 
     companion object {
         const val LOGS_DATABASE_NAME = "rethink_logs.db"
+        const val SCHEMA_VERSION = 18
         private const val PRAGMA = "pragma wal_checkpoint(full)"
         // cap the WAL file size (32MB). This is the high-volume database (connection and
         // DNS logs); without a limit, the -wal file stays at its high-water mark forever
         // after a large transaction (e.g. a bulk log purge), since SQLite reuses WAL
         // space after a checkpoint but never shrinks the file on its own.
         private const val JOURNAL_SIZE_LIMIT_BYTES = 32 * 1024 * 1024
-        private const val TABLE_NAME_DNS_LOGS = "DnsLogs"
-        // previous table name for dns logs
-        private const val TABLE_NAME_PREVIOUS_DNS = "DNSLogs"
-        private const val TABLE_NAME_CONN_TRACKER = "ConnectionTracker"
-        private var rethinkDnsDbPath = ""
-        var isFreshInstall = true
+
+        @Volatile
+        internal var eventLoggerProvider: () -> EventLogger? = {
+            runCatching { GlobalContext.getOrNull()?.getOrNull<EventLogger>() }.getOrNull()
+        }
+
+        private fun logRecoveryEvent(reason: String, details: String) {
+            runCatching {
+                eventLoggerProvider()?.log(
+                    type = EventType.SYSTEM_EVENT,
+                    severity = Severity.HIGH,
+                    message = "Log database recovered",
+                    source = EventSource.SYSTEM,
+                    userAction = false,
+                    details = "$reason: $details"
+                )
+            }.onFailure {
+                Logger.w(LOG_TAG_APP_DB, "err logging db recovery event: ${it.message}")
+            }
+        }
 
         // setJournalMode() is added as part of issue #344
         // modified the journal mode from TRUNCATE to AUTOMATIC.
@@ -60,27 +87,25 @@ abstract class LogDatabase : RoomDatabase() {
         // https://developer.android.com/reference/android/arch/persistence/room/RoomDatabase.JournalMode#automatic
         @Suppress("DEPRECATION")
         fun buildDatabase(context: Context): LogDatabase {
-            rethinkDnsDbPath = context.getDatabasePath(AppDatabase.DATABASE_NAME).toString()
-            isFreshInstall = Utilities.isFreshInstall(context)
             val appContext = context.applicationContext
-
-            return try {
-                newBuilder(appContext).also { it.openHelper.writableDatabase }
-            } catch (e: IllegalStateException) {
-                val message = e.message.orEmpty()
-                Logger.w(LOG_TAG_APP_DB, "Schema mismatch; recreating log database: $message")
-                // deleteDatabase() also removes the wal/shm/journal files
-                appContext.deleteDatabase(LOGS_DATABASE_NAME)
-                newBuilder(appContext).also { it.openHelper.writableDatabase }
-            }
+            // Return the RoomDatabase lazily without opening SQLite or querying
+            // PackageManager on the caller's thread (Koin initializes this on the
+            // main thread). Schema-mismatch / corruption recovery happens inside
+            // SelfHealingOpenHelper when the first background query opens the DB.
+            return newBuilder(appContext)
         }
 
-        private fun newBuilder(context: Context): LogDatabase =
-            baseBuilder(context, LOGS_DATABASE_NAME)
+        private fun newBuilder(context: Context): LogDatabase {
+            val helperFactory = SelfHealingOpenHelperFactory(context, LOGS_DATABASE_NAME)
+            return baseBuilder(context, LOGS_DATABASE_NAME)
+                .openHelperFactory(helperFactory)
                 .fallbackToDestructiveMigration(false) // recreate the database if no migration is found
                 .build()
+        }
 
         // see AppDatabase#restoreProbeBuilder()
+        // Intentionally omits SelfHealingOpenHelperFactory so backup/restore validation
+        // fails fast on corrupt or schema-mismatched probe databases.
         internal fun restoreProbeBuilder(context: Context, name: String): LogDatabase =
             baseBuilder(context, name).build()
 
@@ -94,7 +119,7 @@ abstract class LogDatabase : RoomDatabase() {
                 name
             )
                 .setJournalMode(JournalMode.AUTOMATIC)
-                .addCallback(roomCallback)
+                .addCallback(createRoomCallback())
                 .addMigrations(MIGRATION_2_3)
                 .addMigrations(MIGRATION_3_4)
                 .addMigrations(MIGRATION_4_5)
@@ -109,23 +134,112 @@ abstract class LogDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_13_14)
                 .addMigrations(MIGRATION_14_15)
                 .addMigrations(MIGRATION_15_16)
+                .addMigrations(MIGRATION_16_17)
+                .addMigrations(MIGRATION_17_18)
 
-        private val roomCallback: Callback =
+        private fun createRoomCallback(): Callback =
             object : Callback() {
-                override fun onCreate(db: SupportSQLiteDatabase) {
-                    super.onCreate(db)
-                    if (isFreshInstall) return
-                    // need to call populateDatabase() only if the app is not a fresh install
-                    // and the version is less than 6, as older versions had logs in the main db
-                    if (db.version > 5) return
-                    populateDatabase(db)
-                }
-
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     super.onOpen(db)
                     setJournalSizeLimit(db)
                 }
             }
+
+        private class SelfHealingOpenHelperFactory(
+            private val appContext: Context,
+            private val dbName: String,
+            private val delegateFactory: SupportSQLiteOpenHelper.Factory =
+                FrameworkSQLiteOpenHelperFactory()
+        ) : SupportSQLiteOpenHelper.Factory {
+            override fun create(
+                configuration: SupportSQLiteOpenHelper.Configuration
+            ): SupportSQLiteOpenHelper {
+                return SelfHealingOpenHelper(
+                    appContext = appContext,
+                    dbName = dbName,
+                    initialDelegate = delegateFactory.create(configuration),
+                    recreateDelegate = { delegateFactory.create(configuration) }
+                )
+            }
+        }
+
+        private class SelfHealingOpenHelper(
+            private val appContext: Context,
+            private val dbName: String,
+            initialDelegate: SupportSQLiteOpenHelper,
+            private val recreateDelegate: () -> SupportSQLiteOpenHelper
+        ) : SupportSQLiteOpenHelper {
+            private val lock = ReentrantLock()
+            @Volatile private var initialized: Boolean = false
+            @Volatile private var delegate: SupportSQLiteOpenHelper = initialDelegate
+            private var walEnabled: Boolean? = null
+
+            override val databaseName: String?
+                get() = delegate.databaseName
+
+            override fun setWriteAheadLoggingEnabled(enabled: Boolean) {
+                lock.withLock {
+                    walEnabled = enabled
+                    delegate.setWriteAheadLoggingEnabled(enabled)
+                }
+            }
+
+            override val writableDatabase: SupportSQLiteDatabase
+                get() = openDatabase { it.writableDatabase }
+
+            override val readableDatabase: SupportSQLiteDatabase
+                get() = openDatabase { it.readableDatabase }
+
+            override fun close() {
+                lock.withLock {
+                    initialized = false
+                    delegate.close()
+                }
+            }
+
+            private inline fun openDatabase(
+                open: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase
+            ): SupportSQLiteDatabase {
+                if (initialized) {
+                    return open(delegate)
+                }
+                var recoveryInfo: Pair<String, String>? = null
+                val db = lock.withLock {
+                    if (initialized) {
+                        return@withLock open(delegate)
+                    }
+                    try {
+                        open(delegate).also { initialized = true }
+                    } catch (e: IllegalStateException) {
+                        recoveryInfo = "Schema mismatch" to e.message.orEmpty()
+                        recoverAndOpen("Schema mismatch", e, open)
+                    } catch (e: SQLiteDatabaseCorruptException) {
+                        recoveryInfo = "Corrupt log database" to e.message.orEmpty()
+                        recoverAndOpen("Corrupt log database", e, open)
+                    }
+                }
+                recoveryInfo?.let { (reason, details) -> logRecoveryEvent(reason, details) }
+                return db
+            }
+
+            private inline fun recoverAndOpen(
+                reason: String,
+                error: Throwable,
+                open: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase
+            ): SupportSQLiteDatabase {
+                Logger.w(
+                    LOG_TAG_APP_DB,
+                    "$reason; recreating log database: ${error.message.orEmpty()}"
+                )
+                runCatching { delegate.close() }
+                // deleteDatabase() also removes the wal/shm/journal files
+                appContext.deleteDatabase(dbName)
+                val fresh = recreateDelegate()
+                walEnabled?.let { fresh.setWriteAheadLoggingEnabled(it) }
+                delegate = fresh
+                return open(fresh).also { initialized = true }
+            }
+        }
 
         // PRAGMA journal_size_limit sets *and* returns the new limit, i.e. it is a
         // result-returning pragma; SQLiteDatabase.execSQL() rejects such statements
@@ -139,76 +253,6 @@ abstract class LogDatabase : RoomDatabase() {
             } catch (e: Exception) {
                 // non-fatal: without the limit the WAL simply keeps its high-water mark
                 Logger.w(LOG_TAG_APP_DB, "err setting journal_size_limit: ${e.message}", e)
-            }
-        }
-
-        private fun populateDatabase(db: SupportSQLiteDatabase) {
-            try {
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS 'ConnectionTracker' ('id' INTEGER NOT NULL,'appName' TEXT DEFAULT '' NOT NULL, 'uid' INTEGER NOT NULL, 'ipAddress' TEXT DEFAULT ''  NOT NULL, 'port' INTEGER NOT NULL, 'protocol' INTEGER NOT NULL,'isBlocked' INTEGER NOT NULL, 'blockedByRule' TEXT DEFAULT '' NOT NULL, 'flag' TEXT  DEFAULT '' NOT NULL, 'dnsQuery' TEXT DEFAULT '', 'timeStamp' INTEGER NOT NULL,PRIMARY KEY (id)  )"
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS 'DnsLogs' ('id' INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, 'queryStr' TEXT NOT NULL, 'time' INTEGER NOT NULL, 'flag' TEXT NOT NULL, 'resolver' TEXT NOT NULL, 'latency' INTEGER NOT NULL, 'typeName' TEXT NOT NULL, 'isBlocked' INTEGER NOT NULL, 'blockLists' LONGTEXT NOT NULL,  'serverIP' TEXT NOT NULL, 'relayIP' TEXT NOT NULL, 'responseTime' INTEGER NOT NULL, 'response' TEXT NOT NULL, 'status' TEXT NOT NULL,'dnsType' INTEGER NOT NULL, 'responseIps' TEXT NOT NULL) "
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS index_dnslogs_querystr ON  DnsLogs(queryStr)"
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS index_connectiontracker_ipaddress ON  ConnectionTracker(ipAddress)"
-                )
-
-                // to avoid the exception, the transaction should be ended before the
-                // "attach database" is called.
-                // here mainDB is the database which is LogDatabase
-                // attach the rethinkDB to the LogDatabase
-                db.setTransactionSuccessful()
-                db.endTransaction()
-                // disable WAL option before attaching the database
-                db.disableWriteAheadLogging()
-                db.beginTransaction()
-                db.execSQL("ATTACH DATABASE '$rethinkDnsDbPath' AS tempDb")
-                // delete logs from main database
-                db.execSQL("delete from main.$TABLE_NAME_DNS_LOGS")
-                db.execSQL("delete from main.$TABLE_NAME_CONN_TRACKER")
-                // no need to proceed if the table does not exist
-                if (!tableExists(db, "tempDb.$TABLE_NAME_PREVIOUS_DNS")) {
-                    db.execSQL("DETACH DATABASE tempDb")
-                    db.enableWriteAheadLogging()
-                    return
-                }
-
-                // insert Dns and network logs to the new database tables
-                db.execSQL(
-                    "INSERT INTO main.$TABLE_NAME_DNS_LOGS SELECT * FROM tempDb.$TABLE_NAME_PREVIOUS_DNS"
-                )
-                if (tableExists(db, "tempDb.$TABLE_NAME_CONN_TRACKER")) {
-                    db.execSQL(
-                        "INSERT INTO main.$TABLE_NAME_CONN_TRACKER SELECT * FROM tempDb.$TABLE_NAME_CONN_TRACKER"
-                    )
-                }
-                db.enableWriteAheadLogging()
-            } catch (ex: Exception) {
-                Logger.crash(
-                    "MIGRATION",
-                    "err migrating from v1to2 on log db: ${ex.message}",
-                    ex
-                )
-            }
-        }
-
-        private fun tableExists(db: SupportSQLiteDatabase, table: String): Boolean {
-            var cursor: Cursor? = null
-            return try {
-                cursor = db.query("SELECT * FROM $table LIMIT 1")
-                cursor.moveToFirst()
-                // in the table if it exists, otherwise it will return -1
-                cursor.getInt(0) > 0
-            } catch (e: SQLiteException) {
-                // return false if the table does not exist
-                false
-            } finally {
-                // close the cursor
-                cursor?.close()
             }
         }
 
@@ -344,7 +388,7 @@ abstract class LogDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+        internal val MIGRATION_10_11: Migration = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE ConnectionTracker ADD COLUMN rpid TEXT DEFAULT '' NOT NULL")
                 db.execSQL("ALTER TABLE RethinkLog ADD COLUMN rpid TEXT DEFAULT '' NOT NULL")
@@ -352,9 +396,9 @@ abstract class LogDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE DnsLogs ADD COLUMN uid INTEGER DEFAULT -1 NOT NULL")
 
                 // add packageName to ConnectionTracker table
-                db.execSQL("ALTER TABLE ConnectionTracker ADD COLUMN packageName TEXT DEFAULT $EMPTY_PACKAGE_NAME NOT NULL")
+                db.execSQL("ALTER TABLE ConnectionTracker ADD COLUMN packageName TEXT DEFAULT '$EMPTY_PACKAGE_NAME' NOT NULL")
                 // add package name and appName to DnsLogs table
-                db.execSQL("ALTER TABLE DnsLogs ADD COLUMN packageName TEXT DEFAULT $EMPTY_PACKAGE_NAME NOT NULL")
+                db.execSQL("ALTER TABLE DnsLogs ADD COLUMN packageName TEXT DEFAULT '$EMPTY_PACKAGE_NAME' NOT NULL")
                 db.execSQL("ALTER TABLE DnsLogs ADD COLUMN appName TEXT DEFAULT '' NOT NULL")
                 db.execSQL("ALTER TABLE DnsLogs ADD COLUMN proxyId TEXT DEFAULT '' NOT NULL")
                 db.execSQL("ALTER TABLE DnsLogs ADD COLUMN ttl INTEGER DEFAULT 0 NOT NULL")
@@ -368,10 +412,15 @@ abstract class LogDatabase : RoomDatabase() {
                 // add column dnssecOk, dnssecValid to DnsLogs
                 try {
                     db.execSQL("ALTER TABLE DnsLogs ADD COLUMN dnssecOk INTEGER NOT NULL DEFAULT 0")
-                    db.execSQL("ALTER TABLE DnsLogs ADD COLUMN dnssecValid INTEGER NOT NULL DEFAULT 0")
-                    Logger.i(LOG_TAG_APP_DB, "added dnssecOk & dnssecValid columns")
+                    Logger.i(LOG_TAG_APP_DB, "added dnssecOk column")
                 } catch (_: Exception) {
                     Logger.i(LOG_TAG_APP_DB, "dnssecOk already exists")
+                }
+                try {
+                    db.execSQL("ALTER TABLE DnsLogs ADD COLUMN dnssecValid INTEGER NOT NULL DEFAULT 0")
+                    Logger.i(LOG_TAG_APP_DB, "added dnssecValid column")
+                } catch (_: Exception) {
+                    Logger.i(LOG_TAG_APP_DB, "dnssecValid already exists")
                 }
             }
         }
@@ -381,11 +430,19 @@ abstract class LogDatabase : RoomDatabase() {
                 // add missing columns to RethinkLog to align with ConnectionTracker
                 try {
                     db.execSQL("ALTER TABLE RethinkLog ADD COLUMN usrId INTEGER NOT NULL DEFAULT 0")
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_APP_DB, "MIGRATION_12_13: usrId may already exist: ${e.message}")
+                }
+                try {
                     db.execSQL("ALTER TABLE RethinkLog ADD COLUMN blockedByRule TEXT NOT NULL DEFAULT ''")
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_APP_DB, "MIGRATION_12_13: blockedByRule may already exist: ${e.message}")
+                }
+                try {
                     db.execSQL("ALTER TABLE RethinkLog ADD COLUMN blocklists TEXT NOT NULL DEFAULT ''")
                     Logger.i(LOG_TAG_APP_DB, "MIGRATION_12_13: added usrId, blockedByRule, blocklists columns to RethinkLog")
                 } catch (e: Exception) {
-                    Logger.e(LOG_TAG_APP_DB, "MIGRATION_12_13: columns may already exist: ${e.message}")
+                    Logger.e(LOG_TAG_APP_DB, "MIGRATION_12_13: blocklists may already exist: ${e.message}")
                 }
                 try {
                     // Create Events table with all required columns
@@ -464,6 +521,67 @@ abstract class LogDatabase : RoomDatabase() {
                 }
             }
 
+        // traffic spline chart buckets (TrafficStatsAggregator): one row per
+        // epoch-aligned 10-minute bucket
+        internal val MIGRATION_16_17: Migration =
+            object : Migration(16, 17) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS TrafficStatsBucket (" +
+                            "bucketStartMs INTEGER NOT NULL, " +
+                            "txBytes INTEGER NOT NULL, " +
+                            "rxBytes INTEGER NOT NULL, " +
+                            "txP25 INTEGER NOT NULL, " +
+                            "txP50 INTEGER NOT NULL, " +
+                            "txP75 INTEGER NOT NULL, " +
+                            "txP99 INTEGER NOT NULL, " +
+                            "rxP25 INTEGER NOT NULL, " +
+                            "rxP50 INTEGER NOT NULL, " +
+                            "rxP75 INTEGER NOT NULL, " +
+                            "rxP99 INTEGER NOT NULL, " +
+                            "sampleCount INTEGER NOT NULL, " +
+                            "updatedAt INTEGER NOT NULL, " +
+                            "PRIMARY KEY(bucketStartMs))"
+                    )
+                }
+            }
+
+        internal val MIGRATION_17_18: Migration =
+            object : Migration(17, 18) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS RemoteServiceLog (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "connId TEXT NOT NULL, " +
+                            "serviceId TEXT NOT NULL, " +
+                            "serviceType TEXT NOT NULL, " +
+                            "proxyId TEXT NOT NULL, " +
+                            "network TEXT NOT NULL, " +
+                            "protocol INTEGER NOT NULL, " +
+                            "clientIp TEXT NOT NULL, " +
+                            "clientPort INTEGER NOT NULL, " +
+                            "targetHost TEXT NOT NULL, " +
+                            "targetPort INTEGER NOT NULL, " +
+                            "isBlocked INTEGER NOT NULL, " +
+                            "timeStamp INTEGER NOT NULL, " +
+                            "downloadBytes INTEGER NOT NULL, " +
+                            "uploadBytes INTEGER NOT NULL, " +
+                            "durationMs INTEGER NOT NULL, " +
+                            "message TEXT NOT NULL, " +
+                            "isCompleted INTEGER NOT NULL)"
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_RemoteServiceLog_connId ON RemoteServiceLog(connId)"
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_RemoteServiceLog_serviceId ON RemoteServiceLog(serviceId)"
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_RemoteServiceLog_timeStamp ON RemoteServiceLog(timeStamp DESC)"
+                    )
+                }
+            }
+
     }
 
     // vacuum must run BEFORE the checkpoint
@@ -486,6 +604,10 @@ abstract class LogDatabase : RoomDatabase() {
 
     abstract fun eventDao(): EventDao
 
+    abstract fun trafficStatsDAO(): TrafficStatsDAO
+
+    abstract fun remoteServiceLogDAO(): RemoteServiceLogDAO
+
     fun connectionTrackerRepository() = ConnectionTrackerRepository(connectionTrackerDAO())
 
     fun rethinkConnectionLogRepository() = RethinkLogRepository(rethinkConnectionLogDAO())
@@ -493,4 +615,8 @@ abstract class LogDatabase : RoomDatabase() {
     fun dnsLogRepository() = DnsLogRepository(dnsLogDAO())
 
     fun ipInfoRepository() = IpInfoRepository(ipInfoDao())
+
+    fun trafficStatsRepository() = TrafficStatsRepository(trafficStatsDAO())
+
+    fun remoteServiceLogRepository() = RemoteServiceLogRepository(remoteServiceLogDAO())
 }

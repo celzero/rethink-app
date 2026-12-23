@@ -17,7 +17,6 @@ package com.celzero.bravedns.database
 
 import android.database.Cursor
 import androidx.lifecycle.LiveData
-import androidx.room.Transaction
 import com.celzero.bravedns.util.Constants
 
 class CustomDomainRepository(private val customDomainDAO: CustomDomainDAO) {
@@ -29,14 +28,20 @@ class CustomDomainRepository(private val customDomainDAO: CustomDomainDAO) {
         customDomainDAO.insert(customDomain)
     }
 
+    suspend fun replaceRulesInChunks(
+        toDelete: List<CustomDomain>,
+        toInsert: List<CustomDomain>,
+        chunkSize: Int = 2_500
+    ) {
+        customDomainDAO.replaceRulesInChunks(toDelete, toInsert, chunkSize)
+    }
+
     suspend fun delete(customDomain: CustomDomain) {
         customDomainDAO.delete(customDomain)
     }
 
-    @Transaction
     suspend fun update(prevDomain: CustomDomain, newDomain: CustomDomain) {
-        customDomainDAO.delete(prevDomain)
-        customDomainDAO.insert(newDomain)
+        customDomainDAO.replaceDomain(prevDomain, newDomain)
     }
 
     fun getAllCustomDomains(): List<CustomDomain> {
@@ -66,6 +71,10 @@ class CustomDomainRepository(private val customDomainDAO: CustomDomainDAO) {
 
     fun updateUid(uid: Int, newUid: Int) {
         customDomainDAO.updateUid(uid, newUid)
+    }
+
+    fun remapUids(pairs: List<Pair<Int, Int>>, tempBase: Int) {
+        customDomainDAO.remapUids(pairs, tempBase)
     }
 
     fun cpInsert(customDomain: CustomDomain): Long {

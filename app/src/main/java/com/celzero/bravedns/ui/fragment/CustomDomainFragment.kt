@@ -15,15 +15,13 @@
  */
 package com.celzero.bravedns.ui.fragment
 
+import android.content.Context
 import android.content.Context.INPUT_METHOD_SERVICE
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.SearchView
 import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
@@ -31,25 +29,21 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.celzero.bravedns.R
-import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.adapter.CustomDomainAdapter
 import com.celzero.bravedns.database.EventSource
 import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.databinding.DialogAddCustomDomainBinding
-import com.celzero.bravedns.databinding.DialogImportConfirmBinding
 import com.celzero.bravedns.databinding.FragmentCustomDomainBinding
 import com.celzero.bravedns.service.DomainRulesManager
-import com.celzero.bravedns.service.DomainRulesManager.isValidDomain
-import com.celzero.bravedns.service.DomainRulesManager.isWildCardEntry
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.ui.activity.CustomRulesActivity
+import com.celzero.bravedns.ui.bottomsheet.RulesImportBottomSheet
 import com.celzero.bravedns.util.Constants.Companion.INTENT_UID
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
-import com.celzero.bravedns.util.Utilities.removeLeadingAndTrailingDots
 import com.celzero.bravedns.viewmodel.CustomDomainViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.androidbroadcast.vbpd.viewBinding
@@ -71,10 +65,6 @@ class CustomDomainFragment :
     private var uid = UID_EVERYBODY
     private var rule = CustomRulesActivity.RULES.APP_SPECIFIC_RULES
 
-    // ActivityResultLauncher for the document picker (DEBUG import only).
-    // Must be registered in onCreate — before onStart — to survive configuration changes.
-    private lateinit var importFileLauncher: ActivityResultLauncher<Array<String>>
-
     companion object {
         fun newInstance(uid: Int, rules: CustomRulesActivity.RULES): CustomDomainFragment {
             val args = Bundle()
@@ -84,18 +74,63 @@ class CustomDomainFragment :
             fragment.arguments = args
             return fragment
         }
-    }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        // Register the document picker launcher here (before onStart) so it survives
-        // configuration changes. The actual UI is only shown when DEBUG == true.
-        importFileLauncher =
-            registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-                // uri is null when the user dismisses the picker without selecting a file
-                uri ?: return@registerForActivityResult
-                handleImportUri(uri)
+        internal fun renderDomainFeedback(
+            context: Context,
+            dBind: DialogAddCustomDomainBinding,
+            feedback: DomainRulesManager.DomainInputFeedback
+        ) {
+            when (feedback) {
+                DomainRulesManager.DomainInputFeedback.None -> {
+                    dBind.dacdFailureText.visibility = View.GONE
+                }
+                is DomainRulesManager.DomainInputFeedback.IdnConverted -> {
+                    dBind.dacdFailureText.text =
+                        context.getString(R.string.cd_dialog_idn_converted_hint, feedback.punycodeDomain)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentWarning))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                }
+                DomainRulesManager.DomainInputFeedback.InvalidNonAscii -> {
+                    dBind.dacdFailureText.text = context.getString(R.string.cd_dialog_error_non_ascii)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                }
             }
+        }
+
+        internal fun resolveValidatedDomainOrShowError(
+            context: Context,
+            dBind: DialogAddCustomDomainBinding,
+            input: String,
+            selectedType: DomainRulesManager.DomainType
+        ): String? {
+            dBind.dacdFailureText.visibility = View.GONE
+            return when (val result = DomainRulesManager.validateDomainInput(input, selectedType)) {
+                is DomainRulesManager.DomainValidationResult.Valid -> {
+                    Utilities.removeLeadingAndTrailingDots(result.normalizedDomain)
+                }
+                DomainRulesManager.DomainValidationResult.InvalidNonAscii -> {
+                    dBind.dacdFailureText.text = context.getString(R.string.cd_dialog_error_non_ascii)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                    null
+                }
+                DomainRulesManager.DomainValidationResult.InvalidWildcard -> {
+                    dBind.dacdFailureText.text =
+                        context.getString(R.string.cd_dialog_error_invalid_wildcard)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                    null
+                }
+                DomainRulesManager.DomainValidationResult.InvalidDomain -> {
+                    dBind.dacdFailureText.text =
+                        context.getString(R.string.cd_dialog_error_invalid_domain)
+                    dBind.dacdFailureText.setTextColor(UIUtils.fetchColor(context, R.attr.accentBad))
+                    dBind.dacdFailureText.visibility = View.VISIBLE
+                    null
+                }
+            }
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -188,14 +223,16 @@ class CustomDomainFragment :
 
         b.cdaSearchDeleteIcon.setOnClickListener { showDomainRulesDeleteDialog() }
 
-        // Import FAB is only shown and wired up in DEBUG builds.
-        // The FAB itself is GONE in XML; this block also stays dead-code in release builds
-        if (DEBUG) {
+        // Import FAB is only shown on the Universal rules screen
+        // (APP_SPECIFIC_RULES + UID_EVERYBODY); hidden on per-app and ALL_RULES screens.
+        val isUniversalScope =
+            (rule == CustomRulesActivity.RULES.APP_SPECIFIC_RULES) && (uid == UID_EVERYBODY)
+        if (isUniversalScope) {
             b.cdaImportFab.visibility = View.VISIBLE
-            b.cdaImportFab.setOnClickListener {
-                // Launch the system document picker; accept plain text files only
-                importFileLauncher.launch(arrayOf("text/plain"))
-            }
+            b.cdaImportFab.bringToFront()
+            b.cdaImportFab.setOnClickListener { showImportRulesBottomSheet() }
+        } else {
+            b.cdaImportFab.visibility = View.GONE
         }
     }
 
@@ -253,20 +290,22 @@ class CustomDomainFragment :
         val dialog = builder.create()
         dialog.show()
         lp.copyFrom(dialog.window?.attributes)
-        lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+        lp.width = WindowManager.LayoutParams.MATCH_PARENT
         lp.height = WindowManager.LayoutParams.WRAP_CONTENT
 
         dialog.setCancelable(true)
         dialog.window?.attributes = lp
+        UIUtils.capDialogWidth(dialog)
 
         var selectedType: DomainRulesManager.DomainType = DomainRulesManager.DomainType.DOMAIN
 
         dBind.dacdDomainEditText.addTextChangedListener {
-            if (it?.startsWith("*") == true || it?.startsWith(".") == true) {
+            if (it?.trim()?.startsWith("*") == true) {
                 dBind.dacdWildcardChip.isChecked = true
             } else {
                 dBind.dacdDomainChip.isChecked = true
             }
+            updateLiveDomainFeedback(dBind, it?.toString().orEmpty(), selectedType)
         }
 
         dBind.dacdDomainChip.setOnCheckedChangeListener { _, isSelected ->
@@ -282,6 +321,11 @@ class CustomDomainFragment :
                         R.string.cd_dialog_edittext_hint,
                         getString(R.string.lbl_domain)
                     )
+                updateLiveDomainFeedback(
+                    dBind,
+                    dBind.dacdDomainEditText.text?.toString().orEmpty(),
+                    selectedType
+                )
             }
         }
 
@@ -298,6 +342,11 @@ class CustomDomainFragment :
                         R.string.cd_dialog_edittext_hint,
                         getString(R.string.lbl_wildcard)
                     )
+                updateLiveDomainFeedback(
+                    dBind,
+                    dBind.dacdDomainEditText.text?.toString().orEmpty(),
+                    selectedType
+                )
             }
         }
 
@@ -317,7 +366,15 @@ class CustomDomainFragment :
 
         dBind.dacdCancelBtn.setOnClickListener { dialog.dismiss() }
         Utilities.adjustButtonLayoutOrientation(dBind.dacdButtonsContainer)
-        dialog.show()
+    }
+
+    private fun updateLiveDomainFeedback(
+        dBind: DialogAddCustomDomainBinding,
+        input: String,
+        selectedType: DomainRulesManager.DomainType
+    ) {
+        val feedback = DomainRulesManager.previewDomainInput(input, selectedType)
+        renderDomainFeedback(requireContext(), dBind, feedback)
     }
 
     private fun handleDomain(
@@ -325,38 +382,16 @@ class CustomDomainFragment :
         selectedType: DomainRulesManager.DomainType,
         status: DomainRulesManager.Status
     ) {
-        dBind.dacdFailureText.visibility = View.GONE
-        val url = dBind.dacdDomainEditText.text.toString()
-        val extractedHost = extractHost(url) ?: run {
-            dBind.dacdFailureText.text =
-                getString(R.string.cd_dialog_error_invalid_domain)
-            dBind.dacdFailureText.visibility = View.VISIBLE
-            return
-        }
-        when (selectedType) {
-            DomainRulesManager.DomainType.WILDCARD -> {
-                if (!isWildCardEntry(extractedHost)) {
-                    dBind.dacdFailureText.text =
-                        getString(R.string.cd_dialog_error_invalid_wildcard)
-                    dBind.dacdFailureText.visibility = View.VISIBLE
-                    return
-                }
-            }
-            DomainRulesManager.DomainType.DOMAIN -> {
-                if (!isValidDomain(extractedHost)) {
-                    dBind.dacdFailureText.text = getString(R.string.cd_dialog_error_invalid_domain)
-                    dBind.dacdFailureText.visibility = View.VISIBLE
-                    return
-                }
-            }
-        }
+        val url = dBind.dacdDomainEditText.text?.toString().orEmpty()
+        val normalizedDomain = resolveValidatedDomainOrShowError(
+            requireContext(),
+            dBind,
+            url,
+            selectedType
+        ) ?: return
 
-        insertDomain(removeLeadingAndTrailingDots(extractedHost), selectedType, status)
-    }
-
-    private fun extractHost(input: String): String? {
-        // Use centralized domain extraction logic from DomainRulesManager
-        return DomainRulesManager.extractHost(input)
+        dBind.dacdDomainEditText.text?.clear()
+        insertDomain(normalizedDomain, selectedType, status)
     }
 
 
@@ -421,116 +456,15 @@ class CustomDomainFragment :
         builder.create().show()
     }
 
-    // -----------------------------------------------------------------------------------------
-    // DEBUG-only import helpers
-    // The methods below are only called when DEBUG == true. They are intentionally grouped
-    // together at the bottom of the class to make the debug boundary visually clear.
-    // -----------------------------------------------------------------------------------------
-
-    /**
-     * Called after the user picks a file in the document picker.
-     * Parses the file on an IO coroutine, then shows the confirmation dialog on the main thread.
-     */
-    private fun handleImportUri(uri: Uri) {
-        io {
-            val parsed = RulesImportHelper.parseFile(
-                requireContext(), uri, RulesImportHelper.ImportType.DOMAIN
-            )
-            uiCtx {
-                if (parsed == null) {
-                    Utilities.showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.import_rules_error_unreadable),
-                        Toast.LENGTH_SHORT
-                    )
-                    return@uiCtx
-                }
-                if (parsed.valid.isEmpty()) {
-                    Utilities.showToastUiCentered(
-                        requireContext(),
-                        getString(R.string.import_rules_error_empty),
-                        Toast.LENGTH_SHORT
-                    )
-                    return@uiCtx
-                }
-                showImportConfirmDialog(parsed)
-            }
-        }
-    }
-
-    /**
-     * Shows the import confirmation dialog.
-     * Displays file name, valid entry count, ignored count, and Block / Allow radio group.
-     * Domain rules always use TRUST for "Allow" (unlike IP rules which vary by UID).
-     */
-    private fun showImportConfirmDialog(parsed: RulesImportHelper.ParsedFile) {
-        val dBind = DialogImportConfirmBinding.inflate(layoutInflater)
-        val dialog = MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
-            .setView(dBind.root)
-            .create()
-
-        val lp = WindowManager.LayoutParams()
-        dialog.show()
-        lp.copyFrom(dialog.window?.attributes)
-        lp.width = WindowManager.LayoutParams.MATCH_PARENT
-        lp.height = WindowManager.LayoutParams.WRAP_CONTENT
-        dialog.setCancelable(true)
-        dialog.window?.attributes = lp
-        // keep the dialog within the app's max width on expanded windows (foldables/tablets)
-        UIUtils.capDialogWidth(dialog)
-
-        dBind.dicFileName.text = parsed.fileName
-        dBind.dicValidCount.text = parsed.valid.size.toString()
-        dBind.dicIgnoredCount.text = parsed.invalidCount.toString()
-
-        // Domain rules use the same labels as manual add: Block vs Trust
-        dBind.dicAllowRadio.text = getString(R.string.ci_trust_rule)
-
-        dBind.dicCancelBtn.setOnClickListener { dialog.dismiss() }
-
-        dBind.dicImportBtn.setOnClickListener {
-            val isBlock = dBind.dicActionGroup.checkedRadioButtonId == R.id.dic_block_radio
-            val domainStatus = if (isBlock) DomainRulesManager.Status.BLOCK else DomainRulesManager.Status.TRUST
-            dialog.dismiss()
-            runImport(parsed.valid, domainStatus)
-        }
-    }
-
-    /**
-     * Runs the actual insertion on an IO coroutine, then shows the summary dialog.
-     * The RecyclerView refreshes automatically via LiveData once insertion is complete.
-     */
-    private fun runImport(entries: List<String>, domainStatus: DomainRulesManager.Status) {
-        io {
-            val summary = RulesImportHelper.importRules(
-                entries = entries,
-                importType = RulesImportHelper.ImportType.DOMAIN,
-                uid = uid,
-                domainStatus = domainStatus
-            )
-            uiCtx { showImportSummaryDialog(summary) }
-        }
-    }
-
-    /** Shows a simple summary dialog after all rules have been inserted. */
-    private fun showImportSummaryDialog(summary: RulesImportHelper.ImportSummary) {
-        val msg = getString(
-            R.string.import_rules_summary,
-            summary.imported,
-            summary.duplicates,
-            summary.invalid
-        )
-        MaterialAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
-            .setTitle(getString(R.string.import_rules_complete_title))
-            .setMessage(msg)
-            .setPositiveButton(getString(R.string.fapps_info_dialog_positive_btn)) { d, _ -> d.dismiss() }
-            .create()
-            .show()
-        logEvent("Import complete: imported=${summary.imported}, duplicates=${summary.duplicates}, invalid=${summary.invalid}, uid=$uid")
+    private fun showImportRulesBottomSheet() {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
+        if (parentFragmentManager.findFragmentByTag(RulesImportBottomSheet.TAG) != null) return
+        RulesImportBottomSheet.newInstance(RulesImportHelper.ImportType.DOMAIN)
+            .show(parentFragmentManager, RulesImportBottomSheet.TAG)
     }
 
     private fun logEvent(details: String) {
-        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Custom Domain", EventSource.UI, false, details)
+        eventLogger.log(EventType.FW_RULE_MODIFIED, Severity.LOW, "Custom Domain", EventSource.UI, true, details)
     }
 
     private fun io(f: suspend () -> Unit) {

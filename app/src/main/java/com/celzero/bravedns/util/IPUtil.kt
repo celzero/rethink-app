@@ -163,6 +163,11 @@ class IPUtil {
         fun toLong(address: InetAddress?): Long {
             return inet2long(address)
         }
+
+        // address for an unsigned IPv4 value
+        fun fromLong(value: Long): InetAddress? {
+            return long2inet(value)
+        }
     }
 
     class CIDR : Comparable<CIDR?> {

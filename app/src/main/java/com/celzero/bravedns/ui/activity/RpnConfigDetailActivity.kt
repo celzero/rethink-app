@@ -1184,9 +1184,9 @@ class RpnConfigDetailActivity : BaseActivity(R.layout.activity_rpn_config_detail
         io {
             // GoVpnAdapter handles AUTO and empty-string ids centrally
             val reconnect = if (key.contains(AUTO_SERVER_ID, ignoreCase = true)) {
-                VpnController.refreshRpnProxy("")
+                VpnController.refreshRpnProxy("", "ui:rpnDetail")
             } else {
-                VpnController.refreshRpnProxy(key)
+                VpnController.refreshRpnProxy(key, "ui:rpnDetail")
             }
             uiCtx {
                 setRefreshUiEnabled(true)

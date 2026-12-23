@@ -47,4 +47,8 @@ class RpnProxyRepository(private val dao: RpnProxyDao) {
     suspend fun deleteConfig(id: Int) {
         dao.deleteById(id)
     }
+
+    suspend fun deleteAll() {
+        dao.deleteAll()
+    }
 }

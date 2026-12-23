@@ -45,9 +45,7 @@ object ProcessInfoCollector {
         val heavy = "===========================================================\n"
         val light = "-----------------------------------------------------------\n"
         val sb = StringBuilder()
-        val now =
-            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", java.util.Locale.getDefault())
-                .format(java.util.Date())
+        val now = SupportDiagnostics.formatTs(System.currentTimeMillis())
 
         sb.append(heavy)
         sb.append("  RETHINK PROCESS / MEMORY / THREAD SNAPSHOT\n")

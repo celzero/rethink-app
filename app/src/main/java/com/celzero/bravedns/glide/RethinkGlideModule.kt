@@ -68,13 +68,13 @@ class RethinkGlideModule : AppGlideModule() {
         // default disk cache executors thread count is 1, which is not enough for disk cache
         // operations. Increasing the thread count to available processors.
         val diskCacheBuilder = GlideExecutor.newDiskCacheBuilder()
-        val threadCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        diskCacheBuilder.setThreadCount(threadCount)
+        val availableCores = Runtime.getRuntime().availableProcessors()
+        diskCacheBuilder.setThreadCount(availableCores.coerceIn(1, 2))
         diskCacheBuilder.setName("g-disk-cache")
         builder.setDiskCacheExecutor(diskCacheBuilder.build())
 
         val srcCacheBuilder = GlideExecutor.newSourceBuilder()
-        srcCacheBuilder.setThreadCount(threadCount * 2)
+        srcCacheBuilder.setThreadCount(availableCores.coerceIn(2, 4))
         srcCacheBuilder.setName("g-source-cache")
         builder.setSourceExecutor(srcCacheBuilder.build())
 

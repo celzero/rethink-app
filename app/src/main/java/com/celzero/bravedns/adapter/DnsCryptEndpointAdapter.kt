@@ -194,6 +194,9 @@ class DnsCryptEndpointAdapter(private val context: Context, private val appConfi
 
         private fun displayDetails(endpoint: DnsCryptEndpoint) {
             b.dnsCryptEndpointListUrlName.text = endpoint.dnsCryptName
+            b.dnsCryptEndpointListIdText.text =
+                context.getString(R.string.single_argument_parenthesis, endpoint.id.toString())
+            b.dnsCryptEndpointListIdText.visibility = View.VISIBLE
             b.root.contentDescription =
                 context.getString(
                     if (endpoint.isSelected) R.string.dns_list_item_selected_cd
@@ -233,6 +236,7 @@ class DnsCryptEndpointAdapter(private val context: Context, private val appConfi
             if (dnsCryptEndpoint.isDeletable()) showDeleteDialog(dnsCryptEndpoint.id)
             else {
                 showDialogExplanation(
+                    dnsCryptEndpoint.id,
                     dnsCryptEndpoint.dnsCryptName,
                     dnsCryptEndpoint.dnsCryptURL,
                     dnsCryptEndpoint.dnsCryptExplanation
@@ -255,11 +259,16 @@ class DnsCryptEndpointAdapter(private val context: Context, private val appConfi
             alertDialog.show()
         }
 
-        private fun showDialogExplanation(title: String, url: String, message: String?) {
+        private fun showDialogExplanation(id: Int, title: String, url: String, message: String?) {
             val builder = MaterialAlertDialogBuilder(context, R.style.App_Dialog_NoDim)
             builder.setTitle(title)
-            if (message == null) builder.setMessage(url)
-            else builder.setMessage(url + "\n\n" + cryptDesc(message))
+            val msg = buildString {
+                append(url)
+                val desc = cryptDesc(message)
+                if (desc.isNotEmpty()) append("\n\n").append(desc)
+                append("\n\n").append(context.getString(R.string.dns_automation_endpoint_info, "dnscrypt", id))
+            }
+            builder.setMessage(msg)
             builder.setCancelable(true)
             builder.setPositiveButton(context.getString(R.string.dns_info_positive)) {
                 dialogInterface,

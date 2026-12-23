@@ -87,6 +87,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
     private var rpnResetJob: Job? = null
     /** Dialog shown while RPN reset is in progress. */
     private var rpnResetDialog: android.app.Dialog? = null
+    private var isCurrentCancelled: Boolean = false
 
     companion object {
         private const val TAG = "RPNDashFrag"
@@ -120,6 +121,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
     }
 
     private fun initView() {
+        b.cardRunTest.isVisible = RpnProxyManager.hasValidSubscription()
         loadSubscriptionBanner()
         setDolphinSignature()
     }
@@ -142,7 +144,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
             // most recently touched row of ANY status (including Expired).
             val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
             val state = RpnProxyManager.getSubscriptionState()
-            val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+            val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
             val expiry = VpnController.getWinExpiryTs() ?: 0L
             val hex = expiry.toString(16)
             val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
@@ -173,6 +175,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
             runCatching { RpnProxyManager.getSubscriptionData()?.purchaseDetail?.isAutoRenewing }
                 .getOrNull() == true
         val effectivelyCancelled = dbRowCancelled && !playConfirmsRenewal
+        isCurrentCancelled = state.isCancelled || effectivelyCancelled
 
         val (statusText, statusColor) = when (model) {
             is PurchaseUiModel.Loading -> getString(R.string.rpn_status_syncing) to colorDim
@@ -196,6 +199,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
         // who
         b.tvHeroWho.isVisible = who.isNotEmpty()
         b.tvHeroWho.text = who
+        b.cardRunTest.isVisible = state.hasValidSubscription
 
         when (model) {
             is PurchaseUiModel.Loading -> {
@@ -296,10 +300,11 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
 
     private fun setupClickListeners() {
         b.cardRunTest.setOnClickListener {
+            if (!RpnProxyManager.hasValidSubscription()) return@setOnClickListener
             startActivity(Intent(requireContext(), PingTestActivity::class.java))
         }
         b.rowManagePurchase.setOnClickListener { showManagePurchase() }
-        b.cardGetPlus.setOnClickListener { showPurchaseScreen() }
+        b.cardGetPlus.setOnClickListener { showPurchaseScreen(false) }
         b.rowReportIssue.setOnClickListener { CustomerSupportActivity.start(requireContext()) }
         b.rowRestoreDefaults.setOnClickListener { onRestoreDefaultsClicked() }
         b.tvHeroWho.setOnClickListener { copyWhoToClipboard() }
@@ -462,11 +467,17 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
         rpnResetDialog = null
     }
 
-    private fun showPurchaseScreen() {
+    private fun showPurchaseScreen(resubscribe: Boolean = isCurrentCancelled) {
+        val args = Bundle().apply {
+            if (resubscribe) {
+                putBoolean(RethinkPlusFragment.ARG_RESUBSCRIBE_MODE, true)
+            }
+        }
         startActivity(
             FragmentHostActivity.createIntent(
                 context = requireContext(),
-                fragmentClass = RethinkPlusFragment::class.java
+                fragmentClass = RethinkPlusFragment::class.java,
+                args = args
             )
         )
     }
@@ -502,7 +513,7 @@ class RethinkPlusDashboardFragment : Fragment(R.layout.fragment_rethink_plus_das
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             RpnProxyManager.collectSubscriptionState().collect { state ->
                 val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
-                val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+                val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
                 val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
                 uiCtx {
                     populateBanner(sub, state, deviceId, who = who)

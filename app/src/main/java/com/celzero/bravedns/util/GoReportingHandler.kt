@@ -11,14 +11,17 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
+import com.celzero.bravedns.database.EventSource
+import com.celzero.bravedns.database.EventType
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.scheduler.EnhancedBugReport
 import com.celzero.bravedns.service.BraveVPNService.Companion.NW_ENGINE_NOTIFICATION_ID
+import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.GoCrashFileDescriptorReader
 import com.celzero.bravedns.service.GoLogFileDescriptorReader
 import com.celzero.bravedns.service.GoMemLogConsumer
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.UIUtils.getAccentColor
 import com.celzero.bravedns.util.Utilities.isFdroidFlavour
 import com.celzero.bravedns.util.Utilities.isWebsiteDegoogledFlavour
@@ -29,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.koin.core.component.inject
 import java.io.File
 
@@ -103,8 +107,17 @@ class GoReportingHandler private constructor(private val scope: CoroutineScope, 
                 }
             } else if (l.user()) {
                 showNwEngineNotification(msg)
+                val detail = msg.replace('\n', ' ').trim().take(200)
+                runCatching { get<EventLogger>() }.getOrNull()?.log(
+                    EventType.VPN_ERROR,
+                    Severity.CRITICAL,
+                    "firestack user alert (console)",
+                    EventSource.VPN,
+                    userAction = false,
+                    details = "msg: $detail"
+                )
                 // consider all the notifications from go as failure and stop the service
-                VpnController.stop("goNotif", ctx, userInitiated = false)
+                VpnController.stop("goNotif(console): $detail", ctx, userInitiated = false)
             } else {
                 Logger.goLog(msg, l)
             }
@@ -114,7 +127,8 @@ class GoReportingHandler private constructor(private val scope: CoroutineScope, 
     override fun logFD(p0: Long): Boolean {
         if (!crashOutputReady) return false
         Logger.i(LOG_TAG_BUG_REPORT, "$TAG logFD: fd=$p0")
-        val goLogFdReader = GoLogFileDescriptorReader(scope)
+        val logger = runCatching { get<EventLogger>() }.getOrNull()
+        val goLogFdReader = GoLogFileDescriptorReader(scope, eventLogger = logger)
         val started = goLogFdReader.start(ctx, p0)
         if (!started) Logger.w(LOG_TAG_BUG_REPORT, "failed to start go log fd reader for fd=$p0")
         return started
@@ -144,7 +158,7 @@ class GoReportingHandler private constructor(private val scope: CoroutineScope, 
         val pendingIntent =
             Utilities.getActivityPendingIntent(
                 ctx,
-                Intent(ctx, AppLockActivity::class.java),
+                Utilities.getMainActivityIntent(ctx),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 mutable = false
             )

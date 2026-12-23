@@ -20,11 +20,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Autorenew
@@ -80,7 +81,7 @@ fun RpnOrderHistoryScreen() {
 
     TvScreenScaffold(
         title = stringResource(R.string.server_order_title),
-        subtitle = "Purchases as recorded on the Rethink billing server.",
+        subtitle = stringResource(R.string.tv_rpn_orders_subtitle),
     ) {
         when (val state = uiState) {
             is ServerOrderHistoryViewModel.UiState.Loading -> {
@@ -117,7 +118,7 @@ fun RpnOrderHistoryScreen() {
                             verticalArrangement = Arrangement.spacedBy(TvSpacing.GroupGap),
                         ) {
                         Text(
-                            text = "Couldn't load orders",
+                            text = stringResource(R.string.tv_rpn_orders_error_title),
                             style = MaterialTheme.typography.titleLarge,
                         )
                         Text(
@@ -126,7 +127,7 @@ fun RpnOrderHistoryScreen() {
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         RpnActionRow(
-                            label = "Retry",
+                            label = stringResource(R.string.retry),
                             icon = Icons.Filled.Autorenew,
                             onClick = { vm.reload() },
                             modifier = Modifier.width(280.dp),
@@ -140,7 +141,7 @@ fun RpnOrderHistoryScreen() {
                     contentPadding = PaddingValues(bottom = 32.dp, end = 24.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(state.orders, key = { it.purchaseToken + "#" + it.mtime }) { order ->
+                    itemsIndexed(state.orders, key = { idx, it -> "${idx}_${it.purchaseToken}_${it.mtime}" }) { _, order ->
                         OrderCard(order)
                     }
                 }
@@ -155,19 +156,20 @@ private fun OrderCard(order: ServerOrderEntry) {
     val context = LocalContext.current
     val isSub = order.isSubscription
     val stateLine = when {
-        isSub -> order.subscriptionState?.removePrefix("SUBSCRIPTION_STATE_")
-            ?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "—"
-        order.purchaseState == ServerOrderEntry.PURCHASE_STATE_PENDING -> "Pending"
-        order.purchaseState == ServerOrderEntry.PURCHASE_STATE_CANCELLED -> "Cancelled"
-        else -> "Purchased"
+        isSub -> formatSubscriptionState(context, order.subscriptionState)
+        order.purchaseState == ServerOrderEntry.PURCHASE_STATE_PENDING ->
+            stringResource(R.string.payment_history_state_pending)
+        order.purchaseState == ServerOrderEntry.PURCHASE_STATE_CANCELLED ->
+            stringResource(R.string.lbl_cancelled)
+        else -> stringResource(R.string.rpn_purchased_state)
     }
     val purchaseTs = if (isSub) order.startTimeMs else order.purchaseTimeMs
     val fmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
     val dateLine = buildString {
-        if (purchaseTs > 0) append("Started ${fmt.format(Date(purchaseTs))}")
+        if (purchaseTs > 0) append(context.getString(R.string.server_order_started_fmt, fmt.format(Date(purchaseTs))))
         if (isSub && order.expiryTimeMs > 0) {
-            append(if (isEmpty()) "Expires " else " · Expires ")
-            append(fmt.format(Date(order.expiryTimeMs)))
+            if (isNotEmpty()) append(" · ")
+            append(context.getString(R.string.tv_rpn_expires_fmt, fmt.format(Date(order.expiryTimeMs))))
         }
     }
 
@@ -184,14 +186,15 @@ private fun OrderCard(order: ServerOrderEntry) {
         },
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier
             .fillMaxWidth()
-            .height(110.dp),
+            .heightIn(min = 100.dp),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = TvSpacing.ContentHorizontal),
+                .fillMaxWidth()
+                .padding(horizontal = TvSpacing.ContentHorizontal, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -219,19 +222,40 @@ private fun OrderCard(order: ServerOrderEntry) {
                 )
             }
             Spacer(Modifier.width(TvSpacing.IconTextGap))
+            val activeStateLabel = stringResource(R.string.lbl_active)
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = if (isSub) "Subscription" else "One-time",
+                    text = if (isSub) {
+                        stringResource(R.string.tv_rpn_orders_type_subscription)
+                    } else {
+                        stringResource(R.string.one_time_label)
+                    },
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Text(
                     text = stateLine,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (stateLine == "Active") MaterialTheme.colorScheme.primary
+                    color = if (stateLine == activeStateLabel) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+    }
+}
+
+private fun formatSubscriptionState(context: Context, raw: String?): String {
+    val clean = raw?.removePrefix("SUBSCRIPTION_STATE_").orEmpty()
+    return when (clean.uppercase(Locale.US)) {
+        "" -> "—"
+        "IN_GRACE_PERIOD" -> context.getString(R.string.lbl_grace_period)
+        "ON_HOLD" -> context.getString(R.string.server_selection_sub_on_hold)
+        "CANCELED", "CANCELLED" -> context.getString(R.string.lbl_cancelled)
+        "ACTIVE" -> context.getString(R.string.lbl_active)
+        "PAUSED" -> context.getString(R.string.lbl_paused)
+        "EXPIRED" -> context.getString(R.string.lbl_expired)
+        "PENDING" -> context.getString(R.string.payment_history_state_pending)
+        else -> clean.replace('_', ' ').lowercase(Locale.US)
+            .replaceFirstChar { it.uppercase(Locale.US) }
     }
 }
 

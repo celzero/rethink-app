@@ -12,124 +12,119 @@ package com.celzero.bravedns.tv.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * "Indigo Deep" — the TV flavor's expressive dark palette.
+ * Obsidian Graphite 10-foot Android TV dark palette.
  *
- * Hierarchy rule: roughly 70–80% of any screen is deep neutral /
- * tonal surface (background → surface → the container ladder),
- * 10–15% indigo (primary emphasis and focus), 5–10% teal/lavender
- * (secondary + tertiary families), and under 5% warning/error.
- * Vibrancy comes from color + shape + type + spatial hierarchy, not
- * from glow or decoration.
- *
- * The ladder: [Background] #080D16 is the app floor, [Surface]
- * #111A29 the screen plane, [SurfaceContainer] / [SurfaceContainerHigh]
- * / [SurfaceContainerHighest] #162238 / #1C2942 / #243354 are the
- * card steps. Success, Warning and Info are custom semantic roles
- * (M3 has no native ones); they carry status meaning only — never
- * used as decoration.
- *
- * The legacy aliases [SurfaceCard] / [SurfaceCardHigh] /
- * [SurfaceCardHighest] / [Border] and the gradient / scrim roles are
- * kept under their historical names because other screens already
- * compile against them; their values simply point at the new tones.
+ *  * Neutral charcoal/graphite sRGB surface ladder avoids pure-black OLED
+ *    smearing, pure-white glare, and blue color-cast blowout across consumer
+ *    TV picture modes.
+ *  * Restrained Rethink teal-cyan accent (`#4CC3D4`) provides intentional
+ *    emphasis for primary actions, active switches, and selection markers
+ *    without dominating large surfaces.
+ *  * Neutral crisp focus rings (`#E6EAEF` / `#F4F6F8`) paired with lifted
+ *    graphite (`#2B3038`) keep D-pad focus unmistakably distinct from
+ *    selection-at-rest (`#24282F`).
+ *  * Semantic telemetry roles (emerald / amber / coral) are reserved strictly
+ *    for tunnel, DNS, firewall, and traffic status.
  */
 object TvColors {
-    // Primary — bright indigo.
-    val Primary = Color(0xFF7187FF)
-    val OnPrimary = Color(0xFF0A102E)
-    val PrimaryBright = Color(0xFF9AA8FF)
-    val PrimaryContainer = Color(0xFF29376F)
-    val OnPrimaryContainer = Color(0xFFE4E8FF)
-    val InversePrimary = Color(0xFF29376F)
+    // Primary — Controlled Rethink sRGB teal-cyan accent.
+    val Primary = Color(0xFF4CC3D4)
+    val OnPrimary = Color(0xFF081C20)
+    val PrimaryBright = Color(0xFF72D4E2)
+    val OnPrimaryBright = Color(0xFF061619)
+    val PrimaryContainer = Color(0xFF183036)
+    val PrimaryContainerFocused = Color(0xFF204048)
+    val OnPrimaryContainer = Color(0xFFC6EDF2)
+    val InversePrimary = Color(0xFF176E7B)
 
-    // Secondary — teal (DNS / network information).
-    val Secondary = Color(0xFF55D9CC)
-    val OnSecondary = Color(0xFF062622)
-    val SecondaryContainer = Color(0xFF174D4C)
-    val OnSecondaryContainer = Color(0xFFC9F3EE)
+    // Secondary — Cool slate-grey for subdued metadata tags.
+    val Secondary = Color(0xFF9BA5B4)
+    val OnSecondary = Color(0xFF14171B)
+    val SecondaryContainer = Color(0xFF242830)
+    val OnSecondaryContainer = Color(0xFFD6DCE5)
 
-    // Tertiary — lavender. Secondary highlights, firewall accents.
-    val Tertiary = Color(0xFFB79CFF)
-    val OnTertiary = Color(0xFF241A45)
-    val TertiaryContainer = Color(0xFF3B3264)
-    val OnTertiaryContainer = Color(0xFFEBE2FF)
+    // Tertiary — Muted steel-teal for isolated/secondary distinctions.
+    val Tertiary = Color(0xFF78B7C2)
+    val OnTertiary = Color(0xFF0B2226)
+    val TertiaryContainer = Color(0xFF1B2C30)
+    val OnTertiaryContainer = Color(0xFFC7E5EA)
 
-    // Success — custom semantic role for connected/allowed/healthy.
-    val Success = Color(0xFF63E6C5)
-    val OnSuccess = Color(0xFF06251F)
-    val SuccessContainer = Color(0xFF164B43)
-    val OnSuccessContainer = Color(0xFFD7F6EE)
+    // Semantic telemetry — strictly reserved for real protection truth.
+    // Success: active tunnel / healthy resolver / allowed traffic.
+    val Success = Color(0xFF4CD08A)
+    val OnSuccess = Color(0xFF062414)
+    val SuccessContainer = Color(0xFF142B20)
+    val OnSuccessContainer = Color(0xFFBBEFD1)
 
-    // Warning — a distinct semantic role now (no longer a tertiary
-    // alias): attention states, blocked-traffic highlights.
-    val Warning = Color(0xFFFFB95E)
-    val OnWarning = Color(0xFF2C1C00)
-    val WarningContainer = Color(0xFF523A1C)
-    val OnWarningContainer = Color(0xFFFFE5C7)
+    // Warning: paused / partial protection / DNS-or-firewall attention.
+    val Warning = Color(0xFFE5AE4E)
+    val OnWarning = Color(0xFF291A00)
+    val WarningContainer = Color(0xFF2E2412)
+    val OnWarningContainer = Color(0xFFF5DCA8)
 
-    // Error — blocked / failure.
-    val Error = Color(0xFFFF7B72)
-    val OnError = Color(0xFF370B08)
-    val ErrorContainer = Color(0xFF572522)
-    val OnErrorContainer = Color(0xFFFFDAD6)
+    // Error: blocked connection / failing transport / destructive action.
+    val Error = Color(0xFFE56B76)
+    val OnError = Color(0xFF2B060B)
+    val ErrorContainer = Color(0xFF36191D)
+    val OnErrorContainer = Color(0xFFF7C6CC)
 
-    // Info — informational status that is neither good nor bad.
-    val Info = Color(0xFF7CA6FF)
+    // Info — informational DNS/proxy status.
+    val Info = Color(0xFF5FAFD4)
 
-    // Background / surface — deep indigo-black (never pure black).
-    val Background = Color(0xFF080D16)
-    val OnBackground = Color(0xFFF2F4FF)
-    val Surface = Color(0xFF111A29)
-    val OnSurface = Color(0xFFE8ECFA)
-    val SurfaceVariant = Color(0xFF162238)
-    val OnSurfaceVariant = Color(0xFFB9C1D5)
+    // Background & surface planes (neutral charcoal/graphite, never pure #000000).
+    val Background = Color(0xFF101113)
+    val OnBackground = Color(0xFFEAECEF)
+    val Surface = Color(0xFF15171A)
+    val OnSurface = Color(0xFFEAECEF)
+    val SurfaceVariant = Color(0xFF1B1D21)
+    val OnSurfaceVariant = Color(0xFF9CA3AE)
 
-    // The full tonal container ladder. tv-material 1.1.0's
-    // darkColorScheme has no surface-container slots, so components
-    // step through these tokens directly.
-    val SurfaceContainer = Color(0xFF162238)
-    val SurfaceContainerHigh = Color(0xFF1C2942)
-    val SurfaceContainerHighest = Color(0xFF243354)
-    val SurfaceContainerLow = Color(0xFF111A29)
-    val SurfaceContainerLowest = Color(0xFF0B1220)
-    val SurfaceDim = Color(0xFF080D16)
-    val SurfaceBright = Color(0xFF2C3A5C)
+    // Neutral tonal container ladder.
+    val SurfaceContainerLowest = Color(0xFF0D0E10)
+    val SurfaceContainerLow = Color(0xFF15171A)
+    val SurfaceContainer = Color(0xFF1B1D21)
+    val SurfaceContainerHigh = Color(0xFF22252A)
+    val SurfaceContainerHighest = Color(0xFF2A2E34)
+    val SurfaceDim = Color(0xFF101113)
+    val SurfaceBright = Color(0xFF343941)
 
-    // Legacy card-step aliases (other screens reference these names).
-    val SurfaceCard = Surface
-    val SurfaceCardHigh = SurfaceContainer
-    val SurfaceCardHighest = SurfaceContainerHigh
+    // Dedicated D-pad selection, focus, and press states.
+    val SurfaceSelected = Color(0xFF24282F)
+    val SurfaceFocused = Color(0xFF2B3038)
+    val SurfacePressed = Color(0xFF333942)
+    val FocusRing = Color(0xFFE6EAEF)
+    val PrimaryFocusRing = Color(0xFFF4F6F8)
+
+    // Card-step aliases preserved for call-site compatibility.
+    val SurfaceCard = SurfaceContainer
+    val SurfaceCardHigh = SurfaceContainerHigh
+    val SurfaceCardHighest = SurfaceContainerHighest
 
     // Inverse.
-    val InverseSurface = Color(0xFFF2F4FF)
-    val InverseOnSurface = Color(0xFF080D16)
+    val InverseSurface = Color(0xFFEAECEF)
+    val InverseOnSurface = Color(0xFF101113)
 
-    // Borders / scrim (TV roles; #46536B as the subtle border).
-    val Border = Color(0xFF46536B)
-    val BorderVariant = Color(0xFF29354A)
-    val Scrim = Color(0xFF000000)
+    // Borders & scrim — quiet 1.dp #272B31 resting hairline, #3A404A emphasis.
+    val Border = Color(0xFF3A404A)
+    val BorderVariant = Color(0xFF272B31)
+    val Scrim = Color(0xFF060708)
 
-    // Dimmed states.
-    val DisabledContainer = SurfaceVariant.copy(alpha = 0.38f)
-    val DisabledContent = OnSurfaceVariant.copy(alpha = 0.38f)
+    // Disabled states (opaque neutral container so surfaces never turn murky).
+    val DisabledContainer = Color(0xFF16181B)
+    val DisabledContent = Color(0xFF646B75)
 
-    // Gradient accents — layered washes for expressive hero surfaces.
-    val HeroGradientStart = Color(0xFF233159)
-    val HeroGradientEnd = Color(0xFF162238)
-    val FocusGlowScrim = Primary.copy(alpha = 0.55f)
+    // Flat neutral aliases retained for token compatibility (no banding gradients).
+    val HeroGradientStart = SurfaceContainerHigh
+    val HeroGradientEnd = SurfaceContainerHigh
+    val FocusGlowScrim = Color.Transparent
+    val HeroAccentStart = Color.Transparent
+    val TealAccentStart = Color.Transparent
 
-    // Offset tonal layers for the hero composition: an indigo bloom
-    // and a teal counterweight that fade to transparent so overlapping
-    // gradient boxes read as depth on the tonal base.
-    val HeroAccentStart = Primary.copy(alpha = 0.18f)
-    val TealAccentStart = Secondary.copy(alpha = 0.14f)
-
-    // Traffic semantics — data-direction tokens used by the network
-    // activity visualization and stat tiles.
-    val TrafficAllowed = Secondary
+    // Traffic telemetry tokens for activity charts & stat readouts.
+    val TrafficAllowed = Success
     val TrafficBlocked = Warning
-    val TrafficReceived = Secondary
-    val TrafficSent = PrimaryBright
+    val TrafficReceived = Color(0xFF8EA8C3)
+    val TrafficSent = Primary
     val TrafficBlockedConn = Error
-    val TrafficActiveConn = PrimaryBright
+    val TrafficActiveConn = Primary
 }

@@ -10,6 +10,8 @@
 package com.celzero.bravedns.tv.ui.rpn
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,7 +41,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -54,7 +55,9 @@ import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.SettingToggleRow
 import com.celzero.bravedns.tv.ui.common.Surface
+import com.celzero.bravedns.tv.ui.common.TvQrDialog
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.common.canResolveNonStubActivity
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -92,32 +95,49 @@ fun RpnSupportScreen() {
     val subscriptionStatusDao = koinInject<SubscriptionStatusDao>()
     val subscriptionStateHistoryDao = koinInject<SubscriptionStateHistoryDao>()
 
+    val canEmailOnTv = remember(context) {
+        canResolveNonStubActivity(
+            context,
+            Intent(Intent.ACTION_SEND).apply { type = "message/rfc822" },
+        )
+    }
+
     var description by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
     var includeStatus by remember { mutableStateOf(true) }
     var includeStats by remember { mutableStateOf(true) }
     var includeProcInfo by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
+    var pendingDraft by remember { mutableStateOf<SupportDraftUi?>(null) }
 
     // Refund/moneyback chips are time-windowed against the purchase date.
     val hero by produceState<SupportHeroUi?>(initialValue = null) {
         value = withContext(Dispatchers.IO) {
             val sub = runCatching { subscriptionStatusDao.getCurrentSubscription() }.getOrNull()
-            val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
-            val expiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
+            val subData = runCatching { RpnProxyManager.getSubscriptionData() }.getOrNull()
+            val deviceId = runCatching {
+                InAppBillingHandler.getStoredDeviceIdForCid(
+                    sub?.accountId?.ifBlank { null } ?: subData?.subscriptionStatus?.accountId
+                )
+            }.getOrDefault("")
+            val tunnelExpiry = runCatching<Long?> { VpnController.getWinExpiryTs() }.getOrNull() ?: 0L
+            val expiry = when {
+                tunnelExpiry > 0L -> tunnelExpiry
+                sub?.accountExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.accountExpiry
+                sub?.billingExpiry?.let { it > 0L && it != Long.MAX_VALUE } == true -> sub.billingExpiry
+                else -> 0L
+            }
             val purchaseTs = sub?.purchaseTime ?: 0L
             val elapsedMs = if (purchaseTs > 0L) System.currentTimeMillis() - purchaseTs else Long.MAX_VALUE
             val dayMs = 24 * 60 * 60 * 1000L
-            val windowDays = sub?.windowDays?.takeIf { it > 0 }
-                ?: InAppBillingHandler.REVOKE_WINDOW_SUBS_MONTHLY_DAYS
             SupportHeroUi(
                 identityLine = heroIdentityLine(
                     sub?.purchaseToken.orEmpty(),
                     sub?.accountId.orEmpty(),
                     deviceId,
-                    expiry.toString(16),
+                    expiry.takeIf { it > 0L }?.toString(16).orEmpty(),
                 ),
-                refundVisible = elapsedMs < windowDays * dayMs,
+                refundVisible = canRevokePurchase(subData),
                 moneybackVisible = elapsedMs < InAppBillingHandler.MONEYBACK_WINDOW_DAYS * dayMs,
             )
         }
@@ -137,6 +157,20 @@ fun RpnSupportScreen() {
                 } else {
                     emptyList()
                 }
+                val currentValidStatus = if (includeStatus) {
+                    try {
+                        subscriptionStatusDao.getCurrentValidSubscription()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.w(LOG_TAG_UI, "$TAG current subscription lookup failed", e)
+                        null
+                    }
+                } else {
+                    null
+                }
+                val deviceIdsByAccountId = SupportDiagnostics.resolveStoredDeviceIds(statuses)
+                val emailStatus = currentValidStatus ?: statuses.firstOrNull()
                 val recentHistory = if (includeStatus) {
                     runCatching {
                         subscriptionStateHistoryDao.getRecentHistory(SupportDiagnostics.MAX_HISTORY_ENTRIES)
@@ -151,10 +185,10 @@ fun RpnSupportScreen() {
                             "unavailable"
                         } else {
                             buildString {
-                                append("cid: ").append(details.cid()?.take(12)).append('\n')
-                                append("did: ").append(details.did().take(4)).append('\n')
+                                append("cid: ").append(details.cid()).append('\n')
+                                append("did: ").append(SupportDiagnostics.redactDid(details.did())).append('\n')
                                 append("expiry: ").append(
-                                    Utilities.convertLongToTime(details.expiry(), com.celzero.bravedns.util.Constants.TIME_FORMAT_4)
+                                    SupportDiagnostics.formatTs(details.expiry())
                                 ).append('\n')
                                 append("providerId: ").append(details.providerID()).append('\n')
                                 append("test: ").append(details.test()).append('\n')
@@ -166,55 +200,85 @@ fun RpnSupportScreen() {
                     null
                 }
 
-                val diagContent = SupportDiagnostics.buildDiagnosticText(
-                    ctx = context,
-                    description = description.trim(),
-                    category = category,
-                    statuses = statuses,
-                    history = recentHistory,
-                    entitlementJson = entitlementJson,
-                )
-                val diagFile = SupportDiagnostics.writeDiagFile(context, diagContent)
-                val procInfoBytes = if (includeProcInfo) {
-                    runCatching {
-                        ProcessInfoCollector.collect(context).toByteArray(Charsets.UTF_8)
-                    }.getOrNull()
+                val supportZip = if (canEmailOnTv) {
+                    val diagContent = SupportDiagnostics.buildDiagnosticText(
+                        ctx = context,
+                        description = description.trim(),
+                        category = category,
+                        statuses = statuses,
+                        history = recentHistory,
+                        entitlementJson = entitlementJson,
+                        deviceIdsByAccountId = deviceIdsByAccountId,
+                    )
+                    val diagFile = SupportDiagnostics.writeDiagFile(context, diagContent)
+                    val procInfoBytes = if (includeProcInfo) {
+                        runCatching {
+                            ProcessInfoCollector.collect(context).toByteArray(Charsets.UTF_8)
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val traceLogs = TraceLogExporter.dumpTraceLogsFile(context)
+                    val zip = SupportDiagnostics.buildSupportZip(
+                        context,
+                        diagFile,
+                        SupportDiagnostics.prepareWirelogAttachment(
+                            context,
+                            (diagFile?.length() ?: 0L) + (procInfoBytes?.size?.toLong() ?: 0L),
+                        ),
+                        procInfoBytes,
+                        null,
+                        traceLogs = traceLogs,
+                    )
+                    traceLogs?.let {
+                        if (it.exists() && !it.delete()) {
+                            Logger.w(LOG_TAG_UI, "$TAG failed to delete temporary trace log file")
+                        }
+                    }
+                    // the email pipeline cannot carry an oversized attachment
+                    if (zip != null && zip.length() > BugReportZipper.MAX_ZIP_SIZE_BYTES) {
+                        Logger.w(LOG_TAG_UI, "$TAG support zip exceeds email size limit, rejecting send")
+                        zip.delete()
+                        withContext(Dispatchers.Main) {
+                            sending = false
+                            tvToast(context, context.getString(R.string.support_error_collect))
+                        }
+                        return@launch
+                    }
+                    zip
                 } else {
                     null
                 }
-                val traceLogs = TraceLogExporter.dumpTraceLogsFile(context)
-                val supportZip = SupportDiagnostics.buildSupportZip(
-                    context,
-                    diagFile,
-                    SupportDiagnostics.prepareWirelogAttachment(
-                        context,
-                        (diagFile?.length() ?: 0L) + (procInfoBytes?.size?.toLong() ?: 0L),
-                    ),
-                    procInfoBytes,
-                    null,
-                    traceLogs = traceLogs,
+                val emailBody = SupportDiagnostics.buildEmailBody(
+                    ctx = context,
+                    description = description.trim(),
+                    category = category,
+                    supportStatus = emailStatus,
                 )
-                traceLogs?.let {
-                    if (it.exists() && !it.delete()) {
-                        Logger.w(LOG_TAG_UI, "$TAG failed to delete temporary trace log file")
+                val email = context.getString(R.string.about_mail_to)
+                val subject = SupportDiagnostics.buildSubject(category, emailStatus)
+                val qrMailto = buildString {
+                    append("mailto:").append(email)
+                    append("?subject=").append(Uri.encode(subject))
+                    val preview = emailBody.trim().take(450)
+                    if (preview.isNotEmpty()) {
+                        append("&body=").append(Uri.encode(preview))
                     }
                 }
-                // the email pipeline cannot carry an oversized attachment
-                if (supportZip != null && supportZip.length() > BugReportZipper.MAX_ZIP_SIZE_BYTES) {
-                    Logger.w(LOG_TAG_UI, "$TAG support zip exceeds email size limit, rejecting send")
-                    supportZip.delete()
-                    withContext(Dispatchers.Main) {
-                        sending = false
-                        tvToast(context, context.getString(R.string.support_error_collect))
-                    }
-                    return@launch
-                }
-                val emailBody = SupportDiagnostics.buildEmailBody(context, description.trim(), category)
 
                 withContext(Dispatchers.Main) {
                     sending = false
-                    SupportDiagnostics.launchEmailIntent(context, emailBody, supportZip, category)
+                    pendingDraft = SupportDraftUi(
+                        qrPayload = qrMailto,
+                        email = email,
+                        emailBody = emailBody,
+                        supportZip = supportZip,
+                        category = category,
+                        status = emailStatus,
+                    )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     sending = false
@@ -226,7 +290,7 @@ fun RpnSupportScreen() {
 
     TvScreenScaffold(
         title = stringResource(R.string.contact_support_title),
-        subtitle = "Describe the issue and attach diagnostics — everything is bundled into an email draft.",
+        subtitle = stringResource(R.string.tv_rpn_support_subtitle),
     ) {
         Column(
             modifier = Modifier
@@ -244,7 +308,7 @@ fun RpnSupportScreen() {
                 }
             }
 
-            SettingSectionHeader("Issue category")
+            SettingSectionHeader(stringResource(R.string.support_issue_category_label))
             val catPayment = stringResource(R.string.support_category_payment)
             val catActivation = stringResource(R.string.support_category_activation)
             val catConnectivity = stringResource(R.string.support_category_connectivity)
@@ -271,54 +335,57 @@ fun RpnSupportScreen() {
                 }
             }
 
-            SettingSectionHeader("Description")
+            SettingSectionHeader(stringResource(R.string.tv_rpn_support_description))
             OutlinedTextField(
                 value = description,
                 onValueChange = { description = it },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 maxLines = 6,
-                placeholder = { Text("What went wrong?") },
-                colors = OutlinedTextFieldDefaults.colors(),
+                placeholder = { Text(stringResource(R.string.support_description_hint)) },
+                colors = TvSurfaceStyles.outlinedTextFieldColors(),
                 shape = TvShapes.Small,
             )
 
-            SettingSectionHeader("Attach diagnostics")
-            SettingToggleRow(
-                title = "Subscription status & state history",
-                description = "Last ${SupportDiagnostics.MAX_HISTORY_ENTRIES} entitlement transitions (ids redacted).",
-                checked = includeStatus,
-                onCheckedChange = { includeStatus = it },
-            )
-            SettingToggleRow(
-                title = "Proxy statistics",
-                description = "Entitlement summary: cid, device, expiry, provider id.",
-                checked = includeStats,
-                onCheckedChange = { includeStats = it },
-            )
-            SettingToggleRow(
-                title = "Process info",
-                description = "App and Go-engine stack traces (large).",
-                checked = includeProcInfo,
-                onCheckedChange = { includeProcInfo = it },
-            )
+            if (canEmailOnTv) {
+                SettingSectionHeader(stringResource(R.string.support_section_attachments))
+                SettingToggleRow(
+                    title = stringResource(R.string.tv_rpn_support_attach_history_title),
+                    description = stringResource(
+                        R.string.tv_rpn_support_attach_history_desc,
+                        SupportDiagnostics.MAX_HISTORY_ENTRIES,
+                    ),
+                    checked = includeStatus,
+                    onCheckedChange = { includeStatus = it },
+                )
+                SettingToggleRow(
+                    title = stringResource(R.string.support_attach_vpn_stats_desc),
+                    description = stringResource(R.string.tv_rpn_support_attach_stats_desc),
+                    checked = includeStats,
+                    onCheckedChange = { includeStats = it },
+                )
+                SettingToggleRow(
+                    title = stringResource(R.string.support_attach_proc_info),
+                    description = stringResource(R.string.support_attach_proc_info_desc),
+                    checked = includeProcInfo,
+                    onCheckedChange = { includeProcInfo = it },
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.tv_rpn_support_qr_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     onClick = { send() },
                     enabled = !sending,
-                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                        disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.38f),
-                    ),
+                    shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+                    colors = TvSurfaceStyles.primaryButtonColors(),
+                    border = TvSurfaceStyles.primaryButtonBorder(shape = TvShapes.Small),
                     modifier = Modifier
                         .width(360.dp)
                         .height(64.dp),
@@ -344,7 +411,47 @@ fun RpnSupportScreen() {
             Spacer(Modifier.height(24.dp))
         }
     }
+
+    pendingDraft?.let { draft ->
+        TvQrDialog(
+            title = stringResource(R.string.contact_support_title),
+            subtitle = stringResource(R.string.tv_qr_support_subtitle, draft.email),
+            qrPayload = draft.qrPayload,
+            displayValue = draft.email,
+            onDismiss = {
+                val zip = draft.supportZip
+                pendingDraft = null
+                if (zip != null) {
+                    scope.launch(Dispatchers.IO) { runCatching { zip.delete() } }
+                }
+            },
+            secondaryLabel = if (canEmailOnTv) stringResource(R.string.tv_open_email_app) else null,
+            onSecondaryAction = if (canEmailOnTv) {
+                {
+                    pendingDraft = null
+                    SupportDiagnostics.launchEmailIntent(
+                        context,
+                        draft.emailBody,
+                        draft.supportZip,
+                        draft.category,
+                        draft.status,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+    }
 }
+
+private data class SupportDraftUi(
+    val qrPayload: String,
+    val email: String,
+    val emailBody: String,
+    val supportZip: java.io.File?,
+    val category: String?,
+    val status: SubscriptionStatus?,
+)
 
 private data class SupportHeroUi(
     val identityLine: String,
@@ -357,17 +464,9 @@ private data class SupportHeroUi(
 private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        colors = TvSurfaceStyles.chipColors(selected = selected),
+        border = TvSurfaceStyles.chipBorder(selected = selected, shape = TvShapes.Small),
     ) {
         androidx.compose.foundation.layout.Box(
             modifier = Modifier.padding(

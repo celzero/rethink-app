@@ -16,7 +16,19 @@
 
 package com.celzero.bravedns.receiver
 
+import android.content.Context
 import android.content.Intent
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.QuickSettingsTileHelper
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -24,7 +36,12 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -36,10 +53,31 @@ import org.robolectric.annotation.Config
 class BraveAutoStartReceiverTest {
 
     private lateinit var receiver: BraveAutoStartReceiver
-    
+    private lateinit var persistentState: PersistentState
+    private lateinit var context: Context
+
     @Before
     fun setUp() {
+        if (GlobalContext.getOrNull() != null) {
+            stopKoin()
+        }
+        context = RuntimeEnvironment.getApplication()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        persistentState = mockk(relaxed = true)
+        startKoin {
+            modules(module {
+                single { persistentState }
+            })
+        }
         receiver = BraveAutoStartReceiver()
+    }
+
+    @After
+    fun tearDown() {
+        unmockkObject(QuickSettingsTileHelper)
+        if (GlobalContext.getOrNull() != null) {
+            stopKoin()
+        }
     }
 
     @Test
@@ -130,5 +168,48 @@ class BraveAutoStartReceiverTest {
         assertEquals("Class name should be correct", 
                     "BraveAutoStartReceiver", 
                     receiver.javaClass.simpleName)
+    }
+
+    @Test
+    fun `onReceive requests tile update for ACTION_BOOT_COMPLETED even when auto-start is disabled`() {
+        mockkObject(QuickSettingsTileHelper)
+        every { QuickSettingsTileHelper.requestTileUpdate(any()) } just Runs
+        every { persistentState.prefAutoStartBootUp } returns false
+
+        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+        verify(exactly = 1) { QuickSettingsTileHelper.requestTileUpdate(context) }
+    }
+
+    @Test
+    fun `onReceive requests tile update for ACTION_USER_UNLOCKED even when auto-start is disabled`() {
+        mockkObject(QuickSettingsTileHelper)
+        every { QuickSettingsTileHelper.requestTileUpdate(any()) } just Runs
+        every { persistentState.prefAutoStartBootUp } returns false
+
+        receiver.onReceive(context, Intent(Intent.ACTION_USER_UNLOCKED))
+
+        verify(exactly = 1) { QuickSettingsTileHelper.requestTileUpdate(context) }
+    }
+
+    @Test
+    fun `onReceive requests tile update for ACTION_MY_PACKAGE_REPLACED`() {
+        mockkObject(QuickSettingsTileHelper)
+        every { QuickSettingsTileHelper.requestTileUpdate(any()) } just Runs
+        every { persistentState.prefAutoStartBootUp } returns false
+
+        receiver.onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+
+        verify(exactly = 1) { QuickSettingsTileHelper.requestTileUpdate(context) }
+    }
+
+    @Test
+    fun `onReceive ignores unhandled intent without requesting tile update`() {
+        mockkObject(QuickSettingsTileHelper)
+        every { QuickSettingsTileHelper.requestTileUpdate(any()) } just Runs
+
+        receiver.onReceive(context, Intent("com.example.UNHANDLED"))
+
+        verify(exactly = 0) { QuickSettingsTileHelper.requestTileUpdate(any()) }
     }
 }

@@ -134,6 +134,22 @@ class ProxyAppMappingIntegrityTest {
             .map { it.uid to it.packageName }
             .toSet()
 
+    @Test
+    fun `migrating legacy proxy id preserves apps and deduplicates existing mappings`() {
+        val oldId = "rpn"
+        val newId = "rpnAUTO"
+        insertProxy(10001, "com.a", oldId)
+        insertProxy(10002, "com.b", oldId)
+        insertProxy(10002, "com.b", newId)
+        insertProxy(10003, "com.c", wg0)
+
+        proxyDao.migrateProxyId(oldId, newId)
+
+        assertTrue(proxyDao.getAppsForProxy(oldId).isEmpty())
+        assertEquals(setOf(10001, 10002), proxyDao.getAppsForProxy(newId).map { it.uid }.toSet())
+        assertEquals(1, proxyDao.getAppsForProxy(wg0).size)
+    }
+
     // ========================================================================================
     // SECTION 1 - Visibility rule (the exact query WgIncludeAppsAdapter depends on)
     // ========================================================================================

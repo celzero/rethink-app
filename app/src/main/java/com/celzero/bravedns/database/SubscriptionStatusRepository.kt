@@ -84,12 +84,14 @@ class SubscriptionStatusRepository(private val subscriptionStatusDAO: Subscripti
     }
 
     /**
-     * Get current active subscription.
+     * Get current subscription.
      *
-     * Prefers rows with valid status (Active, Cancelled, Purchased, AckPending, Grace,
-     * OnHold, Paused) to avoid returning a stale Expired row that was recently touched
-     * by an expiry-sweep method. Falls back to the most recently updated row of any
-     * status if no valid row exists.
+     * Prefers entitled statuses (Active, Cancelled, Grace, OnHold, Paused) to avoid
+     * returning a stale Expired row touched by an expiry-sweep method, while excluding
+     * non-entitled pending statuses (Purchased, AckPending) so an abandoned older
+     * pending row cannot shadow a newer Expired or Revoked row. Falls back to the
+     * most recently updated row (`ORDER BY lastUpdatedTs DESC`), so a genuinely newer
+     * pending purchase still restores cleanly.
      */
     suspend fun getCurrentSubscription(): SubscriptionStatus? {
         return try {

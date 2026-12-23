@@ -9,7 +9,6 @@
  */
 package com.celzero.bravedns.tv.ui.common
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,55 +18,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Switch
+import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
-import com.celzero.bravedns.tv.ui.theme.TvShapes
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvSizes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 
 /**
- * A focusable, click-to-toggle setting row used by Firewall and
- * Settings screens.
+ * A focusable, click-to-toggle setting row used by Firewall and Settings screens.
  *
- * Designed for ten-foot UX:
- *
- *  * Whole row is a single D-pad-focusable Surface — no separate
- *    Switch widget to land on. Pressing Enter / D-pad-center toggles
- *    the value.
- *  * Currently-on state is rendered as a filled check tile on the
- *    trailing side; off state is an empty outlined tile. Easier to
- *    parse at distance than a small material Switch.
- *  * Focused state lifts the row (Surface elevation) and shifts to
- *    the primary container colour so a glanceable selection ring is
- *    visible from a sofa.
- *
- * The composable keeps a local mirror of [checked] so the toggle
- * feels instant even when the backing store ([onCheckedChange])
- * commits asynchronously (e.g. `PersistentState` write that touches
- * SharedPreferences off-thread).
- *
- * @param title short label, e.g. "Block UDP". ≤ ~40 chars.
- * @param description optional sub-line explaining the effect at 10 ft.
- * @param checked current persisted value.
- * @param onCheckedChange invoked with the new value when the user
- *   activates the row. Callee is responsible for persistence and any
- *   side-effects (recount, restart tunnel, …).
- * @param enabled when false the row is dimmed and non-interactive.
- * @param leadingIcon optional icon shown on the start side; helps users
- *   pattern-match the row from across the room.
+ * Keeps row surfaces on calm neutral graphite while reserving the Rethink brand
+ * accent strictly for the active Switch track.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -81,23 +53,22 @@ fun SettingToggleRow(
     leadingIconRes: Int? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Mirror prop into local state so taps feel instant; resync if
-    // [checked] changes from above (e.g. a refresh).
-    var localChecked by remember(checked) { mutableStateOf(checked) }
+    val iconTint = when {
+        !enabled -> TvColors.DisabledContent
+        checked -> TvColors.OnSurface
+        else -> TvColors.OnSurfaceVariant
+    }
 
     Surface(
-        onClick = {
-            val next = !localChecked
-            localChecked = next
-            onCheckedChange(next)
-        },
+        onClick = { onCheckedChange(!checked) },
         enabled = enabled,
         shape = TvSurfaceStyles.interactiveShape(),
-        colors = TvSurfaceStyles.rowColors(),
+        colors = TvSurfaceStyles.checkedRowColors(checked),
+        border = TvSurfaceStyles.interactiveBorder(restingColor = TvColors.BorderVariant),
         scale = TvSurfaceStyles.expressiveScale(),
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = TvSpacing.RowGap),
+            .padding(vertical = TvSpacing.RowGap / 2 + 2.dp),
     ) {
         Row(
             modifier = Modifier
@@ -108,19 +79,22 @@ fun SettingToggleRow(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(TvSizes.LeadingIcon),
-                )
-                Spacer(Modifier.width(TvSpacing.IconTextGap))
-            } else if (leadingIconRes != null) {
-                Icon(
-                    painter = painterResource(leadingIconRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(TvSizes.LeadingIcon),
-                )
+            if (leadingIcon != null || leadingIconRes != null) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(TvSizes.LeadingIcon),
+                    )
+                } else if (leadingIconRes != null) {
+                    Icon(
+                        painter = painterResource(leadingIconRes),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(TvSizes.LeadingIcon),
+                    )
+                }
                 Spacer(Modifier.width(TvSpacing.IconTextGap))
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -138,31 +112,40 @@ fun SettingToggleRow(
                 }
             }
             Spacer(Modifier.width(TvSpacing.ContentHorizontal))
-            // Display-only Material switch: the whole row is the
-            // D-pad target, so the switch itself is non-interactive
-            // and mirrors the row state.
             Switch(
-                checked = localChecked,
+                checked = checked,
                 onCheckedChange = null,
                 enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = TvColors.OnPrimary,
+                    checkedTrackColor = TvColors.Primary,
+                    checkedBorderColor = TvColors.Primary,
+                    uncheckedThumbColor = TvColors.OnSurfaceVariant,
+                    uncheckedTrackColor = TvColors.SurfaceContainerHighest,
+                    uncheckedBorderColor = TvColors.Border,
+                ),
             )
         }
     }
 }
 
 /**
- * Group header for a stack of [SettingToggleRow]s. Use to separate
- * unrelated toggle sections within the same screen.
+ * Calm group header for a stack of [SettingToggleRow]s.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SettingSectionHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text.uppercase(),
-        color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.labelLarge,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = TvSpacing.GroupGap, bottom = TvSpacing.HeaderGap, start = 4.dp),
-    )
+            .padding(top = TvSpacing.GroupGap, bottom = TvSpacing.HeaderGap, start = 2.dp),
+    ) {
+        Text(
+            text = text,
+            color = TvColors.OnSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
 }

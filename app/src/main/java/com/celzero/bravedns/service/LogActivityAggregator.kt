@@ -67,6 +67,14 @@ data class LogActivityInterval(
     val networkAllowed: Long
 )
 
+internal data class NotificationBlockedSummary(
+    val blocked24h: Long,
+    val allowed24h: Long,
+    val dnsBlocked24h: Long,
+    val firewallBlocked24h: Long,
+    val blocked10m: Long = 0L
+)
+
 /**
  * Immutable snapshot of the activity wall: [intervals] holds
  * [LogActivityAggregator.TOTAL_SLOTS] (= [LogActivityAggregator.HOURS_IN_WINDOW]
@@ -80,6 +88,46 @@ data class LogActivityState(
     val windowEndMs: Long,
     val intervals: List<LogActivityInterval>
 ) {
+    internal fun notificationSummary(nowMs: Long): NotificationBlockedSummary {
+        if (intervals.isEmpty()) return NotificationBlockedSummary(0L, 0L, 0L, 0L, 0L)
+        val currentStart = LogActivityAggregator.bucketFloor(nowMs)
+        val earliestValidStart =
+            currentStart - (LogActivityAggregator.TOTAL_SLOTS - 1) * LogActivityAggregator.BUCKET_MS
+        val prevBucketStart = currentStart - LogActivityAggregator.BUCKET_MS
+        var blocked24h = 0L
+        var allowed24h = 0L
+        var dnsBlocked24h = 0L
+        var firewallBlocked24h = 0L
+        var completedBlocked = 0L
+        var inFlightBlocked = 0L
+        for (interval in intervals) {
+            if (interval.startTimestamp in earliestValidStart..currentStart) {
+                val b = interval.blocked.coerceAtLeast(0L)
+                blocked24h += b
+                allowed24h += interval.allowed.coerceAtLeast(0L)
+                dnsBlocked24h += interval.dnsBlocked.coerceAtLeast(0L)
+                firewallBlocked24h += interval.networkBlocked.coerceAtLeast(0L)
+                if (interval.startTimestamp == prevBucketStart) {
+                    completedBlocked += b
+                } else if (interval.startTimestamp == currentStart) {
+                    inFlightBlocked += b
+                }
+            }
+        }
+        val blocked10m = if (inFlightBlocked > 0L) inFlightBlocked else completedBlocked
+        return NotificationBlockedSummary(
+            blocked24h = blocked24h,
+            allowed24h = allowed24h,
+            dnsBlocked24h = dnsBlocked24h,
+            firewallBlocked24h = firewallBlocked24h,
+            blocked10m = blocked10m
+        )
+    }
+
+    internal fun blockedCount24h(nowMs: Long): Long {
+        return notificationSummary(nowMs).blocked24h
+    }
+
     companion object {
         fun empty(windowEndMs: Long): LogActivityState {
             val emptyInterval = LogActivityInterval(0L, 0L, 0L, 0L, 0L, 0L, 0L)
@@ -245,6 +293,18 @@ class LogActivityAggregator(
         LogActivityState.empty(bucketFloor(clock.millis()) + BUCKET_MS)
     )
     val activity: StateFlow<LogActivityState> = _activity.asStateFlow()
+
+    internal fun blockedCount24h(): Long = blockedCount24h(clock.millis())
+
+    internal fun blockedCount24h(nowMs: Long): Long {
+        return _activity.value.blockedCount24h(nowMs)
+    }
+
+    internal fun notificationSummary(): NotificationBlockedSummary =
+        notificationSummary(clock.millis())
+
+    internal fun notificationSummary(nowMs: Long): NotificationBlockedSummary =
+        _activity.value.notificationSummary(nowMs)
 
     // arrival queue: producers enqueue without launching per-event coroutines; a single
     // batched consumer applies events (see consumeArrivals). DROP_OLDEST keeps memory flat

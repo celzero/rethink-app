@@ -84,6 +84,9 @@ class SmartDnsEndpointAdapter(
 
         private fun displayDetails(endpoint: SmartDnsEndpoint) {
             b.endpointName.text = endpoint.dnsName
+            b.endpointIdText.text =
+                context.getString(R.string.single_argument_parenthesis, endpoint.id.toString())
+            b.endpointIdText.visibility = View.VISIBLE
             val isSelected = endpoint.isSelected && isSmartDnsActive()
             b.root.contentDescription =
                 context.getString(
@@ -108,7 +111,8 @@ class SmartDnsEndpointAdapter(
         private fun showExplanationDialog(endpoint: SmartDnsEndpoint) {
             val builder = MaterialAlertDialogBuilder(context, R.style.App_Dialog_NoDim)
             builder.setTitle(endpoint.dnsName)
-            builder.setMessage(endpoint.dnsExplanation)
+            val info = context.getString(R.string.dns_automation_endpoint_info, "smart", endpoint.id)
+            builder.setMessage(endpoint.dnsExplanation + "\n\n" + info)
             builder.setCancelable(true)
             builder.setPositiveButton(context.getString(R.string.dns_info_positive)) { dialog, _ ->
                 dialog.dismiss()

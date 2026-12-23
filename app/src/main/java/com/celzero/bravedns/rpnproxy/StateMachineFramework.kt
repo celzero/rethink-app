@@ -102,7 +102,7 @@ abstract class StateMachine<S : State, E : Event, D : Any>(
     /**
      * Process an event and potentially transition to a new state
      */
-    suspend fun processEvent(event: E, newData: D? = null) {
+    suspend fun processEvent(event: E, newData: D? = null): Boolean {
         try {
             val currentState = _currentState.value
             val currentData = _data.value
@@ -164,6 +164,7 @@ abstract class StateMachine<S : State, E : Event, D : Any>(
 
                         // Notify subclass
                         onStateChanged(currentState, transition.toState, event)
+                        return true
 
                     } catch (e: Exception) {
                         val errorMessage = "Action failed during transition: ${e.message}"
@@ -204,6 +205,7 @@ abstract class StateMachine<S : State, E : Event, D : Any>(
             _lastError.value = errorMessage
             onTransitionFailed(_currentState.value, event, errorMessage)
         }
+        return false
     }
 
     /**

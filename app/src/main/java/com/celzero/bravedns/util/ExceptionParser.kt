@@ -113,14 +113,45 @@ object ExceptionParser {
     // Go: goroutine header anywhere in the text (the firestack dump may omit the newline
     // after the crash headline: `...(#0)goroutine 1360 [running]:`).
     private val GO_GOROUTINE_ANYWHERE = Regex("""goroutine\s+\d+.*?\[""")
+    // Go: `runtime stack:` header printed before goroutine stacks on fatal/signal crashes.
+    private val GO_RUNTIME_STACK_LINE = Regex("""^runtime stack:\s*$""")
+    private val GO_RUNTIME_STACK_ANYWHERE =
+        Regex("""(?m)^(?:[YVDIWEFU][ \t])?[ \t]*runtime stack:[ \t]*$""")
     // Go: `created by <pkg>.<func> in goroutine <n>`; only the following location is kept.
     private val GO_CREATED_BY_LINE = Regex("""^created by\s+(\S.*)$""")
-    // Go: standalone ` (#0)` line of the firestack crash envelope.
-    private val GO_CRASH_INDEX_LINE = Regex("""^\s*\(#\d+\)\s*$""")
+    // Go: trailing ` (#0)` crash-index marker on a firestack headline line.
+    private val GO_TRAILING_CRASH_INDEX = Regex("""\s*\(#\d+\)\s*$""")
     // Go: source location attached to a `created by` line, e.g. `tun2socks.go:412 +0x50`.
     private val GO_CREATED_BY_FILE_LINE = Regex("""^\s*(\S+\.(?:go|s)):(\d+)(?:\s.*)?$""")
     // Go: leading firestack log-level char written by the go logger (`F `, `F\t`, ...).
     private val GO_LEVEL_PREFIX = Regex("""^[YVVDIWEFU][ \t]""")
+    // Go: bare signal line (`SIGSEGV: segmentation violation`) and bracketed signal line
+    // (`[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x...]`).
+    private val GO_SIGNAL_LINE = Regex("""^(SIG[A-Z0-9]+):\s*(.*)$""")
+    private val GO_BRACKETED_SIGNAL_LINE = Regex("""^\[signal\s+(SIG[A-Z0-9]+(?::[^\]]*)?)]\s*$""")
+    private val GO_SIGNAL_ATTRS = Regex("""\s+(?:code|addr|pc|m|sigcode)=[^\s\]]+""")
+    // Non-headline metadata, register dump, and stray source-location lines in a Go crash head.
+    private val GO_METADATA_LINE = Regex("""^(?:Token|Build):\s*.*$""")
+    private val GO_PC_SUMMARY_LINE = Regex("""^PC=0x[0-9a-fA-F]+\b.*$""")
+    private val GO_REGISTER_LINE =
+        Regex("""^(?:r\d+|x\d+|lr|sp|pc|cpsr|fault|r[a-z]{2}|rip|rflags|cs|fs|gs)\s+0x[0-9a-fA-F]+$""")
+    private val GO_STRAY_FILE_LINE =
+        Regex("""^\S+\.(?:go|s):\d+(?:\s+\+0x[0-9a-fA-F]+)?(?:\s+fp=0x[0-9a-fA-F]+.*)?$""")
+    // Leading timestamp prefixes (EnhancedBugReport TIME_FORMAT_3 `dd MMMM yyyy, HH:mm:ss`,
+    // ISO-8601, or short slash dates); handles both standalone timestamp lines and inline prefixes.
+    private val LEADING_TIMESTAMP = Regex(
+        """^(?:""" +
+            """\d{1,2}\s+\p{L}+\s+\d{4},\s+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?""" +
+            """|\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?""" +
+            """|\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?""" +
+            """)(?:\s*:)?\s*""",
+    )
+    // Volatile tokens in Go crash headlines that would fragment identical Crashlytics issues.
+    private val HEX_ADDRESS = Regex("""\b0x[0-9a-fA-F]+\b""")
+    private val FIRESTACK_CONN_ID = Regex("""(?<![0-9a-fA-F])[0-9a-f]{16}(?![0-9a-fA-F])""")
+    private val ALG_DOMAIN_TAG =
+        Regex("""\b(alg\.(?:qs|querySecondary)\.)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\.?""")
+    private val RUNTIME_GOROUTINE_ID = Regex("""\b(runtime:\s+g\s+)\d+\b""")
     // JVM: `at pkg.Class.method(location)`; inner classes / lambdas covered by [\w$]+.
     private val JAVA_AT_LINE =
         Regex("""^\s*at\s+([\w$]+(?:\.[\w$]+)*)\.([\w$<>]+)\((.*)\)\s*$""")
@@ -130,7 +161,7 @@ object ExceptionParser {
     // Crashlytics issue title comes from the top frame; keep the synthetic headline frame short.
     private const val MAX_SYNTHETIC_TITLE_LENGTH = 256
 
-    // Goroutine blocks included in the parsed stack: the panicking one plus the next.
+    // Stack blocks (`runtime stack:` / `goroutine`) included in the parsed stack.
     private const val MAX_GOROUTINE_BLOCKS = 2
 
     // JVM sentinel line numbers per java.lang.StackTraceElement semantics.
@@ -158,8 +189,8 @@ object ExceptionParser {
 
     /**
      * Go parser. Claims a trace when the firestack crash envelope (`<===>`), a `panic:`
-     * line, or a goroutine dump is present with at least one valid function/source frame
-     * pair, so unrelated text is not misdetected.
+     * line, a `runtime stack:` section, or a goroutine dump is present with at least one
+     * valid function/source frame pair, so unrelated text is not misdetected.
      */
     private fun parseGo(raw: String): ParsedException? {
         val hasEnvelope = raw.contains(GO_CRASH_SPLITTER)
@@ -169,76 +200,181 @@ object ExceptionParser {
             head = raw.substringBefore(GO_CRASH_SPLITTER)
             dump = raw.substringAfter(GO_CRASH_SPLITTER)
         } else {
-            // Go-direct crash files: `<headline> (#0)goroutine 1360 [running]:...` — the
-            // dump starts at the first goroutine header, the headline precedes it (the
-            // newline between headline and header may be missing).
-            val match = GO_GOROUTINE_ANYWHERE.find(raw)
-            head = match?.let { raw.substring(0, it.range.first) } ?: raw
-            dump = match?.let { raw.substring(it.range.first) } ?: ""
+            // Go-direct crash files: `<headline> (#0)goroutine 1360 [running]:...` or
+            // Go runtime dumps with `runtime stack:` before the first goroutine header.
+            // Start the dump at whichever comes first so `runtime stack:` frames are
+            // preserved and never mistaken for the crash headline.
+            val goroutineMatch = GO_GOROUTINE_ANYWHERE.find(raw)
+            val runtimeStackMatch = GO_RUNTIME_STACK_ANYWHERE.find(raw)
+            val dumpStart = listOfNotNull(
+                goroutineMatch?.range?.first,
+                runtimeStackMatch?.range?.first,
+            ).minOrNull()
+            head = dumpStart?.let { raw.substring(0, it) } ?: raw
+            dump = dumpStart?.let { raw.substring(it) } ?: ""
         }
         val parsedDump = parseGoDump(dump) ?: return null
-        // headline precedence: envelope title > `panic:` text > fallback title
+        // headline precedence:
+        //   envelope title > `panic:` > `fatal error:` / `SIG...:` > head fallback > top frame
         val message = (if (hasEnvelope) headlineFrom(head) else null)
-            ?: panicMessageFrom(raw)
+            ?: panicMessageFrom(head)
+            ?: (if (hasEnvelope) panicMessageFrom(dump) else null)
+            ?: fatalOrSignalMessageFrom(head)
             ?: (if (!hasEnvelope) headlineFrom(head) else null)
-            ?: return null
+            ?: fallbackHeadlineFrom(parsedDump.frames)
         return ParsedException(message, parsedDump.frames, raw, TraceType.GO, parsedDump.createdBy)
     }
 
-    /** Text after the first `panic:` line, or null when the dump has none. */
-    private fun panicMessageFrom(raw: String): String? =
-        raw.lineSequence()
-            .map(::stripGoLevelPrefix)
+    /** Text after the first `panic:` line, or null when the text has none. */
+    private fun panicMessageFrom(text: String): String? =
+        text.lineSequence()
+            .map { stripLeadingTimestamp(stripGoLevelPrefix(it).trim()) }
             .firstOrNull { it.startsWith("panic:") }
             ?.removePrefix("panic:")
             ?.trim()
+            ?.let(::normalizeGoHeadline)
+            ?.take(MAX_SYNTHETIC_TITLE_LENGTH)
             ?.ifBlank { "panic" }
 
     /**
-     * Picks the headline out of a crash-head text block: the last non-blank line, skipping
-     * a standalone ` (#N)` line and trailing `(#[dem])` suffixes; firestack level prefixes
-     * are stripped. Null when nothing usable remains.
+     * Extracts Go runtime `fatal error: ...` or signal (`SIGSEGV: ...`, `[signal SIGSEGV: ...]`)
+     * headlines from [head], stripping volatile `code=`/`addr=`/`pc=` fields so identical crashes
+     * group together in Crashlytics.
      */
-    private fun headlineFrom(head: String): String? {
+    private fun fatalOrSignalMessageFrom(head: String): String? {
         val lines = head.lineSequence()
-            .map(::stripGoLevelPrefix)
+            .map { stripLeadingTimestamp(stripGoLevelPrefix(it).trim()) }
             .filter { it.isNotBlank() }
             .toList()
         if (lines.isEmpty()) return null
-        var title = lines.last()
-        if (GO_CRASH_INDEX_LINE.matchEntire(title) != null) {
-            title = lines.dropLast(1).lastOrNull() ?: return null
+
+        lines.firstOrNull { it.startsWith("fatal error:") }?.let { line ->
+            val reason = line.removePrefix("fatal error:").trim()
+            val formatted = if (reason.isBlank()) "fatal error" else "fatal error: $reason"
+            return normalizeGoHeadline(formatted).take(MAX_SYNTHETIC_TITLE_LENGTH)
         }
-        return title.trim()
-            .replace(Regex("""\s*\(#\d+\)\s*$"""), "")
+
+        for (line in lines) {
+            val bare = GO_SIGNAL_LINE.matchEntire(line)
+            if (bare != null) {
+                val sig = bare.groupValues[1]
+                val detail = bare.groupValues[2].replace(GO_SIGNAL_ATTRS, "").trim()
+                val formatted = if (detail.isBlank()) sig else "$sig: $detail"
+                return normalizeGoHeadline(formatted).take(MAX_SYNTHETIC_TITLE_LENGTH)
+            }
+        }
+
+        for (line in lines) {
+            val bracketed = GO_BRACKETED_SIGNAL_LINE.matchEntire(line)
+            if (bracketed != null) {
+                val inner = bracketed.groupValues[1].replace(GO_SIGNAL_ATTRS, "").trim()
+                if (inner.isNotBlank()) {
+                    return normalizeGoHeadline(inner).take(MAX_SYNTHETIC_TITLE_LENGTH)
+                }
+            }
+        }
+
+        return null
+    }
+
+    /**
+     * Picks the headline out of a crash-head text block: the last usable line after stripping
+     * firestack level prefixes, leading timestamps, trailing ` (#N)` markers, and skipping
+     * metadata/register/source-location lines. Null when nothing usable remains.
+     */
+    private fun headlineFrom(head: String): String? {
+        val candidate = head.lineSequence()
+            .map { stripGoLevelPrefix(it).trim() }
+            .map(::stripLeadingTimestamp)
+            .map { it.replace(GO_TRAILING_CRASH_INDEX, "").trim() }
+            .lastOrNull { it.isNotBlank() && !isGoMetadataOrNoiseLine(it) }
+            ?: return null
+        return normalizeGoHeadline(candidate)
             .take(MAX_SYNTHETIC_TITLE_LENGTH)
             .ifBlank { null }
     }
 
     /**
-     * Parses one Go dump. Frames are taken from the first two goroutine blocks — the
-     * panicking one and the next relevant one; the third `goroutine` header stops
-     * collection. Nothing is filtered. The source location following the first `created by`
-     * line becomes [GoDump.createdBy]. Returns null when no frame pair is found.
+     * Synthesizes a stable grouping headline from parsed frames when a Go crash dump has no
+     * headline (e.g. headless `goroutine ...`, bare `runtime stack:`, or timestamp-only head).
+     */
+    private fun fallbackHeadlineFrom(frames: List<ParsedFrame>): String {
+        val top = frames.first().function
+        val origin = frames.firstOrNull { !isGoWrapperFrame(it.function) }?.function
+        val label = when {
+            origin == null -> shortenPkg(top)
+            top == "runtime.throw" || top == "runtime.fatal" -> "$top: ${shortenPkg(origin)}"
+            else -> shortenPkg(origin)
+        }
+        return normalizeGoHeadline(label).take(MAX_SYNTHETIC_TITLE_LENGTH)
+    }
+
+    private fun isGoMetadataOrNoiseLine(line: String): Boolean =
+        GO_METADATA_LINE.matchEntire(line) != null ||
+            GO_PC_SUMMARY_LINE.matchEntire(line) != null ||
+            GO_REGISTER_LINE.matchEntire(line) != null ||
+            GO_STRAY_FILE_LINE.matchEntire(line) != null ||
+            GO_RUNTIME_STACK_LINE.matchEntire(line) != null
+
+    private fun isGoWrapperFrame(function: String): Boolean =
+        function == "panic" ||
+            function == "runtime.gopanic" ||
+            function == "runtime.throw" ||
+            function == "runtime.fatal" ||
+            function == "runtime.sigpanic" ||
+            function == "runtime.systemstack" ||
+            function == "runtime.systemstack_switch" ||
+            function == "runtime.goexit" ||
+            function.startsWith("github.com/celzero/firestack/intra/log.") ||
+            function == "github.com/celzero/firestack/intra/core.Recover" ||
+            function == "github.com/celzero/firestack/intra/core.trace" ||
+            function == "github.com/celzero/firestack/intra/core.applog"
+
+    private fun stripLeadingTimestamp(line: String): String =
+        LEADING_TIMESTAMP.replaceFirst(line, "").trim()
+
+    /**
+     * Replaces per-event volatile tokens (memory addresses, 16-hex firestack connection IDs,
+     * per-query DNS domains in `alg.qs.`/`alg.querySecondary.`, goroutine IDs in `runtime: g N`)
+     * with stable placeholders so Crashlytics groups identical Go panics into one issue.
+     * Unmodified details remain available in [ParsedException.raw].
+     */
+    private fun normalizeGoHeadline(headline: String): String =
+        headline
+            .replace(HEX_ADDRESS, "<addr>")
+            .replace(FIRESTACK_CONN_ID, "<id>")
+            .replace(ALG_DOMAIN_TAG, "$1<domain>")
+            .replace(RUNTIME_GOROUTINE_ID, "$1<n>")
+            .trim()
+
+    /**
+     * Parses one Go dump. Frames are taken from the first two stack blocks (`runtime stack:`
+     * and/or `goroutine` headers); the third block header stops collection. Nothing is
+     * filtered. The source location following the first `created by` line becomes
+     * [GoDump.createdBy]. Returns null when no frame pair is found.
      */
     private fun parseGoDump(dump: String): GoDump? {
         val lines = dump.lineSequence().map(::stripGoLevelPrefix).toList()
         val frames = ArrayList<ParsedFrame>()
         var createdBy: String? = null
-        var inGoroutine = false
-        var goroutineCount = 0
+        var inBlock = false
+        var blockCount = 0
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
-            if (GO_GOROUTINE_LINE.matchEntire(line.trim()) != null) {
-                goroutineCount++
-                if (goroutineCount > MAX_GOROUTINE_BLOCKS) break
-                inGoroutine = true
+            val trimmed = line.trim()
+            if (
+                GO_GOROUTINE_LINE.matchEntire(trimmed) != null ||
+                GO_RUNTIME_STACK_LINE.matchEntire(trimmed) != null
+            ) {
+                blockCount++
+                if (blockCount > MAX_GOROUTINE_BLOCKS) break
+                inBlock = true
                 i++
                 continue
             }
-            if (inGoroutine) {
-                if (createdBy == null && GO_CREATED_BY_LINE.matchEntire(line.trim()) != null) {
+            if (inBlock) {
+                if (createdBy == null && GO_CREATED_BY_LINE.matchEntire(trimmed) != null) {
                     createdBy = lines.getOrNull(i + 1)
                         ?.let { GO_CREATED_BY_FILE_LINE.matchEntire(it) }
                         ?.let { shortenPkg("${it.groupValues[1]}:${it.groupValues[2]}") }

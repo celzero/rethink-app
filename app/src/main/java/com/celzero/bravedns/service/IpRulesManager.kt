@@ -30,6 +30,7 @@ import com.google.common.cache.Cache
 import com.google.common.cache.CacheBuilder
 import inet.ipaddr.IPAddress
 import inet.ipaddr.IPAddressString
+import java.util.concurrent.ConcurrentHashMap
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -52,7 +53,7 @@ object IpRulesManager : KoinComponent {
     private val resultsCache: Cache<CacheKey, IpRuleStatus> =
         CacheBuilder.newBuilder().maximumSize(CACHE_MAX_SIZE).build()
 
-    private val selectedCCs = mutableSetOf<String>()
+    private val selectedCCs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     enum class IPRuleType(val id: Int) {
         IPV4(0),
@@ -60,6 +61,8 @@ object IpRulesManager : KoinComponent {
     }
 
     private const val KV_SEP = ":"
+    private const val BULK_CHUNK_SIZE = 2_500
+    private const val TEMP_REMAP_UID_BASE = -100_000_000
 
     enum class IpRuleStatus(val id: Int) {
         NONE(0),
@@ -108,6 +111,8 @@ object IpRulesManager : KoinComponent {
         } catch (e: Exception) {
             Logger.e(LOG_TAG_FIREWALL, "err iptree.clear()", e)
         }
+        selectedCCs.clear()
+        resultsCache.invalidateAll()
         db.getIpRules().forEach {
             // adding as part of defensive programming, even adding these rules to cache will
             // not cause any issues, but to avoid unnecessary entries in the trie, skipping these
@@ -146,8 +151,9 @@ object IpRulesManager : KoinComponent {
     }
 
     fun getAllUniqueCCs(): Set<String> {
-        logv( "ip selectedCCs: $selectedCCs")
-        return selectedCCs
+        val snapshot = selectedCCs.toSet()
+        logv("ip selectedCCs: $snapshot")
+        return snapshot
     }
 
     suspend fun getRulesCountByCC(cc: String): Int {
@@ -619,16 +625,6 @@ object IpRulesManager : KoinComponent {
         return db.getCustomIpDetail(uid, ipAddress, port)
     }
 
-    /**
-     * Returns true if a rule already exists for the given [uid] / [ipstr] / [port].
-     * Applies the same normalization as [addIpRule] so the DB lookup uses the stored form.
-     * Used by the DEBUG-only import feature to skip duplicates before bulk insertion.
-     */
-    suspend fun isIpRuleExists(uid: Int, ipstr: IPAddress, port: Int = 0): Boolean {
-        val normalizedIp = padAndNormalize(ipstr)
-        return db.getCustomIpDetail(uid, normalizedIp, port) != null
-    }
-
     suspend fun mkCustomIp(uid: Int, ipAddress: String, port: Int = UNSPECIFIED_PORT): CustomIp {
         return makeCustomIp(
             uid = uid,
@@ -747,6 +743,79 @@ object IpRulesManager : KoinComponent {
         }
     }
 
+    suspend fun getRulesByUid(uid: Int): List<CustomIp> {
+        return db.getRulesByUid(uid)
+    }
+
+    /**
+     * Canonicalizes prefixed [IPAddress] instances so equivalent representations map to a single
+     * canonical rule:
+     *  - Single-host prefixes (`1.2.3.4/32`, `2001:db8::1/128`) strip the redundant host prefix
+     *    length so they match bare host rules (`1.2.3.4`, `2001:db8:0:0:0:0:0:1`).
+     *  - Subnet prefixes with non-zero host bits (`192.168.1.5/24`, `2001:db8::5/32`) mask host
+     *    bits via [IPAddress.toPrefixBlock] (`192.168.1.0/24`, `2001:db8::/32`) so they match
+     *    canonical CIDR subnets and are enforceable by Firestack's CIDR-only ip trie.
+     */
+    fun canonicalizeIpAddress(ipaddr: IPAddress): IPAddress {
+        if (!ipaddr.isPrefixed) return ipaddr
+        val prefixLen = ipaddr.networkPrefixLength ?: return ipaddr
+        return if (prefixLen >= ipaddr.bitCount) {
+            ipaddr.withoutPrefixLength()
+        } else {
+            ipaddr.toPrefixBlock()
+        }
+    }
+
+    fun normalizeIp(ipaddr: IPAddress): String {
+        return padAndNormalize(ipaddr)
+    }
+
+    fun buildCustomIpRule(
+        uid: Int,
+        normalizedIp: String,
+        port: Int,
+        status: IpRuleStatus,
+        protocol: String = "",
+        proxyId: String = "",
+        proxyCC: String = ""
+    ): CustomIp {
+        val c = makeCustomIp(uid, normalizedIp, port, status, wildcard = false, proxyId, proxyCC)
+        c.protocol = protocol
+        return c
+    }
+
+    suspend fun bulkUpsertIpRules(
+        rules: List<CustomIp>,
+        legacyRowsToDelete: List<CustomIp> = emptyList()
+    ) {
+        if (rules.isEmpty() && legacyRowsToDelete.isEmpty()) return
+        db.replaceRulesInChunks(legacyRowsToDelete, rules, BULK_CHUNK_SIZE)
+        legacyRowsToDelete.forEach { old ->
+            val pair = old.getCustomIpAddress() ?: return@forEach
+            val k = normalize(pair.first) ?: treeKey(old.ipAddress)
+            if (!k.isNullOrEmpty()) {
+                try {
+                    iptree.esc(k, treeVal(old.uid, pair.second, old.status, old.proxyId, old.proxyCC))
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_FIREWALL, "err iptree.esc($k) for uid: ${old.uid}", e)
+                }
+            }
+        }
+        rules.forEach { c ->
+            val k = treeKey(c.ipAddress)
+            if (!k.isNullOrEmpty()) {
+                try {
+                    iptree.escLike(k, treeValLike(c.uid, c.port))
+                    iptree.add(k, treeVal(c.uid, c.port, c.status, c.proxyId, c.proxyCC))
+                    if (c.proxyCC.isNotEmpty()) selectedCCs.add(c.proxyCC)
+                } catch (e: Exception) {
+                    Logger.e(LOG_TAG_FIREWALL, "err iptree.add($k) for uid: ${c.uid}", e)
+                }
+            }
+        }
+        resultsCache.invalidateAll()
+    }
+
     suspend fun addIpRule(uid: Int, ipstr: IPAddress, port: Int?, status: IpRuleStatus, proxyId: String, proxyCC: String): CustomIp {
         Logger.i(
             LOG_TAG_FIREWALL,
@@ -770,17 +839,26 @@ object IpRulesManager : KoinComponent {
     }
 
     suspend fun updateUids(uids: List<Int>, newUids: List<Int>) {
+        val pairs =
+            uids.zip(newUids)
+                .filter { (oldUid, newUid) ->
+                    oldUid != newUid &&
+                        oldUid != Constants.UID_EVERYBODY &&
+                        newUid != Constants.UID_EVERYBODY
+                }
+                .distinct()
+        if (pairs.isEmpty()) return
+
         val ips = db.getIpRules()
-        for (i in uids.indices) {
-            val u = uids[i]
-            val n = newUids[i]
-            if (ips.any { it.uid == u }) {
-                db.updateUid(u, n)
-            }
-        }
+        val activePairs = pairs.filter { (oldUid, _) -> ips.any { it.uid == oldUid } }
+        if (activePairs.isEmpty()) return
+
+        // Two-phase atomic remapping prevents rule clobbering or orphaned negative UIDs on crash
+        // when two apps swap or chain UIDs (e.g. 10100 -> 10101 and 10101 -> 10100).
+        db.remapUids(activePairs, TEMP_REMAP_UID_BASE)
         resultsCache.invalidateAll()
         load()
-        Logger.i(LOG_TAG_FIREWALL, "ip rules updated")
+        Logger.i(LOG_TAG_FIREWALL, "ip rules updated (${activePairs.size} uid mappings)")
     }
 
     suspend fun updateUid(oldUid: Int, newUid: Int) {
@@ -927,6 +1005,16 @@ object IpRulesManager : KoinComponent {
             Logger.w(LOG_TAG_FIREWALL, "err isCidrEnforceable, ${e.message}", e)
             false
         }
+    }
+
+    /**
+     * Validates an explicit port segment when a `host:port` or `[ipv6]:port` separator was
+     * supplied. Returns true when no explicit port is present, or when the explicit port is
+     * numeric and within `0..65535`.
+     */
+    fun isValidExplicitPort(input: String, parsedPort: Int): Boolean {
+        val hp = splitHostPort(input)
+        return hp.first.isEmpty() || (hp.second.toIntOrNull() != null && parsedPort in 0..65535)
     }
 
     fun getIpNetPort(inp: String): Pair<IPAddress?, Int> {

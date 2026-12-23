@@ -21,6 +21,7 @@ import com.celzero.bravedns.iab.ServerOrderHistoryRepository.Companion.MAX_ORDER
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 
 /**
@@ -99,6 +100,8 @@ class ServerOrderHistoryRepository(private val billingBackendClient: BillingBack
             Logger.i(LOG_TAG_UI, "$TAG $mname: tokenMatch=${entry?.purchaseToken == purchaseToken}, " +
                 "entry=${entry?.productId}, option=${entry?.planId}")
             entry
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e(LOG_TAG_UI, "$TAG $mname: exception: ${e.message}", e)
             null

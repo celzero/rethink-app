@@ -23,6 +23,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 
 @Dao
@@ -32,7 +33,35 @@ interface ProxyEndpointDAO {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun insert(proxyEndpoint: ProxyEndpoint)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAndReturnId(proxyEndpoint: ProxyEndpoint): Long
+
     @Delete fun delete(proxyEndpoint: ProxyEndpoint)
+
+    @Query("delete from ProxyEndpoint where id = :id")
+    suspend fun deleteById(id: Int)
+
+    @Query("select * from ProxyEndpoint where id = :id limit 1")
+    suspend fun getById(id: Int): ProxyEndpoint?
+
+    @Query("select * from ProxyEndpoint where proxyMode = :mode order by isSelected desc, id asc")
+    fun getEndpointsByModeLiveData(mode: Int): LiveData<List<ProxyEndpoint>>
+
+    @Query("select * from ProxyEndpoint where proxyMode = :mode order by isSelected desc, id asc")
+    suspend fun getEndpointsByMode(mode: Int): List<ProxyEndpoint>
+
+    @Query("update ProxyEndpoint set isSelected = 0 where proxyMode = :mode and isSelected = 1")
+    suspend fun clearSelectionForMode(mode: Int)
+
+    @Query("update ProxyEndpoint set isSelected = 1, modifiedDataTime = :ts where id = :id and proxyMode = :mode")
+    suspend fun markSelected(id: Int, mode: Int, ts: Long)
+
+    @Transaction
+    suspend fun selectEndpoint(id: Int, mode: Int) {
+        if (getById(id)?.proxyMode != mode) return
+        clearSelectionForMode(mode)
+        markSelected(id, mode, System.currentTimeMillis())
+    }
 
     @Query("select * from ProxyEndpoint where proxyMode = 1 order by isSelected desc")
     fun getDNSProxyEndpointLiveData(): PagingSource<Int, ProxyEndpoint>
@@ -45,19 +74,19 @@ interface ProxyEndpointDAO {
 
     @Query("select count(*) from ProxyEndpoint") fun getCount(): Int
 
-    @Query("select * from ProxyEndpoint where isSelected = 1")
+    @Query("select * from ProxyEndpoint where isSelected = 1 order by modifiedDataTime desc, id asc limit 1")
     fun getConnectedProxyLiveData(): LiveData<ProxyEndpoint?>
 
-    @Query("select * from ProxyEndpoint where proxyMode = 0") // 0 for Custom SOCKS5
+    @Query("select * from ProxyEndpoint where proxyMode = 0 order by isSelected desc, id asc limit 1") // 0 for Custom SOCKS5
     suspend fun getCustomSocks5Endpoint(): ProxyEndpoint?
 
-    @Query("select * from ProxyEndpoint where isSelected = 1 and proxyMode = 0")
+    @Query("select * from ProxyEndpoint where isSelected = 1 and proxyMode = 0 order by id asc limit 1")
     suspend fun getConnectedSocks5Proxy(): ProxyEndpoint?
 
-    @Query("select * from ProxyEndpoint where proxyMode = 1") // 1 for Custom HTTP
+    @Query("select * from ProxyEndpoint where proxyMode = 1 order by isSelected desc, id asc limit 1") // 1 for Custom HTTP
     suspend fun getHttpProxyDetails(): ProxyEndpoint?
 
-    @Query("select * from ProxyEndpoint where proxyMode = 1 and isSelected = 1")
+    @Query("select * from ProxyEndpoint where proxyMode = 1 and isSelected = 1 order by id asc limit 1")
     suspend fun getConnectedHttpProxy(): ProxyEndpoint?
 
 

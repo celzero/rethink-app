@@ -178,7 +178,7 @@ class WorkScheduler(val context: Context, val persistentState: PersistentState) 
         WorkManager.getInstance(context.applicationContext)
             .beginUniqueWork(
                 APP_EXIT_INFO_ONE_TIME_JOB_TAG,
-                ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.KEEP,
                 bugReportCollector
             )
             .enqueue()

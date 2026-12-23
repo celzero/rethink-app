@@ -23,26 +23,39 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import com.celzero.bravedns.R
 import com.celzero.bravedns.util.UIUtils
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Monochrome histogram of per-app activity for the home-screen logs card:
+ * Per-app activity histogram for the home-screen logs card:
  * one fixed-width slot per app, ordered left to right by the caller's chosen
- * order (most recent activity first). Every slot
- * draws the app's icon above a rounded bar whose height encodes the value.
+ * order (most recent activity first).
  *
  * Two render modes:
- * - Allowed: the bar stacks two segments of one neutral hue — unmetered
- *   (Wi-Fi) usage at full strength and metered (mobile data) usage dimmer —
- *   so the total height reads as "data used" and the split stays subtle.
- * - Blocked: a single solid segment encodes the blocked-attempt count.
+ * - Allowed: the circular app icon sits at the top of each slot (aligned with
+ *   blocked mode), above two stacked pill bars separated by a small midline gap:
+ *   an upper Upload bar (TX, theme upload sky blue, growing upward from the
+ *   midline gap) and a lower Download bar (RX, theme download violet/plum,
+ *   growing downward from the midline gap). Both directions share a single
+ *   window-wide square-root-compressed scale across all upload and download
+ *   totals so directional spikes are directly comparable. Within each half,
+ *   unmetered (Wi-Fi) sits at full strength nearest the midline gap and
+ *   metered (mobile data) stacks outward at a softer shade, with both ends of
+ *   each bar and track pill-rounded.
+ * - Blocked: the app icon stays at the top of each slot above a single
+ *   double-ended rounded bar in theme-aware rose/crimson encoding the
+ *   blocked-attempt count.
  *
  * The view is intentionally not scrollable: all slots share the available
  * width so the top apps are visible (and swipe-safe inside a ViewPager2)
@@ -58,13 +71,23 @@ class AppHistogramView @JvmOverloads constructor(
     data class Entry(
         val uid: Int,
         val appName: String,
-        // byte sums by connection type (allowed mode); zero in blocked mode
-        val unmeteredBytes: Long,
-        val meteredBytes: Long,
+        // byte sums by direction and connection type (allowed mode); zero in blocked mode
+        val unmeteredUploadBytes: Long,
+        val meteredUploadBytes: Long,
+        val unmeteredDownloadBytes: Long,
+        val meteredDownloadBytes: Long,
         // blocked-attempt count (blocked mode); zero in allowed mode
         val blockedCount: Long,
         val icon: Drawable?
-    )
+    ) {
+        fun uploadTotalBytes(): Long = unmeteredUploadBytes + meteredUploadBytes
+
+        fun downloadTotalBytes(): Long = unmeteredDownloadBytes + meteredDownloadBytes
+
+        fun unmeteredTotalBytes(): Long = unmeteredUploadBytes + unmeteredDownloadBytes
+
+        fun meteredTotalBytes(): Long = meteredUploadBytes + meteredDownloadBytes
+    }
 
     /** Reports the tapped slot; null when the selection was cleared. */
     var onEntrySelected: ((Entry?) -> Unit)? = null
@@ -75,10 +98,8 @@ class AppHistogramView @JvmOverloads constructor(
     private var lightTheme = isLightThemeBySystem()
 
     fun setLightTheme(light: Boolean) {
-        // no early return: the palette must be resolved even when the passed
-        // value matches the system default, otherwise the legend colors stay
-        // transparent until the first submit
         lightTheme = light
+        resolvePalette()
         buildDrawables()
         invalidate()
     }
@@ -87,20 +108,37 @@ class AppHistogramView @JvmOverloads constructor(
     private var blockedMode = false
     private var selectedIndex = -1
 
+    // touch tracking for swipe-safe tap selection inside ViewPager2
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var trackingTap = false
+
     // geometry, recomputed on size/data changes
     private var slotWidth = 0f
     private var barWidth = 0f
     private var barHeight = 0f
     private var barTop = 0f
-    private var maxValue = 1f
+    private var iconTop = 0f
+    private var uploadTop = 0f
+    private var uploadBottom = 0f
+    private var uploadHalfHeight = 1f
+    private var downloadTop = 0f
+    private var downloadBottom = 0f
+    private var downloadHalfHeight = 1f
+    private var gridStartX = 0f
+    private var maxTrafficValue = 1L
+    private var maxBlockedValue = 1L
 
-    // drawables rebuilt only when data, size or theme changes
-    private var trackDrawables: MutableList<GradientDrawable> = mutableListOf()
+    private val segmentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-    // segments are drawn as plain rects clipped to a pill-shaped path, so a
-    // stacked bar reads as one continuous shape with curved top and bottom
-    private val segmentPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barClipPath = Path()
+    private val trackPath = Path()
+    private val trackRect = RectF()
+    private val selectionRect = RectF()
+    private val fullBarRadii = FloatArray(8)
 
     private val cornerRadiusPx
         get() = barWidth / 2f
@@ -116,9 +154,24 @@ class AppHistogramView @JvmOverloads constructor(
         addCircle(iconSizePx / 2f, iconSizePx / 2f, iconSizePx / 2f, Path.Direction.CW)
     }
 
-    // per-slot bounds, recomputed only when geometry or data changes
-    private var trackBounds: List<Rect> = emptyList()
+    // per-slot selection bounds, recomputed only when geometry or data changes
     private var selectionBounds: List<Rect> = emptyList()
+
+    private var paletteResolved = false
+    private var colorUploadTextAccent = Color.TRANSPARENT
+    private var colorDownloadTextAccent = Color.TRANSPARENT
+    private var colorBlockedTextAccent = Color.TRANSPARENT
+    private var colorUploadUnmetered = Color.TRANSPARENT
+    private var colorUploadMetered = Color.TRANSPARENT
+    private var colorDownloadUnmetered = Color.TRANSPARENT
+    private var colorDownloadMetered = Color.TRANSPARENT
+    private var colorBlockedBar = Color.TRANSPARENT
+    private var colorTrack = Color.TRANSPARENT
+    private var colorSelection = Color.TRANSPARENT
+
+    init {
+        resolvePalette()
+    }
 
     private fun isLightThemeBySystem(): Boolean {
         return resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK !=
@@ -128,9 +181,8 @@ class AppHistogramView @JvmOverloads constructor(
     /**
      * Replaces the rendered data. [items] is expected pre-sorted by the
      * caller's display order (most recent activity first); more entries than
-     * fit the width are simply not
-     * drawn. Icons must be resolved by the caller (off the ui thread) before
-     * calling this.
+     * fit the width are simply not drawn. Icons must be resolved by the caller
+     * (off the ui thread) before calling this.
      */
     fun submit(items: List<Entry>, blocked: Boolean) {
         entries = items
@@ -142,86 +194,187 @@ class AppHistogramView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun clearSelection(notify: Boolean = false) {
+        if (selectedIndex == -1) return
+        selectedIndex = -1
+        invalidate()
+        if (notify) onEntrySelected?.invoke(null)
+    }
+
     private fun computeGeometry() {
         if (entries.isEmpty() || width <= 0 || height <= 0) {
             slotWidth = 0f
             return
         }
+        val density = resources.displayMetrics.density
         val slots = entries.size
         val idealSlot = width / slots.toFloat()
-        val maxSlot = MAX_SLOT_DP * resources.displayMetrics.density
+        val maxSlot = MAX_SLOT_DP * density
         slotWidth = minOf(idealSlot, maxSlot)
-        // left-align slots when they do not fill the width
         val gridWidth = slotWidth * slots
         val startX = ((width - gridWidth) / 2f).coerceAtLeast(0f)
         slotWidth = slotWidth.coerceAtLeast(1f)
-        // bar area: below the icon, down to the bottom edge
-        val iconGap = ICON_GAP_DP * resources.displayMetrics.density
-        barTop = iconSizePx + iconGap
-        barHeight = max(1f, height - barTop)
-        barWidth = minOf(BAR_WIDTH_DP * resources.displayMetrics.density, slotWidth - SLOT_GAP_DP * resources.displayMetrics.density)
-            .coerceAtLeast(2f)
-        maxValue = max(
-            1f,
-            entries.maxOf { entryValue(it) }.toFloat()
-        )
-        // store start offset for drawing
         gridStartX = startX
-    }
 
-    private var gridStartX = 0f
+        barWidth = minOf(BAR_WIDTH_DP * density, slotWidth - SLOT_GAP_DP * density)
+            .coerceAtLeast(2f)
 
-    private fun entryValue(entry: Entry): Long {
-        return if (blockedMode) {
-            entry.blockedCount
-        } else {
-            entry.unmeteredBytes + entry.meteredBytes
+        val iconGap = ICON_GAP_DP * density
+        iconTop = 0f
+        barTop = (iconSizePx + iconGap).coerceAtMost(height.toFloat())
+        barHeight = max(0f, height - barTop)
+
+        if (!blockedMode) {
+            val layout = computeAllowedBarLayout(
+                totalHeight = height.toFloat(),
+                iconSizePx = iconSizePx,
+                iconGapPx = iconGap,
+                halfGapPx = HALF_BAR_GAP_DP * density
+            )
+            iconTop = layout.iconTop
+            uploadTop = layout.uploadTop
+            uploadBottom = layout.uploadBottom
+            uploadHalfHeight = (uploadBottom - uploadTop).coerceAtLeast(0f)
+            downloadTop = layout.downloadTop
+            downloadBottom = layout.downloadBottom
+            downloadHalfHeight = (downloadBottom - downloadTop).coerceAtLeast(0f)
         }
+
+        val outerR = barWidth / 2f
+        fullBarRadii.fill(outerR)
+
+        maxTrafficValue = computeSharedTrafficMax(
+            uploadTotals = entries.map { it.uploadTotalBytes() },
+            downloadTotals = entries.map { it.downloadTotalBytes() }
+        )
+        maxBlockedValue = maxOf(1L, entries.maxOf { it.blockedCount })
     }
 
     /**
-     * Resolves the monochrome palette and rebuilds the track drawables. The
-     * palette is resolved even when no data is set yet, so the legend swatch
-     * colors exposed via [unmeteredColor]/[meteredColor] are always valid.
-     * One neutral hue from the theme, with alpha steps separating unmetered
-     * from metered usage. Light themes use higher alphas so bars stay visible
-     * on white surfaces, mirroring the activity wall's palette.
+     * Resolves the theme-aware Upload (sky blue), Download (violet/plum), and
+     * Blocked (rose/crimson) palette mirroring TrafficSplineView, with
+     * WCAG 2.2 AA contrast guarantees against the actual card surface across
+     * all 6 phone themes.
      */
+    private fun resolvePalette() {
+        val primaryText = UIUtils.fetchColor(context, R.attr.colorOnSurface)
+            .takeIf { it != 0 }
+            ?: UIUtils.fetchColor(context, R.attr.primaryTextColor)
+        val secondaryText = UIUtils.fetchColor(context, R.attr.colorOnSurfaceVariant)
+            .takeIf { it != 0 }
+            ?: UIUtils.fetchColor(context, R.attr.primaryLightColorText)
+        val rawCardBg = UIUtils.fetchColor(context, androidx.cardview.R.attr.cardBackgroundColor)
+            .takeIf { it != 0 }
+            ?: UIUtils.fetchColor(context, R.attr.colorSurfaceContainer)
+
+        val opaqueCardBg = ColorUtils.setAlphaComponent(rawCardBg, 0xFF)
+        val opaquePrimary = ColorUtils.setAlphaComponent(primaryText, 0xFF)
+        val secondaryRgb = ColorUtils.setAlphaComponent(secondaryText, 0xFF)
+
+        val rawUploadHue = UIUtils.fetchColor(context, R.attr.accentUpload)
+            .takeIf { it != 0 }
+            ?: ContextCompat.getColor(
+                context,
+                if (lightTheme) R.color.accentUploadLight else R.color.accentUpload
+            )
+        val rawDownloadHue = UIUtils.fetchColor(context, R.attr.accentDownload)
+            .takeIf { it != 0 }
+            ?: ContextCompat.getColor(
+                context,
+                if (lightTheme) R.color.accentDownloadLight else R.color.accentDownload
+            )
+        val rawBlockedHue = UIUtils.fetchColor(context, R.attr.accentBad)
+            .takeIf { it != 0 }
+            ?: ContextCompat.getColor(
+                context,
+                if (lightTheme) R.color.accentBadLight else R.color.accentBad
+            )
+        val uploadHue = ColorUtils.setAlphaComponent(rawUploadHue, 0xFF)
+        val downloadHue = ColorUtils.setAlphaComponent(rawDownloadHue, 0xFF)
+        val blockedHue = ColorUtils.setAlphaComponent(rawBlockedHue, 0xFF)
+
+        colorUploadTextAccent = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                uploadHue,
+                if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_TEXT_CONTRAST
+        )
+        colorDownloadTextAccent = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                downloadHue,
+                if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_TEXT_CONTRAST
+        )
+        colorUploadUnmetered = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                uploadHue,
+                if (lightTheme) UNMETERED_ALPHA_LIGHT else UNMETERED_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_GRAPHIC_CONTRAST
+        )
+        colorUploadMetered = ColorUtils.setAlphaComponent(
+            uploadHue,
+            if (lightTheme) METERED_ALPHA_LIGHT else METERED_ALPHA_DARK
+        )
+        colorDownloadUnmetered = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                downloadHue,
+                if (lightTheme) UNMETERED_ALPHA_LIGHT else UNMETERED_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_GRAPHIC_CONTRAST
+        )
+        colorDownloadMetered = ColorUtils.setAlphaComponent(
+            downloadHue,
+            if (lightTheme) METERED_ALPHA_LIGHT else METERED_ALPHA_DARK
+        )
+        colorBlockedBar = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                blockedHue,
+                if (lightTheme) UNMETERED_ALPHA_LIGHT else UNMETERED_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_GRAPHIC_CONTRAST
+        )
+        colorBlockedTextAccent = ensureContrastColor(
+            ColorUtils.setAlphaComponent(
+                blockedHue,
+                if (lightTheme) ACCENT_ALPHA_LIGHT else ACCENT_ALPHA_DARK
+            ),
+            opaqueCardBg,
+            opaquePrimary,
+            MIN_TEXT_CONTRAST
+        )
+
+        colorTrack = ColorUtils.setAlphaComponent(
+            secondaryRgb,
+            if (lightTheme) TRACK_ALPHA_LIGHT else TRACK_ALPHA_DARK
+        )
+        colorSelection = ColorUtils.setAlphaComponent(
+            opaquePrimary,
+            if (lightTheme) SELECTION_ALPHA_LIGHT else SELECTION_ALPHA_DARK
+        )
+        paletteResolved = true
+    }
+
     private fun buildDrawables() {
-        val base = UIUtils.fetchColor(context, com.celzero.bravedns.R.attr.primaryLightColorText)
-
-        val trackAlpha = if (lightTheme) TRACK_ALPHA_LIGHT else TRACK_ALPHA_DARK
-        val unmeteredAlpha = if (lightTheme) UNMETERED_ALPHA_LIGHT else UNMETERED_ALPHA_DARK
-        val meteredAlpha = if (lightTheme) METERED_ALPHA_LIGHT else METERED_ALPHA_DARK
-        val blockedAlpha = if (lightTheme) BLOCKED_ALPHA_LIGHT else BLOCKED_ALPHA_DARK
-
-        segmentAlphaUnmetered = ColorUtils.setAlphaComponent(base, unmeteredAlpha)
-        segmentAlphaMetered = ColorUtils.setAlphaComponent(base, meteredAlpha)
-        segmentAlphaBlocked = ColorUtils.setAlphaComponent(base, blockedAlpha)
-        segmentColorsResolved = true
-
-        trackDrawables.clear()
-        trackBounds = emptyList()
         selectionBounds = emptyList()
         if (entries.isEmpty() || slotWidth <= 0f) return
 
-        val track = roundedRect(ColorUtils.setAlphaComponent(base, trackAlpha))
-        val halfBarWidth = barWidth / 2f
         val halfSlotWidth = slotWidth / 2f
-        val trackTop = barTop.roundToInt()
-        val trackBottom = (barTop + barHeight).roundToInt()
-        val tBounds = ArrayList<Rect>(entries.size)
         val sBounds = ArrayList<Rect>(entries.size)
         entries.indices.forEach { index ->
             val centerX = gridStartX + index * slotWidth + halfSlotWidth
-            tBounds.add(
-                Rect(
-                    (centerX - halfBarWidth).roundToInt(),
-                    trackTop,
-                    (centerX + halfBarWidth).roundToInt(),
-                    trackBottom
-                )
-            )
             sBounds.add(
                 Rect(
                     (centerX - halfSlotWidth + selectionInsetPx).roundToInt(),
@@ -230,32 +383,23 @@ class AppHistogramView @JvmOverloads constructor(
                     height
                 )
             )
-            trackDrawables.add(track)
         }
-        trackBounds = tBounds
         selectionBounds = sBounds
     }
 
-    /** Segment color for the Wi-Fi (unmetered) legend swatch. */
-    fun unmeteredColor(): Int = segmentAlphaUnmetered
+    fun uploadTextAccentColor(): Int = colorUploadTextAccent
 
-    /** Segment color for the mobile-data (metered) legend swatch. */
-    fun meteredColor(): Int = segmentAlphaMetered
+    fun downloadTextAccentColor(): Int = colorDownloadTextAccent
 
-    private var segmentColorsResolved = false
-    private var segmentAlphaUnmetered: Int = Color.TRANSPARENT
-    private var segmentAlphaMetered: Int = Color.TRANSPARENT
-    private var segmentAlphaBlocked: Int = Color.TRANSPARENT
+    fun blockedTextAccentColor(): Int = colorBlockedTextAccent
 
-    private fun roundedRect(color: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            // the alpha lives in the color itself; a drawable-level alpha
-            // would stack on top of it and over-dim the shape
-            setColor(color)
-            cornerRadius = cornerRadiusPx
-        }
-    }
+    fun uploadUnmeteredColor(): Int = colorUploadUnmetered
+
+    fun uploadMeteredColor(): Int = colorUploadMetered
+
+    fun downloadUnmeteredColor(): Int = colorDownloadUnmetered
+
+    fun downloadMeteredColor(): Int = colorDownloadMetered
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -265,71 +409,133 @@ class AppHistogramView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (entries.isEmpty() || slotWidth <= 0f || !segmentColorsResolved) return
+        if (entries.isEmpty() || slotWidth <= 0f || !paletteResolved) return
 
         val halfBarWidth = barWidth / 2f
         val halfSlotWidth = slotWidth / 2f
         val halfIconSize = iconSizePx / 2f
         val barBottom = barTop + barHeight
-        val radius = cornerRadiusPx
         val iconBoundsPx = iconSizePx.roundToInt()
-        val tBounds = trackBounds
         val sBounds = selectionBounds
+        val selRadius = cornerRadiusPx * 2f
+
+        trackPaint.color = colorTrack
+        selectionPaint.color = colorSelection
 
         for (index in entries.indices) {
             val entry = entries[index]
             val centerX = gridStartX + index * slotWidth + halfSlotWidth
 
-            // selected slot: faint pill behind icon+bar so the tapped app is obvious
-            if (index == selectedIndex) {
-                selectionDrawable.bounds = sBounds[index]
-                selectionDrawable.draw(canvas)
+            if (index == selectedIndex && index in sBounds.indices) {
+                selectionRect.set(sBounds[index])
+                canvas.drawRoundRect(selectionRect, selRadius, selRadius, selectionPaint)
             }
 
-            // track
-            val track = trackDrawables[index]
-            track.bounds = tBounds[index]
-            track.draw(canvas)
+            val barLeftF = (centerX - halfBarWidth).roundToInt().toFloat()
+            val barRightF = (centerX + halfBarWidth).roundToInt().toFloat()
 
-            // segments, bottom-up: unmetered (Wi-Fi) then metered (mobile);
-            // plain rects clipped to the bar's pill shape so the stack keeps
-            // one continuous curve at the top and bottom
-            val barLeft = (centerX - halfBarWidth).roundToInt()
-            val barRight = (centerX + halfBarWidth).roundToInt()
-            val barLeftF = barLeft.toFloat()
-            val barRightF = barRight.toFloat()
-            var bottom = barBottom
-            barClipPath.reset()
-            barClipPath.addRoundRect(barLeftF, barTop, barRightF, barBottom, radius, radius, Path.Direction.CW)
-            canvas.save()
-            canvas.clipPath(barClipPath)
             if (blockedMode) {
-                val segH = segmentHeight(entry.blockedCount)
+                drawTrack(canvas, barLeftF, barTop, barRightF, barBottom, fullBarRadii)
+                val segH = computeSingleSegmentHeight(
+                    entry.blockedCount,
+                    maxBlockedValue,
+                    barHeight,
+                    minSegmentPx
+                )
                 if (segH > 0f) {
-                    drawSegment(canvas, barLeftF, barRightF, bottom - segH, bottom, segmentAlphaBlocked)
+                    val fillTop = (barBottom - segH).coerceAtLeast(barTop)
+                    clipDoubleEndedBar(canvas, barLeftF, fillTop, barRightF, barBottom) {
+                        drawSegment(
+                            canvas,
+                            barLeftF,
+                            barRightF,
+                            fillTop,
+                            barBottom,
+                            colorBlockedBar
+                        )
+                    }
                 }
             } else {
-                val unmeteredH = segmentHeight(entry.unmeteredBytes)
-                if (unmeteredH > 0f) {
-                    drawSegment(canvas, barLeftF, barRightF, bottom - unmeteredH, bottom, segmentAlphaUnmetered)
-                    bottom -= unmeteredH
+                drawTrack(canvas, barLeftF, uploadTop, barRightF, uploadBottom, fullBarRadii)
+                val upSegs = computeStackedSegmentHeights(
+                    primaryBytes = entry.unmeteredUploadBytes,
+                    secondaryBytes = entry.meteredUploadBytes,
+                    maxBytes = maxTrafficValue,
+                    availablePx = uploadHalfHeight,
+                    minSegmentPx = minSegmentPx
+                )
+                val upTotal = upSegs.primaryPx + upSegs.secondaryPx
+                if (upTotal > 0f) {
+                    val fillTop = (uploadBottom - upTotal).coerceAtLeast(uploadTop)
+                    clipDoubleEndedBar(canvas, barLeftF, fillTop, barRightF, uploadBottom) {
+                        var upCursor = uploadBottom
+                        if (upSegs.primaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                upCursor - upSegs.primaryPx,
+                                upCursor,
+                                colorUploadUnmetered
+                            )
+                            upCursor -= upSegs.primaryPx
+                        }
+                        if (upSegs.secondaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                upCursor - upSegs.secondaryPx,
+                                upCursor,
+                                colorUploadMetered
+                            )
+                        }
+                    }
                 }
-                val meteredH = segmentHeight(entry.meteredBytes)
-                if (meteredH > 0f) {
-                    drawSegment(canvas, barLeftF, barRightF, bottom - meteredH, bottom, segmentAlphaMetered)
+
+                drawTrack(canvas, barLeftF, downloadTop, barRightF, downloadBottom, fullBarRadii)
+                val downSegs = computeStackedSegmentHeights(
+                    primaryBytes = entry.unmeteredDownloadBytes,
+                    secondaryBytes = entry.meteredDownloadBytes,
+                    maxBytes = maxTrafficValue,
+                    availablePx = downloadHalfHeight,
+                    minSegmentPx = minSegmentPx
+                )
+                val downTotal = downSegs.primaryPx + downSegs.secondaryPx
+                if (downTotal > 0f) {
+                    val fillBottom = (downloadTop + downTotal).coerceAtMost(downloadBottom)
+                    clipDoubleEndedBar(canvas, barLeftF, downloadTop, barRightF, fillBottom) {
+                        var downCursor = downloadTop
+                        if (downSegs.primaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                downCursor,
+                                downCursor + downSegs.primaryPx,
+                                colorDownloadUnmetered
+                            )
+                            downCursor += downSegs.primaryPx
+                        }
+                        if (downSegs.secondaryPx > 0f) {
+                            drawSegment(
+                                canvas,
+                                barLeftF,
+                                barRightF,
+                                downCursor,
+                                downCursor + downSegs.secondaryPx,
+                                colorDownloadMetered
+                            )
+                        }
+                    }
                 }
             }
-            canvas.restore()
 
-            // app icon above the bar, centered on the bar's axis; the clip
-            // path lives in local (0, 0) space, so translate before clipping
             entry.icon?.let { icon ->
                 canvas.save()
-                canvas.translate(centerX - halfIconSize, 0f)
+                canvas.translate(centerX - halfIconSize, iconTop)
                 canvas.clipPath(iconClipPath)
                 icon.setBounds(0, 0, iconBoundsPx, iconBoundsPx)
-                // must be set before draw(): alpha changes only take effect
-                // on the next draw pass otherwise
                 icon.alpha = ICON_ALPHA
                 icon.draw(canvas)
                 canvas.restore()
@@ -337,11 +543,38 @@ class AppHistogramView @JvmOverloads constructor(
         }
     }
 
-    // the selection pill; drawn from a cached drawable so no per-frame alloc
-    private val selectionDrawable: GradientDrawable by lazy {
-        roundedRect(ColorUtils.setAlphaComponent(Color.GRAY, SELECTION_ALPHA)).also {
-            it.cornerRadius = cornerRadiusPx * 2f
-        }
+    private inline fun clipDoubleEndedBar(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        drawSegments: () -> Unit
+    ) {
+        if (bottom <= top || right <= left) return
+        val radius = minOf((right - left) / 2f, (bottom - top) / 2f)
+        canvas.save()
+        canvas.clipPath(trackPath)
+        barClipPath.reset()
+        barClipPath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW)
+        canvas.clipPath(barClipPath)
+        drawSegments()
+        canvas.restore()
+    }
+
+    private fun drawTrack(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        radii: FloatArray
+    ) {
+        if (bottom <= top || right <= left) return
+        trackPath.reset()
+        trackRect.set(left, top, right, bottom)
+        trackPath.addRoundRect(trackRect, radii, Path.Direction.CW)
+        canvas.drawPath(trackPath, trackPaint)
     }
 
     private fun drawSegment(
@@ -357,22 +590,28 @@ class AppHistogramView @JvmOverloads constructor(
         canvas.drawRect(left, top, right, bottom, segmentPaint)
     }
 
-    private fun segmentHeight(value: Long): Float {
-        if (value <= 0L) return 0f
-        val fraction = value / maxValue
-        // non-zero values get a small floor so tiny usage stays visible
-        return max(barHeight * fraction, minSegmentPx)
-    }
-
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+    override fun onTouchEvent(event: MotionEvent): Boolean {
         if (entries.isEmpty() || slotWidth <= 0f) return false
 
         when (event.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN -> return true
-            android.view.MotionEvent.ACTION_UP -> {
-                val index =
-                    ((event.x - gridStartX) / slotWidth).toInt()
+            MotionEvent.ACTION_DOWN -> {
+                touchDownX = event.x
+                touchDownY = event.y
+                trackingTap = true
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                trackingTap = false
+                return false
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!trackingTap) return false
+                trackingTap = false
+                if (hypot(event.x - touchDownX, event.y - touchDownY) > touchSlop) {
+                    return false
+                }
+                val index = ((event.x - gridStartX) / slotWidth).toInt()
                 if (index < 0 || index >= entries.size) return true
                 selectedIndex = if (selectedIndex == index) -1 else index
                 invalidate()
@@ -390,30 +629,28 @@ class AppHistogramView @JvmOverloads constructor(
     }
 
     companion object {
-        // slot and bar sizing (dp); slots never exceed the max so a handful of
-        // entries do not stretch into oversized bars; the bar is a slim pill —
-        // its corner radius is half its width, giving curved top and bottom
         private const val MAX_SLOT_DP = 40f
         private const val BAR_WIDTH_DP = 10f
         private const val SLOT_GAP_DP = 3f
         private const val ICON_SIZE_DP = 14f
         private const val ICON_GAP_DP = 5f
+        private const val HALF_BAR_GAP_DP = 3f
         private const val MIN_SEGMENT_DP = 2f
 
-        // monochrome alpha steps (0-255); light themes need stronger alphas to
-        // read on white surfaces, mirroring the activity wall palette
+        private const val MIN_TEXT_CONTRAST = 4.5
+        private const val MIN_GRAPHIC_CONTRAST = 3.0
+
+        private const val ACCENT_ALPHA_LIGHT = 0xFF
+        private const val ACCENT_ALPHA_DARK = 0xEB
+        private const val UNMETERED_ALPHA_LIGHT = 0xEB
+        private const val UNMETERED_ALPHA_DARK = 0xDB
+        private const val METERED_ALPHA_LIGHT = 0x73
+        private const val METERED_ALPHA_DARK = 0x61
         private const val TRACK_ALPHA_LIGHT = 0x1F
         private const val TRACK_ALPHA_DARK = 0x24
-        private const val UNMETERED_ALPHA_LIGHT = 0xE6
-        private const val UNMETERED_ALPHA_DARK = 0xCC
-        private const val METERED_ALPHA_LIGHT = 0x73
-        private const val METERED_ALPHA_DARK = 0x52
-        private const val BLOCKED_ALPHA_LIGHT = 0xE6
-        private const val BLOCKED_ALPHA_DARK = 0xCC
+        private const val SELECTION_ALPHA_LIGHT = 0x14
+        private const val SELECTION_ALPHA_DARK = 0x1A
 
-        private const val SELECTION_ALPHA = 0x1A
-
-        // app icon opacity (0.90 on a 0-255 scale)
         private const val ICON_ALPHA = 230
     }
 }

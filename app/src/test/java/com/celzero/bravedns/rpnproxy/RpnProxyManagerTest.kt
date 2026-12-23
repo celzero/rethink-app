@@ -39,6 +39,7 @@ import com.celzero.bravedns.shadows.ShadowBackend
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RpnEntitlement
 import io.mockk.Runs
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -51,7 +52,6 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -79,7 +79,7 @@ class RpnProxyManagerTest : KoinTest {
     private lateinit var context: Context
     private val mockRpnProxyDb: RpnProxyRepository = mockk(relaxed = true)
     private val mockCountryConfigRepo: CountryConfigRepository = mockk(relaxed = true)
-    private val mockPersistentState: PersistentState = mockk(relaxed = true)
+    private lateinit var mockPersistentState: PersistentState
     private val mockBillingBackendClient: BillingBackendClient = mockk(relaxed = true)
     private val mockSubscriptionStatusDb: SubscriptionStatusRepository = mockk(relaxed = true)
     private val mockAppConfig: AppConfig = mockk(relaxed = true)
@@ -89,6 +89,7 @@ class RpnProxyManagerTest : KoinTest {
 
     @Before
     fun setUp() {
+        mockPersistentState = mockk(relaxed = true)
         mockStateMachine = mockk(relaxed = true)
         context = ApplicationProvider.getApplicationContext()
         try { stopKoin() } catch (_: Exception) {}
@@ -110,9 +111,14 @@ class RpnProxyManagerTest : KoinTest {
         mockkObject(InAppBillingHandler)
         // The real handler posts UI on the main dispatcher, which never runs under runTest.
         coEvery { InAppBillingHandler.handleUnauthorized401(any(), any(), any()) } just Runs
+        coEvery {
+            InAppBillingHandler.handleConflict409(any(), any(), any(), any(), any(), any())
+        } returns Pair(false, BillingBackendClient.ACK_MARKER_CONFLICT)
         every { InAppBillingHandler.postDeviceNotRegisteredError(any(), any()) } just Runs
         // DID reconciliation succeeds by default; failure tests override this stub
         coEvery { InAppBillingHandler.resolveDidForServerCalls(any(), any(), any()) } returns "did-default"
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns null
+        coEvery { InAppBillingHandler.rebindDidForCid(any(), any()) } returns "did-default"
         mockkObject(EncryptedFileManager)
         mockkObject(ProxyManager)
         mockkObject(IpRulesManager)
@@ -120,13 +126,15 @@ class RpnProxyManagerTest : KoinTest {
         // Mock properties correctly for a relaxed mock
         every { mockStateMachine.currentState } returns stateFlow
 
-        // RpnProxyManager is a Kotlin object whose `by inject()` delegates are STATIC
-        // Lazies initialized on first access — they would cache the first test's
-        // Koin-resolved mocks forever. Swap in the current test's mocks.
+        // RpnProxyManager is a Kotlin object whose `by inject()` delegates are static.
+        // Replace the delegates, then keep the exact PersistentState instance its getter resolves.
         setStaticFinalField(RpnProxyManager::class.java, "applicationContext\$delegate", lazyOf(context))
         setStaticFinalField(RpnProxyManager::class.java, "db\$delegate", lazyOf(mockRpnProxyDb))
         setStaticFinalField(RpnProxyManager::class.java, "countryConfigRepo\$delegate", lazyOf(mockCountryConfigRepo))
         setStaticFinalField(RpnProxyManager::class.java, "persistentState\$delegate", lazyOf(mockPersistentState))
+        mockPersistentState = getManagerPersistentState()
+        clearMocks(mockPersistentState)
+        every { mockPersistentState.rpnMode } returns RpnProxyManager.RpnMode.ANTI_CENSORSHIP.id
         setStaticFinalField(RpnProxyManager::class.java, "billingBackendClient\$delegate", lazyOf(mockBillingBackendClient))
         setStaticFinalField(RpnProxyManager::class.java, "subscriptionStatusRepository\$delegate", lazyOf(mockSubscriptionStatusDb))
         setStaticFinalField(RpnProxyManager::class.java, "subscriptionStateMachine\$delegate", lazyOf(mockStateMachine))
@@ -174,6 +182,13 @@ class RpnProxyManagerTest : KoinTest {
         val field: Field = obj.javaClass.getDeclaredField(fieldName)
         field.isAccessible = true
         return field.get(obj) as T
+    }
+
+    @Suppress("DiscouragedPrivateApi", "PrivateApi")
+    private fun getManagerPersistentState(): PersistentState {
+        val getter = RpnProxyManager::class.java.getDeclaredMethod("getPersistentState")
+        getter.isAccessible = true
+        return getter.invoke(RpnProxyManager) as PersistentState
     }
 
     // =========================================================================
@@ -242,6 +257,7 @@ class RpnProxyManagerTest : KoinTest {
 
         every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
         every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken(any()) } returns null
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns SubscriptionStatus().apply {
             developerPayload = "{\"ws\":{\"sessiontoken\":\"db-token\"}}"
         }
@@ -1031,6 +1047,28 @@ class RpnProxyManagerTest : KoinTest {
     }
 
     @Test
+    fun `auto app mapping routes through win and honors auto lockdown`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = false,
+            lockdown = true
+        )
+        val other = CountryConfig(id = "c2", cc = "IN", key = "other", isEnabled = true, catchAll = true)
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").addAll(listOf(auto, other))
+        every { ProxyManager.getProxyIdsForApp(100) } returns
+            setOf(Backend.RpnWin + RpnProxyManager.AUTO_SERVER_ID)
+        val win = mockk<com.celzero.firestack.backend.Proxy>()
+        every { win.id() } returns Backend.RpnWin
+        coEvery { VpnController.getWinByKey("") } returns win
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
+        assertEquals(listOf(Backend.RpnWin), ids)
+    }
+
+    @Test
     fun `getAllPossibleConfigIdsForApp lockdown blocks all configs`() = runTest {
         val lockdownConfig = CountryConfig(id = "c1", cc = "US", key = "lockdown-key", isEnabled = true, lockdown = true)
         val catchAllConfig = CountryConfig(id = "c2", cc = "IN", key = "catchall-key", isEnabled = true, catchAll = true)
@@ -1040,15 +1078,250 @@ class RpnProxyManagerTest : KoinTest {
 
         val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(100, "1.1.1.1", 80, "", false, "")
 
-        // NOTE: the lockdown early-return in isAnyProxyLockdown currently does NOT match
-        // prefixed proxy ids ("wgyrpn<key>" vs cache key "<key>"), so catch-all configs
-        // are still appended. This asserts the CURRENT behavior; if isAnyProxyLockdown is
-        // fixed to strip the prefix (as canUseConfig does), tighten this to expect the
-        // app-specific id only.
+        // Lockdown early-return strips the Backend.RpnWin prefix so only the lockdown
+        // app-specific config id is returned without appending catch-all configs.
         assertEquals(
-            setOf(Backend.RpnWin + "lockdown-key", Backend.RpnWin + "catchall-key"),
+            setOf(Backend.RpnWin + "lockdown-key"),
             ids.toSet()
         )
+    }
+
+    @Test
+    fun `processRpnPurchase with autoEnableRpn false stores entitlement without re-enabling stopped RPN`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = "{\"ws\":{\"sessiontoken\":\"sess-manual-stop\"}}"
+        val purchase = makePurchaseDetail(
+            "standard.tier",
+            purchaseToken = "tok-manual-stop",
+            payload = validPayload
+        ).copy(expiryTime = futureExpiry)
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = futureExpiry
+            billingExpiry = futureExpiry
+            developerPayload = validPayload
+        }
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
+        every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns mockk {
+            coEvery { token() } returns "sess-manual-stop"
+        }
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub, autoEnableRpn = false)
+
+        assertTrue(result)
+        coVerify(exactly = 1) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
+        verify(exactly = 0) { mockPersistentState.rpnState = RpnProxyManager.RpnState.ENABLED.id }
+        coVerify(exactly = 0) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `option A - RPN not-equal only SSID rule stays eligible on mobile and ethernet and fails closed on unknown wifi`() = runTest {
+        val exclJson = """[{"name":"HomeWiFi","type":"notequal_exact"}]"""
+        val cfg = CountryConfig(
+            id = "US-NYC", cc = "US", key = "us-nyc", isEnabled = true, catchAll = true,
+            mobileOnly = false, ssidBased = true, ssids = exclJson
+        )
+        every { ProxyManager.getProxyIdsForApp(any()) } returns emptySet()
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").add(cfg)
+
+        val mobileIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = true, ssid = "",
+            isWifiActive = false, hasActiveNetwork = true
+        )
+        assertTrue(mobileIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val ethernetIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "",
+            isWifiActive = false, hasActiveNetwork = true
+        )
+        assertTrue(ethernetIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val unknownWifiIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "",
+            isWifiActive = true, hasActiveNetwork = true
+        )
+        assertFalse(unknownWifiIds.contains(Backend.RpnWin + "us-nyc"))
+
+        val homeWifiIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            1, "1.1.1.1", 80, "", usesMobileNw = false, ssid = "HomeWiFi",
+            isWifiActive = true, hasActiveNetwork = true
+        )
+        assertFalse(homeWifiIds.contains(Backend.RpnWin + "us-nyc"))
+    }
+
+    @Test
+    fun `regression since e211731 - disabled RPN server with stale lockdown does not block app when AUTO always-on is enabled`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = true,
+            lockdown = true
+        )
+        val disabledServer = CountryConfig(
+            id = "US-NYC",
+            cc = "US",
+            key = "us-nyc",
+            isEnabled = false,
+            catchAll = false,
+            lockdown = true,
+            ssidBased = true,
+            ssids = ""
+        )
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache")
+            .addAll(listOf(auto, disabledServer))
+        every { ProxyManager.getProxyIdsForApp(10238) } returns setOf(Backend.RpnWin + "us-nyc")
+        val win = mockk<com.celzero.firestack.backend.Proxy> {
+            every { id() } returns Backend.RpnWin
+        }
+        coEvery { VpnController.getWinByKey("") } returns win
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            10238, "", 0, "b67f7794189c.edge.sdk.awswaf.com",
+            usesMobileNw = true, ssid = "", isWifiActive = false, hasActiveNetwork = true
+        )
+
+        assertFalse("Disabled RPN config must not return Block", ids.contains(Backend.Block))
+        assertEquals(listOf(Backend.RpnWin), ids)
+    }
+
+    @Test
+    fun `regression since e211731 - app mapped to winAUTO when getWinByKey returns null does not return Block`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = true,
+            lockdown = true
+        )
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").add(auto)
+        every { ProxyManager.getProxyIdsForApp(10238) } returns
+            setOf(Backend.RpnWin + RpnProxyManager.AUTO_SERVER_ID)
+        coEvery { VpnController.getWinByKey("") } returns null
+        coEvery { VpnController.getWinProxyId() } returns null
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            10238, "", 0, "b67f7794189c.edge.sdk.awswaf.com",
+            usesMobileNw = true, ssid = "", isWifiActive = false, hasActiveNetwork = true
+        )
+
+        assertFalse("Transient null getWinByKey must not return Block", ids.contains(Backend.Block))
+        assertEquals(emptyList<String>(), ids)
+    }
+
+    @Test
+    fun `regression since e211731 - relayed app-mapped RPN location on cellular when AUTO has ssidBased does not return Block`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = true,
+            lockdown = true,
+            ssidBased = true,
+            ssids = ""
+        )
+        val relayed = CountryConfig(
+            id = "US-NYC",
+            cc = "US",
+            key = "us-nyc",
+            isEnabled = true,
+            catchAll = false,
+            lockdown = true,
+            hopEnabled = true,
+            mobileOnly = false,
+            ssidBased = false
+        )
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache")
+            .addAll(listOf(auto, relayed))
+        every { ProxyManager.getProxyIdsForApp(10238) } returns setOf(Backend.RpnWin + "us-nyc")
+        val win = mockk<com.celzero.firestack.backend.Proxy> {
+            every { id() } returns Backend.RpnWin
+        }
+        coEvery { VpnController.getWinByKey("") } returns win
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            10238, "", 0, "b67f7794189c.edge.sdk.awswaf.com",
+            usesMobileNw = true, ssid = "", isWifiActive = false, hasActiveNetwork = true
+        )
+
+        assertFalse("Relayed location with own flags unrestricted must not return Block on cellular", ids.contains(Backend.Block))
+        assertEquals(listOf(Backend.RpnWin + "us-nyc"), ids)
+    }
+
+    @Test
+    fun `disabled RPN server without automation falls through to catch-all AUTO instead of returning disabled config or Block`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = true,
+            lockdown = true
+        )
+        val disabledServer = CountryConfig(
+            id = "US-NYC",
+            cc = "US",
+            key = "us-nyc",
+            isEnabled = false,
+            catchAll = false,
+            lockdown = true,
+            mobileOnly = false,
+            ssidBased = false
+        )
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache")
+            .addAll(listOf(auto, disabledServer))
+        every { ProxyManager.getProxyIdsForApp(10235) } returns setOf(Backend.RpnWin + "us-nyc")
+        val win = mockk<com.celzero.firestack.backend.Proxy> {
+            every { id() } returns Backend.RpnWin
+        }
+        coEvery { VpnController.getWinByKey("") } returns win
+
+        val ids = RpnProxyManager.getAllPossibleConfigIdsForApp(
+            10235, "57.144.253.33", 80, "",
+            usesMobileNw = true, ssid = "", isWifiActive = false, hasActiveNetwork = true
+        )
+
+        assertFalse(ids.contains(Backend.Block))
+        assertFalse(ids.contains(Backend.RpnWin + "us-nyc"))
+        assertEquals(listOf(Backend.RpnWin), ids)
+    }
+
+    @Test
+    fun `legacy AUTO alias mappings (win, winStar) resolve via AUTO when active and never return Block when null`() = runTest {
+        val auto = CountryConfig(
+            id = RpnProxyManager.AUTO_SERVER_ID,
+            cc = RpnProxyManager.AUTO_COUNTRY_CODE,
+            key = RpnProxyManager.AUTO_SERVER_ID,
+            isEnabled = true,
+            catchAll = true,
+            lockdown = true
+        )
+        getPrivateField<MutableList<CountryConfig>>(RpnProxyManager, "winServersCache").add(auto)
+        val win = mockk<com.celzero.firestack.backend.Proxy> {
+            every { id() } returns Backend.RpnWin
+        }
+
+        for (aliasPid in listOf(Backend.RpnWin, Backend.RpnWin + "**", Backend.RpnWin + "??")) {
+            every { ProxyManager.getProxyIdsForApp(10235) } returns setOf(aliasPid)
+            coEvery { VpnController.getWinByKey("") } returns win
+            val activeIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+                10235, "57.144.253.33", 80, "",
+                usesMobileNw = true, ssid = "", isWifiActive = false, hasActiveNetwork = true
+            )
+            assertEquals(listOf(Backend.RpnWin), activeIds)
+
+            coEvery { VpnController.getWinByKey("") } returns null
+            coEvery { VpnController.getWinProxyId() } returns null
+            val nullWinIds = RpnProxyManager.getAllPossibleConfigIdsForApp(
+                10235, "57.144.253.33", 80, "",
+                usesMobileNw = true, ssid = "", isWifiActive = false, hasActiveNetwork = true
+            )
+            assertEquals(emptyList<String>(), nullWinIds)
+        }
     }
 
     // =========================================================================
@@ -1676,32 +1949,39 @@ class RpnProxyManagerTest : KoinTest {
         lastUpdatedTs = System.currentTimeMillis()
     }
 
-    /** A missing DID is reconciled (minted) before the reset; failure skips the entitlement query. */
+    /** A missing DID is reclaimed before the reset; failure skips POST and GET ack and alerts. */
     @Test
     fun `resetAndRefetchRpn missing bound DID reconciles then fails fast without entitlement query`() = runTest {
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns makeResetSubRow()
-        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns null
+        coEvery { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) } returns null
 
         val result = RpnProxyManager.resetAndRefetchRpn()
 
         assertTrue("expected failure, got $result", result is RpnProxyManager.ResetResult.Failure)
         val reason = (result as RpnProxyManager.ResetResult.Failure).reason
         assertTrue("reason should mention device registration: $reason", reason.contains("device registration", ignoreCase = true))
-        coVerify(exactly = 1) { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) }
+        coVerify(exactly = 1) { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) }
+        coVerify(exactly = 0) { mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any()) }
         coVerify(exactly = 0) { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) }
     }
 
-    /** A reconciled (minted) DID is used for the entitlement query. */
+    /** A freshly reclaimed DID is used for POST /g/ack and fallback GET /g/ack. */
     @Test
     fun `resetAndRefetchRpn mints missing DID and queries entitlement with it`() = runTest {
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns makeResetSubRow()
-        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-fresh-123"
+        coEvery { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) } returns "did-fresh-123"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-fresh-123", "tok-reset", "subs")
+        } returns Pair(true, "")
         coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
             QueryEntitlementResult.Success(makePurchaseDetail("standard.tier", payload = ""))
 
         val result = RpnProxyManager.resetAndRefetchRpn()
 
         assertTrue("expected failure, got $result", result is RpnProxyManager.ResetResult.Failure)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-fresh-123", "tok-reset", "subs")
+        }
         coVerify(exactly = 1) {
             mockBillingBackendClient.queryEntitlement("acc-reset-1234", "did-fresh-123", any(), any())
         }
@@ -1711,7 +1991,10 @@ class RpnProxyManagerTest : KoinTest {
     @Test
     fun `resetAndRefetchRpn entitlement 401 surfaces auth failure not fake success`() = runTest {
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns makeResetSubRow()
-        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-fresh-123"
+        coEvery { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) } returns "did-fresh-123"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-fresh-123", "tok-reset", "subs")
+        } returns Pair(true, "")
         coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
             QueryEntitlementResult.Unauthorized("acc-reset-1234", "did-fresh-123")
 
@@ -1734,7 +2017,10 @@ class RpnProxyManagerTest : KoinTest {
     @Test
     fun `resetAndRefetchRpn empty payload fails explicitly`() = runTest {
         coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns makeResetSubRow()
-        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-fresh-123"
+        coEvery { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) } returns "did-fresh-123"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-fresh-123", "tok-reset", "subs")
+        } returns Pair(true, "")
         coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
             QueryEntitlementResult.Success(makePurchaseDetail("standard.tier", payload = ""))
 
@@ -1743,6 +2029,168 @@ class RpnProxyManagerTest : KoinTest {
         assertTrue("expected failure, got $result", result is RpnProxyManager.ResetResult.Failure)
         val reason = (result as RpnProxyManager.ResetResult.Failure).reason
         assertTrue("reason should mention empty entitlement: $reason", reason.contains("empty entitlement", ignoreCase = true))
+    }
+
+    @Test
+    fun `resetAndRefetchRpn 5-step clean slate succeeds for SUBS when DB is empty`() = runTest {
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        val freshDid = "fresh-did-bound-to-6ff0abbd"
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = """{"ws":{"cid":"$playCid","sessiontoken":"tok-fresh","expiry":"${isoUtc(futureExpiry)}","status":"valid"}}"""
+        val playSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-play-subs",
+            productId = "standard.tier",
+            productType = "subs",
+            accountId = playCid,
+            orderId = "GPA.CLEAN",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = true,
+            isAcknowledged = true
+        )
+        val callOrder = mutableListOf<String>()
+
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } coAnswers {
+            callOrder.add("queryPlayActivePurchase")
+            playSnap
+        }
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns null
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-play-subs") } returns null
+        coEvery { InAppBillingHandler.rebindDidForCid(playCid, any()) } coAnswers {
+            callOrder.add("rebindDidForCid")
+            freshDid
+        }
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(playCid, freshDid, "tok-play-subs", "subs")
+        } coAnswers {
+            callOrder.add("acknowledgePurchase")
+            Pair(true, validPayload)
+        }
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } answers {
+            thirdArg<File>().apply {
+                parentFile?.mkdirs()
+                writeBytes(secondArg())
+            }
+            true
+        }
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns true
+        every { mockAppConfig.getBraveMode() } returns mockk { every { isDnsFirewallMode() } returns true }
+        coEvery { VpnController.isWinRegistered() } returns true
+        coEvery { VpnController.unregisterWin() } returns true
+        coEvery { VpnController.registerAndFetchWinConfig(any(), any(), any()) } returns "reg".toByteArray()
+        coEvery { VpnController.getActiveEntitlement() } returns mockk {
+            every { expiry() } returns futureExpiry
+            every { status() } returns "valid"
+        }
+        coEvery { VpnController.getRpnLocations(any()) } returns Pair(null, null)
+        coEvery { VpnController.handleRpnProxies() } just Runs
+        coEvery { mockCountryConfigRepo.resetUserSelections() } just Runs
+        coEvery { VpnController.stopAllRemoteServices() } just Runs
+
+        val result = RpnProxyManager.resetAndRefetchRpn()
+
+        assertTrue("expected Success, got $result", result is RpnProxyManager.ResetResult.Success)
+        assertEquals(
+            listOf("queryPlayActivePurchase", "rebindDidForCid", "acknowledgePurchase"),
+            callOrder
+        )
+        coVerify(exactly = 1) { mockStateMachine.recoverExpiredSubscription(any()) }
+        coVerify(exactly = 1) { VpnController.registerAndFetchWinConfig(any(), any(), any()) }
+        coVerify(exactly = 1) { mockCountryConfigRepo.resetUserSelections() }
+        coVerify(exactly = 1) { VpnController.stopAllRemoteServices() }
+        coVerify(atLeast = 1) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `resetAndRefetchRpn 5-step clean slate succeeds for INAPP Active with no entitlement and falls back to GET ack`() = runTest {
+        val playCid = "6ff0abbd63d2430b13c76cc6a9c32fe67dc1c0973a0e701bcdc656c4533e6d7a"
+        val freshDid = "fresh-did-inapp"
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L * 365
+        val wsNoExpiry = """{"ws":{"cid":"$playCid","sessiontoken":"tok-inapp","status":"valid"}}"""
+        val fullPayload = """{"ws":{"cid":"$playCid","sessiontoken":"tok-inapp","expiry":"${isoUtc(futureExpiry)}","status":"valid"}}"""
+        val activeInAppRow = makeResetSubRow().apply {
+            productId = "onetime.tier"
+            purchaseToken = "tok-inapp-clean"
+            accountId = playCid
+            developerPayload = ""
+            status = SubscriptionStatus.SubscriptionState.STATE_ACTIVE.id
+        }
+        val playSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-inapp-clean",
+            productId = "onetime.tier",
+            productType = "inapp",
+            accountId = playCid,
+            orderId = "GPA.INAPP.CLEAN",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = false,
+            isAcknowledged = true
+        )
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Active
+        every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns playSnap
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns activeInAppRow
+        coEvery { InAppBillingHandler.rebindDidForCid(playCid, any()) } returns freshDid
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(playCid, freshDid, "tok-inapp-clean", "inapp")
+        } returns Pair(true, wsNoExpiry)
+        coEvery {
+            mockBillingBackendClient.queryEntitlement(playCid, freshDid, any(), "tok-inapp-clean")
+        } returns QueryEntitlementResult.Success(
+            makePurchaseDetail("onetime.tier", purchaseToken = "tok-inapp-clean", payload = fullPayload)
+                .copy(expiryTime = futureExpiry, windowDays = 730)
+        )
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.refreshPayloadForToken("tok-inapp-clean", fullPayload, any()) } returns true
+        coEvery { VpnController.isWinRegistered() } returns false
+        coEvery { VpnController.registerAndFetchWinConfig(any(), any(), any()) } returns "reg".toByteArray()
+        coEvery { VpnController.getActiveEntitlement() } returns mockk {
+            every { expiry() } returns futureExpiry
+            every { status() } returns "valid"
+        }
+        coEvery { VpnController.getRpnLocations(any()) } returns Pair(null, null)
+        coEvery { VpnController.handleRpnProxies() } just Runs
+        coEvery { mockCountryConfigRepo.resetUserSelections() } just Runs
+        coEvery { VpnController.stopAllRemoteServices() } just Runs
+
+        val result = RpnProxyManager.resetAndRefetchRpn()
+
+        assertTrue("expected Success, got $result", result is RpnProxyManager.ResetResult.Success)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.acknowledgePurchase(playCid, freshDid, "tok-inapp-clean", "inapp")
+        }
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.queryEntitlement(playCid, freshDid, any(), "tok-inapp-clean")
+        }
+        coVerify(exactly = 1) { mockStateMachine.refreshPayloadForToken("tok-inapp-clean", fullPayload, any()) }
+        coVerify(atLeast = 1) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `resetAndRefetchRpn does not reset identity when Play and DB have no order or blank CID`() = runTest {
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns null
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns null
+
+        val noOrderResult = RpnProxyManager.resetAndRefetchRpn()
+        assertTrue(noOrderResult is RpnProxyManager.ResetResult.Failure)
+
+        val blankCidSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-blank-cid",
+            productId = "standard.tier",
+            productType = "subs",
+            accountId = "",
+            orderId = "GPA.BLANK",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = true,
+            isAcknowledged = true
+        )
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns blankCidSnap
+
+        val blankCidResult = RpnProxyManager.resetAndRefetchRpn()
+        assertTrue(blankCidResult is RpnProxyManager.ResetResult.Failure)
+        coVerify(exactly = 0) { InAppBillingHandler.rebindDidForCid(any(), any()) }
     }
 
     private fun staleTunnelEntitlement(): RpnEntitlement = mockk {
@@ -1841,6 +2289,55 @@ class RpnProxyManagerTest : KoinTest {
         coVerify(exactly = 0) { VpnController.unregisterWin() }
         coVerify(exactly = 0) { VpnController.registerAndFetchWinConfig(any(), any(), any()) }
         coVerify(exactly = 1) { VpnController.updateWin() }
+    }
+
+    @Test
+    fun `updateWinProxy stale tunnel treats HTTP 200 empty payload as Unverified rather than expiring subscription`() = runTest {
+        stubRpnEnabled()
+        coEvery { VpnController.isWinRegistered() } returns true
+        coEvery { VpnController.getActiveEntitlement() } returns staleTunnelEntitlement()
+        every { mockStateMachine.getSubscriptionData() } returns SubscriptionStateMachineV2.SubscriptionData(
+            subscriptionStatus = SubscriptionStatus(),
+            purchaseDetail = makePurchaseDetail("standard.tier", purchaseToken = "tok-empty-200"),
+            lastUpdated = System.currentTimeMillis()
+        )
+        coEvery { InAppBillingHandler.resolveDidForServerCalls(any(), any(), false) } returns "did-1"
+        coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
+            QueryEntitlementResult.Success(makePurchaseDetail("standard.tier", payload = ""))
+        coEvery { VpnController.updateWin() } returns WinUpdateResult.Updated("upd".toByteArray())
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { VpnController.getRpnLocations(any()) } returns Pair(null, null)
+
+        val result = RpnProxyManager.updateWinProxy()
+
+        assertNotNull(result)
+        coVerify(exactly = 0) { mockStateMachine.subscriptionExpired(any()) }
+        coVerify(exactly = 1) { VpnController.updateWin() }
+    }
+
+    @Test
+    fun `updateWinProxy stale tunnel expires queried token and aborts update on definitive server expiry`() = runTest {
+        stubRpnEnabled()
+        coEvery { VpnController.isWinRegistered() } returns true
+        coEvery { VpnController.getActiveEntitlement() } returns staleTunnelEntitlement()
+        every { mockStateMachine.getSubscriptionData() } returns SubscriptionStateMachineV2.SubscriptionData(
+            subscriptionStatus = SubscriptionStatus(),
+            purchaseDetail = makePurchaseDetail("standard.tier", purchaseToken = "tok-queried-expired"),
+            lastUpdated = System.currentTimeMillis()
+        )
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns SubscriptionStatus().apply {
+            purchaseToken = "tok-newer-concurrent"
+        }
+        coEvery { InAppBillingHandler.resolveDidForServerCalls(any(), any(), false) } returns "did-1"
+        coEvery { mockBillingBackendClient.queryEntitlement(any(), any(), any(), any()) } returns
+            QueryEntitlementResult.Expired(makePurchaseDetail("standard.tier", purchaseToken = "tok-queried-expired"))
+
+        val result = RpnProxyManager.updateWinProxy()
+
+        assertNull(result)
+        coVerify(exactly = 1) { mockStateMachine.subscriptionExpired("tok-queried-expired") }
+        coVerify(exactly = 0) { mockStateMachine.subscriptionExpired("tok-newer-concurrent") }
+        coVerify(exactly = 0) { VpnController.updateWin() }
     }
 
     @Test
@@ -2031,9 +2528,537 @@ class RpnProxyManagerTest : KoinTest {
         verify(exactly = 1) { InAppBillingHandler.postDeviceNotRegisteredError(any(), any()) }
     }
 
+    @Test
+    fun `processRpnPurchase server confirmed expired deactivates RPN and skips DB fallback`() = runTest {
+        val purchase = makePurchaseDetail("standard.tier", purchaseToken = "tok-exp", payload = "")
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = 0L
+            billingExpiry = System.currentTimeMillis() + 86_400_000L
+            developerPayload = "{\"ws\":{\"sessiontoken\":\"stale-db-token\"}}"
+        }
+        val zeroedExpired = purchase.copy(expiryTime = 0L, payload = "")
+
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.ENABLED.id
+        every { mockStateMachine.hasValidSubscription() } returns false
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc", any(), false) } returns "did-1"
+        coEvery { InAppBillingHandler.queryEntitlementFromServer("acc", "did-1", any()) } returns zeroedExpired
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub)
+
+        assertFalse(result)
+        verify(exactly = 1) { mockPersistentState.rpnState = RpnProxyManager.RpnState.DISABLED.id }
+        coVerify { VpnController.unregisterWin() }
+        coVerify(exactly = 0) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
+    }
+
+    @Test
+    fun `processRpnPurchase autoEnableRpn true activates RPN even when accountExpiry is positive and mode is NONE`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = "{\"ws\":{\"sessiontoken\":\"sess-new-after-stop\"}}"
+        val purchase = makePurchaseDetail(
+            "standard.tier",
+            purchaseToken = "tok-new-after-stop",
+            payload = validPayload
+        ).copy(expiryTime = futureExpiry)
+        val existingSub = SubscriptionStatus().apply {
+            accountExpiry = futureExpiry
+            billingExpiry = futureExpiry
+            developerPayload = validPayload
+        }
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
+        every { mockPersistentState.rpnMode } returns RpnProxyManager.RpnMode.NONE.id
+        every { mockStateMachine.hasValidSubscription() } returns true
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns mockk {
+            coEvery { token() } returns "sess-new-after-stop"
+        }
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { VpnController.handleRpnProxies() } just Runs
+
+        val result = RpnProxyManager.processRpnPurchase(purchase, existingSub)
+
+        assertTrue(result)
+        verify(exactly = 1) { mockPersistentState.rpnState = RpnProxyManager.RpnState.ENABLED.id }
+        verify(exactly = 1) { mockPersistentState.rpnMode = RpnProxyManager.RpnMode.ANTI_CENSORSHIP.id }
+        coVerify(atLeast = 1) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `forceReRegisterWin leaves existing WIN registered when entitlement is unusable and force re-registers inside lock when valid`() = runTest {
+        stubRpnEnabled()
+        every { VpnController.hasTunnel() } returns true
+
+        // Empty/missing entitlement must abort before touching live WIN registration.
+        coEvery { mockRpnProxyDb.getProxyById(4) } returns null
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns null
+        assertFalse(RpnProxyManager.forceReRegisterWin())
+        coVerify(exactly = 0) { VpnController.unregisterWin() }
+
+        // Valid current entitlement -> unregisterWin + registerAndFetchWinConfig run atomically via forceReRegister.
+        stubLocalEntitlementFile(wsJson(expiryMs = System.currentTimeMillis() + 86_400_000L))
+        coEvery { mockBillingBackendClient.peekStoredDid() } returns "did-1"
+        coEvery { mockBillingBackendClient.didForCid(any(), any()) } returns DidResult("did-1")
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { VpnController.isWinRegistered() } returns true
+        coEvery { VpnController.unregisterWin() } returns true
+        coEvery { VpnController.registerAndFetchWinConfig(any(), any(), any()) } returns "reg".toByteArray()
+        coEvery { VpnController.getActiveEntitlement() } returns mockk {
+            every { expiry() } returns System.currentTimeMillis() + 86_400_000L
+            every { status() } returns "valid"
+        }
+        coEvery { VpnController.getRpnLocations(any()) } returns Pair(null, null)
+        coEvery { VpnController.handleRpnProxies() } just Runs
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+
+        assertTrue(RpnProxyManager.forceReRegisterWin())
+        coVerify(exactly = 1) { VpnController.unregisterWin() }
+        coVerify(exactly = 1) { VpnController.registerAndFetchWinConfig(any(), any(), any()) }
+        coVerify(exactly = 1) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `resyncExpiredEntitlement calls POST ack recovers without clearing selections and registers WIN`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = freshServerPayload()
+        val expectedWsBytes = RpnProxyManager.extractWsObject(validPayload)!!
+        val expiredSub = makeResetSubRow().apply {
+            purchaseToken = "tok-reset-1234"
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+            billingExpiry = System.currentTimeMillis() - 60_000L
+        }
+        val playSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-reset-1234",
+            productId = "standard.tier",
+            productType = "subs",
+            accountId = "acc-reset-1234",
+            orderId = "GPA.1",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = true,
+            isAcknowledged = true
+        )
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns playSnap
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns expiredSub
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-reset-1234") } returns expiredSub
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-reset-1234", "subs")
+        } returns Pair(true, validPayload)
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } answers {
+            thirdArg<File>().apply {
+                parentFile?.mkdirs()
+                writeBytes(secondArg())
+            }
+            true
+        }
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns true
+        every { mockAppConfig.getBraveMode() } returns mockk { every { isDnsFirewallMode() } returns true }
+        every { VpnController.hasTunnel() } returns true
+        coEvery { mockBillingBackendClient.peekStoredDid() } returns "did-1"
+        coEvery { mockBillingBackendClient.didForCid(any(), any()) } returns DidResult("did-1")
+        coEvery { VpnController.isWinRegistered() } returns true
+        coEvery { VpnController.unregisterWin() } returns true
+        coEvery { VpnController.registerAndFetchWinConfig(any(), any(), any()) } returns "reg".toByteArray()
+        coEvery { VpnController.getActiveEntitlement() } returns mockk {
+            every { expiry() } returns futureExpiry
+            every { status() } returns "valid"
+        }
+        coEvery { mockCountryConfigRepo.getAllConfigs() } returns emptyList()
+        coEvery { VpnController.getRpnLocations(any()) } returns Pair(null, null)
+        coEvery { VpnController.handleRpnProxies() } just Runs
+
+        val result = RpnProxyManager.resyncExpiredEntitlement()
+
+        assertTrue("expected Recovered, got $result", result is RpnProxyManager.EntitlementRecoveryResult.Recovered)
+        assertTrue((result as RpnProxyManager.EntitlementRecoveryResult.Recovered).tunnelRegistered)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-reset-1234", "subs")
+        }
+        coVerify(exactly = 1) {
+            VpnController.registerAndFetchWinConfig(match { it.contentEquals(expectedWsBytes) }, any(), any())
+        }
+        coVerify(exactly = 1) { mockStateMachine.recoverExpiredSubscription(any()) }
+        coVerify(exactly = 0) { mockCountryConfigRepo.resetUserSelections() }
+        coVerify(atLeast = 1) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `resyncExpiredEntitlement falls back to GET ack when POST ack returns empty payload`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validPayload = freshServerPayload()
+        val expiredSub = makeResetSubRow().apply {
+            purchaseToken = "tok-reset-1234"
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+        }
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns null
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns expiredSub
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-reset-1234", "subs")
+        } returns Pair(true, "")
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("acc-reset-1234", "did-1", any(), "tok-reset-1234")
+        } returns QueryEntitlementResult.Success(
+            makePurchaseDetail("standard.tier", purchaseToken = "tok-reset-1234", payload = validPayload)
+                .copy(expiryTime = futureExpiry)
+        )
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns true
+        every { mockAppConfig.getBraveMode() } returns mockk { every { isDnsFirewallMode() } returns true }
+        every { VpnController.hasTunnel() } returns false
+
+        val result = RpnProxyManager.resyncExpiredEntitlement()
+
+        assertTrue("expected Recovered, got $result", result is RpnProxyManager.EntitlementRecoveryResult.Recovered)
+        assertFalse((result as RpnProxyManager.EntitlementRecoveryResult.Recovered).tunnelRegistered)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-reset-1234", "subs")
+        }
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.queryEntitlement("acc-reset-1234", "did-1", any(), "tok-reset-1234")
+        }
+    }
+
+    @Test
+    fun `resyncExpiredEntitlement returns StillExpired on business error and Failed on network 401 409 and revoked`() = runTest {
+        val expiredSub = makeResetSubRow().apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+        }
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns null
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns expiredSub
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-1"
+
+        // 400 / business error -> StillExpired
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "Client error: 400")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.StillExpired)
+
+        // Network error -> Failed
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "No internet: offline")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+
+        // 5xx, 403/404, device errors, and unexpected SSL error -> Failed (not StillExpired)
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "Server error: 503")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "Client error: 403")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "Client error: 404")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "Server error: invalid device")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, "Error: SSL")
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+
+        // 401 -> Failed + surfaces auth handler
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, BillingBackendClient.ACK_MARKER_UNAUTHORIZED)
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+        coVerify(exactly = 1) { InAppBillingHandler.handleUnauthorized401(any(), any(), any()) }
+
+        // 409 -> Failed + surfaces conflict handler
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any())
+        } returns Pair(false, BillingBackendClient.ACK_MARKER_CONFLICT)
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+        coVerify(exactly = 1) { InAppBillingHandler.handleConflict409(any(), any(), any(), any(), any(), any()) }
+
+        // Revoked -> Failed without calling ack
+        clearMocks(mockBillingBackendClient, answers = false)
+        val revokedSub = makeResetSubRow().apply {
+            status = SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+        }
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns revokedSub
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+        coVerify(exactly = 0) { mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any()) }
+
+        // Revoked row resolved via getByPurchaseToken (distinct from getCurrentSubscription) -> Failed without calling ack
+        val differentCurrent = makeResetSubRow().apply {
+            purchaseToken = "tok-old-expired"
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+        }
+        val revokedByToken = makeResetSubRow().apply {
+            purchaseToken = "tok-play-revoked"
+            status = SubscriptionStatus.SubscriptionState.STATE_REVOKED.id
+        }
+        val revokedPlaySnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-play-revoked",
+            productId = "standard.tier",
+            productType = "subs",
+            accountId = "acc-reset-1234",
+            orderId = "GPA.REV",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = true,
+            isAcknowledged = true
+        )
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns differentCurrent
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-play-revoked") } returns revokedByToken
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns revokedPlaySnap
+        assertTrue(RpnProxyManager.resyncExpiredEntitlement() is RpnProxyManager.EntitlementRecoveryResult.Failed)
+        coVerify(exactly = 0) { mockBillingBackendClient.acknowledgePurchase(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `resetAndRefetchRpn when expired calls POST ack recovers state machine and enables RPN`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L
+        val validBytes = wsJson(expiryMs = futureExpiry)
+        val validPayload = freshServerPayload()
+        val expiredSub = makeResetSubRow().apply {
+            purchaseToken = "tok-reset-1234"
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+        }
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Expired
+        every { mockPersistentState.rpnMode } returns RpnProxyManager.RpnMode.NONE.id
+        every { mockPersistentState.rpnState } returns RpnProxyManager.RpnState.DISABLED.id
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns expiredSub
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns null
+        coEvery { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-reset-1234", "subs")
+        } returns Pair(true, validPayload)
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } answers {
+            thirdArg<File>().apply {
+                parentFile?.mkdirs()
+                writeBytes(secondArg())
+            }
+            true
+        }
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns true
+        every { mockAppConfig.getBraveMode() } returns mockk { every { isDnsFirewallMode() } returns true }
+        stubLocalEntitlementFile(validBytes)
+        coEvery { VpnController.isWinRegistered() } returns true
+        coEvery { VpnController.unregisterWin() } returns true
+        coEvery { VpnController.registerAndFetchWinConfig(any(), any(), any()) } returns "reg".toByteArray()
+        coEvery { VpnController.getActiveEntitlement() } returns mockk {
+            every { expiry() } returns futureExpiry
+            every { status() } returns "valid"
+        }
+        coEvery { VpnController.getRpnLocations(any()) } returns Pair(null, null)
+        coEvery { VpnController.handleRpnProxies() } just Runs
+        coEvery { mockCountryConfigRepo.resetUserSelections() } just Runs
+        coEvery { VpnController.stopAllRemoteServices() } just Runs
+
+        val result = RpnProxyManager.resetAndRefetchRpn()
+
+        assertTrue("expected Success, got $result", result is RpnProxyManager.ResetResult.Success)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-reset-1234", "subs")
+        }
+        coVerify(exactly = 1) { mockStateMachine.recoverExpiredSubscription(any()) }
+        verify(atLeast = 1) { mockPersistentState.rpnState = RpnProxyManager.RpnState.ENABLED.id }
+        verify(atLeast = 1) { mockPersistentState.rpnMode = RpnProxyManager.RpnMode.ANTI_CENSORSHIP.id }
+        coVerify(atLeast = 1) { VpnController.handleRpnProxies() }
+    }
+
+    @Test
+    fun `resetAndRefetchRpn when expired prefers Play token rejects expired payload and fails when recovery fails`() = runTest {
+        val expiredDbSub = makeResetSubRow().apply {
+            purchaseToken = "tok-db-old"
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+        }
+        val playSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-play-new",
+            productId = "standard.tier",
+            productType = "subs",
+            accountId = "acc-reset-1234",
+            orderId = "GPA.PLAY",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = true,
+            isAcknowledged = true
+        )
+        every { mockStateMachine.currentMachineState() } returns SubscriptionStateMachineV2.SubscriptionState.Expired
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns expiredDbSub
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-play-new") } returns null
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns playSnap
+        coEvery { InAppBillingHandler.rebindDidForCid("acc-reset-1234", any()) } returns "did-1"
+
+        // 1. Expired payload returned by server -> Failure without calling storeWinEntitlement
+        val stalePayload = """{"ws":{"sessiontoken":"old","expiry":"2020-01-01T00:00:00Z","status":"expired"}}"""
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-play-new", "subs")
+        } returns Pair(true, stalePayload)
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("acc-reset-1234", "did-1", any(), "tok-play-new")
+        } returns QueryEntitlementResult.Success(
+            makePurchaseDetail("standard.tier", purchaseToken = "tok-play-new", payload = stalePayload)
+        )
+        val staleRes = RpnProxyManager.resetAndRefetchRpn()
+        assertTrue("expected Failure, got $staleRes", staleRes is RpnProxyManager.ResetResult.Failure)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-play-new", "subs")
+        }
+        coVerify(exactly = 0) { EncryptedFileManager.write(any(), any<ByteArray>(), any()) }
+
+        // 2. Fresh payload but recoverExpiredSubscription returns false -> Failure (not Success)
+        val validPayload = freshServerPayload()
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-play-new", "subs")
+        } returns Pair(true, validPayload)
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns false
+
+        val recFailRes = RpnProxyManager.resetAndRefetchRpn()
+        assertTrue("expected Failure, got $recFailRes", recFailRes is RpnProxyManager.ResetResult.Failure)
+    }
+
+    @Test
+    fun `resyncExpiredEntitlement queries authoritative expiry for INAPP when ack ws omits expiry`() = runTest {
+        val futureExpiry = System.currentTimeMillis() + 86_400_000L * 365
+        val wsNoExpiry = """{"ws":{"sessiontoken":"tok-inapp","status":"valid"}}"""
+        val validPayload = freshServerPayload()
+        val expiredInAppSub = makeResetSubRow().apply {
+            productId = "onetime.tier"
+            purchaseToken = "tok-inapp-1"
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+            billingExpiry = System.currentTimeMillis() - 60_000L
+            windowDays = 30
+        }
+        val playSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-inapp-1",
+            productId = "onetime.tier",
+            productType = "inapp",
+            accountId = "acc-reset-1234",
+            orderId = "GPA.INAPP",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = false,
+            isAcknowledged = true
+        )
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns playSnap
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns expiredInAppSub
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-inapp-1") } returns expiredInAppSub
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-inapp-1", "inapp")
+        } returns Pair(true, wsNoExpiry)
+        coEvery {
+            mockBillingBackendClient.queryEntitlement("acc-reset-1234", "did-1", any(), "tok-inapp-1")
+        } returns QueryEntitlementResult.Success(
+            makePurchaseDetail("onetime.tier", purchaseToken = "tok-inapp-1", payload = validPayload)
+                .copy(expiryTime = futureExpiry, windowDays = 730)
+        )
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns true
+        every { mockAppConfig.getBraveMode() } returns mockk { every { isDnsFirewallMode() } returns true }
+        every { VpnController.hasTunnel() } returns false
+
+        val result = RpnProxyManager.resyncExpiredEntitlement()
+
+        assertTrue("expected Recovered, got $result", result is RpnProxyManager.EntitlementRecoveryResult.Recovered)
+        coVerify(exactly = 1) {
+            mockBillingBackendClient.queryEntitlement("acc-reset-1234", "did-1", any(), "tok-inapp-1")
+        }
+        coVerify(exactly = 1) {
+            mockStateMachine.recoverExpiredSubscription(match {
+                it.expiryTime == futureExpiry && it.windowDays == 730
+            })
+        }
+    }
+
+    @Test
+    fun `resyncExpiredEntitlement does not copy metadata from unrelated expired DB row when Play returns different token`() = runTest {
+        val validPayload = freshServerPayload()
+        val oldDbSub = makeResetSubRow().apply {
+            purchaseToken = "tok-old-db"
+            planId = "old-plan"
+            productTitle = "Old Title"
+            windowDays = 99
+            status = SubscriptionStatus.SubscriptionState.STATE_EXPIRED.id
+        }
+        val playSnap = com.celzero.bravedns.iab.PlayActiveSubscriptionSnapshot(
+            purchaseToken = "tok-new-play",
+            productId = "standard.tier",
+            productType = "subs",
+            accountId = "acc-reset-1234",
+            orderId = "GPA.NEW",
+            purchaseTimeMillis = 1_700_000_000_000L,
+            isAutoRenewing = true,
+            isAcknowledged = true
+        )
+        coEvery { InAppBillingHandler.queryPlayActivePurchase(any()) } returns playSnap
+        coEvery { mockSubscriptionStatusDb.getCurrentSubscription() } returns oldDbSub
+        coEvery { mockSubscriptionStatusDb.getByPurchaseToken("tok-new-play") } returns null
+        coEvery { InAppBillingHandler.resolveDidForServerCalls("acc-reset-1234", any(), true) } returns "did-1"
+        coEvery {
+            mockBillingBackendClient.acknowledgePurchase("acc-reset-1234", "did-1", "tok-new-play", "subs")
+        } returns Pair(true, validPayload)
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        coEvery { EncryptedFileManager.write(any(), any<ByteArray>(), any()) } returns true
+        coEvery { mockRpnProxyDb.update(any()) } returns 1
+        coEvery { mockStateMachine.recoverExpiredSubscription(any()) } returns true
+        every { mockAppConfig.getBraveMode() } returns mockk { every { isDnsFirewallMode() } returns true }
+        every { VpnController.hasTunnel() } returns false
+
+        val result = RpnProxyManager.resyncExpiredEntitlement()
+
+        assertTrue("expected Recovered, got $result", result is RpnProxyManager.EntitlementRecoveryResult.Recovered)
+        coVerify(exactly = 1) {
+            mockStateMachine.recoverExpiredSubscription(match {
+                it.purchaseToken == "tok-new-play" &&
+                    it.planId.isEmpty() &&
+                    it.productTitle.isEmpty() &&
+                    it.windowDays == 0
+            })
+        }
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
+
+    @Test
+    fun `read-only entitlement helpers never call storedIdentityDidForCurrentEnv`() = runTest {
+        val futurePayload = freshServerPayload()
+        val futureBytes = wsJson(expiryMs = System.currentTimeMillis() + 86_400_000L)
+        coEvery { mockBillingBackendClient.peekStoredDid() } returns ""
+        coEvery { VpnController.getEntitlementDetails(any(), any()) } returns null
+        stubLocalEntitlementFile(futureBytes)
+
+        RpnProxyManager.getExpiryFromPayload(futurePayload)
+        RpnProxyManager.getEntitlementDetails()
+        RpnProxyManager.getIsTestEntitlement()
+
+        val isPayloadUsableMethod = RpnProxyManager::class.java.getDeclaredMethod(
+            "isPayloadUsable",
+            String::class.java,
+            kotlin.coroutines.Continuation::class.java
+        ).apply { isAccessible = true }
+        kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+            isPayloadUsableMethod.invoke(RpnProxyManager, futurePayload, cont)
+        }
+
+        // Also verify getIsTestEntitlement returns immediately when local entitlement is null.
+        coEvery { mockRpnProxyDb.getProxyById(4) } returns null
+        coEvery { EncryptedFileManager.readByteArray(any(), any<File>()) } returns ByteArray(0)
+        RpnProxyManager.getIsTestEntitlement()
+
+        coVerify(exactly = 0) { mockBillingBackendClient.storedIdentityDidForCurrentEnv() }
+    }
 
     private fun makePurchaseDetail(id: String, purchaseToken: String = "tok", payload: String = "") = PurchaseDetail(
         productId = id, planId = id, productTitle = "", state = 1, planTitle = "",

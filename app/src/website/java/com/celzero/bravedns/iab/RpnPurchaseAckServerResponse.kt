@@ -248,7 +248,9 @@ data class ResponseErr(
      * is no longer active.  Callers should expire the local purchase rather than preserving it.
      */
     val isSubscriptionExpired: Boolean
-        get() = state == "SUBSCRIPTION_STATE_EXPIRED"
+        get() = linkedPurchaseId.isNullOrBlank() &&
+            (state == "SUBSCRIPTION_STATE_EXPIRED" ||
+                error.equals("subscription expired", ignoreCase = true))
 
     /**
      * True when the server authoritatively refused entitlement for this purchase token
@@ -261,13 +263,28 @@ data class ResponseErr(
             (error.equals("purchase cancelled", ignoreCase = true) ||
                 state?.startsWith("CANCELLED", ignoreCase = true) == true)
 
+    /** True when the server confirmed expiry and no [linkedPurchaseId] supersedes it. */
+    val isEntitlementExpired: Boolean
+        get() = linkedPurchaseId.isNullOrBlank() &&
+            (status.equals("expired", ignoreCase = true) ||
+                state.equals("EXPIRED", ignoreCase = true) ||
+                error.equals("entitlement expired", ignoreCase = true) ||
+                error.equals("purchase expired", ignoreCase = true))
+
     override fun toString(): String =
-        "PlayErr(http=$httpCode, error='$error', state=$state, status=$status, sku=$sku, ray=$ray)"
+        "PlayErr(http=$httpCode, error='$error', details=$details, cid=${redactPrefix(cid)}, sku=$sku, " +
+            "purchaseId=${redactPrefix(purchaseId)}, orderId=$orderId, state=$state, status=$status, " +
+            "test=$test, expiry=$expiry, start=$start, windowDays=$windowDays, " +
+            "allProducts=$allProducts, unconsumedProducts=$unconsumedProducts, " +
+            "linkedPurchaseId=${redactPrefix(linkedPurchaseId)}, ray=$ray)"
 }
 
-/** Returns the string value for [key], or null if missing or empty. */
+private fun redactPrefix(value: String?): String? =
+    value?.let { if (it.length > 8) "${it.take(8)}..." else it }
+
+/** Returns the string value for [key], or null if missing, JSON null, or empty. */
 private fun JSONObject.optStringOrNull(key: String): String? =
-    if (has(key)) optString(key).takeUnless { it.isEmpty() } else null
+    if (has(key) && !isNull(key)) optString(key).takeUnless { it.isEmpty() } else null
 
 /** Returns the boolean value for [key], or null if the key is absent. */
 private fun JSONObject.optBooleanOrNull(key: String): Boolean? =

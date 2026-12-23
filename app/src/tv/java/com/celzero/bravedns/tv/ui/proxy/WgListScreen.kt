@@ -9,6 +9,7 @@
  */
 package com.celzero.bravedns.tv.ui.proxy
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,53 +29,57 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.Surface
+import com.celzero.bravedns.tv.ui.common.TvButton
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
+import com.celzero.bravedns.tv.ui.rules.RulesConfirmDialog
 import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
-import androidx.tv.material3.Text
+import com.celzero.bravedns.util.Utilities
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * WireGuard tunnel list — the Proxy screen's WireGuard card drills in
- * here. Each card shows the tunnel name, status pills (Active /
- * Catch-all / Lockdown / One-WG), and opens the per-tunnel detail
- * screen. "+ Add tunnel" lands on the `wg/import` screen.
- *
- * WARP/SEC_WARP residue rows (left behind by pre-v055o upgrades) are
- * filtered out with the same id+name predicate
- * `WireguardManager.deleteResidueWgs()` uses; the TV launcher also
- * deletes them at startup.
+ * WireGuard tunnel list — supports creating a blank tunnel (`wg/edit?id=-1`),
+ * importing a `.conf` file or clipboard config (`wg/import`), opening tunnel
+ * details (`wg/{id}`), and deleting all tunnels (`WireguardManager.deleteAllConfigs`).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun WgListScreen(navController: NavController) {
-    // Reload key bumped after returning from detail/import screens so
-    // we re-read the immutable list from the manager.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val backStackEntry by navController.currentBackStackEntryAsState()
     var reloadKey by remember { mutableStateOf(0) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
 
-    // Make sure mappings are loaded — first visit to the screen may
-    // hit before WireguardManager.load() ran via the boot flow.
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            WireguardManager.load(false)
+    LaunchedEffect(backStackEntry) {
+        if (backStackEntry?.destination?.route == "wg/list") {
+            withContext(Dispatchers.IO) {
+                WireguardManager.load(false)
+            }
+            reloadKey++
         }
-        reloadKey++
     }
 
     val tunnels by produceState(
@@ -85,8 +90,8 @@ fun WgListScreen(navController: NavController) {
     }
 
     TvScreenScaffold(
-        title = "WireGuard tunnels",
-        subtitle = "Select a tunnel to manage its peers and behaviour.",
+        title = stringResource(R.string.tv_wg_list_title),
+        subtitle = stringResource(R.string.tv_wg_list_subtitle),
     ) {
         Column(
             modifier = Modifier
@@ -96,19 +101,36 @@ fun WgListScreen(navController: NavController) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SettingSectionHeader(
-                    text = "Tunnels (${tunnels.size})",
+                    text = stringResource(R.string.tv_wg_list_header_fmt, tunnels.size),
                     modifier = Modifier.weight(1f),
                 )
-                AddTunnelButton(onClick = { navController.navigate("wg/import") })
+                TvButton(
+                    text = stringResource(R.string.lbl_create),
+                    onClick = { navController.navigate("wg/edit?id=-1") },
+                )
+                TvButton(
+                    text = stringResource(R.string.lbl_import),
+                    onClick = { navController.navigate("wg/import") },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+                if (tunnels.isNotEmpty()) {
+                    TvButton(
+                        text = stringResource(R.string.univ_ip_delete_dialog_positive),
+                        destructive = true,
+                        onClick = { confirmDeleteAll = true },
+                    )
+                }
             }
             if (tunnels.isEmpty()) {
                 Text(
-                    text = "No WireGuard tunnels yet. Use \"+ Add tunnel\" above to paste a .conf you copied from your phone, or sideload from the phone build.",
+                    text = stringResource(R.string.wireguard_no_config_msg),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                 )
             } else {
                 tunnels.forEach { wg ->
@@ -121,6 +143,29 @@ fun WgListScreen(navController: NavController) {
 
             Spacer(Modifier.height(TvSpacing.SectionGap))
         }
+    }
+
+    if (confirmDeleteAll) {
+        RulesConfirmDialog(
+            title = stringResource(R.string.tv_wg_list_delete_all_title),
+            message = stringResource(R.string.tv_wg_list_delete_all_msg_fmt, tunnels.size),
+            confirmLabel = stringResource(R.string.univ_ip_delete_dialog_positive),
+            onConfirm = {
+                confirmDeleteAll = false
+                scope.launch(Dispatchers.IO) {
+                    WireguardManager.deleteAllConfigs()
+                    withContext(Dispatchers.Main) {
+                        reloadKey++
+                        Utilities.showToastUiCentered(
+                            context,
+                            context.getString(R.string.tv_wg_list_deleted_toast),
+                            Toast.LENGTH_SHORT,
+                        )
+                    }
+                }
+            },
+            onDismiss = { confirmDeleteAll = false },
+        )
     }
 }
 
@@ -146,35 +191,12 @@ internal suspend fun loadTunnels(): List<WgConfigFilesImmutable> {
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun AddTunnelButton(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-    ) {
-        Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-            Text(
-                text = "+ Add tunnel",
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
 private fun TunnelCard(wg: WgConfigFilesImmutable, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = TvSurfaceStyles.interactiveShape(),
         colors = TvSurfaceStyles.rowColors(),
+        border = TvSurfaceStyles.interactiveBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -188,17 +210,20 @@ private fun TunnelCard(wg: WgConfigFilesImmutable, onClick: () -> Unit) {
             Spacer(Modifier.width(TvSpacing.IconTextGap))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = wg.name.ifBlank { "tunnel #${wg.id}" },
+                    text = wg.name.ifBlank { stringResource(R.string.tv_wg_tunnel_fallback_fmt, wg.id) },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (wg.isCatchAll) TagPill("catch-all")
-                    if (wg.isLockdown) TagPill("lockdown")
-                    if (wg.oneWireGuard) TagPill("one-WG")
-                    if (wg.useOnlyOnMetered) TagPill("metered-only")
+                val hasTags = wg.isCatchAll || wg.isLockdown || wg.oneWireGuard || wg.useOnlyOnMetered
+                if (hasTags) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (wg.isCatchAll) TagPill(stringResource(R.string.catch_all_wg_dialog_title))
+                        if (wg.isLockdown) TagPill(stringResource(R.string.firewall_rule_global_lockdown))
+                        if (wg.oneWireGuard) TagPill(stringResource(R.string.tv_wg_tag_one_wg))
+                        if (wg.useOnlyOnMetered) TagPill(stringResource(R.string.ada_app_metered))
+                    }
                 }
             }
         }
@@ -208,14 +233,13 @@ private fun TunnelCard(wg: WgConfigFilesImmutable, onClick: () -> Unit) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ActiveTile(active: Boolean) {
-    // Tertiary carries the positive/"good" status accent in this theme.
-    val container = if (active) TvColors.Success else MaterialTheme.colorScheme.surface
-    val content = if (active) TvColors.OnSuccess else MaterialTheme.colorScheme.onSurfaceVariant
-    val text = if (active) "ON" else "OFF"
+    val container = if (active) TvColors.SuccessContainer else TvColors.SurfaceContainerHighest
+    val content = if (active) TvColors.Success else MaterialTheme.colorScheme.onSurfaceVariant
+    val text = stringResource(if (active) R.string.lbl_on else R.string.lbl_off).uppercase()
     Box(
         modifier = Modifier
-            .background(container, TvShapes.Pill)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .background(container, TvShapes.ExtraSmall)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
         Text(
             text = text,
@@ -230,12 +254,12 @@ private fun ActiveTile(active: Boolean) {
 private fun TagPill(label: String) {
     Box(
         modifier = Modifier
-            .background(TvColors.Success, TvShapes.Pill)
+            .background(TvColors.SurfaceContainerHighest, TvShapes.ExtraSmall)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
             label,
-            color = TvColors.OnSuccess,
+            color = TvColors.OnSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,
         )
     }

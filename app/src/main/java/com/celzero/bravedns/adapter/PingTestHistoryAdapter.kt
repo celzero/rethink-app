@@ -19,7 +19,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -83,11 +82,11 @@ class PingTestHistoryAdapter(private val context: Context) :
                         )
                     b.historyIcon.imageTintList =
                         ColorStateList.valueOf(
-                            ContextCompat.getColor(context, R.color.accentGood)
+                            UIUtils.fetchColor(context, R.attr.accentGood)
                         )
                     b.historyOutcome.text = context.getString(R.string.ping_reach_reachable)
                     b.historyOutcome.setTextColor(
-                        ContextCompat.getColor(context, R.color.accentGood)
+                        UIUtils.fetchColor(context, R.attr.accentGood)
                     )
                 }
                 RpnProxyManager.PingTestOutcome.PARTIAL -> {
@@ -113,11 +112,11 @@ class PingTestHistoryAdapter(private val context: Context) :
                         )
                     b.historyIcon.imageTintList =
                         ColorStateList.valueOf(
-                            ContextCompat.getColor(context, R.color.accentBad)
+                            UIUtils.fetchColor(context, R.attr.accentBad)
                         )
                     b.historyOutcome.text = context.getString(R.string.ping_failure_title)
                     b.historyOutcome.setTextColor(
-                        ContextCompat.getColor(context, R.color.accentBad)
+                        UIUtils.fetchColor(context, R.attr.accentBad)
                     )
                 }
             }

@@ -27,6 +27,7 @@ import com.celzero.bravedns.scheduler.BootStartWorker.Companion.PACKAGE_REPLACED
 import com.celzero.bravedns.scheduler.BootStartWorker.Companion.REBOOT_EVENT
 import com.celzero.bravedns.scheduler.BootStartWorker.Companion.USER_UNLOCKED_EVENT
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.QuickSettingsTileHelper
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -44,6 +45,10 @@ class BraveAutoStartReceiver : BroadcastReceiver(), KoinComponent {
             Logger.w(LOG_TAG_VPN, "unhandled broadcast ${intent.action}")
             return
         }
+
+        // Resync active tile even if auto-start is skipped so a stale ON tile
+        // left from before reboot resets promptly.
+        QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
 
         // MY_PACKAGE_REPLACED is intentionally exempt: after an app update we want to
         // restore a previously-running VPN regardless of the boot-up toggle.

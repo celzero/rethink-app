@@ -153,13 +153,13 @@ object WireguardManager : KoinComponent {
             }
         }
         // Recovery path above (and any other non-disableConfig deactivation) can leave the
-        // persisted proxy provider stuck at WIREGUARD with no config actually active; clear it
+        // persisted wireguard flag on with no config actually active; sync it to reality
         // so the proxy card and related UI do not report a WireGuard that is not running.
-        if (mappings.none { it.isActive } &&
-            AppConfig.ProxyProvider.WIREGUARD.name == appConfig.getProxyProvider()
-        ) {
-            Logger.w(LOG_TAG_PROXY, "no active wg configs but provider is WIREGUARD; resetting proxy provider")
+        if (mappings.none { it.isActive } && appConfig.isWireGuardEnabled()) {
+            Logger.w(LOG_TAG_PROXY, "no active wg configs but wireguard enabled; resetting wg flag")
             appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
+        } else if (mappings.any { it.isActive } && !persistentState.wireguardEnabled) {
+            appConfig.addProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
         }
         configs.size
     }
@@ -548,7 +548,14 @@ object WireguardManager : KoinComponent {
     }
 
     // pair - first: proxyId, second - can proceed for next check
-    private fun canUseConfig(idStr: String, type: String, usesMobileNw: Boolean, ssid: String): Boolean {
+    private fun canUseConfig(
+        idStr: String,
+        type: String,
+        usesMobileNw: Boolean,
+        isWifiActive: Boolean,
+        hasActiveNetwork: Boolean,
+        ssid: String
+    ): Boolean {
         if (idStr.isEmpty()) {
             return false
         }
@@ -562,13 +569,13 @@ object WireguardManager : KoinComponent {
 
         val lockdown = config.isLockdown
 
-        if (lockdown && isEligibleForNetwork(id, usesMobileNw, ssid, config.useOnlyOnMetered, config.ssidEnabled)) {
+        if (lockdown && isEligibleForNetwork(id, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.useOnlyOnMetered, config.ssidEnabled, config.ssids)) {
             Logger.d(LOG_TAG_PROXY, "lockdown wg for $type => return $idStr")
             return true // no need to proceed further for lockdown
         }
 
         // check if the config is active and if it can be used on this network
-        if (config.isActive && isEligibleForNetwork(id, usesMobileNw, ssid, config.useOnlyOnMetered, config.ssidEnabled)) {
+        if (config.isActive && isEligibleForNetwork(id, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, config.useOnlyOnMetered, config.ssidEnabled, config.ssids)) {
             Logger.d(LOG_TAG_PROXY, "active wg for $type => add $idStr")
             return true
         }
@@ -577,7 +584,7 @@ object WireguardManager : KoinComponent {
         return false
     }
 
-    private fun isAnyProxyLockdown(proxies: List<String>): Boolean {
+    fun isAnyProxyLockdown(proxies: List<String>): Boolean {
         var lockdown = false
         proxies.forEach { it ->
             val confId = convertStringIdToId(it)
@@ -589,6 +596,10 @@ object WireguardManager : KoinComponent {
         return lockdown
     }
 
+    fun isOneWgSplitProxy(id: Int): Boolean {
+        return mappings.find { it.id == id }?.isSplitProxy ?: false
+    }
+
     private fun isLockdownConfig(idStr: String): Boolean {
         val confId = convertStringIdToId(idStr)
         val conf = mappings.find { it.id == confId }
@@ -596,7 +607,17 @@ object WireguardManager : KoinComponent {
     }
 
     // no need to check for app excluded from proxy here, expected to call this fn after that
-    suspend fun getAllPossibleConfigIdsForApp(uid: Int, ip: String, port: Int, domain: String, usesMobileNw: Boolean, ssid: String, default: String): List<String> {
+    suspend fun getAllPossibleConfigIdsForApp(
+        uid: Int,
+        ip: String,
+        port: Int,
+        domain: String,
+        usesMobileNw: Boolean,
+        ssid: String,
+        default: String,
+        isWifiActive: Boolean = !usesMobileNw,
+        hasActiveNetwork: Boolean = true
+    ): List<String> {
         val proxyIds: MutableList<String> = mutableListOf()
 
         if (oneWireGuardEnabled()) {
@@ -625,7 +646,7 @@ object WireguardManager : KoinComponent {
         // app-specific configs may be empty if the app is not configured
         if (wgProxyIdsForApp.isNotEmpty()) {
             for (pid in wgProxyIdsForApp) {
-                val canUse = canUseConfig(pid, "app($uid)", usesMobileNw, ssid)
+                val canUse = canUseConfig(pid, "app($uid)", usesMobileNw, isWifiActive, hasActiveNetwork, ssid)
                 if (canUse) {
                     proxyIds.add(pid)
                 }
@@ -650,7 +671,7 @@ object WireguardManager : KoinComponent {
         // if catch-all config is enabled, then add the config id to the list
         val cac = mappings.filter { it.isActive && it.isCatchAll }
         cac.forEach {
-            if (isEligibleForNetwork(it.id, usesMobileNw, ssid, it.useOnlyOnMetered, it.ssidEnabled) &&
+            if (isEligibleForNetwork(it.id, usesMobileNw, isWifiActive, hasActiveNetwork, ssid, it.useOnlyOnMetered, it.ssidEnabled, it.ssids) &&
                 !proxyIds.contains(ID_WG_BASE + it.id)
             ) {
                 proxyIds.add(ID_WG_BASE + it.id)
@@ -694,25 +715,37 @@ object WireguardManager : KoinComponent {
     }
 
 
-    private fun isEligibleForNetwork(id: Int, usesMobileNw: Boolean, ssid: String, mobileOnlySetting: Boolean, ssidEnabled: Boolean): Boolean {
+    private fun isEligibleForNetwork(
+        id: Int,
+        usesMobileNw: Boolean,
+        isWifiActive: Boolean,
+        hasActiveNetwork: Boolean,
+        ssid: String,
+        mobileOnlySetting: Boolean,
+        ssidEnabled: Boolean,
+        configuredSsids: String? = null
+    ): Boolean {
+        if (persistentState.wgTaskerAutomationEnabled) return true
         if (!mobileOnlySetting && !ssidEnabled) return true
 
-        val passMobileOnly = mobileOnlySetting && usesMobileNw
-        // On mobile the SSID rule is bypassed (mobile has no SSID context); ssidEnabled
-        // should not make a config ineligible on mobile data.
-        val passSsid = ssidEnabled && (usesMobileNw || matchesSsidListForConfig(id, ssid))
-        return passMobileOnly || passSsid
-    }
+        val ssids =
+            configuredSsids
+                ?: mappings.find { it.id == id }?.ssids
+                ?: run {
+                    Logger.e(LOG_TAG_PROXY, "isEligibleForNetwork: wg not found, id: $id, ${mappings.size}")
+                    return mobileOnlySetting && usesMobileNw
+                }
 
-    // returns true if the current ssid is allowed by the SSID list configured for the wireguard.
-    // When the config is not found, returns false (fail-closed).
-    private fun matchesSsidListForConfig(id: Int, ssid: String): Boolean {
-        val config = mappings.find { it.id == id }
-        if (config == null) {
-            Logger.e(LOG_TAG_PROXY, "matchesSsidListForConfig: wg not found, id: $id, ${mappings.size}")
-            return false
-        }
-        return matchesSsidList(config.ssids, ssid)
+        return ProxyAutomationEvaluator.evaluate(
+            mobileOnly = mobileOnlySetting,
+            isMobileActive = usesMobileNw,
+            ssidBased = ssidEnabled,
+            isWifiActive = isWifiActive,
+            hasActiveNetwork = hasActiveNetwork,
+            configuredSsids = ssids,
+            ssid = ssid,
+            matchesSsidList = ::matchesSsidList
+        ).canResume
     }
 
     private fun matchesWildcard(pattern: String, text: String): Boolean {
@@ -736,6 +769,11 @@ object WireguardManager : KoinComponent {
         val ssidItems = SsidItem.parseStorageList(ssidList)
         if (ssidItems.isEmpty()) { // treat empty as match all
             return true
+        }
+
+        // Fail closed when a non-empty SSID rule list is evaluated with an unknown/empty SSID.
+        if (ssid.isEmpty()) {
+            return false
         }
 
         // Separate EQUAL items from NOT_EQUAL items
@@ -892,7 +930,7 @@ object WireguardManager : KoinComponent {
         allIds.forEach { id ->
             deleteConfig(id)
         }
-        appConfig.removeAllProxies()
+        appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
     }
 
     suspend fun updateLockdownConfig(id: Int, isLockdown: Boolean) {
@@ -1020,7 +1058,7 @@ object WireguardManager : KoinComponent {
         if (m.isActive) {
             VpnController.addWireGuardProxy(id = ID_WG_BASE + id)
             // Refresh proxies to immediately pause/resume based on new mobile-only setting and current network
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("wg:mobileOnly")
         }
     }
 
@@ -1094,7 +1132,7 @@ object WireguardManager : KoinComponent {
             if (ssidEnabled) VpnController.notifyConnectionMonitor(enforcePolicyChange = true)
             VpnController.addWireGuardProxy(id = ID_WG_BASE + id)
             // Refresh proxies to immediately pause/resume based on new ssid setting and current network
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("wg:ssidEnabled")
         }
     }
 
@@ -1128,7 +1166,7 @@ object WireguardManager : KoinComponent {
         if (m.isActive) {
             VpnController.addWireGuardProxy(id = ID_WG_BASE + id)
             // Refresh proxies to immediately pause/resume based on new ssid setting and current network
-            VpnController.refreshOrPauseOrResumeOrReAddProxies()
+            VpnController.refreshOrPauseOrResumeOrReAddProxies("wg:ssids")
         }
     }
 
@@ -1170,9 +1208,10 @@ object WireguardManager : KoinComponent {
         val isRemoved =
             peers.removeIf {
                 it.getPublicKey() == peer.getPublicKey() &&
-                        it.getEndpoint() == peer.getEndpoint() &&
-                        it.getAllowedIps() == peer.getAllowedIps() &&
-                        it.getPreSharedKey() == peer.getPreSharedKey()
+                    it.getEndpoint() == peer.getEndpoint() &&
+                    it.getAllowedIps() == peer.getAllowedIps() &&
+                    it.getPreSharedKey() == peer.getPreSharedKey() &&
+                    it.persistentKeepalive == peer.persistentKeepalive
             }
         Logger.d(
             LOG_TAG_PROXY,
@@ -1386,10 +1425,13 @@ object WireguardManager : KoinComponent {
                 // read the contents of the temp file and write it to the wireguard directory as a plain file
                 val bytes = file.readBytes()
                 Logger.i(LOG_TAG_PROXY, "performRestore: read ${bytes.size} bytes from ${file.name}")
-                val targetFile = File(c.configPath)
+                // Rebase configPath into the current app's files/wireguard/ directory so restores
+                // across Android user IDs, work profiles, or package variants succeed cleanly.
+                val targetFileName = File(c.configPath).name.ifBlank { "${c.id}.conf" }
+                val targetFile = File(getConfigFilePath(), targetFileName)
                 val parentDir = targetFile.parentFile
                 if (parentDir == null) {
-                    Logger.e(LOG_TAG_PROXY, "performRestore: wg restore failed, invalid path: ${c.configPath}")
+                    Logger.e(LOG_TAG_PROXY, "performRestore: wg restore failed, invalid path: ${targetFile.absolutePath}")
                     db.deleteConfig(c.id)
                     return@forEach
                 }
@@ -1418,6 +1460,10 @@ object WireguardManager : KoinComponent {
                 }
                 try {
                     targetFile.writeBytes(bytes)
+                    if (c.configPath != targetFile.absolutePath) {
+                        c.configPath = targetFile.absolutePath
+                        db.update(c)
+                    }
                     restoredIds.add(c.id)
                     Logger.i(LOG_TAG_PROXY, "performRestore: restored wg config: ${c.id}, ${c.name} -> ${targetFile.absolutePath}")
                 } catch (e: java.io.IOException) {

@@ -26,6 +26,7 @@ import android.net.wifi.WifiManager
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_CONNECTION
 import com.celzero.bravedns.util.Utilities.isAtleastS
+import com.celzero.bravedns.util.safeGetNetworkCapabilities
 
 /**
  * A lightweight network observer that forwards raw network lifecycle events for
@@ -69,17 +70,20 @@ class NetworkLifecycleObserver(
         LINK_PROPERTY_CHANGE
     }
 
-    // Transport types are used to filter network requests. Only transport types are required here
-    // (no NET_CAPABILITY_INTERNET) so the observer acts purely on network type. Two requests
-    // are used because transport types within one NetworkRequest are ANDed.
+    // Transport types are used to filter network requests. NET_CAPABILITY_INTERNET is also
+    // required so non-internet carrier/local networks (IMS/VoLTE/MMS/SUPL, P2P) never drive
+    // proxy pause/resume state. Two requests are used because transport types within one
+    // NetworkRequest are ANDed.
     private val wifiNetworkRequest: NetworkRequest =
         NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
     private val cellularNetworkRequest: NetworkRequest =
         NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
 
@@ -164,7 +168,7 @@ class NetworkLifecycleObserver(
             notify(network, eventType, null, transportLabel(capabilities))
             return
         }
-        val cap = capabilities ?: connectivityManager?.getNetworkCapabilities(network)
+        val cap = capabilities ?: connectivityManager?.safeGetNetworkCapabilities(network)
         notify(network, eventType, getNetworkSSID(network, cap), transportLabel(cap))
     }
 

@@ -215,7 +215,9 @@ class PurchaseHistoryActivity : BaseActivity(R.layout.activity_purchase_history)
 
     private fun loadHeroSubtitle() {
         io {
-            val deviceId = InAppBillingHandler.getObfuscatedDeviceId()
+            val deviceId = InAppBillingHandler.getStoredDeviceIdForCid(
+                RpnProxyManager.getSubscriptionData()?.subscriptionStatus?.accountId
+            )
             val subtitle = buildHeroSubtitle(deviceId)
             uiCtx {
                 b.tvHeroSubtitle.text = subtitle

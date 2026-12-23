@@ -56,6 +56,7 @@ class GlobalProxyHandlerTest : KoinTest {
 
     private lateinit var context: Context
     private val mockEventLogger: EventLogger = mockk(relaxed = true)
+    private val mockAppConfig: com.celzero.bravedns.data.AppConfig = mockk(relaxed = true)
 
     private val proxies: ConcurrentHashMap<String, GlobalProxyHandler.ProxyEntry>
         get() = getPrivateField<ConcurrentHashMap<String, GlobalProxyHandler.ProxyEntry>>(
@@ -71,6 +72,7 @@ class GlobalProxyHandlerTest : KoinTest {
             modules(module {
                 single { context }
                 single { mockEventLogger }
+                single { mockAppConfig }
             })
         }
 
@@ -82,17 +84,28 @@ class GlobalProxyHandlerTest : KoinTest {
         coEvery { VpnController.hasProxy(any()) } returns false
         coEvery { VpnController.hasRpnProxy(any()) } returns false
         coJustRun { VpnController.addWireGuardProxy(any(), any()) }
+        coJustRun { VpnController.readdSocks5Proxy() }
+        coJustRun { VpnController.readdHttpProxy() }
+        coJustRun { VpnController.readdOrbotProxy() }
+        coJustRun { VpnController.handleRpnProxies() }
         coEvery { VpnController.addNewWinServer(any()) } returns Pair(true, "ok")
         every { WireguardManager.getConfigById(any()) } returns mockk(relaxed = true)
+        every { WireguardManager.isConfigActive(any()) } returns true
         every { RpnProxyManager.isRpnActive() } returns true
         coEvery { RpnProxyManager.registerProxy(any()) } returns true
         coEvery { RpnProxyManager.getEnabledConfigs() } returns emptySet()
+        every { mockAppConfig.isCustomSocks5Enabled() } returns true
+        every { mockAppConfig.isCustomHttpProxyEnabled() } returns true
+        every { mockAppConfig.isOrbotProxyEnabled() } returns true
+        every { mockAppConfig.getOrbotProxyType() } returns
+            com.celzero.bravedns.data.AppConfig.ProxyType.HTTP_SOCKS5.name
 
-        proxies.clear()
+        GlobalProxyHandler.stop()
     }
 
     @After
     fun tearDown() {
+        GlobalProxyHandler.stop()
         stopKoin()
         unmockkAll()
     }
@@ -198,12 +211,12 @@ class GlobalProxyHandlerTest : KoinTest {
     }
 
     @Test
-    fun `auto rpn readd registers win when active`() = runTest {
+    fun `auto rpn readd restores win and child state via handleRpnProxies when active`() = runTest {
         proxyMissingAfterGrace(Backend.RpnWin)
 
         GlobalProxyHandler.checkAndReadd()
 
-        coVerify(exactly = 1) { RpnProxyManager.registerProxy(RpnType.WIN) }
+        coVerify(exactly = 1) { VpnController.handleRpnProxies() }
     }
 
     @Test
@@ -243,6 +256,85 @@ class GlobalProxyHandlerTest : KoinTest {
         GlobalProxyHandler.untrackRpn()
         assertFalse(proxies.containsKey(Backend.RpnWin))
         assertFalse(proxies.containsKey(Backend.RpnWin + "IN"))
+    }
+
+    @Test
+    fun `readds socks5, http, and deduplicates orbot proxies when missing after grace`() = runTest {
+        proxyMissingAfterGrace(ProxyManager.ID_S5_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_HTTP_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_ORBOT_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_ORBOT_HTTP)
+
+        GlobalProxyHandler.checkAndReadd()
+
+        coVerify(exactly = 1) { VpnController.readdSocks5Proxy() }
+        coVerify(exactly = 1) { VpnController.readdHttpProxy() }
+        coVerify(exactly = 1) { VpnController.readdOrbotProxy() }
+        assertEquals(1, proxies[ProxyManager.ID_ORBOT_BASE]?.attempts)
+        assertEquals(1, proxies[ProxyManager.ID_ORBOT_HTTP]?.attempts)
+    }
+
+    @Test
+    fun `re-entrant track during self readd preserves attempts and enforces max attempts`() = runTest {
+        coEvery { VpnController.addWireGuardProxy("wg1", true) } answers {
+            GlobalProxyHandler.track("wg1")
+        }
+        val entry = proxyMissingAfterGrace("wg1")
+
+        repeat(5) { attempt ->
+            GlobalProxyHandler.checkAndReadd()
+            assertEquals(attempt + 1, entry.attempts)
+            entry.lastAttemptAtElapsed = SystemClock.elapsedRealtime() - 20 * 60 * 1000L
+        }
+
+        // Next check should give up and drop the entry instead of retrying forever
+        GlobalProxyHandler.checkAndReadd()
+        assertNull(proxies["wg1"])
+        coVerify(exactly = 5) { VpnController.addWireGuardProxy("wg1", true) }
+    }
+
+    @Test
+    fun `trackIfAbsent inserts missing entry without resetting existing retry budget`() {
+        val entry = proxyMissingAfterGrace("wg2")
+        entry.attempts = 3
+
+        GlobalProxyHandler.trackIfAbsent("wg2")
+        assertEquals(3, proxies["wg2"]?.attempts)
+
+        GlobalProxyHandler.trackIfAbsent("wg3")
+        assertTrue(proxies.containsKey("wg3"))
+        assertEquals(0, proxies["wg3"]?.attempts)
+    }
+
+    @Test
+    fun `drops wg proxy when config exists but is disabled`() = runTest {
+        proxyMissingAfterGrace("wg1")
+        every { WireguardManager.isConfigActive("wg1") } returns false
+
+        GlobalProxyHandler.checkAndReadd()
+
+        coVerify(exactly = 0) { VpnController.addWireGuardProxy(any(), any()) }
+        assertNull(proxies["wg1"])
+    }
+
+    @Test
+    fun `drops socks5, http, and orbot proxies when disabled in AppConfig`() = runTest {
+        every { mockAppConfig.isCustomSocks5Enabled() } returns false
+        every { mockAppConfig.isCustomHttpProxyEnabled() } returns false
+        every { mockAppConfig.isOrbotProxyEnabled() } returns false
+
+        proxyMissingAfterGrace(ProxyManager.ID_S5_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_HTTP_BASE)
+        proxyMissingAfterGrace(ProxyManager.ID_ORBOT_BASE)
+
+        GlobalProxyHandler.checkAndReadd()
+
+        coVerify(exactly = 0) { VpnController.readdSocks5Proxy() }
+        coVerify(exactly = 0) { VpnController.readdHttpProxy() }
+        coVerify(exactly = 0) { VpnController.readdOrbotProxy() }
+        assertNull(proxies[ProxyManager.ID_S5_BASE])
+        assertNull(proxies[ProxyManager.ID_HTTP_BASE])
+        assertNull(proxies[ProxyManager.ID_ORBOT_BASE])
     }
 
     private inline fun <reified T> getPrivateField(obj: Any, name: String): T {

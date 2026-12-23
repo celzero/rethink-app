@@ -42,6 +42,7 @@ import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver
 import com.celzero.bravedns.rpnproxy.SubscriptionUiStateResolver.PurchaseUiModel
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.activity.CustomerSupportActivity
+import com.celzero.bravedns.ui.activity.FragmentHostActivity
 import com.celzero.bravedns.ui.activity.ServerOrderHistoryActivity
 import com.celzero.bravedns.ui.bottomsheet.DeviceAuthErrorBottomSheet
 import com.celzero.bravedns.ui.bottomsheet.DeviceNotRegisteredBottomSheet
@@ -119,7 +120,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
             val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
             val state = RpnProxyManager.getSubscriptionState()
             val subscriptionData = RpnProxyManager.getSubscriptionData()
-            val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+            val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
             val expiry = VpnController.getWinExpiryTs() ?: 0L
             val hex = expiry.toString(16)
             val who = runCatching { VpnController.getWinIdentifier() }.getOrNull().orEmpty()
@@ -219,6 +220,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
 
         showCancelOrRevokeButton(subscriptionData, state, effectivelyCancelled)
         gateActionRows(model, sub)
+        gateResubscribeRow(model, state, effectivelyCancelled)
         gateManageOnPlayRow(sub, subscriptionData)
 
         if (!Utilities.isFdroidFlavour()) {
@@ -254,6 +256,18 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
         setRowAvailability(b.rowManageOnPlay, enabled = model !is PurchaseUiModel.NoPurchase)
     }
 
+    private fun gateResubscribeRow(
+        model: PurchaseUiModel,
+        state: SubscriptionStateMachineV2.SubscriptionState,
+        effectivelyCancelled: Boolean
+    ) {
+        val showResubscribe = !Utilities.isFdroidFlavour() &&
+            model !is PurchaseUiModel.NoPurchase &&
+            (state.isCancelled || effectivelyCancelled)
+        b.rowResubscribe.isVisible = showResubscribe
+        b.dividerResubscribe.isVisible = showResubscribe
+    }
+
     /**
      * Manage-on-Play is only relevant to auto-renewing Play subscriptions: hide the
      * row (and its divider) entirely for one-time (in-app) purchases.
@@ -278,6 +292,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
 
     private fun setupClickListeners() {
         b.rowOrderHistory.setOnClickListener { openServerOrderHistory() }
+        b.rowResubscribe.setOnClickListener { openResubscribeScreen() }
         b.rowManageOnPlay.setOnClickListener { managePlayStoreSubs() }
         b.rowReportBillingIssue.setOnClickListener { CustomerSupportActivity.start(requireContext()) }
         b.rowRequestRefund.setOnClickListener { showDialogConfirmCancelOrRevoke(isCancel = false) }
@@ -484,7 +499,7 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 RpnProxyManager.collectSubscriptionState().collect { state ->
                     val sub = runCatching { subscriptionStatusRepository.getCurrentSubscription() }.getOrNull()
-                    val deviceId = runCatching { InAppBillingHandler.getObfuscatedDeviceId() }.getOrDefault("")
+                    val deviceId = runCatching { InAppBillingHandler.getStoredDeviceIdForCid(sub?.accountId) }.getOrDefault("")
                     val subscriptionData = RpnProxyManager.getSubscriptionData()
                     val expiry = VpnController.getWinExpiryTs() ?: 0L
                     val hex = expiry.toString(16)
@@ -593,6 +608,24 @@ class RethinkPlusManagePurchaseFragment : Fragment(R.layout.fragment_rethink_plu
         } catch (e: Exception) {
             Logger.e(LOG_TAG_UI, "$TAG openServerOrderHistory error: ${e.message}", e)
             showToastUiCentered(requireContext(), getString(R.string.server_order_open_error), Toast.LENGTH_SHORT)
+        }
+    }
+
+    private fun openResubscribeScreen() {
+        try {
+            val args = Bundle().apply {
+                putBoolean(RethinkPlusFragment.ARG_RESUBSCRIBE_MODE, true)
+            }
+            startActivity(
+                FragmentHostActivity.createIntent(
+                    context = requireContext(),
+                    fragmentClass = RethinkPlusFragment::class.java,
+                    args = args
+                )
+            )
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_UI, "$TAG openResubscribeScreen error: ${e.message}", e)
+            showToastUiCentered(requireContext(), getString(R.string.resubscribe_error), Toast.LENGTH_SHORT)
         }
     }
 

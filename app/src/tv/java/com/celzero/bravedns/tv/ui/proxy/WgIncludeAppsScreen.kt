@@ -9,6 +9,8 @@
  */
 package com.celzero.bravedns.tv.ui.proxy
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +20,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +45,7 @@ import androidx.navigation.NavController
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import com.celzero.bravedns.R
 import com.celzero.bravedns.tv.ui.common.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
@@ -49,6 +56,7 @@ import com.celzero.bravedns.tv.ui.apps.AppIcon
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.TvSelectableChip
+import com.celzero.bravedns.tv.ui.theme.TvColors
 import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
 import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
@@ -107,23 +115,33 @@ private enum class BulkAction { INCLUDE_ALL, REMOVE_ALL }
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
+fun WgIncludeAppsScreen(
+    configId: Int,
+    navController: NavController? = null,
+    proxyIdOverride: String? = null,
+    proxyNameOverride: String? = null,
+    onAppsModified: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
     val appInfoRepository = koinInject<AppInfoRepository>()
     val scope = rememberCoroutineScope()
 
-    val proxyId = ProxyManager.ID_WG_BASE + configId
-    var proxyName by remember { mutableStateOf("tunnel #$configId") }
+    val proxyId = proxyIdOverride ?: (ProxyManager.ID_WG_BASE + configId)
+    val fallbackTunnelName = stringResource(R.string.tv_wg_tunnel_fallback_fmt, configId)
+    var proxyName by remember { mutableStateOf(proxyNameOverride ?: fallbackTunnelName) }
 
     // Bumped after every mutation so the produceState below re-reads
     // ProxyManager's in-memory cache (pamSet), which does not emit.
     var reloadKey by remember { mutableStateOf(0) }
 
     // Load the tunnel name for display + proxy-name bookkeeping.
+    // Skipped for overrides (e.g. RPN locations), which carry their own name.
     LaunchedEffect(configId) {
+        if (proxyIdOverride != null) return@LaunchedEffect
         val mapping = withContext(Dispatchers.IO) {
             WireguardManager.getConfigFilesById(configId)
         }
-        proxyName = mapping?.name?.ifBlank { "tunnel #$configId" } ?: "tunnel #$configId"
+        proxyName = mapping?.name?.ifBlank { fallbackTunnelName } ?: fallbackTunnelName
     }
 
     val allApps by produceState<List<com.celzero.bravedns.database.AppInfo>>(
@@ -131,6 +149,7 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
     ) {
         value = withContext(Dispatchers.IO) {
             try {
+                ProxyManager.ensureLoaded()
                 appInfoRepository.getAppInfo()
             } catch (_: Exception) {
                 emptyList()
@@ -167,17 +186,27 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
     var armedBulk by remember { mutableStateOf<BulkAction?>(null) }
     // true while a bulk write is in flight; blocks re-entry.
     var bulkBusy by remember { mutableStateOf(false) }
+    var mutationError by remember { mutableStateOf<String?>(null) }
 
     fun toggleApp(row: WgAppRow, include: Boolean) {
         scope.launch(Dispatchers.IO) {
-            runCatching {
+            val result = runCatching {
                 if (include) {
                     ProxyManager.addProxyToApp(row.uid, row.packageName, proxyId, proxyName)
                 } else {
                     ProxyManager.removeProxyFromApp(row.uid, row.packageName, proxyId)
                 }
             }
-            withContext(Dispatchers.Main) { reloadKey++ }
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    mutationError = null
+                    onAppsModified?.invoke()
+                } else {
+                    mutationError = context.getString(R.string.tv_wg_inc_err_update)
+                }
+                reloadKey++
+            }
         }
     }
 
@@ -186,15 +215,22 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
         bulkBusy = true
         armedBulk = null
         scope.launch(Dispatchers.IO) {
-            runCatching {
+            val result = runCatching {
                 if (action == BulkAction.INCLUDE_ALL) {
                     ProxyManager.setProxyIdForAllApps(proxyId, proxyName)
                 } else {
                     ProxyManager.setNoProxyForAllAppsForProxy(proxyId)
                 }
             }
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             withContext(Dispatchers.Main) {
                 bulkBusy = false
+                if (result.isSuccess) {
+                    mutationError = null
+                    onAppsModified?.invoke()
+                } else {
+                    mutationError = context.getString(R.string.tv_wg_inc_err_update)
+                }
                 reloadKey++
             }
         }
@@ -203,33 +239,36 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
     val includedCount = rows.count { it.included }
 
     TvScreenScaffold(
-        title = "Included apps",
+        title = stringResource(R.string.tv_wg_included_apps_title),
         subtitle = if (rows.isEmpty()) {
-            "Discovering installed apps…"
+            stringResource(R.string.tv_apps_discovering)
         } else {
-            "$includedCount of ${rows.size} apps route through \"$proxyName\". " +
-                "Press center on a row to include or remove it."
+            stringResource(R.string.tv_wg_inc_subtitle_fmt, includedCount, rows.size, proxyName)
         },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Filter chips + bulk actions share one D-pad-passable row band.
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.RowGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvSelectableChip(label = "All", selected = filter == Filter.ALL,
+                TvSelectableChip(label = stringResource(R.string.lbl_all), selected = filter == Filter.ALL,
                     onClick = { filter = Filter.ALL })
-                TvSelectableChip(label = "Included", selected = filter == Filter.INCLUDED,
+                TvSelectableChip(label = stringResource(R.string.tv_wg_inc_filter_included), selected = filter == Filter.INCLUDED,
                     onClick = { filter = Filter.INCLUDED })
-                TvSelectableChip(label = "Not included", selected = filter == Filter.NOT_INCLUDED,
+                TvSelectableChip(label = stringResource(R.string.tv_wg_inc_filter_not_included), selected = filter == Filter.NOT_INCLUDED,
                     onClick = { filter = Filter.NOT_INCLUDED })
-                Spacer(Modifier.weight(1f))
                 BulkChip(
-                    label = when {
-                        bulkBusy -> "Working…"
-                        armedBulk == BulkAction.INCLUDE_ALL -> "Press again to confirm"
-                        else -> "Include all"
-                    },
+                    label = stringResource(
+                        when {
+                            bulkBusy -> R.string.tv_rpn_bypass_working
+                            armedBulk == BulkAction.INCLUDE_ALL -> R.string.tv_rpn_bypass_confirm_again
+                            else -> R.string.lbl_select_all
+                        },
+                    ).replaceFirstChar(Char::titlecaseChar),
                     enabled = !bulkBusy,
                     armed = armedBulk == BulkAction.INCLUDE_ALL,
                     onClick = {
@@ -238,11 +277,13 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
                     },
                 )
                 BulkChip(
-                    label = when {
-                        bulkBusy -> "Working…"
-                        armedBulk == BulkAction.REMOVE_ALL -> "Press again to confirm"
-                        else -> "Remove all"
-                    },
+                    label = stringResource(
+                        when {
+                            bulkBusy -> R.string.tv_rpn_bypass_working
+                            armedBulk == BulkAction.REMOVE_ALL -> R.string.tv_rpn_bypass_confirm_again
+                            else -> R.string.lbl_unselect_all
+                        },
+                    ).replaceFirstChar(Char::titlecaseChar),
                     enabled = !bulkBusy,
                     armed = armedBulk == BulkAction.REMOVE_ALL,
                     onClick = {
@@ -253,7 +294,14 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
             }
 
             Spacer(Modifier.height(TvSpacing.RowGap))
-            SettingSectionHeader("Apps (${visible.size})")
+            SettingSectionHeader(stringResource(R.string.settings_socks5_apps_btn, visible.size.toString()))
+            mutationError?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
 
             if (visible.isEmpty()) {
                 Box(
@@ -263,7 +311,7 @@ fun WgIncludeAppsScreen(configId: Int, navController: NavController? = null) {
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Text(
-                        text = "No apps match this filter.",
+                        text = stringResource(R.string.tv_no_matching_apps),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -292,22 +340,23 @@ private fun BulkChip(label: String, enabled: Boolean, armed: Boolean, onClick: (
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Pill),
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Small),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Small),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (armed) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.surfaceVariant,
             contentColor = if (armed) MaterialTheme.colorScheme.onError
             else MaterialTheme.colorScheme.onSurfaceVariant,
             focusedContainerColor = if (armed) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
+            else TvColors.SurfaceFocused,
             focusedContentColor = if (armed) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
+            else TvColors.OnSurface,
             pressedContainerColor = if (armed) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primaryContainer,
+            else TvColors.SurfacePressed,
             pressedContentColor = if (armed) MaterialTheme.colorScheme.onError
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            else TvColors.OnSurface,
+            disabledContainerColor = TvColors.DisabledContainer,
+            disabledContentColor = TvColors.DisabledContent,
         ),
     ) {
         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -334,11 +383,11 @@ private fun AppToggleRow(row: WgAppRow, onToggle: (Boolean) -> Unit) {
         colors = TvSurfaceStyles.rowColors(),
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp),
+            .heightIn(min = 96.dp),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(horizontal = TvSpacing.ContentHorizontal, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -354,7 +403,7 @@ private fun AppToggleRow(row: WgAppRow, onToggle: (Boolean) -> Unit) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = row.packageName,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -370,16 +419,18 @@ private fun AppToggleRow(row: WgAppRow, onToggle: (Boolean) -> Unit) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun IncludedTile(included: Boolean) {
-    val container = if (included) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.surface
+    val container = if (included) TvColors.PrimaryContainer
+    else TvColors.SurfaceContainerHigh
     androidx.tv.material3.Surface(
-        shape = TvShapes.Pill,
+        shape = TvShapes.ExtraSmall,
         colors = SurfaceDefaults.colors(containerColor = container),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
             Text(
-                text = if (included) "Included" else "Excluded",
-                color = if (included) MaterialTheme.colorScheme.onPrimary
+                text = stringResource(
+                    if (included) R.string.tv_wg_inc_filter_included else R.string.fapps_firewall_filter_excluded,
+                ),
+                color = if (included) TvColors.OnPrimaryContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )

@@ -207,7 +207,7 @@ class CustomLanIpDialog(
 
     private fun selectToggleBtnUi(mb: MaterialButton) {
         mb.backgroundTintList = ColorStateList.valueOf(fetchToggleBtnColors(context, R.color.accentGood))
-        mb.setTextColor(fetchColor(context, R.attr.homeScreenHeaderTextColor))
+        mb.setTextColor(fetchColor(context, R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(mb: MaterialButton) {

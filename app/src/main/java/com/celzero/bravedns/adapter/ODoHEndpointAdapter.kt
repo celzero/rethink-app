@@ -182,6 +182,9 @@ class ODoHEndpointAdapter(private val context: Context, private val appConfig: A
 
         private fun displayDetails(endpoint: ODoHEndpoint) {
             b.endpointName.text = endpoint.name
+            b.endpointIdText.text =
+                context.getString(R.string.single_argument_parenthesis, endpoint.id.toString())
+            b.endpointIdText.visibility = View.VISIBLE
             b.root.contentDescription =
                 context.getString(
                     if (endpoint.isSelected) R.string.dns_list_item_selected_cd
@@ -248,6 +251,7 @@ class ODoHEndpointAdapter(private val context: Context, private val appConfig: A
             if (endpoint.isDeletable()) showDeleteDialog(endpoint.id)
             else
                 showDoTMetadataDialog(
+                    endpoint.id,
                     endpoint.name,
                     endpoint.proxy,
                     endpoint.resolver,
@@ -256,6 +260,7 @@ class ODoHEndpointAdapter(private val context: Context, private val appConfig: A
         }
 
         private fun showDoTMetadataDialog(
+            id: Int,
             title: String,
             proxy: String,
             resolver: String,
@@ -263,7 +268,13 @@ class ODoHEndpointAdapter(private val context: Context, private val appConfig: A
         ) {
             val builder = MaterialAlertDialogBuilder(context)
             builder.setTitle(title)
-            builder.setMessage(proxy + "\n\n" + resolver + "\n\n" + getDnsDesc(message))
+            val msg = buildString {
+                append(proxy).append("\n\n").append(resolver)
+                val desc = getDnsDesc(message)
+                if (desc.isNotEmpty()) append("\n\n").append(desc)
+                append("\n\n").append(context.getString(R.string.dns_automation_endpoint_info, "odoh", id))
+            }
+            builder.setMessage(msg)
             builder.setCancelable(true)
             builder.setPositiveButton(context.getString(R.string.dns_info_positive)) {
                 dialogInterface,

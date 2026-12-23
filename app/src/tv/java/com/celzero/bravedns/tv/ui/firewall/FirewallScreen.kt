@@ -11,13 +11,20 @@ package com.celzero.bravedns.tv.ui.firewall
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Http
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NewReleases
@@ -26,17 +33,40 @@ import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.SignalCellular4Bar
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavController
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.celzero.bravedns.R
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.tv.ui.common.SettingSectionHeader
 import com.celzero.bravedns.tv.ui.common.SettingToggleRow
+import com.celzero.bravedns.tv.ui.common.Surface
 import com.celzero.bravedns.tv.ui.common.TvScreenScaffold
 import com.celzero.bravedns.tv.ui.common.rememberAsImmutableState
+import com.celzero.bravedns.tv.ui.nav.TvDestination
+import com.celzero.bravedns.tv.ui.theme.TvColors
+import com.celzero.bravedns.tv.ui.theme.TvShapes
 import com.celzero.bravedns.tv.ui.theme.TvSpacing
-import kotlinx.coroutines.CoroutineScope
+import com.celzero.bravedns.tv.ui.theme.TvSurfaceStyles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -44,33 +74,39 @@ import org.koin.compose.koinInject
 /**
  * Firewall destination — universal-firewall toggles.
  *
- * Mirrors the phone's
- * [com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity]
- * screen, dropping the toggles that are either unsupported on TV
- * (background-mode requires the accessibility-service shim, which
- * Leanback devices generally don't expose) or have always been
- * commented out upstream (filterIpv4inIpv6).
- *
- * Each row writes directly through [PersistentState] setters — those
- * are the same code paths the phone screen uses, and they each call
- * `setUniversalRulesCount()` internally, which keeps the rule-count
- * badge in the title in sync via [PersistentState.universalRulesCount]
- * LiveData.
- *
- * State reads route through [rememberAsImmutableState] to dodge the
- * mutate-in-place LiveData / Compose identity bug documented for
- * upstream's manager singletons.
- *
- * Per-app firewall rules and custom domain/IP rules live under the
- * Apps destination — adding their entry points to this screen is a
- * Phase E/J task.
+ * Mirrors [com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity].
  */
 @Composable
-fun FirewallScreen() {
+fun FirewallScreen(navController: NavController? = null) {
     val persistentState = koinInject<PersistentState>()
-    // background scope — PersistentState setters write to shared prefs,
-    // which is cheap but technically off-thread by convention upstream.
-    val ioScope = remember { CoroutineScope(Dispatchers.IO) }
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var udpBlocked by remember { mutableStateOf(persistentState.getUdpBlocked()) }
+    var blockHttp by remember { mutableStateOf(persistentState.getBlockHttpConnections()) }
+    var blockMetered by remember { mutableStateOf(persistentState.getBlockMeteredConnections()) }
+    var blockUnknown by remember { mutableStateOf(persistentState.getBlockUnknownConnections()) }
+    var disallowDnsBypass by remember { mutableStateOf(persistentState.getDisallowDnsBypass()) }
+    var blockWhenLocked by remember { mutableStateOf(persistentState.getBlockWhenDeviceLocked()) }
+    var blockNewlyInstalled by remember { mutableStateOf(persistentState.getBlockNewlyInstalledApp()) }
+    var universalLockdown by remember { mutableStateOf(persistentState.getUniversalLockdown()) }
+
+    DisposableEffect(lifecycleOwner, persistentState) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                udpBlocked = persistentState.getUdpBlocked()
+                blockHttp = persistentState.getBlockHttpConnections()
+                blockMetered = persistentState.getBlockMeteredConnections()
+                blockUnknown = persistentState.getBlockUnknownConnections()
+                disallowDnsBypass = persistentState.getDisallowDnsBypass()
+                blockWhenLocked = persistentState.getBlockWhenDeviceLocked()
+                blockNewlyInstalled = persistentState.getBlockNewlyInstalledApp()
+                universalLockdown = persistentState.getUniversalLockdown()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val rulesCount by rememberAsImmutableState(
         persistentState.universalRulesCount,
@@ -78,11 +114,11 @@ fun FirewallScreen() {
     ) { it ?: 0 }
 
     TvScreenScaffold(
-        title = "Firewall",
+        title = stringResource(R.string.firewall_mode_info_title),
         subtitle = if (rulesCount > 0) {
-            "Universal rules apply to every app. $rulesCount active."
+            stringResource(R.string.tv_fw_subtitle_active_fmt, rulesCount)
         } else {
-            "Universal rules apply to every app. None active yet."
+            stringResource(R.string.tv_fw_subtitle_none)
         },
     ) {
         Column(
@@ -91,90 +127,186 @@ fun FirewallScreen() {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            SettingSectionHeader("Connection types")
+            if (navController != null) {
+                SettingSectionHeader(stringResource(R.string.tv_fw_section_apps_rules))
+                Spacer(Modifier.height(TvSpacing.RowGap))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.CardGap),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FirewallNavCard(
+                        icon = Icons.Filled.Apps,
+                        title = stringResource(R.string.apps_info_title),
+                        description = stringResource(R.string.tv_firewall_apps_desc),
+                        accent = TvColors.OnSurfaceVariant,
+                        onClick = { navController.navigate(TvDestination.Apps.route) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FirewallNavCard(
+                        icon = Icons.Filled.Gavel,
+                        title = stringResource(R.string.dc_block_heading),
+                        description = stringResource(R.string.tv_firewall_rules_desc),
+                        accent = TvColors.OnSurfaceVariant,
+                        onClick = { navController.navigate(TvDestination.Rules.route) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(TvSpacing.GroupGap))
+            }
+            SettingSectionHeader(stringResource(R.string.tv_fw_section_conn_types))
             SettingToggleRow(
-                title = "Block UDP",
-                description = "Drops all UDP except DNS (port 53). Breaks QUIC, gaming, voice — useful for forcing TCP.",
+                title = stringResource(R.string.bubble_fix_udp),
+                description = stringResource(R.string.univ_firewall_rule_4),
                 leadingIcon = Icons.Filled.Speed,
-                checked = remember { persistentState.getUdpBlocked() },
+                checked = udpBlocked,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setUdpBlocked(next) }
+                    udpBlocked = next
+                    scope.launch(Dispatchers.IO) { persistentState.setUdpBlocked(next) }
                 },
             )
             SettingToggleRow(
-                title = "Block HTTP",
-                description = "Drops plain-text HTTP. Apps fall back to HTTPS or fail.",
+                title = stringResource(R.string.univ_firewall_rule_8),
+                description = stringResource(R.string.tv_fw_block_http_desc),
                 leadingIcon = Icons.Filled.Http,
-                checked = remember { persistentState.getBlockHttpConnections() },
+                checked = blockHttp,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockHttpConnections(next) }
+                    blockHttp = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockHttpConnections(next) }
                 },
             )
             SettingToggleRow(
-                title = "Block metered connections",
-                description = "Stops traffic on cellular / hot-spotted networks. On Android TV this also matches Ethernet flagged metered.",
+                title = stringResource(R.string.fapps_metered_block_dialog_title),
+                description = stringResource(R.string.tv_fw_block_metered_desc),
                 leadingIcon = Icons.Filled.SignalCellular4Bar,
-                checked = remember { persistentState.getBlockMeteredConnections() },
+                checked = blockMetered,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockMeteredConnections(next) }
+                    blockMetered = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockMeteredConnections(next) }
                 },
             )
             SettingToggleRow(
-                title = "Block unknown / unsolicited",
-                description = "Drops connections Rethink can't tie to any installed app (rare on TV but possible with sideloaded services).",
+                title = stringResource(R.string.univ_firewall_rule_3),
+                description = stringResource(R.string.tv_fw_block_unknown_desc),
                 leadingIcon = Icons.AutoMirrored.Filled.HelpOutline,
-                checked = remember { persistentState.getBlockUnknownConnections() },
+                checked = blockUnknown,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockUnknownConnections(next) }
+                    blockUnknown = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockUnknownConnections(next) }
                 },
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("DNS protection")
+            SettingSectionHeader(stringResource(R.string.tour_step_dns_title))
             SettingToggleRow(
-                title = "Disallow DNS bypass",
-                description = "Forces all DNS through Rethink. Apps using hard-coded resolvers (e.g. 8.8.8.8) will fail.",
+                title = stringResource(R.string.univ_firewall_rule_5),
+                description = stringResource(R.string.tv_fw_disallow_dns_bypass_desc),
                 leadingIcon = Icons.Filled.NoEncryption,
-                checked = remember { persistentState.getDisallowDnsBypass() },
+                checked = disallowDnsBypass,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setDisallowDnsBypass(next) }
+                    disallowDnsBypass = next
+                    scope.launch(Dispatchers.IO) { persistentState.setDisallowDnsBypass(next) }
                 },
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("App lifecycle")
+            SettingSectionHeader(stringResource(R.string.tv_fw_section_lifecycle))
             SettingToggleRow(
-                title = "Block when screen is off",
-                description = "Stops all network traffic while the TV display is off / standby.",
+                title = stringResource(R.string.univ_firewall_rule_1),
+                description = stringResource(R.string.tv_fw_block_screen_off_desc),
                 leadingIcon = Icons.Filled.PhonelinkLock,
-                checked = remember { persistentState.getBlockWhenDeviceLocked() },
+                checked = blockWhenLocked,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockWhenDeviceLocked(next) }
+                    blockWhenLocked = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockWhenDeviceLocked(next) }
                 },
             )
             SettingToggleRow(
-                title = "Block newly installed apps",
-                description = "Any app sideloaded after this toggle is enabled starts in the firewalled state.",
+                title = stringResource(R.string.univ_firewall_rule_6),
+                description = stringResource(R.string.tv_fw_block_new_apps_desc),
                 leadingIcon = Icons.Filled.NewReleases,
-                checked = remember { persistentState.getBlockNewlyInstalledApp() },
+                checked = blockNewlyInstalled,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setBlockNewlyInstalledApp(next) }
+                    blockNewlyInstalled = next
+                    scope.launch(Dispatchers.IO) { persistentState.setBlockNewlyInstalledApp(next) }
                 },
             )
 
             Spacer(Modifier.height(TvSpacing.GroupGap))
-            SettingSectionHeader("Lockdown")
+            SettingSectionHeader(stringResource(R.string.firewall_rule_global_lockdown))
             SettingToggleRow(
-                title = "Universal lockdown",
-                description = "Drops every connection except DNS to Rethink. Use as an emergency kill-switch.",
+                title = stringResource(R.string.bubble_fix_lockdown),
+                description = stringResource(R.string.univ_firewall_rule_10),
                 leadingIcon = Icons.Filled.Lock,
-                checked = remember { persistentState.getUniversalLockdown() },
+                checked = universalLockdown,
                 onCheckedChange = { next ->
-                    ioScope.launch { persistentState.setUniversalLockdown(next) }
+                    universalLockdown = next
+                    scope.launch(Dispatchers.IO) { persistentState.setUniversalLockdown(next) }
                 },
             )
 
             Spacer(Modifier.height(TvSpacing.SectionGap))
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun FirewallNavCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = TvSurfaceStyles.interactiveShape(shape = TvShapes.Medium),
+        colors = TvSurfaceStyles.rowColors(
+            container = TvColors.SurfaceContainer,
+            content = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = TvSurfaceStyles.interactiveBorder(shape = TvShapes.Medium),
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(TvSpacing.CardGap))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(TvSpacing.RowGap))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

@@ -194,7 +194,7 @@ class SummaryStatisticsFragment : Fragment(R.layout.fragment_summary_statistics)
                 )
             mb.iconTint =
                 ColorStateList.valueOf(
-                    UIUtils.fetchColor(requireContext(), R.attr.homeScreenHeaderTextColor)
+                    UIUtils.fetchColor(requireContext(), R.attr.invertedPrimaryTextColor)
                 )
         } else {
             mb.backgroundTintList =
@@ -522,7 +522,7 @@ class SummaryStatisticsFragment : Fragment(R.layout.fragment_summary_statistics)
             ColorStateList.valueOf(
                 UIUtils.fetchToggleBtnColors(requireContext(), R.color.accentGood)
             )
-        mb.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.homeScreenHeaderTextColor))
+        mb.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(mb: MaterialButton) {

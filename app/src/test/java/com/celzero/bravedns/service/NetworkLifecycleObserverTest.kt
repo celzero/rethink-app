@@ -399,6 +399,23 @@ class NetworkLifecycleObserverTest {
     }
 
     @Test
+    fun `wifi onAvailable handles SecurityException from getNetworkCapabilities without crashing`() {
+        val list = captureCallbacks()
+        val observer = newObserver()
+        assertTrue(observer.start())
+        val network = mockNetwork(102L)
+        val wifiCallback = list[0]
+        every { cm.getNetworkCapabilities(network) } throws
+            SecurityException("Package android does not belong to 10311")
+
+        wifiCallback.onAvailable(network)
+
+        verify(exactly = 1) {
+            listener.onNetworkEvent(network, NetworkLifecycleObserver.EventType.NETWORK_ADDED, null)
+        }
+    }
+
+    @Test
     fun `event type enum exposes the four lifecycle events`() {
         val values = NetworkLifecycleObserver.EventType.values().map { it.name }.toSet()
         val expected = setOf("NETWORK_ADDED", "NETWORK_LOST", "CAPABILITY_CHANGE", "LINK_PROPERTY_CHANGE")

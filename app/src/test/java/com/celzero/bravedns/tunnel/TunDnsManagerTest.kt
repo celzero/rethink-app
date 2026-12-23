@@ -112,6 +112,7 @@ class TunDnsManagerTest {
         // by shadow or mockkConstructor); substitute a relaxed mock so production's dnsOptsFactory()
         // returns a safe object whose getters yield "" (matching the assertEquals("", ...) asserts).
         TunDnsManager.setDnsOptsFactoryForTest { mockk(relaxed = true) }
+        TunDnsManager.clearTrackedDnsFilterReasons()
         TunFirewallManager.setRethinkUidForTest(rethinkUid)
         mockkObject(FirewallManager)
         mockkObject(IpRulesManager)
@@ -121,6 +122,7 @@ class TunDnsManagerTest {
         mockkObject(DomainRulesManager)
         mockkObject(WireguardManager)
         mockkObject(RpnProxyManager)
+        mockkObject(com.celzero.bravedns.service.ProxyManager)
 
         every { Utilities.isAtleastR() } returns true
         every { Utilities.isMissingOrInvalidUid(any()) } answers { it.invocation.args[0] as Int == INVALID_UID }
@@ -129,6 +131,10 @@ class TunDnsManagerTest {
         every { DomainRulesManager.isDomainTrusted(any()) } returns false
         every { WireguardManager.getOneWireGuardProxyId() } returns null
         every { RpnProxyManager.isRpnActive() } returns false
+        every { com.celzero.bravedns.service.ProxyManager.getProxyIdsForApp(any()) } returns emptySet()
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaSocks5(any()) } returns false
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaHttp(any()) } returns false
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaOrbot(any()) } returns false
         every { persistentState.routeRethinkInRethink } returns false
         coEvery { FirewallManager.isTempAllowed(any()) } returns false
         coEvery { FirewallManager.connectionStatus(any()) } returns FirewallManager.ConnectionStatus.ALLOW
@@ -147,6 +153,7 @@ class TunDnsManagerTest {
         unmockkObject(DomainRulesManager)
         unmockkObject(WireguardManager)
         unmockkObject(RpnProxyManager)
+        unmockkObject(com.celzero.bravedns.service.ProxyManager)
     }
 
     // region handleOnResponse tests
@@ -975,17 +982,26 @@ class TunDnsManagerTest {
     private fun createQueryParams(
         isCaptivePortal: Boolean,
         uidStr: String = "10123",
-        qtype: Long = 1L
+        qtype: Long = 1L,
+        origin: String = Backend.OriginInternal,
+        fqdn: String = "example.com",
+        isIfaceCellular: Boolean = false,
+        fid: String = "",
+        isWifiActive: Boolean = !isIfaceCellular,
+        hasActiveNetwork: Boolean = true
     ): TunDnsManager.DnsParams {
         return TunDnsManager.DnsParams(
-            origin = Backend.OriginInternal,
+            origin = origin,
             uidStr = uidStr,
-            fqdn = "example.com",
+            fqdn = fqdn,
             qtype = qtype,
             isLockdown = false,
             ssid = null,
-            isIfaceCellular = false,
-            isCaptivePortal = isCaptivePortal
+            isIfaceCellular = isIfaceCellular,
+            isCaptivePortal = isCaptivePortal,
+            fid = fid,
+            isWifiActive = isWifiActive,
+            hasActiveNetwork = hasActiveNetwork
         )
     }
 
@@ -1141,6 +1157,263 @@ class TunDnsManagerTest {
         assertTrue(decision.noblock)
     }
 
+    @Test
+    fun `decideQuery - global proxy lockdown with splitDns allows SOCKS5-routed app via preferred transport`() = runTest {
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns true
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.proxyDns } returns true
+        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+        every { appConfig.isCustomSocks5Enabled() } returns true
+        every { com.celzero.bravedns.service.ProxyManager.isAppRoutedViaSocks5(10123) } returns true
+
+        val decision = TunDnsManager.decideQuery(createQueryParams(isCaptivePortal = false))
+
+        assertEquals(Backend.Preferred, decision.tid.first)
+    }
+
+    @Test
+    fun `decideQuery - global proxy lockdown with splitDns blocks unproxied app`() = runTest {
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns true
+        every { persistentState.wgGlobalLockdown } returns true
+        coEvery { WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+
+        val decision = TunDnsManager.decideQuery(createQueryParams(isCaptivePortal = false))
+
+        assertEquals(Backend.BlockAll, decision.tid.first)
+    }
+
+    @Test
+    fun `handleOnQuery - combines app-specific WG, SOCKS5, and catch-all HTTP proxy IDs when proxyDns enabled`() = runTest {
+        // Use real ShadowDNSOpts-backed DNSOpts so tidcsv/pid properties are stored
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.proxyDns } returns true
+        every { persistentState.enableDnsCache } returns false
+        every { persistentState.wgGlobalLockdown } returns false
+        coEvery { FirewallManager.getPackageNameByUid(10123) } returns "com.example.browser"
+        every { com.celzero.bravedns.service.ProxyManager.getProxyIdsForApp(10123) } returns
+            setOf("wg1", com.celzero.bravedns.service.ProxyManager.ID_S5_BASE)
+        every { WireguardManager.oneWireGuardEnabled() } returns false
+        every { WireguardManager.isAnyProxyLockdown(any()) } returns false
+        coEvery {
+            WireguardManager.getAllPossibleConfigIdsForApp(10123, any(), any(), any(), any(), any(), any(), any(), any())
+        } returns listOf("wg1", "wg2") // wg1 = app-specific, wg2 = catch-all
+        every { appConfig.isCustomSocks5Enabled() } returns true
+        every { appConfig.isCustomSocks5AllApps() } returns false
+        coEvery { appConfig.getSocks5ProxyDetails() } returns null
+        every { appConfig.isCustomHttpProxyEnabled() } returns true
+        every { appConfig.isCustomHttpAllApps() } returns true
+        coEvery { appConfig.getHttpProxyDetails() } returns null
+        every { appConfig.isOrbotProxyEnabled() } returns false
+        every { appConfig.isDnsProxyActive() } returns false
+
+        val opts = TunDnsManager.handleOnQuery(createQueryParams(isCaptivePortal = false))
+
+        assertEquals("Preferred:wg1:S5:wg2:HTTP:Base", opts.tidcsv)
+    }
+
+    @Test
+    fun `repro log 9f63995bcee65e88 - bypass dns-firewall app blocked by RPN lockdown records RULE17 blockedReason`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns true
+        every { persistentState.wgGlobalLockdown } returns false
+        every { persistentState.proxyDns } returns true
+        every { persistentState.enableDnsCache } returns false
+        every { RpnProxyManager.isRpnActive() } returns true
+        coEvery {
+            RpnProxyManager.getAllPossibleConfigIdsForApp(10238, any(), any(), any(), any(), any(), any(), any())
+        } returns listOf(Backend.Block)
+        coEvery {
+            WireguardManager.getAllPossibleConfigIdsForApp(10238, any(), any(), any(), any(), any(), any(), any(), any())
+        } returns emptyList()
+        val status = mockk<FirewallManager.FirewallStatus>(relaxed = true)
+        every { status.bypassDnsFirewall() } returns true
+        coEvery { FirewallManager.appStatus(10238) } returns status
+
+        val opts = TunDnsManager.handleOnQuery(
+            createQueryParams(
+                isCaptivePortal = false,
+                uidStr = "10238",
+                origin = "tunnel",
+                fqdn = "b67f7794189c.edge.sdk.awswaf.com",
+                isIfaceCellular = true,
+                fid = "9f63995bcee65e88",
+                isWifiActive = false,
+                hasActiveNetwork = true
+            )
+        )
+
+        assertTrue(opts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE17.id, TunDnsManager.consumeDnsFilterReason("9f63995bcee65e88"))
+    }
+
+    @Test
+    fun `repro Issue 1 - global proxy lockdown in onQuery records RULE17 blockedReason`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns true
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.enableDnsCache } returns false
+        every { RpnProxyManager.isRpnActive() } returns false
+        coEvery {
+            WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns emptyList()
+
+        val opts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, fid = "fid-global-lockdown")
+        )
+
+        assertTrue(opts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE17.id, TunDnsManager.consumeDnsFilterReason("fid-global-lockdown"))
+    }
+
+    @Test
+    fun `repro Issue 1 - onQuery firewall blocks record exact FirewallRuleset id (RULE1, RULE2E, RULE2H, RULE5)`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.enableDnsCache } returns false
+        every { persistentState.wgGlobalLockdown } returns false
+
+        val blockedConn = mockk<FirewallManager.ConnectionStatus>(relaxed = true)
+        every { blockedConn.blocked() } returns true
+        coEvery { FirewallManager.connectionStatus(10123) } returns blockedConn
+        val rule1Opts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, fid = "fid-rule1")
+        )
+        assertTrue(rule1Opts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE1.id, TunDnsManager.consumeDnsFilterReason("fid-rule1"))
+
+        coEvery { FirewallManager.connectionStatus(10123) } returns FirewallManager.ConnectionStatus.ALLOW
+        every { DomainRulesManager.getAggregatedDomainRule("blocked-app.example", 10123) } returns
+            Pair(DomainRulesManager.Status.BLOCK, "blocked-app.example")
+        val rule2eOpts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, fqdn = "blocked-app.example", fid = "fid-rule2e")
+        )
+        assertTrue(rule2eOpts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE2E.id, TunDnsManager.consumeDnsFilterReason("fid-rule2e"))
+
+        coEvery { FirewallManager.isAnyAppBypassesDns() } returns false
+        every { DomainRulesManager.getAggregatedDomainRule("blocked-global.example", UID_EVERYBODY) } returns
+            Pair(DomainRulesManager.Status.BLOCK, "blocked-global.example")
+        val rule2hOpts = TunDnsManager.handleOnQuery(
+            createQueryParams(
+                isCaptivePortal = false,
+                uidStr = INVALID_UID.toString(),
+                fqdn = "blocked-global.example",
+                fid = "fid-rule2h"
+            )
+        )
+        assertTrue(rule2hOpts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE2H.id, TunDnsManager.consumeDnsFilterReason("fid-rule2h"))
+
+        every { persistentState.blockDnsForUnknownApp } returns true
+        val smm = createDnsSummary(uid = INVALID_UID.toString())
+        every { smm.fid } returns "fid-rule5-ua"
+        val rule5Opts = TunDnsManager.handleOnUpstreamAnswer(
+            createUpstreamParams(smm = smm, ipcsv = "1.2.3.4", fid = "fid-rule5-ua")
+        )
+        assertEquals(Backend.BlockAll, rule5Opts.tidcsv)
+        assertEquals(FirewallRuleset.RULE5.id, TunDnsManager.consumeDnsFilterReason("fid-rule5-ua"))
+    }
+
+    @Test
+    fun `qtype block in onQuery does not record RULE17 blockedReason`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.enableDnsCache } returns false
+        every { persistentState.wgGlobalLockdown } returns false
+        every { persistentState.getAllowedDnsRecordTypesAsEnum() } returns setOf(ResourceRecordTypes.A)
+
+        val opts = TunDnsManager.handleOnQuery(
+            createQueryParams(
+                isCaptivePortal = false,
+                qtype = ResourceRecordTypes.AAAA.value.toLong(),
+                fid = "fid-qtype-block"
+            )
+        )
+
+        assertTrue(opts.tidcsv.contains(Backend.BlockAll))
+        assertEquals("", TunDnsManager.consumeDnsFilterReason("fid-qtype-block"))
+    }
+
+    @Test
+    fun `global proxy lockdown without splitDns blocked via pidcsv records RULE17 blockedReason`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.splitDns } returns false
+        every { persistentState.enableDnsCache } returns false
+        every { persistentState.wgGlobalLockdown } returns true
+        every { persistentState.proxyDns } returns true
+        every { appConfig.isDnsProxyActive() } returns false
+        every { appConfig.isCustomSocks5Enabled() } returns false
+        every { appConfig.isCustomHttpProxyEnabled() } returns false
+        every { appConfig.isOrbotProxyEnabled() } returns false
+        every { RpnProxyManager.isRpnActive() } returns false
+        coEvery {
+            WireguardManager.getAllPossibleConfigIdsForApp(any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns emptyList()
+
+        val opts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, fid = "fid-nosplit-lockdown")
+        )
+
+        assertTrue(opts.tidcsv.contains(Backend.Block))
+        assertEquals(FirewallRuleset.RULE17.id, TunDnsManager.consumeDnsFilterReason("fid-nosplit-lockdown"))
+    }
+
+    @Test
+    fun `dns mode onQuery blocks record RULE2E and RULE2H blockedReason`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDnsModeDefaults()
+        every { persistentState.enableDnsCache } returns false
+
+        every { DomainRulesManager.getAggregatedDomainRule("app-dns-block.example", 10123) } returns
+            Pair(DomainRulesManager.Status.BLOCK, "app-dns-block.example")
+        val appBlockOpts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, fqdn = "app-dns-block.example", fid = "fid-dns-rule2e")
+        )
+        assertTrue(appBlockOpts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE2E.id, TunDnsManager.consumeDnsFilterReason("fid-dns-rule2e"))
+
+        every { DomainRulesManager.getAggregatedDomainRule("global-dns-block.example", 10123) } returns
+            Pair(DomainRulesManager.Status.NONE, "")
+        every { DomainRulesManager.getAggregatedDomainRule("global-dns-block.example", UID_EVERYBODY) } returns
+            Pair(DomainRulesManager.Status.BLOCK, "global-dns-block.example")
+        val globalBlockOpts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, fqdn = "global-dns-block.example", fid = "fid-dns-rule2h")
+        )
+        assertTrue(globalBlockOpts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE2H.id, TunDnsManager.consumeDnsFilterReason("fid-dns-rule2h"))
+    }
+
+    @Test
+    fun `unknown uid blocked in onQuery records RULE5 blockedReason`() = runTest {
+        TunDnsManager.setDnsOptsFactoryForTest(::DNSOpts)
+        stubDfModeDefaults()
+        every { persistentState.enableDnsCache } returns false
+        every { persistentState.wgGlobalLockdown } returns false
+        coEvery { FirewallManager.isAnyAppBypassesDns() } returns false
+        every { DomainRulesManager.isDomainTrusted(any()) } returns false
+        every { DomainRulesManager.getAggregatedDomainRule(any(), UID_EVERYBODY) } returns
+            Pair(DomainRulesManager.Status.NONE, "")
+
+        // First query with a known uid sets isUidPresentInAnyDnsRequest = true
+        TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, uidStr = "10123", fid = "fid-seed-uid")
+        )
+
+        every { persistentState.getBlockUnknownConnections() } returns true
+        val unknownOpts = TunDnsManager.handleOnQuery(
+            createQueryParams(isCaptivePortal = false, uidStr = INVALID_UID.toString(), fid = "fid-rule5-query")
+        )
+
+        assertTrue(unknownOpts.tidcsv.contains(Backend.BlockAll))
+        assertEquals(FirewallRuleset.RULE5.id, TunDnsManager.consumeDnsFilterReason("fid-rule5-query"))
+    }
+
     // endregion
 
     private fun createUpstreamParams(
@@ -1159,7 +1432,8 @@ class TunDnsManagerTest {
         determineProxyDetails: suspend (ConnTrackerMetaData, Boolean, Boolean) -> Mark = { _, _, _ -> mockk(relaxed = true) },
         onDeviceLocked: (() -> Unit)? = null,
         onAccessibilityFailure: (() -> Unit)? = null,
-        isCaptivePortal: Boolean = false
+        isCaptivePortal: Boolean = false,
+        fid: String = ""
     ): TunDnsManager.UpstreamAnswerParams {
         return TunDnsManager.UpstreamAnswerParams(
             scope = CoroutineScope(SupervisorJob()),
@@ -1178,7 +1452,8 @@ class TunDnsManagerTest {
             determineProxyDetails = determineProxyDetails,
             onDeviceLocked = onDeviceLocked,
             onAccessibilityFailure = onAccessibilityFailure,
-            isCaptivePortal = isCaptivePortal
+            isCaptivePortal = isCaptivePortal,
+            fid = fid
         )
     }
 

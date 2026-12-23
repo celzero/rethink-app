@@ -612,7 +612,7 @@ class RethinkBlocklistFragment :
     private fun selectToggleBtnUi(mb: MaterialButton) {
         mb.backgroundTintList =
             ColorStateList.valueOf(fetchToggleBtnColors(requireContext(), R.color.accentGood))
-        mb.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.homeScreenHeaderTextColor))
+        mb.setTextColor(UIUtils.fetchColor(requireContext(), R.attr.invertedPrimaryTextColor))
     }
 
     private fun unselectToggleBtnUi(mb: MaterialButton) {

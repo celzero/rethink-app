@@ -49,7 +49,8 @@ internal class SubscriptionPurchaseProcessor(
     /** Resolves and, if needed, mints the DID for the server-ack path. */
     private val mintDeviceId: suspend (accountId: String) -> String = { "" },
     private val reconcileCidDid: suspend (accountId: String) -> Unit,
-    private val validatePayloadAndFetchIfRequired: suspend (purchaseDtl: PurchaseDetail) -> PurchaseDetail
+    private val validatePayloadAndFetchIfRequired: suspend (purchaseDtl: PurchaseDetail) -> PurchaseDetail,
+    private val onAckFailed: ((purchase: Purchase, reason: String) -> Unit)? = null
 ) {
 
     companion object {
@@ -218,6 +219,16 @@ internal class SubscriptionPurchaseProcessor(
         )
 
         val purchaseDetail = validatePayloadAndFetchIfRequired(purchaseDtl)
+        if (purchaseDtl.expiryTime > 0L &&
+            purchaseDetail.expiryTime == 0L &&
+            purchaseDetail.payload.isEmpty()
+        ) {
+            logd(
+                mname,
+                "SUBS purchase confirmed expired on server for token=${purchase.purchaseToken.take(8)}; returning null"
+            )
+            return null
+        }
         return purchaseDetail
     }
 
@@ -316,25 +327,31 @@ internal class SubscriptionPurchaseProcessor(
             } else {
                 Pair(true, purchase.developerPayload)
             }
-            val pd = buildPurchaseDetail(purchase) ?: return
-            val pdWithPayload = pd.copy(
-                payload = if (ackOk && developerPayload.isNotEmpty()) developerPayload
-                else pd.payload
-            )
-
-            if (ackOk) {
-                logd(mname, "SUBS token=${purchase.purchaseToken.take(8)} server ack succeeded")
-                // paymentSuccessful -> handlePaymentSuccessful handles the full DB
-                // upsert, state-machine transition to Active, and RPN activation.
-                // Skip completePurchase to prevent a redundant DB write + the
-                // transient PurchasePending state between the two calls.
-                subscriptionStateMachine.paymentSuccessful(pdWithPayload)
-            } else {
+            if (!ackOk) {
                 loge(mname, "SUBS token=${purchase.purchaseToken.take(8)} server ack failed, payload: $developerPayload")
-                subscriptionStateMachine.serverAckFailed(
+                val transitioned = subscriptionStateMachine.serverAckFailed(
                     "Server acknowledgement failed: $developerPayload"
                 )
+                if (!transitioned) {
+                    try {
+                        onAckFailed?.invoke(purchase, developerPayload)
+                    } catch (e: Exception) {
+                        loge(mname, "onAckFailed callback failed (non-fatal): ${e.message}", e)
+                    }
+                }
+                return
             }
+            val pd = buildPurchaseDetail(purchase) ?: return
+            val pdWithPayload = pd.copy(
+                payload = if (developerPayload.isNotEmpty()) developerPayload
+                else pd.payload
+            )
+            logd(mname, "SUBS token=${purchase.purchaseToken.take(8)} server ack succeeded")
+            // paymentSuccessful -> handlePaymentSuccessful handles the full DB
+            // upsert, state-machine transition to Active, and RPN activation.
+            // Skip completePurchase to prevent a redundant DB write + the
+            // transient PurchasePending state between the two calls.
+            subscriptionStateMachine.paymentSuccessful(pdWithPayload)
         } catch (e: Exception) {
             loge(mname, "error acknowledging SUBS: ${e.message}", e)
             safeNotifyFailed("SUBS acknowledgement error: ${e.message}", null)

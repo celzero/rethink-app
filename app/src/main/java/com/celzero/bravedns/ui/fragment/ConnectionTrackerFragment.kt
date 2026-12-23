@@ -77,6 +77,7 @@ class ConnectionTrackerFragment :
 
     private var fromWireGuardScreen: Boolean = false
     private var fromRpnScreen: Boolean = false
+    private var fromProxyScreen: Boolean = false
     private var fromUniversalFirewallScreen: Boolean = false
 
     companion object {
@@ -107,6 +108,7 @@ class ConnectionTrackerFragment :
             fromUniversalFirewallScreen = query.contains(UniversalFirewallSettingsActivity.RULES_SEARCH_ID)
             fromWireGuardScreen = query.contains(NetworkLogsActivity.RULES_SEARCH_ID_WIREGUARD)
             fromRpnScreen = query.contains(NetworkLogsActivity.RULES_SEARCH_ID_RPN)
+            fromProxyScreen = query.contains(NetworkLogsActivity.RULES_SEARCH_ID_PROXY)
             if (fromUniversalFirewallScreen) {
                 val rule = query.split(UniversalFirewallSettingsActivity.RULES_SEARCH_ID)[1]
                 filterCategories.add(rule)
@@ -124,6 +126,12 @@ class ConnectionTrackerFragment :
                 filterQuery = rule
                 filterType = TopLevelFilter.ALL
                 viewModel.setFilter(filterQuery, filterCategories, filterType)
+                hideSearchLayout()
+            } else if (fromProxyScreen) {
+                val proxyId = query.substringAfter(NetworkLogsActivity.RULES_SEARCH_ID_PROXY)
+                filterQuery = proxyId
+                filterType = TopLevelFilter.ALL
+                viewModel.setProxyFilter(proxyId)
                 hideSearchLayout()
             } else {
                 b.connectionSearch.setQuery(query, true)
@@ -144,7 +152,7 @@ class ConnectionTrackerFragment :
 
         b.connectionListLogsDisabledTv.visibility = View.GONE
 
-        if (fromWireGuardScreen || fromUniversalFirewallScreen) {
+        if (fromWireGuardScreen || fromUniversalFirewallScreen || fromRpnScreen || fromProxyScreen) {
             hideSearchLayout()
         } else {
             b.connectionCardViewTop.visibility = View.VISIBLE
@@ -171,9 +179,12 @@ class ConnectionTrackerFragment :
     private fun setupRecyclerView() {
         b.recyclerConnection.setHasFixedSize(true)
         b.recyclerConnection.setItemViewCacheSize(6)
-        layoutManager = LinearLayoutManager(requireContext())
-        layoutManager?.isItemPrefetchEnabled = true
+        layoutManager = LinearLayoutManager(requireContext()).apply {
+            isItemPrefetchEnabled = true
+        }
         b.recyclerConnection.layoutManager = layoutManager
+        b.recyclerConnection.itemAnimator = null
+        b.recyclerConnection.layoutAnimation = null
 
         if (MERGE_RETHINK_LOGS) {
             setupMergedRecyclerView()
@@ -181,7 +192,6 @@ class ConnectionTrackerFragment :
             setupConnectionTrackerRecyclerView()
         }
 
-        b.recyclerConnection.layoutAnimation = null
         setupRecyclerScrollListener()
     }
 
@@ -207,7 +217,7 @@ class ConnectionTrackerFragment :
             }
 
             if (loadState.append.endOfPaginationReached && isEmpty) {
-                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen) {
+                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen || fromProxyScreen) {
                     b.connectionListLogsDisabledTv.text = getString(R.string.ada_ip_no_connection)
                     b.connectionListLogsDisabledTv.visibility = View.VISIBLE
                     b.connectionCardViewTop.visibility = View.GONE
@@ -220,7 +230,7 @@ class ConnectionTrackerFragment :
             } else {
                 b.connectionListLogsDisabledTv.visibility = View.GONE
                 if (!b.recyclerConnection.isVisible) b.recyclerConnection.visibility = View.VISIBLE
-                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen) {
+                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen || fromProxyScreen) {
                     b.connectionCardViewTop.visibility = View.GONE
                 } else {
                     b.connectionCardViewTop.visibility = View.VISIBLE
@@ -263,7 +273,7 @@ class ConnectionTrackerFragment :
             }
 
             if (loadState.append.endOfPaginationReached && isEmpty) {
-                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen) {
+                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen || fromProxyScreen) {
                     b.connectionListLogsDisabledTv.text = getString(R.string.ada_ip_no_connection)
                     b.connectionListLogsDisabledTv.visibility = View.VISIBLE
                     b.connectionCardViewTop.visibility = View.GONE
@@ -275,7 +285,7 @@ class ConnectionTrackerFragment :
             } else {
                 b.connectionListLogsDisabledTv.visibility = View.GONE
                 if (!b.recyclerConnection.isVisible) b.recyclerConnection.visibility = View.VISIBLE
-                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen) {
+                if (fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen || fromProxyScreen) {
                     b.connectionCardViewTop.visibility = View.GONE
                 } else {
                     b.connectionCardViewTop.visibility = View.VISIBLE

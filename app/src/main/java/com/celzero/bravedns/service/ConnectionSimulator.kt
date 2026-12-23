@@ -24,6 +24,9 @@ import com.celzero.bravedns.tunnel.TunDnsManager
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.TransportIdDecoder
 import com.celzero.bravedns.util.Utilities.isAtleastP
+import com.celzero.bravedns.util.safeActiveNetwork
+import com.celzero.bravedns.util.safeGetNetworkCapabilities
+import com.celzero.bravedns.util.safeIsActiveNetworkMetered
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.DNSSummary
 import com.celzero.firestack.intra.Mark
@@ -136,7 +139,7 @@ object ConnectionSimulator : KoinComponent {
                 connectivityManager = cm2,
                 accessibilityServiceFunctional = false,
                 isSpecialApp = { u -> TunFlowManager.isSpecialApp(u) },
-                isConnectionMetered = { _ -> cm2.isActiveNetworkMetered },
+                isConnectionMetered = { _ -> cm2.safeIsActiveNetworkMetered() },
                 determineProxyDetails = { _, _, _ -> Mark() },
                 onDeviceLocked = null,
                 onAccessibilityFailure = null,
@@ -240,7 +243,7 @@ object ConnectionSimulator : KoinComponent {
             add("Prevent DNS leaks: ${appConfig.preventDnsLeaks()}, Proxy DNS: ${persistentState.proxyDns}")
             add("WireGuard global lockdown: ${persistentState.wgGlobalLockdown}")
             add("VPN: ${if (VpnController.hasTunnel()) "on" else "off"}, paused: $isPaused, lockdown: $isLockdown, captive portal: $isCaptivePortal")
-            add("Network: ${if (isCellular) "cellular" else "non-cellular"}, metered: ${cm.isActiveNetworkMetered}")
+            add("Network: ${if (isCellular) "cellular" else "non-cellular"}, metered: ${cm.safeIsActiveNetworkMetered()}")
             add("Universal firewall: metered-block ${persistentState.getBlockMeteredConnections()}, lockdown ${persistentState.getUniversalLockdown()}, http-block ${persistentState.getBlockHttpConnections()}, udp-block ${persistentState.getUdpBlocked()}, bg-block ${persistentState.getBlockAppWhenBackground()}, block-unknown ${persistentState.getBlockUnknownConnections()}, block-new-apps ${persistentState.getBlockNewlyInstalledApp()}")
         }
     }
@@ -257,14 +260,14 @@ object ConnectionSimulator : KoinComponent {
 
     private fun isCaptivePortal(cm: ConnectivityManager): Boolean {
         if (!isAtleastP()) return false
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
+        val active = cm.safeActiveNetwork() ?: return false
+        val caps = cm.safeGetNetworkCapabilities(active) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
     }
 
     private fun isActiveNetworkCellular(cm: ConnectivityManager): Boolean {
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
+        val active = cm.safeActiveNetwork() ?: return false
+        val caps = cm.safeGetNetworkCapabilities(active) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 }

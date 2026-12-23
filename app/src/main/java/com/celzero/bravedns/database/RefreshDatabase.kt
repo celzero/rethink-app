@@ -49,10 +49,10 @@ import com.celzero.bravedns.service.ProxyManager
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.ui.NotificationHandlerActivity
-import com.celzero.bravedns.ui.activity.AppLockActivity
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
+import com.celzero.bravedns.util.InstalledAppsPermission
 import com.celzero.bravedns.util.PlayStoreCategory
 import com.celzero.bravedns.util.UIUtils
 import com.celzero.bravedns.util.Utilities
@@ -66,6 +66,7 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -76,6 +77,7 @@ internal constructor(
     private val connTrackerRepository: ConnectionTrackerRepository,
     private val dnsLogRepository: DnsLogRepository,
     private val rethinkLogRepository: RethinkLogRepository,
+    private val remoteServiceLogRepository: RemoteServiceLogRepository,
     private val persistentState: PersistentState,
     private val eventLogger: EventLogger
 ) {
@@ -99,6 +101,8 @@ internal constructor(
 
     private val randomNotifId: Random = Random
     private val actions: Channel<Action> = Channel(Channel.RENDEZVOUS)
+
+    val isPackageQueryRestricted = MutableStateFlow(false)
 
     data class Action(val action: Int, val uid: Int = NOBODY, val cb: suspend () -> Unit = {})
 
@@ -198,6 +202,20 @@ internal constructor(
                     installedApps.add(FirewallManager.AppInfoTuple(appInfo.uid, it.packageName))
                 }
             }
+            val queryRestricted =
+                InstalledAppsPermission.isPackageQueryRestricted(ctx, installedPackages)
+            isPackageQueryRestricted.value = queryRestricted
+            if (queryRestricted) {
+                Logger.w(
+                    LOG_TAG_APP_DB,
+                    "oem GET_INSTALLED_APPS permission restricted; skipping tombstone/delete of tracked apps"
+                )
+                logEvent(
+                    Severity.MEDIUM,
+                    "app refresh restricted",
+                    "GET_INSTALLED_APPS restricted; installed=${installedApps.size}, tracked=${trackedApps.size}"
+                )
+            }
             if (trackedApps.size != installedApps.size) {
                 logEvent(Severity.LOW, "app refresh", "installed apps: ${installedApps.size}, tracked apps: ${trackedApps.size}, restore? ${action == ACTION_REFRESH_RESTORE}")
             }
@@ -208,9 +226,25 @@ internal constructor(
             val packagesToAdd =
                 findPackagesToAdd(trackedApps, installedApps)
             val probableTombstonePkgs =
-                findPackagesToTombstone(trackedApps, installedApps, action != ACTION_REFRESH_RESTORE && canTombstone)
+                if (queryRestricted) {
+                    emptySet()
+                } else {
+                    findPackagesToTombstone(
+                        trackedApps,
+                        installedApps,
+                        action != ACTION_REFRESH_RESTORE && canTombstone
+                    )
+                }
             val packagesToDelete =
-                findPackagesToDelete(trackedApps, installedApps, action == ACTION_REFRESH_RESTORE || !canTombstone)
+                if (queryRestricted) {
+                    emptySet()
+                } else {
+                    findPackagesToDelete(
+                        trackedApps,
+                        installedApps,
+                        action == ACTION_REFRESH_RESTORE || !canTombstone
+                    )
+                }
             // remove packages from delete list which are part of the probable tombstone
             val packagesToTombstone = probableTombstonePkgs.filter {
                 !packagesToDelete.map { x -> x.packageName }.contains(it.packageName)
@@ -228,10 +262,16 @@ internal constructor(
                 LOG_TAG_APP_DB,
                 "sizes: rmv: ${packagesToDelete.size}; add: ${packagesToAdd.size}; update: ${packagesToUpdate.size}, tombstone: ${packagesToTombstone.size}, action: $action, tombstoneEnabled? $canTombstone"
             )
-            tombstonePackages(packagesToTombstone, action == ACTION_REFRESH_RESTORE || !canTombstone)
-            deletePackages(packagesToDelete, action == ACTION_REFRESH_RESTORE)
+            val keptUids =
+                trackedApps
+                    .asSequence()
+                    .filter { it !in packagesToDelete && it !in packagesToTombstone }
+                    .map { it.uid }
+                    .toSet()
+            tombstonePackages(packagesToTombstone, action == ACTION_REFRESH_RESTORE || !canTombstone, keptUids)
+            deletePackages(packagesToDelete, action == ACTION_REFRESH_RESTORE, keptUids)
+            updateExistingPackagesIfNeeded(packagesToUpdate) // updated before addMissingPackages so vacated UIDs are freed
             addMissingPackages(packagesToAdd)
-            updateExistingPackagesIfNeeded(packagesToUpdate) // updated only for restore
             refreshNonApps(trackedApps, installedApps)
             // must be called after updateExistingPackagesIfNeeded
             // packages to add and delete are calculated based on proxy mapping
@@ -315,7 +355,8 @@ internal constructor(
 
     private suspend fun tombstonePackages(
         packagesToTombstone: Set<FirewallManager.AppInfoTuple>,
-        skipTombstone: Boolean
+        skipTombstone: Boolean,
+        keptUids: Set<Int> = emptySet()
     ) {
         if (skipTombstone) {
             // if restore, then no need to tombstone the app, delete should take care of it
@@ -333,11 +374,15 @@ internal constructor(
                     Logger.w(LOG_TAG_APP_DB, "tombstone app: ${it.packageName}, uid: ${it.uid}, ts: ${appInfo.tombstoneTs} is already tombstoned, no-op")
                     return@forEach
                 }
-                // mark the app as tombstone, only appInfo will be updated with tombstone ts
-                // all other rules will be updated with new uid (-1 * uid)
-                IpRulesManager.tombstoneRulesByUid(it.uid)
-                DomainRulesManager.tombstoneRulesByUid(it.uid)
-                ProxyManager.tombstoneApp(it.uid)
+                // mark the app as tombstone; preserve shared-UID rules/mappings if another
+                // package with the same UID remains installed
+                if (it.uid !in keptUids) {
+                    IpRulesManager.tombstoneRulesByUid(it.uid)
+                    DomainRulesManager.tombstoneRulesByUid(it.uid)
+                    ProxyManager.tombstoneApp(it.uid)
+                } else {
+                    Logger.i(LOG_TAG_APP_DB, "tombstonePackages: skipping shared-UID rule/proxy tombstone for ${it.packageName}, uid: ${it.uid}")
+                }
                 FirewallManager.tombstoneApp(it.uid, it.packageName, currentTime)
                 Logger.i(
                     LOG_TAG_APP_DB,
@@ -347,7 +392,11 @@ internal constructor(
         }
     }
 
-    private suspend fun deletePackages(packagesToDelete: Set<FirewallManager.AppInfoTuple>, restore: Boolean) {
+    private suspend fun deletePackages(
+        packagesToDelete: Set<FirewallManager.AppInfoTuple>,
+        restore: Boolean,
+        keptUids: Set<Int> = emptySet()
+    ) {
         // decide whether the app need to be deleted or just need to be tombstoned
         // if tombstone then just update the tombstoneTs to current time and return
         // in case if the app is already tombstoned and the tombstoneTs is expired then delete it
@@ -361,9 +410,12 @@ internal constructor(
                 // or if restore is true or tombstone is disabled
                 val canDelete = !persistentState.tombstoneApps || restore || (appInfo.tombstoneTs > 0L && currentTime - appInfo.tombstoneTs > TOMBSTONE_EXPIRY_TIME_MS)
                 if (canDelete && it.uid != Constants.UID_EVERYBODY) {
-                    // remove all the rules related to the packages
-                    IpRulesManager.deleteRulesByUid(it.uid)
-                    DomainRulesManager.deleteRulesByUid(it.uid)
+                    // Only remove per-UID IP/domain rules when no remaining tracked package
+                    // shares this UID (protects sharedUserId packages on restore/uninstall).
+                    if (it.uid !in keptUids) {
+                        IpRulesManager.deleteRulesByUid(it.uid)
+                        DomainRulesManager.deleteRulesByUid(it.uid)
+                    }
                     ProxyManager.deleteApp(it.uid, it.packageName)
                     deletePackage(it.uid, it.packageName)
                     Logger.i(
@@ -915,7 +967,7 @@ internal constructor(
             return
         }
 
-        val intent = Intent(ctx, AppLockActivity::class.java)
+        val intent = Utilities.getMainActivityIntent(ctx)
         val nm = ctx.getSystemService(VpnService.NOTIFICATION_SERVICE) as NotificationManager
         val pendingIntent =
             getActivityPendingIntent(
@@ -1110,6 +1162,7 @@ internal constructor(
         dnsLogRepository.purgeDnsLogsByDate(date)
         connTrackerRepository.purgeLogsByDate(date)
         rethinkLogRepository.purgeLogsByDate(date)
+        remoteServiceLogRepository.purgeLogsByDate(date)
     }
 
     private suspend fun logEvent(severity: Severity, msg: String, details: String) {
