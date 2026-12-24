@@ -18,6 +18,14 @@ class RpnSelectionState(context: Context) {
     var focusSearchRequest by mutableStateOf(0)
     var onHeatmapTap: (Float, Float) -> Unit = { _, _ -> }
     val avatarRow = RpnControlState()
+    val emptySelectionActionBtn = RpnControlState().apply { isVisible = false }
+    fun updateSelection(hasSelection: Boolean, loading: Boolean, expired: Boolean, stopped: Boolean) {
+        rvSelectedServers.isVisible = hasSelection
+        emptySelectionCard.isVisible = (!hasSelection || expired) && !loading
+        emptySelectionCard.alpha = if (stopped && !expired) 0.5f else 1f
+        emptySelectionActionBtn.isVisible = expired
+    }
+
     val emptySelectionCard = RpnControlState()
     val errorHint = RpnControlState() .apply { text = context.getString(R.string.server_selection_error_hint); alpha = 0.8f ; setTextColor(com.celzero.bravedns.util.UIUtils.fetchColor(context, R.attr.primaryLightColorText)); textSizeSp = 14f }
     val errorIllustration = RpnControlState() .apply { contentDescription = context.getString(R.string.server_selection_error_title); setImageResource(R.drawable.dolphin_sad_1) }

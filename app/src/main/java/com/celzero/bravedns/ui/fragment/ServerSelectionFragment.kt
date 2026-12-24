@@ -491,6 +491,7 @@ class ServerSelectionFragment : Fragment(),
      * and neither the error nor the empty-state container is showing.
      */
     private fun isDashboardReadyForTour(): Boolean {
+        if (isSubscriptionExpired) return false
         if (!isAdded || isDetached || view == null) return false
         // Initial load still in progress (shimmer, registration, server fetch).
         if (isLoading) return false
@@ -675,7 +676,6 @@ class ServerSelectionFragment : Fragment(),
         // Same for the Stats chip: connections logged while away.
         refreshStatsChipState()
         // DEBUG-only laptop tile: the service may have been started/stopped elsewhere.
-        maybeAutoShowMismatchRecovery()
         refreshRemoteServiceTileState()
     }
 
@@ -841,14 +841,22 @@ class ServerSelectionFragment : Fragment(),
         if (!isAdded) return
         when (result) {
             is RpnProxyManager.ResetResult.Success -> {
-                isProxyStopped = false
+                isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
+                isProxyStopped = isSubscriptionExpired || RpnProxyManager.rpnMode().isNone()
                 showToast(getString(R.string.rpn_restore_success))
-                if (servers.isNotEmpty()) initServers(servers, selected)
+                if (isSubscriptionExpired) {
+                    applyProxyStoppedUi()
+                } else {
+                    mismatchSheetAutoShown = false
+                    if (servers.isNotEmpty()) initServers(servers, selected)
+                    else applyProxyRunningUi()
+                }
             }
             is RpnProxyManager.ResetResult.Failure -> {
                 Logger.w(LOG_TAG_UI, "$TAG.handleResetResult: reset failed, reason: ${result.reason}")
+                isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
                 showToast(getString(R.string.rpn_restore_failure, result.reason))
-                if (!RpnProxyManager.isRpnActive()) {
+                if (!RpnProxyManager.isRpnActive() || isSubscriptionExpired) {
                     isProxyStopped = true
                     applyProxyStoppedUi()
                 } else if (servers.isNotEmpty()) {
@@ -862,17 +870,27 @@ class ServerSelectionFragment : Fragment(),
         // rederive proxy stopped state on every resume, external changes (notification,
         // BraveVPNService) may have changed rpnMode without going through the bottom sheet listener.
         val wasProxyStopped = isProxyStopped
+        val wasExpired = isSubscriptionExpired
         isSubscriptionExpired = RpnProxyManager.hasExpiredSubscription()
-        isProxyStopped = isSubscriptionExpired || RpnProxyManager.rpnMode().isNone()
+        isProxyStopped = RpnProxyManager.rpnMode().isNone() || isSubscriptionExpired
 
         // If state changed while we were away, refresh the UI immediately.
-        if (wasProxyStopped != isProxyStopped && !isLoading) {
+        if ((wasProxyStopped != isProxyStopped || wasExpired != isSubscriptionExpired) && !isLoading) {
             if (isProxyStopped) {
                 dismissServerLoadingDialog()
                 applyProxyStoppedUi()
             } else {
                 applyProxyRunningUi()
             }
+        }
+
+        if (isSubscriptionExpired) {
+            if (!isLoading) {
+                dismissServerLoadingDialog()
+                applyProxyStoppedUi()
+            }
+            maybeAutoShowMismatchRecovery()
+            return
         }
 
         if (!RpnProxyManager.isRpnActive()) {
@@ -1072,7 +1090,7 @@ class ServerSelectionFragment : Fragment(),
      */
     private fun setSearchAndActionsEnabled(enabled: Boolean) {
         if (!isAdded) return
-        val alpha = if (enabled) 1f else 0.5f
+        val alpha = if (enabled) 1f else stoppedContentAlpha()
         ui.searchCard.alpha = alpha
         ui.searchCard.isEnabled = enabled
         ui.searchBar.isEnabled = enabled
@@ -1326,8 +1344,9 @@ class ServerSelectionFragment : Fragment(),
             }
             ConnectionUiState.CONNECTING -> {
                 ui.tvConnectionStatus.text = getString(R.string.lbl_connecting)
-                ui.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
-                ui.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                val warningColor = resolveAttrColor(R.attr.accentWarning)
+                ui.tvConnectionStatus.setTextColor(warningColor)
+                ui.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
                 stopStatusBlink()
                 // Pulse animation to indicate in-progress state
                 ui.statusIndicator.animate().scaleX(1.2f).scaleY(1.2f).setDuration(600).withEndAction {
@@ -1338,8 +1357,9 @@ class ServerSelectionFragment : Fragment(),
             }
             ConnectionUiState.REGISTERING -> {
                 ui.tvConnectionStatus.text = getString(R.string.rpn_restore_dialog_status_registering)
-                ui.tvConnectionStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.colorAmber_900))
-                ui.statusIndicator.backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+                val warningColor = resolveAttrColor(R.attr.accentWarning)
+                ui.tvConnectionStatus.setTextColor(warningColor)
+                ui.statusIndicator.backgroundTintList = ColorStateList.valueOf(warningColor)
                 ui.tvActiveDuration.alpha = 1f
                 startStatusBlink()
             }
@@ -1352,7 +1372,9 @@ class ServerSelectionFragment : Fragment(),
                 ui.tvActiveDuration.text = ""
             }
             ConnectionUiState.DISCONNECTED -> {
-                ui.tvConnectionStatus.text = getString(R.string.lbl_inactive)
+                ui.tvConnectionStatus.text = getString(
+                    if (isSubscriptionExpired) R.string.lbl_expired else R.string.lbl_inactive
+                )
                 ui.tvConnectionStatus.setTextColor(resolveAttrColor(R.attr.accentBad))
                 ui.statusIndicator.backgroundTintList =
                     ColorStateList.valueOf(resolveAttrColor(R.attr.accentBad))
@@ -1491,7 +1513,7 @@ class ServerSelectionFragment : Fragment(),
     }
 
     private fun openRpnHeatmapDetails() {
-        if (!isAdded) return
+        if (!isAdded || isSubscriptionExpired) return
         if (heatmapWindowEndMs <= 0L) return
         val grid = ui.rpnHeatmapGrid
         if (grid.width <= 0 || grid.height <= 0) return
@@ -1710,11 +1732,14 @@ class ServerSelectionFragment : Fragment(),
     private fun setupNavigationButtons() {
         ui.supportBtn.setOnClickListener { openAccount() }
         ui.settingsBtn.setOnClickListener { showServerSettingsBottomSheet() }
+        ui.emptySelectionActionBtn.setOnClickListener { handleExpiredStartRpnTap() }
         ui.fabStopProxy.setOnClickListener  { onToggleProxyFabClicked() }
         ui.fabStartProxy.setOnClickListener { onToggleProxyFabClicked() }
-        // Status chip: open settings when running, show a hint when stopped
+        // Status chip: open settings when running, show a hint when stopped, locked when expired
         ui.statusChip.setOnClickListener {
-            if (isProxyStopped) {
+            if (isSubscriptionExpired) {
+                return@setOnClickListener
+            } else if (isProxyStopped) {
                 showToast(getString(R.string.server_settings_proxy_stopped))
             } else {
                 showServerSettingsBottomSheet()
@@ -1786,6 +1811,7 @@ class ServerSelectionFragment : Fragment(),
     }
 
     private fun openRemoteServiceScreen() {
+        if (!isAdded || isSubscriptionExpired) return
         startActivity(Intent(requireContext(), RpnRemoteServiceActivity::class.java))
     }
 
@@ -1796,7 +1822,7 @@ class ServerSelectionFragment : Fragment(),
 
     /** Stats sheet over the same window the Stats chip counts. */
     private fun showStatsSheet() {
-        if (!isAdded || isStateSaved) return
+        if (!isAdded || isStateSaved || isSubscriptionExpired) return
         if (parentFragmentManager.findFragmentByTag(RpnStatsBottomSheet.TAG) != null) return
         RpnStatsBottomSheet.newInstance(PULSE_STATS_WINDOW_MS)
             .show(parentFragmentManager, RpnStatsBottomSheet.TAG)
@@ -1944,6 +1970,7 @@ class ServerSelectionFragment : Fragment(),
      * AUTO's automation (and its paused state) affects every relayed location.
      */
     private fun onRelayQuickSettingClicked() {
+        if (isSubscriptionExpired) return
         if (isProxyStopped) {
             showToast(getString(R.string.server_settings_proxy_stopped))
             return
@@ -2055,13 +2082,13 @@ class ServerSelectionFragment : Fragment(),
 
     /** Opens the bypass-apps screen (apps excluded from RPN via FirewallManager). */
     private fun openRpnBypassApps() {
-        if (!isAdded) return
+        if (!isAdded || isSubscriptionExpired) return
         startActivity(Intent(requireContext(), RpnBypassAppsActivity::class.java))
     }
 
     /** Opens the RPN live-stats bottom sheet (guarded against duplicate sheets). */
     private fun showRpnStatsBottomSheet() {
-        if (!isAdded || isStateSaved) return
+        if (!isAdded || isStateSaved || isSubscriptionExpired) return
         if (parentFragmentManager.findFragmentByTag(RpnStatsBottomSheet.TAG) != null) return
         RpnStatsBottomSheet.newInstance().show(parentFragmentManager, RpnStatsBottomSheet.TAG)
     }
@@ -2069,7 +2096,7 @@ class ServerSelectionFragment : Fragment(),
     /** Dims / enables the quick-settings tiles together with the search bar & actions. */
     private fun setQuickSettingsEnabled(enabled: Boolean) {
         if (!isAdded) return
-        val alpha = if (enabled) 1f else 0.5f
+        val alpha = if (enabled) 1f else stoppedContentAlpha()
         ui.quickSettingsRow.alpha = alpha
         listOf(ui.qsRelayTile, ui.qsBypassAppsTile).forEach { tile ->
             tile.isEnabled = enabled
@@ -2078,7 +2105,7 @@ class ServerSelectionFragment : Fragment(),
 
     /** Opens the unified server-settings bottom sheet. */
     private fun showServerSettingsBottomSheet() {
-        if (!isAdded) return
+        if (!isAdded || isSubscriptionExpired) return
         // Guard: avoid stacking duplicate sheets
         if (parentFragmentManager.findFragmentByTag("ServerSettings") != null) return
         val sheet = ServerSettingsBottomSheet.newInstance(isProxyStopped)
@@ -2428,24 +2455,40 @@ class ServerSelectionFragment : Fragment(),
     /**
      * Called when the user stops the proxy via the settings sheet.
      */
+    private fun stoppedContentAlpha(): Float = if (isSubscriptionExpired) 0.45f else 0.5f
+
     private fun applyProxyStoppedUi() {
         if (!isAdded) return
 
-        ui.tvConnectionStatus.text = getString(R.string.server_settings_proxy_stopped)
-        ui.tvConnectionStatus.setTextColor(
-            ContextCompat.getColor(requireContext(), R.color.colorAmber_900)
-        )
+        val statusRes = if (isSubscriptionExpired) R.string.lbl_expired else R.string.server_settings_proxy_stopped
+        val statusColorAttr = if (isSubscriptionExpired) R.attr.accentBad else R.attr.accentWarning
+        ui.tvConnectionStatus.text = getString(statusRes)
+        val statusColor = resolveAttrColor(statusColorAttr)
+        ui.tvConnectionStatus.setTextColor(statusColor)
         stopStatusBlink()
-        ui.statusIndicator.backgroundTintList =
-            ContextCompat.getColorStateList(requireContext(), R.color.colorAmber_900)
+        ui.statusIndicator.backgroundTintList = ColorStateList.valueOf(statusColor)
 
         // Hero summary: stopped state, no avatars, no duration.
         ui.tvActiveDuration.text = ""
         populateAvatarRow(emptyList())
 
-        val stoppedAlpha = 0.5f
-        ui.rvServers.alpha         = stoppedAlpha
+        val stoppedAlpha = stoppedContentAlpha()
+        ui.rvServers.animate().cancel()
+        ui.rvSelectedServers.animate().cancel()
+        ui.emptySelectionCard.animate().cancel()
+        ui.statusChip.animate().cancel()
+        ui.rvServers.alpha = stoppedAlpha
         ui.rvSelectedServers.alpha = stoppedAlpha
+        updateSelectedSectionVisibility()
+        val nonExpiredControlsEnabled = !isSubscriptionExpired
+        val nonExpiredAlpha = if (nonExpiredControlsEnabled) 1f else stoppedAlpha
+        ui.statusChip.alpha = nonExpiredAlpha
+        ui.statusChip.isEnabled = nonExpiredControlsEnabled
+        ui.statusChip.isClickable = nonExpiredControlsEnabled
+        ui.rpnHeatmapGrid.isEnabled = nonExpiredControlsEnabled
+        ui.rpnHeatmapGrid.isClickable = nonExpiredControlsEnabled
+        ui.supportBtn.alpha = 1f
+        ui.supportBtn.isEnabled = true
         // Disable search bar and action icons while proxy is stopped
         setSearchAndActionsEnabled(false)
         // Also disable pull-to-refresh: re-fetching server status is not
@@ -2478,8 +2521,20 @@ class ServerSelectionFragment : Fragment(),
     private fun applyProxyRunningUi() {
         if (!isAdded) return
 
-        ui.rvServers.alpha              = 1f
-        ui.rvSelectedServers.alpha      = 1f
+        ui.rvServers.animate().cancel()
+        ui.rvSelectedServers.animate().cancel()
+        ui.emptySelectionCard.animate().cancel()
+        ui.statusChip.animate().cancel()
+        ui.rvServers.alpha = 1f
+        ui.rvSelectedServers.alpha = 1f
+        updateSelectedSectionVisibility()
+        ui.statusChip.alpha = 1f
+        ui.statusChip.isEnabled = true
+        ui.statusChip.isClickable = true
+        ui.rpnHeatmapGrid.isEnabled = true
+        ui.rpnHeatmapGrid.isClickable = true
+        ui.supportBtn.alpha = 1f
+        ui.supportBtn.isEnabled = true
         // Re-enable search bar and action icons when proxy resumes
         setSearchAndActionsEnabled(true)
         // Re-enable pull-to-refresh (unless the initial load is still running;
@@ -2559,10 +2614,7 @@ class ServerSelectionFragment : Fragment(),
 
     private fun updateSelectedSectionVisibility() {
         if (!isAdded) return
-        val hasSelection = selectedServers.isNotEmpty()
-        ui.rvSelectedServers.isVisible = hasSelection
-
-        ui.emptySelectionCard.isVisible = !hasSelection && !isLoading
+        ui.updateSelection(selectedServers.isNotEmpty(), isLoading, isSubscriptionExpired, isProxyStopped)
     }
 
     private fun updateAllServersCount() {
@@ -3065,7 +3117,7 @@ class ServerSelectionFragment : Fragment(),
      * "positive" palette so the active filter is immediately obvious.
      */
     private fun showFilterDialog() {
-        if (!isAdded) return
+        if (!isAdded || isSubscriptionExpired) return
         val tiers = listOf(LoadFilter.ALL, LoadFilter.LOW, LoadFilter.MEDIUM, LoadFilter.HIGH)
         val speeds = listOf(0) + distinctSpeedOptions()
         rpnFilterDialog(
@@ -3267,10 +3319,12 @@ class ServerSelectionFragment : Fragment(),
      * calls this method.  We show a brief hint pointing the user to the FAB.
      */
     override fun onProxyStoppedItemTapped() {
+        if (isSubscriptionExpired) return
         showToast(getString(R.string.server_settings_proxy_stopped))
     }
 
     override fun onAddServerTapped() {
+        if (isSubscriptionExpired) return
         // Surface the location picker: scroll to and focus the search bar that
         // drives the "All locations" list (same entry point as the quick-settings tile).
         focusLocationSearch()
@@ -3283,6 +3337,7 @@ class ServerSelectionFragment : Fragment(),
     }
 
     override fun onFavouriteToggled(countryCode: String, countryName: String, isFavourite: Boolean) {
+        if (isSubscriptionExpired) return
         // Mutate the in-memory CountryConfig objects immediately so every subsequent
         // call to buildCountries() reads the correct isFavourite value.  Without this
         // the star icon reverts the next time refreshAfterSelectionChange() is called
@@ -3306,6 +3361,7 @@ class ServerSelectionFragment : Fragment(),
     }
 
     override fun onServerGroupRemoved(group: VpnServerAdapter.ServerGroup) {
+        if (isSubscriptionExpired) return
         // AUTO is always kept connected
         if (group.key.equals(AUTO_SERVER_ID, true) || group.servers.any { it.id.equals(AUTO_SERVER_ID, true) }) {
             showToast(getString(R.string.server_selection_auto_always_on))
@@ -3429,6 +3485,7 @@ class ServerSelectionFragment : Fragment(),
         val chip = RpnControlState()
         chip.text = getString(R.string.two_argument_space, server.flagEmoji, server.countryName)
         chip.setOnClickListener {
+            if (isSubscriptionExpired) return@setOnClickListener
             if (isProxyStopped) {
                 showToast(getString(R.string.server_settings_proxy_stopped))
                 return@setOnClickListener
@@ -3450,15 +3507,51 @@ class ServerSelectionFragment : Fragment(),
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                subscriptionStatusDao.observeCurrentSubscription().collectLatest { sub ->
-                    if (!isAdded) return@collectLatest
-                    uiCtx {
-                        ui.shimmerSubscriptionBanner.stopShimmer()
-                        ui.shimmerSubscriptionBanner.visibility = View.GONE
-                        // Subscription details belong to the account surface, not the
-                        // compact RPN connection header.
-                        ui.subscriptionBanner.visibility = View.GONE
-                        maybeShowResubscribePrompt(sub)
+                launch {
+                    subscriptionStatusDao.observeCurrentSubscription().collectLatest { sub ->
+                        if (!isAdded) return@collectLatest
+                        uiCtx {
+                            ui.shimmerSubscriptionBanner.stopShimmer()
+                            ui.shimmerSubscriptionBanner.visibility = View.GONE
+                            // Subscription details belong to the account surface, not the
+                            // compact RPN connection header.
+                            ui.subscriptionBanner.visibility = View.GONE
+                            maybeShowResubscribePrompt(sub)
+                        }
+                    }
+                }
+                launch {
+                    RpnProxyManager.collectSubscriptionState().collectLatest { _ ->
+                        if (!isAdded) return@collectLatest
+                        val nowExpired = RpnProxyManager.hasExpiredSubscription()
+                        val wasExpired = isSubscriptionExpired
+                        isSubscriptionExpired = nowExpired
+                        if (nowExpired) {
+                            isProxyStopped = true
+                            if (!wasExpired && !isLoading) {
+                                dismissServerLoadingDialog()
+                                applyProxyStoppedUi()
+                            }
+                            maybeAutoShowMismatchRecovery()
+                        } else if (wasExpired) {
+                            mismatchSheetAutoShown = false
+                            mismatchCheckJob?.cancel()
+                            mismatchCheckJob = null
+                            expiredActionCheckJob?.cancel()
+                            expiredActionCheckJob = null
+                            if (RpnProxyManager.hasValidSubscription()) {
+                                isProxyStopped = RpnProxyManager.rpnMode().isNone()
+                                if (!isLoading) {
+                                    if (isProxyStopped) applyProxyStoppedUi() else applyProxyRunningUi()
+                                }
+                            } else {
+                                isProxyStopped = true
+                                if (!isLoading) {
+                                    dismissServerLoadingDialog()
+                                    applyProxyStoppedUi()
+                                }
+                            }
+                        }
                     }
                 }
             }

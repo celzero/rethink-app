@@ -68,6 +68,19 @@ class UpstreamPresentationIntegrationTest {
         assertFalse(state.settingsConnectionCheckRl.isChecked)
     }
 
+    @Test fun expiryOffersRecoveryEvenWithSelectedServersAndClearsAfterRenewal() {
+        val state = RpnSelectionState(context)
+        state.updateSelection(hasSelection = true, loading = true, expired = true, stopped = true)
+        assertFalse(state.emptySelectionCard.isVisible)
+        state.updateSelection(hasSelection = true, loading = false, expired = true, stopped = true)
+        assertTrue(state.emptySelectionCard.isVisible)
+        assertTrue(state.emptySelectionActionBtn.isVisible)
+        assertTrue(state.rvSelectedServers.isVisible)
+        state.updateSelection(hasSelection = true, loading = false, expired = false, stopped = false)
+        assertFalse(state.emptySelectionCard.isVisible)
+        assertFalse(state.emptySelectionActionBtn.isVisible)
+    }
+
     @Test fun remoteServiceTileDefaultsHiddenAndDispatchesOnlyWhenEnabled() {
         val state = RpnSelectionState(context)
         assertEquals(View.GONE, state.qsRemoteServiceTile.visibility)

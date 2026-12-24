@@ -87,7 +87,7 @@ fun RpnSelectionScreen(ui: RpnSelectionState, anchors: HomeTourAnchors) {
                                 RpnIconButton(ui.supportBtn, R.drawable.ic_user_icon, R.string.contact_support_title, 32.dp)
                                 RpnIconButton(ui.settingsBtn, R.drawable.ic_settings, R.string.server_settings_open, 32.dp, Modifier.homeTourAnchor(R.id.settings_btn, anchors))
                             }
-                            Column(Modifier.fillMaxWidth().padding(top = 8.dp).rpnMotion(ui.statusChip).clickable { ui.statusChip.performClick() }.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 2.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(top = 8.dp).rpnMotion(ui.statusChip).clickable(enabled = ui.statusChip.isEnabled) { ui.statusChip.performClick() }.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 2.dp)) {
                                 Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                                     Text("-24H", Modifier.weight(1f).alpha(.55f), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                                     Text("-12H", Modifier.weight(2f).alpha(.55f), textAlign = TextAlign.Center, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
@@ -124,11 +124,24 @@ fun RpnSelectionScreen(ui: RpnSelectionState, anchors: HomeTourAnchors) {
                         ui.frequentChipGroup.children.forEach { state -> OriginalChip("@rpn_frequent", selected = false, selectable = false, onClick = { state.performClick() }, label = { OriginalRpnText(state) }, modifier = Modifier.heightIn(min = 40.dp)) }
                     }
                 }
-                if (ui.emptySelectionCard.isVisible) RpnSettingsCard { Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(painterResource(R.drawable.ic_vpn), null, Modifier.size(28.dp).alpha(.6f))
-                    Text(stringResource(R.string.server_selection_tap_to_select), Modifier.padding(top = 12.dp), fontSize = 16.sp)
-                    Text(stringResource(R.string.server_selection_max_info), Modifier.padding(top = 6.dp).alpha(.7f), fontSize = 11.sp)
-                } }
+                if (ui.emptySelectionCard.isVisible) RpnSettingsCard {
+                    Column(
+                        Modifier.fillMaxWidth().rpnMotion(ui.emptySelectionCard).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (ui.emptySelectionActionBtn.isVisible) {
+                            Icon(painterResource(R.drawable.ic_cloud_error), null, Modifier.size(28.dp), tint = themeColor(R.attr.accentBad))
+                            Text(stringResource(R.string.rpn_recovery_expired_title), Modifier.padding(vertical = 12.dp), fontSize = 16.sp)
+                            Button(onClick = { ui.emptySelectionActionBtn.performClick() }) {
+                                Text(stringResource(R.string.resubscribe_title))
+                            }
+                        } else {
+                            Icon(painterResource(R.drawable.ic_vpn), null, Modifier.size(28.dp).alpha(.6f))
+                            Text(stringResource(R.string.server_selection_tap_to_select), Modifier.padding(top = 12.dp), fontSize = 16.sp)
+                            Text(stringResource(R.string.server_selection_max_info), Modifier.padding(top = 6.dp).alpha(.7f), fontSize = 11.sp)
+                        }
+                    }
+                }
                 if (ui.searchCard.isVisible) OriginalCardSurface(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                         .onGloballyPositioned { searchY = it.positionInParent().y.toInt() }.rpnMotion(ui.searchCard),
@@ -192,7 +205,7 @@ fun RpnSelectionScreen(ui: RpnSelectionState, anchors: HomeTourAnchors) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val alphas = if (light) intArrayOf(0x40, 0x80, 0x80, 0xB3, 0xE6) else intArrayOf(0x24, 0x52, 0x52, 0x85, 0xCC)
     val tap by rememberUpdatedState(ui.onHeatmapTap)
-    Canvas(Modifier.fillMaxWidth().height(54.dp).rpnMotion(ui.rpnHeatmapGrid).pointerInput(Unit) { detectTapGestures { tap(it.x, it.y) } }) {
+    Canvas(Modifier.fillMaxWidth().height(54.dp).rpnMotion(ui.rpnHeatmapGrid).pointerInput(ui.rpnHeatmapGrid.isEnabled) { if (ui.rpnHeatmapGrid.isEnabled) detectTapGestures { tap(it.x, it.y) } }) {
         val fractions = floatArrayOf(.30f, .78f, .78f, 1f, 1f)
         for (i in 0 until 144) {
             val count = ui.heatmap.getOrElse(i) { 0L }
