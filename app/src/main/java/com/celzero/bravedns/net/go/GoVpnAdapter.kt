@@ -1441,8 +1441,13 @@ class GoVpnAdapter : KoinComponent {
                 Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove socks5")
                 return@withLock
             }
+            val proxies = getProxies()
+            if (proxies == null) {
+                Logger.w(LOG_TAG_VPN, "$TAG no proxies handle, skip remove socks5")
+                return@withLock
+            }
             try {
-                getProxies()?.removeProxy(ProxyManager.ID_S5_BASE)
+                proxies.removeProxy(ProxyManager.ID_S5_BASE)
                 logEvent(Severity.LOW, "remove socks5 proxy", "removed custom socks5 proxy")
                 Logger.i(LOG_TAG_VPN, "$TAG removed custom socks5 proxy")
             } catch (e: Exception) {
@@ -1459,8 +1464,13 @@ class GoVpnAdapter : KoinComponent {
                 Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove http")
                 return@withLock
             }
+            val proxies = getProxies()
+            if (proxies == null) {
+                Logger.w(LOG_TAG_VPN, "$TAG no proxies handle, skip remove http")
+                return@withLock
+            }
             try {
-                getProxies()?.removeProxy(ProxyManager.ID_HTTP_BASE)
+                proxies.removeProxy(ProxyManager.ID_HTTP_BASE)
                 logEvent(Severity.LOW, "remove http proxy", "removed custom http proxy")
                 Logger.i(LOG_TAG_VPN, "$TAG removed custom http proxy")
             } catch (e: Exception) {
@@ -1479,9 +1489,14 @@ class GoVpnAdapter : KoinComponent {
                 Logger.w(LOG_TAG_VPN, "$TAG no tunnel, skip remove orbot")
                 return@withLock
             }
+            val proxies = getProxies()
+            if (proxies == null) {
+                Logger.w(LOG_TAG_VPN, "$TAG no proxies handle, skip remove orbot")
+                return@withLock
+            }
             try {
-                runCatching { getProxies()?.removeProxy(ProxyManager.ID_ORBOT_BASE) }
-                runCatching { getProxies()?.removeProxy(ProxyManager.ID_ORBOT_HTTP) }
+                runCatching { proxies.removeProxy(ProxyManager.ID_ORBOT_BASE) }
+                runCatching { proxies.removeProxy(ProxyManager.ID_ORBOT_HTTP) }
                 logEvent(Severity.LOW, "remove orbot proxy", "removed orbot proxy")
                 Logger.i(LOG_TAG_VPN, "$TAG removed orbot proxy")
             } catch (e: Exception) {
@@ -1651,8 +1666,14 @@ class GoVpnAdapter : KoinComponent {
             logEvent(Severity.CRITICAL, "remove wg proxy", "removeWgProxy called with no tunnel")
             return
         }
+        val proxies = getProxies()
+        if (proxies == null) {
+            // Untracked above so GlobalProxyHandler does not re-add a disabled WG proxy.
+            Logger.w(LOG_TAG_VPN, "$TAG proxies null, untracked and skipped remove wg proxy with id: $id")
+            return
+        }
         try {
-            getProxies()?.removeProxy(wgId)
+            proxies.removeProxy(wgId)
             removeResolver(wgId)
             logEvent(Severity.LOW, "remove wg proxy", "removed wg proxy with id: $wgId")
             Logger.i(LOG_TAG_VPN, "$TAG remove wireguard proxy with id: $id")
