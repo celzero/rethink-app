@@ -268,6 +268,11 @@ class HomePresentation(val context: Context) {
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryTextColor))
         visibility = View.GONE
     }
+    val fhsLogsDot2 = HomeNode(context)
+    val logsDots = listOf(fhsLogsDot0, fhsLogsDot1, fhsLogsDot2)
+    var trafficRoot by mutableStateOf<android.view.View?>(null)
+    var assistIcons by mutableStateOf<List<android.graphics.drawable.Drawable>>(emptyList())
+    var assistOverflow by mutableStateOf<String?>(null)
     val fhsCardAssist = HomeNode(context)
     val fhsCardAppsCv = HomeNode(context, R.id.fhs_card_apps_cv).apply {
     }

@@ -15,6 +15,19 @@
  */
 package com.celzero.bravedns.ui.fragment
 
+import androidx.core.view.isVisible
+import com.celzero.bravedns.data.FIREWALL_ASSIST_HOME_ICON_LIMIT
+import com.celzero.bravedns.data.FirewallAssistSnapshot
+import com.celzero.bravedns.data.loadFirewallAssistSnapshot
+import com.celzero.bravedns.database.AppInfoRepository
+import com.celzero.bravedns.databinding.ViewHomeLogsTrafficBinding
+import com.celzero.bravedns.service.TrafficPulseState
+import com.celzero.bravedns.service.TrafficStatsAggregator
+import com.celzero.bravedns.ui.custom.TrafficSplineView
+import com.celzero.bravedns.ui.custom.formatCompactRate
+import com.celzero.bravedns.ui.custom.formatCompactRateRange
+import com.celzero.bravedns.ui.custom.summarizeQuantileRates
+import com.celzero.bravedns.util.Utilities.convertLongToTime
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.celzero.bravedns.ui.compose.RethinkTheme
@@ -195,6 +208,17 @@ class HomeScreenFragment : Fragment() {
 
     // pre-inflated pages of the logs card pager; created once per view and
     // (re)attached by LogsPagesAdapter on bind
+    private val trafficStatsAggregator by inject<TrafficStatsAggregator>()
+    private val appInfoRepository by inject<AppInfoRepository>()
+    private var _trafficPage: ViewHomeLogsTrafficBinding? = null
+    private val trafficPage get() = _trafficPage!!
+    private var lastTrafficPulseState: TrafficPulseState? = null
+    private var trafficInspectRevertJob: Job? = null
+    private var trafficLiveRefreshJob: Job? = null
+    private var trafficLiveRefreshForVpn = false
+    private var assistWidgetJob: Job? = null
+    private var assistWidgetRequestGen: Int = 0
+    private var lastAssistFetchAt: Long = 0L
     private lateinit var logsPage: HomeLogsPage
     private lateinit var topAppsPage: HomeTopAppsPage
 
@@ -342,6 +366,8 @@ class HomeScreenFragment : Fragment() {
 
         // how long a tapped app's values stay in the header before reverting
         // to the window totals
+        private const val TRAFFIC_BUCKET_TIME_TEMPLATE = "HH:mm"
+        private const val ASSIST_WIDGET_REFRESH_MIN_INTERVAL_MS = 5_000L
         private const val TOP_APPS_HEADER_REVERT_MS = 5_000L
 
         // in-memory logs-card view state: survives fragment/view recreation
@@ -387,6 +413,15 @@ class HomeScreenFragment : Fragment() {
         updateCardsUi()
         updateLogsToggleUi(savedLogsDisplayMode == ActivityDisplayMode.BLOCKED)
         observeLogActivity()
+        observeTrafficPulse()
+        parentFragmentManager.setFragmentResultListener(
+            FirewallAssistBottomSheet.RESULT_KEY,
+            viewLifecycleOwner
+        ) { _, _ ->
+            if (!isAdded || view == null) return@setFragmentResultListener
+            syncDnsStatus()
+            enableLogsCardIfNeeded()
+        }
         // one listener on the grid container itself: every tap anywhere inside
         logsPage.fhsLogsGrid.isClickable = true
         logsPage.fhsLogsGrid.contentDescription = getString(R.string.logs_card_grid_desc)
@@ -546,6 +581,7 @@ class HomeScreenFragment : Fragment() {
             if (isVpnActivated) {
                 // preference stored and vpn running: bring the full card back
                 observeLogsCount()
+                refreshFirewallAssistWidget(force = true)
             } else {
                 // vpn is off: the preference is stored, but the card stays in
                 // its disabled state, now without the enable chip
@@ -822,6 +858,7 @@ class HomeScreenFragment : Fragment() {
     }
 
     private fun enableLogsCardIfNeeded() {
+        refreshFirewallAssistWidget(force = true)
         if (isVpnActivated && persistentState.logsEnabled) {
             observeLogsCount(animateTransition = false)
         } else {
@@ -1368,6 +1405,7 @@ class HomeScreenFragment : Fragment() {
         // empty; the transition animates the collapse smoothly
         animateLogsCardTransition(animateTransition)
         logsCardActive = false
+        stopTrafficLiveRefresh()
         b.fhsLogsPager.visibility = View.GONE
         updateLogsDotsVisibility()
         val showEnableChip = !persistentState.logsEnabled
@@ -1567,6 +1605,22 @@ class HomeScreenFragment : Fragment() {
      * dots.
      */
     private fun setupLogsPager() {
+        _trafficPage = ViewHomeLogsTrafficBinding.inflate(layoutInflater)
+        b.trafficRoot = trafficPage.root
+        trafficPage.root.setOnClickListener { openNetworkLogs() }
+
+        trafficPage.fhsTrafficChart.setLightTheme(isLightTheme())
+        trafficPage.fhsTrafficChart.onSlotSelected = { index ->
+            showTrafficSlotInspection(index)
+        }
+        trafficPage.fhsTrafficChart.onPlotStartInsetChanged = { insetPx ->
+            _trafficPage?.fhsTrafficHourAxis?.let { axis ->
+                if (axis.paddingLeft != insetPx) {
+                    axis.setPadding(insetPx, axis.paddingTop, axis.paddingRight, axis.paddingBottom)
+                }
+            }
+        }
+
         logsPage = b.logsPage
         topAppsPage = b.topAppsPage
 
@@ -1575,7 +1629,7 @@ class HomeScreenFragment : Fragment() {
         topAppsBlockedMode = savedTopAppsBlockedMode
         if (topAppsBlockedMode) topAppsPage.fhsTopAppsBlockedChip.isChecked = true
 
-        b.fhsLogsPager.adapter = LogsPagesAdapter(pageViews())
+        b.fhsLogsPager.adapter = LogsPagesAdapter(pagerPageCount())
 
         b.fhsLogsDots.visibility =
             if (pagerPageCount() > 1) View.VISIBLE else View.GONE
@@ -1583,25 +1637,23 @@ class HomeScreenFragment : Fragment() {
         b.fhsLogsDot0.setOnClickListener { b.fhsLogsPager.setCurrentItem(0, true) }
         b.fhsLogsDot1.setOnClickListener { b.fhsLogsPager.setCurrentItem(1, true) }
 
+        b.fhsLogsDot2.setOnClickListener { b.fhsLogsPager.setCurrentItem(2, true) }
+
         logsPagerCallback = object : HomePagerCallback() {
             override fun onPageSelected(position: Int) {
                 updatePagerDots(position)
                 // a swipe (or dot tap) re-reveals the dots for another dwell
                 showLogsDotsTemporarily()
                 savedLogsPagePosition = position
-                // load/refresh the histogram lazily: it sits at position 1
-                // (only when the two-page layout applies; DNS-only mode has
-                // no histogram page)
-                if (position == 1 && pagerPageCount() > 1) refreshTopAppsHistogram()
+                if (position == 1 && pagerPageCount() == 3) refreshTopAppsHistogram()
+                syncTrafficLiveRefresh()
             }
         }
         b.fhsLogsPager.registerOnPageChangeCallback(logsPagerCallback!!)
 
         // restore the page the user last viewed (in-memory until the
         // process dies); the callback above syncs the dots for the jump
-        if (pagerPageCount() > 1 && savedLogsPagePosition == 1) {
-            b.fhsLogsPager.setCurrentItem(1, false)
-        }
+        b.fhsLogsPager.setCurrentItem(savedLogsPagePosition, false)
         updateLogsDotsVisibility()
 
         // the pager pages consume touches, so the card-level click listener
@@ -1635,22 +1687,15 @@ class HomeScreenFragment : Fragment() {
     /** Re-applies the firewall-only page rule after a brave-mode change. */
     private fun refreshLogsPagerMode() {
         if (!this::logsPage.isInitialized || !this::topAppsPage.isInitialized) return
-        val twoPages = pagerPageCount() > 1
-        // re-assigning the adapter rebuilds the page list; position 0 is the
-        // activity wall (heatmap) in both layouts, the histogram trails at
-        // position 1 in the two-page layout.
-        // The user's last page is restored when it still exists.
-        b.fhsLogsPager.adapter = LogsPagesAdapter(pageViews())
+        b.fhsLogsPager.adapter = LogsPagesAdapter(pagerPageCount())
+        b.fhsLogsPager.setCurrentItem(savedLogsPagePosition, false)
         updateLogsDotsVisibility()
-        if (twoPages && savedLogsPagePosition == 1) {
-            b.fhsLogsPager.setCurrentItem(1, false)
-        }
         updatePagerDots(b.fhsLogsPager.currentItem)
+        syncTrafficLiveRefresh()
     }
 
     /**
-     * The dots exist only when the card is showing content AND the two-page
-     * layout applies — and even then only transiently: they show for a short
+     * The dots exist only when the card is showing content — and even then only transiently: they show for a short
      * dwell, then auto-hide until the next page change. Centralized here so
      * a brave-mode change running after disableLogsCard() cannot re-show the
      * dots on a collapsed card.
@@ -1685,16 +1730,7 @@ class HomeScreenFragment : Fragment() {
     }
 
     private fun pagerPageCount(): Int {
-        return if (appConfig.getBraveMode().isFirewallActive()) 2 else 1
-    }
-
-    private fun pageViews(): List<HomeNode> {
-        return if (pagerPageCount() > 1) {
-            // heatmap (activity wall) first, histogram one swipe to the right
-            listOf(logsPage.root, topAppsPage.root)
-        } else {
-            listOf(logsPage.root)
-        }
+        return if (appConfig.getBraveMode().isFirewallActive()) 3 else 2
     }
 
     private fun updatePagerDots(position: Int) {
@@ -1702,7 +1738,7 @@ class HomeScreenFragment : Fragment() {
 
         // the dot keeps its circular shape at all times; selection is shown
         // purely by filling the color (full opacity vs dimmed)
-        listOf(b.fhsLogsDot0, b.fhsLogsDot1).forEachIndexed { index, dot ->
+        b.logsDots.forEachIndexed { index, dot ->
             dot.alpha = if (index == position) 1f else DOT_UNSELECTED_ALPHA
         }
     }
@@ -1905,9 +1941,7 @@ class HomeScreenFragment : Fragment() {
      * re-attaches pages as the user swipes, so each bind re-parents the page
      * into the holder's container.
      */
-    private class LogsPagesAdapter(private val pages: List<HomeNode>) : HomePages {
-        override val itemCount: Int get() = pages.size
-    }
+    private class LogsPagesAdapter(override val itemCount: Int) : HomePages
 
     /**
      * Collects [LogActivityAggregator.activity] (a map of epoch-day to
@@ -1915,6 +1949,363 @@ class HomeScreenFragment : Fragment() {
      * grid nor maintains any counters itself. It renders the trailing
      * 24-hour window split into 10-minute buckets.
      */
+    private fun observeTrafficPulse() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                syncTrafficLiveRefresh()
+                launch {
+                    trafficStatsAggregator.reanchor()
+                }
+                trafficStatsAggregator.pulse.collect { state ->
+                    if (!isTrafficPageVisible() || !isVpnActivated) {
+                        renderTrafficPulse(state)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isTrafficPageVisible(): Boolean {
+        if (view == null || !isAdded || isHidden || !logsCardActive || _trafficPage == null) {
+            return false
+        }
+        if (!viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            return false
+        }
+        return b.fhsLogsPager.currentItem == pagerPageCount() - 1
+    }
+
+    private fun startTrafficLiveRefresh() {
+        val vpnActive = isVpnActivated
+        if (trafficLiveRefreshJob?.isActive == true && trafficLiveRefreshForVpn == vpnActive) return
+        if (!isTrafficPageVisible()) return
+
+        trafficLiveRefreshJob?.cancel()
+        trafficLiveRefreshForVpn = vpnActive
+        if (!vpnActive) {
+            trafficStatsAggregator.setLiveViewing(false)
+            trafficLiveRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+                val snapshot = trafficStatsAggregator.liveSnapshot()
+                if (isTrafficPageVisible()) {
+                    renderTrafficPulse(snapshot)
+                }
+            }
+            return
+        }
+
+        trafficStatsAggregator.setLiveViewing(true)
+        trafficLiveRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                trafficStatsAggregator.liveTick.collect {
+                    if (!isTrafficPageVisible()) return@collect
+                    val snapshot = trafficStatsAggregator.liveSnapshot()
+                    if (!isTrafficPageVisible()) return@collect
+                    renderTrafficPulse(snapshot)
+                }
+            } finally {
+                trafficStatsAggregator.setLiveViewing(false)
+            }
+        }
+    }
+
+    private fun stopTrafficLiveRefresh() {
+        trafficLiveRefreshJob?.cancel()
+        trafficLiveRefreshJob = null
+        trafficLiveRefreshForVpn = false
+        trafficStatsAggregator.setLiveViewing(false)
+    }
+
+    private fun syncTrafficLiveRefresh() {
+        if (!isTrafficPageVisible()) {
+            stopTrafficLiveRefresh()
+            return
+        }
+        if (!isVpnActivated) {
+            // VPN off: ensure no periodic ticker lingers, but still render a one-shot snapshot.
+            stopTrafficLiveRefresh()
+            startTrafficLiveRefresh()
+            return
+        }
+        startTrafficLiveRefresh()
+    }
+
+    private fun renderTrafficPulse(state: TrafficPulseState) {
+        if (view == null || !isAdded || _trafficPage == null) return
+
+        lastTrafficPulseState = state
+
+        val slots = state.slots.map { slot ->
+            TrafficSplineView.Slot(
+                startMs = slot.startMs,
+                txBytes = slot.txBytes,
+                rxBytes = slot.rxBytes,
+                txP25 = slot.txP25.toFloat(),
+                txP50 = slot.txP50.toFloat(),
+                txP75 = slot.txP75.toFloat(),
+                txP99 = slot.txP99.toFloat(),
+                rxP25 = slot.rxP25.toFloat(),
+                rxP50 = slot.rxP50.toFloat(),
+                rxP75 = slot.rxP75.toFloat(),
+                rxP99 = slot.rxP99.toFloat(),
+                sampled = slot.sampleCount > 0
+            )
+        }
+        val chart = trafficPage.fhsTrafficChart
+        chart.submit(slots)
+
+        val anySampled = state.slots.any { it.sampleCount > 0 }
+        trafficPage.fhsTrafficEmpty.isVisible = !anySampled
+        chart.visibility = if (anySampled) View.VISIBLE else View.INVISIBLE
+        if (!anySampled) {
+            trafficInspectRevertJob?.cancel()
+            trafficInspectRevertJob = null
+            chart.clearSelection()
+        }
+
+        renderTrafficHud(state, chart.selectedSlotIndex())
+    }
+
+    private fun showTrafficSlotInspection(index: Int?) {
+        if (view == null || !isAdded) return
+
+        trafficInspectRevertJob?.cancel()
+        trafficInspectRevertJob = null
+        val state = lastTrafficPulseState ?: return
+        renderTrafficHud(state, index)
+        if (index == null) return
+
+        trafficInspectRevertJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(TOP_APPS_HEADER_REVERT_MS.milliseconds)
+            if (isAdded && view != null) {
+                trafficPage.fhsTrafficChart.clearSelection()
+                lastTrafficPulseState?.let { renderTrafficHud(it, null) }
+            }
+        }
+    }
+
+    private fun renderTrafficHud(state: TrafficPulseState, selectedIndex: Int?) {
+        if (view == null || !isAdded || _trafficPage == null) return
+
+        val selectedSlot = selectedIndex?.let { state.slots.getOrNull(it) }
+        val inspectedWindow: String?
+        val rxHud: TrafficSplineView.LaneHud
+        val txHud: TrafficSplineView.LaneHud
+        if (selectedSlot != null) {
+            val startLabel = convertLongToTime(selectedSlot.startMs, TRAFFIC_BUCKET_TIME_TEMPLATE)
+            val endLabel = convertLongToTime(
+                selectedSlot.startMs + TrafficStatsAggregator.BUCKET_MS,
+                TRAFFIC_BUCKET_TIME_TEMPLATE
+            )
+            inspectedWindow = "$startLabel–$endLabel"
+
+            rxHud = TrafficSplineView.LaneHud(
+                totalLabel = formatBytesCompact(selectedSlot.rxBytes),
+                p25 = selectedSlot.rxP25,
+                p50 = selectedSlot.rxP50,
+                p75 = selectedSlot.rxP75,
+                p99 = selectedSlot.rxP99
+            )
+            txHud = TrafficSplineView.LaneHud(
+                totalLabel = formatBytesCompact(selectedSlot.txBytes),
+                p25 = selectedSlot.txP25,
+                p50 = selectedSlot.txP50,
+                p75 = selectedSlot.txP75,
+                p99 = selectedSlot.txP99
+            )
+        } else {
+            inspectedWindow = null
+
+            val n = state.slots.size
+            val rxP25 = LongArray(n)
+            val rxP50 = LongArray(n)
+            val rxP75 = LongArray(n)
+            val rxP99 = LongArray(n)
+            val txP25 = LongArray(n)
+            val txP50 = LongArray(n)
+            val txP75 = LongArray(n)
+            val txP99 = LongArray(n)
+            val sampled = BooleanArray(n)
+            var txTotal = 0L
+            var rxTotal = 0L
+            for (i in 0 until n) {
+                val slot = state.slots[i]
+                txTotal += slot.txBytes
+                rxTotal += slot.rxBytes
+                rxP25[i] = slot.rxP25
+                rxP50[i] = slot.rxP50
+                rxP75[i] = slot.rxP75
+                rxP99[i] = slot.rxP99
+                txP25[i] = slot.txP25
+                txP50[i] = slot.txP50
+                txP75[i] = slot.txP75
+                txP99[i] = slot.txP99
+                sampled[i] = slot.sampleCount > 0
+            }
+            val rxSummary = summarizeQuantileRates(rxP25, rxP50, rxP75, rxP99, sampled)
+            val txSummary = summarizeQuantileRates(txP25, txP50, txP75, txP99, sampled)
+
+            rxHud = TrafficSplineView.LaneHud(
+                totalLabel = formatBytesCompact(rxTotal),
+                p25 = rxSummary.p25,
+                p50 = rxSummary.p50,
+                p75 = rxSummary.p75,
+                p99 = rxSummary.p99,
+                liveRate = if (isVpnActivated) state.liveRxBytesPerSec else null
+            )
+            txHud = TrafficSplineView.LaneHud(
+                totalLabel = formatBytesCompact(txTotal),
+                p25 = txSummary.p25,
+                p50 = txSummary.p50,
+                p75 = txSummary.p75,
+                p99 = txSummary.p99,
+                liveRate = if (isVpnActivated) state.liveTxBytesPerSec else null
+            )
+        }
+
+        val chart = trafficPage.fhsTrafficChart
+        chart.setLaneHuds(rxHud, txHud, inspectedWindow)
+        chart.contentDescription =
+            if (state.slots.any { it.sampleCount > 0 }) {
+                getString(
+                    R.string.logs_card_traffic_chart_summary_desc,
+                    txHud.totalLabel,
+                    formatCompactRate(txHud.p25),
+                    formatCompactRateRange(txHud.p50, txHud.p75),
+                    formatCompactRate(txHud.p99),
+                    rxHud.totalLabel,
+                    formatCompactRate(rxHud.p25),
+                    formatCompactRateRange(rxHud.p50, rxHud.p75),
+                    formatCompactRate(rxHud.p99)
+                )
+            } else {
+                getString(R.string.logs_card_traffic_chart_desc)
+            }
+    }
+
+    private fun stopAssistWidgetRefresh() {
+        assistWidgetJob?.cancel()
+        assistWidgetJob = null
+    }
+
+    private fun refreshFirewallAssistWidget(force: Boolean = false) {
+        if (view == null || !isAdded) return
+        if (!isVpnActivated) {
+            stopAssistWidgetRefresh()
+            assistWidgetRequestGen++
+            lastAssistFetchAt = 0L
+            renderAssistPlaceholder(R.string.lbl_inactive)
+            return
+        }
+        if (!persistentState.logsEnabled) {
+            stopAssistWidgetRefresh()
+            assistWidgetRequestGen++
+            lastAssistFetchAt = 0L
+            renderAssistPlaceholder(R.string.logs_card_disabled_logs_hint)
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (!force && (assistWidgetJob?.isActive == true || now - lastAssistFetchAt < ASSIST_WIDGET_REFRESH_MIN_INTERVAL_MS)) {
+            return
+        }
+        lastAssistFetchAt = now
+        val gen = ++assistWidgetRequestGen
+        val ctx = requireContext()
+        val unknownLabel = getString(R.string.lbl_unknown)
+
+        assistWidgetJob?.cancel()
+        assistWidgetJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val snapshot =
+                        loadFirewallAssistSnapshot(
+                            connectionTrackerRepository = connectionTrackerRepository,
+                            dnsLogRepository = dnsLogRepository,
+                            appInfoRepository = appInfoRepository,
+                            unknownAppLabel = unknownLabel
+                        )
+                    val previewPairs =
+                        if (snapshot.blockedApps.isNotEmpty()) {
+                            snapshot.blockedApps
+                                .take(FIREWALL_ASSIST_HOME_ICON_LIMIT)
+                                .map { it.packageName to it.appName }
+                        } else {
+                            snapshot.allowedApps
+                                .take(FIREWALL_ASSIST_HOME_ICON_LIMIT)
+                                .map { it.packageName to it.appName }
+                        }
+                    val previewDrawables =
+                        withContext(Dispatchers.IO) {
+                            previewPairs.map { (pkg, appName) ->
+                                Utilities.getIcon(ctx, pkg, appName) ?: Utilities.getDefaultIcon(ctx)
+                            }
+                        }
+                    if (view == null || !isAdded || gen != assistWidgetRequestGen) return@launch
+                    renderAssistWidgetSnapshot(snapshot, previewDrawables)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_UI, "$TAG: err refreshing assist widget: ${e.message}")
+                }
+            }
+    }
+
+    private fun renderAssistPlaceholder(status: Int) {
+        b.assistIcons = emptyList()
+        b.assistOverflow = null
+        b.fhsCardAssist.text = getString(R.string.firewall_mode_info_title)
+        b.fhsCardAssist.textColor = null
+        b.fhsCardAssist.alpha = if (status == R.string.bubble_empty_state_title) 1f else 0.7f
+        b.fhsCardAssist.contentDescription = getString(
+            R.string.two_argument_comma, getString(R.string.firewall_bubble_title), getString(status)
+        )
+    }
+
+    private fun renderAssistWidgetSnapshot(
+        snapshot: FirewallAssistSnapshot,
+        previewIcons: List<Drawable?>
+    ) {
+        val ctx = context ?: return
+        val totalBlockedApps = snapshot.totalBlockedAppsCount
+        val totalBlockedDomains = snapshot.totalBlockedDomainsCount
+        val allowedCount = snapshot.allowedApps.size
+
+        if (totalBlockedApps == 0 && totalBlockedDomains == 0 && allowedCount == 0) {
+            renderAssistPlaceholder(R.string.bubble_empty_state_title)
+            return
+        }
+
+        val descParts = mutableListOf<String>()
+        if (totalBlockedApps > 0) {
+            descParts.add(getString(R.string.assist_blocked_apps_count, totalBlockedApps))
+        }
+        if (totalBlockedDomains > 0) {
+            descParts.add(getString(R.string.assist_blocked_domains_count, totalBlockedDomains))
+        }
+        if (allowedCount > 0) {
+            descParts.add(
+                getString(
+                    R.string.two_argument_space,
+                    allowedCount.toString(),
+                    getString(R.string.lbl_allowed).lowercase(Locale.getDefault())
+                )
+            )
+        }
+        val summaryDesc = descParts.reduce { acc, item -> getString(R.string.two_argument_comma, acc, item) }
+
+        val blocked = totalBlockedApps > 0 || totalBlockedDomains > 0
+        val count = if (blocked) totalBlockedApps else allowedCount
+        b.assistIcons = if (count > 0) previewIcons.filterNotNull() else emptyList()
+        val overflow = count - FIREWALL_ASSIST_HOME_ICON_LIMIT
+        b.assistOverflow = if (overflow > 0) getString(R.string.two_argument_no_space, "+", overflow.toString()) else null
+        b.fhsCardAssist.text = getString(if (blocked) R.string.lbl_blocked else R.string.lbl_allowed)
+        b.fhsCardAssist.textColor = UIUtils.fetchColor(ctx, if (blocked) R.attr.accentBad else R.attr.accentGood)
+        b.fhsCardAssist.alpha = 1f
+        b.fhsCardAssist.contentDescription = getString(
+            R.string.two_argument_comma, getString(R.string.firewall_bubble_title), summaryDesc
+        )
+    }
+
     private fun observeLogActivity() {
         viewLifecycleOwner.lifecycleScope.launch {
             // RESUMED (not STARTED): each published snapshot rebuilds the
@@ -1923,6 +2314,7 @@ class HomeScreenFragment : Fragment() {
             // latest snapshot on resume, so nothing is lost.
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 activityAggregator.activity.collect { state ->
+                    refreshFirewallAssistWidget()
                     lastActivityState = state
                     buildLogsHeatmap(state, displayMode)
                 }
@@ -2273,6 +2665,7 @@ class HomeScreenFragment : Fragment() {
         // expand the pager back; the transition grows the card smoothly so
         animateLogsCardTransition(animateTransition)
         logsCardActive = true
+        syncTrafficLiveRefresh()
         b.fhsLogsPager.visibility = View.VISIBLE
         updateLogsDotsVisibility()
         b.fhsLogsDisabledRow.visibility = View.GONE
@@ -2934,6 +3327,8 @@ class HomeScreenFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
+        stopTrafficLiveRefresh()
+        stopAssistWidgetRefresh()
         stopBorderAnimation()
         stopShimmer()
         stopTrafficStats()
@@ -2943,6 +3338,8 @@ class HomeScreenFragment : Fragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
+        syncTrafficLiveRefresh()
+        if (hidden) stopAssistWidgetRefresh() else refreshFirewallAssistWidget(force = true)
         if (hidden) {
             stopBorderAnimation()
             stopTrafficStats()
@@ -2953,7 +3350,17 @@ class HomeScreenFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        // Cancel any running jobs before the view is destroyed
+        stopTrafficLiveRefresh()
+        stopAssistWidgetRefresh()
+        trafficInspectRevertJob?.cancel()
+        trafficInspectRevertJob = null
+        lastTrafficPulseState = null
+        _trafficPage?.fhsTrafficChart?.apply {
+            onSlotSelected = null
+            onPlotStartInsetChanged = null
+        }
+        b.trafficRoot = null
+        _trafficPage = null
         proxyStateListenerJob?.cancel()
         proxyStateListenerJob = null
         proxyStatusLiveData = null

@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.text.BasicText
@@ -244,8 +245,23 @@ private fun ProxyCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
 
 @Composable
 private fun AssistCard(b: HomePresentation) {
-    TextButton(onClick = { b.fhsCardAssist.performClick() }, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.assist_blocked_title))
+    val card = b.fhsCardAssist
+    TextButton(
+        onClick = { card.performClick() },
+        enabled = card.isEnabled,
+        modifier = Modifier.fillMaxWidth().alpha(card.alpha).semantics {
+            card.contentDescription?.let { contentDescription = it.toString() }
+        }
+    ) {
+        b.assistIcons.forEach { icon ->
+            Image(remember(icon) { icon.toBitmap().asImageBitmap() }, null, Modifier.size(24.dp))
+        }
+        b.assistOverflow?.let { Text(it) }
+        Text(
+            card.text?.toString().orEmpty().ifEmpty { stringResource(R.string.firewall_mode_info_title) },
+            modifier = Modifier.padding(start = 4.dp),
+            color = card.textColor?.let(::Color) ?: themeColor(R.attr.primaryLightColorText)
+        )
     }
 }
 
@@ -305,12 +321,18 @@ private fun LogsCard(b: HomePresentation, wide: Boolean, modifier: Modifier = Mo
             if (b.fhsLogsPager.isVisible) {
                 Box(Modifier.fillMaxWidth()) {
                     NativePager(b.fhsLogsPager, Modifier.fillMaxWidth().heightIn(min = if (wide) 168.dp else 190.dp)) { page ->
-                        if (page == 0) ActivityPage(b.logsPage) else AppsPage(b.topAppsPage)
+                        when (page) {
+                            0 -> ActivityPage(b.logsPage)
+                            (b.fhsLogsPager.adapter?.itemCount ?: 0) - 1 -> b.trafficRoot?.let { root ->
+                                AndroidView(factory = { root }, modifier = Modifier.fillMaxWidth().height(if (wide) 168.dp else 190.dp))
+                            }
+                            else -> AppsPage(b.topAppsPage)
+                        }
                     }
                     // Like the baseline FrameLayout, transient dots overlay
                     // the pager and never change the card's measured height.
                     if (b.fhsLogsDots.isVisible) Box(Modifier.align(Alignment.BottomCenter)) {
-                        Dots(listOf(b.fhsLogsDot0, b.fhsLogsDot1), wide)
+                        Dots(b.logsDots.take(b.fhsLogsPager.adapter?.itemCount ?: 0), wide)
                     }
                 }
             }
