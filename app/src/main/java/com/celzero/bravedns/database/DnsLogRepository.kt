@@ -96,4 +96,6 @@ class DnsLogRepository(private val dnsLogDAO: DnsLogDAO) {
     suspend fun getAllRecentlyBlockedDnsDomains(sinceTime: Long): List<BlockedDnsDomainResult> {
         return dnsLogDAO.getAllRecentlyBlockedDnsDomains(sinceTime)
     }
+
+    suspend fun getByConnId(cid: String): DnsLog? = dnsLogDAO.getByCidPrefix("$cid; ")
 }
