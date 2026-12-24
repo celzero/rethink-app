@@ -160,16 +160,25 @@ internal fun RuleEditor(domain: Boolean, uid: Int, state: RulesPageState, onSubm
             Modifier.fillMaxWidth().padding(start = 5.dp).padding(5.dp).testTag("rule_editor_description"),
             style = utilityTextStyle(size = 11f), color = themeColor(R.attr.primaryLightColorText))
         if (domain) FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            OriginalChip("dialog_add_custom_domain:dacd_domain_chip", state.domainType == DomainRulesManager.DomainType.DOMAIN, { state.domainType = DomainRulesManager.DomainType.DOMAIN }, { Text(stringResource(R.string.lbl_domain), fontSize = 12.sp) }, Modifier.padding(3.dp))
-            OriginalChip("dialog_add_custom_domain:dacd_wildcard_chip", state.domainType == DomainRulesManager.DomainType.WILDCARD, { state.domainType = DomainRulesManager.DomainType.WILDCARD }, { Text(stringResource(R.string.lbl_wildcard), fontSize = 12.sp) }, Modifier.padding(3.dp))
+            OriginalChip("dialog_add_custom_domain:dacd_domain_chip", state.domainType == DomainRulesManager.DomainType.DOMAIN, { state.error = null; state.domainType = DomainRulesManager.DomainType.DOMAIN }, { Text(stringResource(R.string.lbl_domain), fontSize = 12.sp) }, Modifier.padding(3.dp))
+            OriginalChip("dialog_add_custom_domain:dacd_wildcard_chip", state.domainType == DomainRulesManager.DomainType.WILDCARD, { state.error = null; state.domainType = DomainRulesManager.DomainType.WILDCARD }, { Text(stringResource(R.string.lbl_wildcard), fontSize = 12.sp) }, Modifier.padding(3.dp))
         }
         val hint = if (domain) stringResource(R.string.cd_dialog_edittext_hint, stringResource(if (state.domainType == DomainRulesManager.DomainType.WILDCARD) R.string.lbl_wildcard else R.string.lbl_domain)) else stringResource(R.string.ci_dialog_edittext_hint)
         OriginalTextField(state.input, {
             state.input = it
-            if (domain) state.domainType = if (it.startsWith("*") || it.startsWith(".")) DomainRulesManager.DomainType.WILDCARD else DomainRulesManager.DomainType.DOMAIN else state.error = null
+            state.error = null
+            if (domain) state.domainType = if (it.trim().startsWith("*")) DomainRulesManager.DomainType.WILDCARD else DomainRulesManager.DomainType.DOMAIN
         }, Modifier.fillMaxWidth().padding(horizontal = if (domain) 0.dp else 20.dp).testTag("rule_input"), style = OriginalFieldStyle.Rule, label = { Text(hint) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), isError = state.error != null, errorMessage = state.error?.let { stringResource(it) })
-        // The failure view has only a top constraint; its bottom margin is unconnected.
+        if (domain && state.error == null) {
+            when (val feedback = DomainRulesManager.previewDomainInput(state.input, state.domainType)) {
+                is DomainRulesManager.DomainInputFeedback.IdnConverted ->
+                    Text(stringResource(R.string.cd_dialog_idn_converted_hint, feedback.punycodeDomain))
+                DomainRulesManager.DomainInputFeedback.InvalidNonAscii ->
+                    Text(stringResource(R.string.cd_dialog_error_non_ascii), color = MaterialTheme.colorScheme.error)
+                DomainRulesManager.DomainInputFeedback.None -> Unit
+            }
+        }
         state.error?.let { Text(stringResource(it), Modifier.fillMaxWidth().padding(start = 10.dp, top = 10.dp, end = 10.dp).padding(5.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }.testTag("rule_error"), color = themeColor(androidx.appcompat.R.attr.colorError),
             style = utilityTextStyle(androidx.appcompat.R.style.TextAppearance_AppCompat_Body1, size = 12f)) }

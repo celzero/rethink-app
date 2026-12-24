@@ -50,7 +50,7 @@ class CustomDomainRulesBtmSheet : BaseBottomSheetDialogFragment(), ProxyCountrie
         val item = arguments?.getSerializable(ARG_CUSTOM_DOMAIN) as? CustomDomain
         if (item == null) { dismiss(); return }
         cd = item
-        selectedStatus = DomainRulesManager.getDomainRule(cd.domain, cd.uid).id
+        selectedStatus = cd.status
         displayedStatus = cd.status
         modified = cd.modifiedTs
     }
@@ -63,6 +63,12 @@ class CustomDomainRulesBtmSheet : BaseBottomSheetDialogFragment(), ProxyCountrie
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            DomainRulesManager.ensureLoaded()
+            if (DomainRulesManager.getDomainRule(cd.domain, cd.uid).id != cd.status) {
+                DomainRulesManager.updateTrie(cd)
+            }
+        }
         dialog?.window?.let { Themes.applyBottomSheetSystemBarAppearance(it, isDarkThemeOn(), persistentState.theme) }
     }
     private fun handleDomainRuleClick(status: DomainRulesManager.Status) {

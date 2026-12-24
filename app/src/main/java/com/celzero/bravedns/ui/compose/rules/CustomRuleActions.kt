@@ -54,13 +54,22 @@ internal class CustomRuleActions(
         val type = state.domainType
         val status = if (block) DomainRulesManager.Status.BLOCK else DomainRulesManager.Status.TRUST
         val input = if (previous == null) state.input else state.input.trim()
-        val host = port.extractHost(input)
-        if (host == null) { state.error = R.string.cd_dialog_error_invalid_domain; return }
-        when (type) {
-            DomainRulesManager.DomainType.WILDCARD -> if (!port.isWildcard(host)) { state.error = R.string.cd_dialog_error_invalid_wildcard; return }
-            DomainRulesManager.DomainType.DOMAIN -> if (!port.isDomain(host)) { state.error = R.string.cd_dialog_error_invalid_domain; return }
+        val result = DomainRulesManager.validateDomainInput(input, type)
+        val normalized = when (result) {
+            is DomainRulesManager.DomainValidationResult.Valid -> port.normalize(result.normalizedDomain)
+            DomainRulesManager.DomainValidationResult.InvalidNonAscii -> {
+                state.error = R.string.cd_dialog_error_non_ascii
+                return
+            }
+            DomainRulesManager.DomainValidationResult.InvalidWildcard -> {
+                state.error = R.string.cd_dialog_error_invalid_wildcard
+                return
+            }
+            DomainRulesManager.DomainValidationResult.InvalidDomain -> {
+                state.error = R.string.cd_dialog_error_invalid_domain
+                return
+            }
         }
-        val normalized = port.normalize(host)
         if (previous == null) {
             io { port.addDomain(normalized, status, type, uid) }
             toast(R.string.cd_toast_added)

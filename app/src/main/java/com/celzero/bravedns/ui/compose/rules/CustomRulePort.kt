@@ -13,9 +13,6 @@ internal interface CustomRulePort {
     fun normalize(input: String): String
     fun parseIp(input: String): Pair<IPAddress?, Int>
     fun isCidrEnforceable(ip: IPAddress?): Boolean
-    fun extractHost(input: String): String?
-    fun isWildcard(host: String): Boolean
-    fun isDomain(host: String): Boolean
     suspend fun addIp(uid: Int, ip: IPAddress, port: Int, status: IpRulesManager.IpRuleStatus)
     suspend fun replaceIp(previous: CustomIp, ip: IPAddress, port: Int, status: IpRulesManager.IpRuleStatus)
     suspend fun addDomain(domain: String, status: DomainRulesManager.Status, type: DomainRulesManager.DomainType, uid: Int)
@@ -31,9 +28,6 @@ internal object ManagerCustomRulePort : CustomRulePort {
     override fun normalize(input: String) = Utilities.removeLeadingAndTrailingDots(input)
     override fun parseIp(input: String) = IpRulesManager.getIpNetPort(input)
     override fun isCidrEnforceable(ip: IPAddress?) = IpRulesManager.isCidrEnforceable(ip)
-    override fun extractHost(input: String) = DomainRulesManager.extractHost(input)
-    override fun isWildcard(host: String) = DomainRulesManager.isWildCardEntry(host)
-    override fun isDomain(host: String) = DomainRulesManager.isValidDomain(host)
     override suspend fun addIp(uid: Int, ip: IPAddress, port: Int, status: IpRulesManager.IpRuleStatus) { IpRulesManager.addIpRule(uid, ip, port, status, proxyId = "", proxyCC = "") }
     override suspend fun replaceIp(previous: CustomIp, ip: IPAddress, port: Int, status: IpRulesManager.IpRuleStatus) { IpRulesManager.replaceIpRule(previous, ip, port, status, "", "") }
     override suspend fun addDomain(domain: String, status: DomainRulesManager.Status, type: DomainRulesManager.DomainType, uid: Int) { DomainRulesManager.addDomainRule(domain, status, type, uid = uid) }
