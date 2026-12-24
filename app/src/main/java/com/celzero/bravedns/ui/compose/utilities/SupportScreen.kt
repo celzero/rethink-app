@@ -90,6 +90,8 @@ fun SupportScreen(ui: SupportUiState) {
                         AttachmentRow(ui.switchAttachStats, R.string.support_attach_vpn_stats, R.string.support_attach_vpn_stats_desc, 14f)
                         HorizontalDivider(color = themeColor(R.attr.divider))
                         AttachmentRow(ui.switchAttachProcInfo, R.string.support_attach_proc_info, R.string.support_attach_proc_info_desc, 14f)
+                        HorizontalDivider(color = themeColor(R.attr.divider))
+                        AttachmentRow(null, R.string.support_attach_trace_log, R.string.support_attach_trace_log_desc, 14f)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -111,13 +113,16 @@ fun SupportScreen(ui: SupportUiState) {
 }
 @Composable private fun SupportSection(id: Int) { Text(stringResource(id), Modifier.padding(start = 4.dp, bottom = 8.dp).semantics { heading() }, color = themeColor(androidx.appcompat.R.attr.colorPrimary), style = utilityTextStyle(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall, weight = android.graphics.Typeface.BOLD, spacing = .08f)) }
 @Composable private fun SupportLabel(id: Int, size: Float?, secondary: Boolean = false, bold: Boolean = false, modifier: Modifier = Modifier, family: String? = null, lineExtraDp: Float? = null, centered: Boolean = false) { Text(stringResource(id), modifier, textAlign = if(centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start, color = themeColor(if (secondary) R.attr.primaryLightColorText else R.attr.primaryTextColor), style = utilityTextStyle(size = size, family = family, weight = if (bold) android.graphics.Typeface.BOLD else null, lineExtraDp = lineExtraDp)) }
-@Composable private fun AttachmentRow(state: UtilityControl, title: Int, description: Int, size: Float?) {
+@Composable private fun AttachmentRow(state: UtilityControl?, title: Int, description: Int, size: Float?) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             SupportLabel(title, size, bold = true, family = if(size != null) "sans-serif-medium" else null)
             SupportLabel(description, 12f, secondary = true, modifier = Modifier.padding(top = 2.dp))
         }
         val label = stringResource(title)
-        OriginalSwitch(state.tag.replace('.', ':'), state.isChecked, { state.isChecked = it }, modifier = Modifier.testTag(state.tag).semantics { contentDescription = label })
+        if (state == null) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_check_circle), null,
+                Modifier.size(18.dp), tint = themeColor(R.attr.accentGood))
+        } else OriginalSwitch(state.tag.replace('.', ':'), state.isChecked, { state.isChecked = it }, modifier = Modifier.testTag(state.tag).semantics { contentDescription = label })
     }
 }
