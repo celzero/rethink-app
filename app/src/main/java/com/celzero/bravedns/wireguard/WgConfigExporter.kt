@@ -29,13 +29,24 @@ object WgConfigExporter {
     // reducing Version 40-L byte capacity by 1 byte compared to pure ASCII (no ECI).
     private const val UTF8_ECI_OVERHEAD_BYTES = 1
 
+    // wg-quick enforces a 15-character Linux network interface name limit on the basename
+    private const val MAX_WG_QUICK_BASENAME_LEN = 15
+
     private val INVALID_FILENAME_CHARS = Regex("[^A-Za-z0-9._-]")
     private val CONSECUTIVE_UNDERSCORES = Regex("_+")
 
-    /** Serializes [config] into standard wg-quick `.conf` text. */
-    fun formatConfigForExport(config: Config): String = config.toWgQuickString()
+    /** Serializes [config] into standard wg-quick `.conf` text without Android-only directives. */
+    fun formatConfigForExport(config: Config): String =
+        config.toWgQuickString()
+            .lineSequence()
+            .filterNot { line ->
+                val key = line.substringBefore('=').trim()
+                key.equals("ExcludedApplications", ignoreCase = true) ||
+                    key.equals("IncludedApplications", ignoreCase = true)
+            }
+            .joinToString("\n")
 
-    /** Produces a safe `.conf` filename from [name], falling back to `wg<id>.conf` if blank. */
+    /** Produces a safe `.conf` filename capped at 15 chars before `.conf`, falling back to `wg<id>.conf`. */
     fun sanitizeFileName(name: String, id: Int): String {
         var cleaned = name
             .replace(INVALID_FILENAME_CHARS, "_")
@@ -44,7 +55,7 @@ object WgConfigExporter {
         if (cleaned.endsWith(".conf", ignoreCase = true)) {
             cleaned = cleaned.dropLast(5).trimEnd('_', '.')
         }
-        val base = cleaned.ifBlank { "wg$id" }
+        val base = cleaned.take(MAX_WG_QUICK_BASENAME_LEN).trimEnd('_', '.').ifBlank { "wg$id" }
         return "$base.conf"
     }
 

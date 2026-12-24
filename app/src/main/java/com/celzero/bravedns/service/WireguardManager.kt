@@ -953,6 +953,7 @@ object WireguardManager : KoinComponent {
             mappings.remove(mappings.find { it.id == id })
             if (config != null) configs.remove(config)
             WgHopManager.handleWgDelete(id)
+            wgHopMapDb.deleteBySrcOrHop(proxyId)
         }
     }
 
@@ -961,6 +962,7 @@ object WireguardManager : KoinComponent {
         allIds.forEach { id ->
             deleteConfig(id)
         }
+        wgHopMapDb.deleteAll()
         appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
     }
 
@@ -1432,6 +1434,9 @@ object WireguardManager : KoinComponent {
             )
 
             if (tempFiles.isEmpty() && dbconfs.isEmpty()) {
+                if (tempDir.exists() && !Utilities.deleteRecursive(tempDir)) {
+                    tempDir.deleteRecursively()
+                }
                 Logger.i(LOG_TAG_PROXY, "performRestore: no temp files and no db entries, nothing to restore")
                 return
             }
