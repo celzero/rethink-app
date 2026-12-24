@@ -217,15 +217,23 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
     LaunchedEffect(downloadState) {
         when (val s = downloadState) {
             is AppDownloadManager.DownloadState.Success -> {
-                downloadError = null
-                updateNotice = context.getString(R.string.tv_rdns_updated)
-                appDownloadManager.resetDownloadState()
-                refreshState()
+                if (s.type.isLocal()) {
+                    appDownloadManager.resetDownloadState()
+                } else {
+                    downloadError = null
+                    updateNotice = context.getString(R.string.tv_rdns_updated)
+                    appDownloadManager.resetDownloadState()
+                    refreshState()
+                }
             }
             is AppDownloadManager.DownloadState.Error -> {
-                downloadError = s.reason
-                appDownloadManager.resetDownloadState()
-                refreshState()
+                if (s.type.isLocal()) {
+                    appDownloadManager.resetDownloadState()
+                } else {
+                    downloadError = s.reason
+                    appDownloadManager.resetDownloadState()
+                    refreshState()
+                }
             }
             else -> {}
         }

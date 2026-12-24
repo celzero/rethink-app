@@ -196,23 +196,31 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     LaunchedEffect(downloadState) {
         when (val s = downloadState) {
             is AppDownloadManager.DownloadState.Success -> {
-                downloadError = null
-                notice = context.getString(R.string.tv_rdns_updated)
-                appDownloadManager.resetDownloadState()
-                val shouldReload = downloading || awaitingDownloadReload
-                downloading = false
-                awaitingDownloadReload = false
-                refreshDownloadFlags()
-                if (shouldReload) {
-                    loadAttempt++
+                if (s.type.isLocal()) {
+                    appDownloadManager.resetDownloadState()
+                } else {
+                    downloadError = null
+                    notice = context.getString(R.string.tv_rdns_updated)
+                    appDownloadManager.resetDownloadState()
+                    val shouldReload = downloading || awaitingDownloadReload
+                    downloading = false
+                    awaitingDownloadReload = false
+                    refreshDownloadFlags()
+                    if (shouldReload) {
+                        loadAttempt++
+                    }
                 }
             }
             is AppDownloadManager.DownloadState.Error -> {
-                downloadError = s.reason
-                downloading = false
-                awaitingDownloadReload = false
-                appDownloadManager.resetDownloadState()
-                refreshDownloadFlags()
+                if (s.type.isLocal()) {
+                    appDownloadManager.resetDownloadState()
+                } else {
+                    downloadError = s.reason
+                    downloading = false
+                    awaitingDownloadReload = false
+                    appDownloadManager.resetDownloadState()
+                    refreshDownloadFlags()
+                }
             }
             else -> {}
         }

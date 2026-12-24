@@ -60,6 +60,7 @@ import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.SmartDnsEndpoint
 import com.celzero.bravedns.database.SmartDnsEndpointRepository
+import com.celzero.bravedns.download.AppDownloadManager
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.AppUpdater
@@ -119,6 +120,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import com.celzero.bravedns.ui.compose.ActivityFragmentContainer
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -200,6 +203,8 @@ class HomeScreenActivity : BaseActivity() {
     private val rdb by inject<RefreshDatabase>()
     private val appConfig by inject<AppConfig>()
     private val smartDnsEndpointRepository by inject<SmartDnsEndpointRepository>()
+    private val appDownloadManager by inject<AppDownloadManager>()
+    private val appScope by inject<CoroutineScope>()
 
     // two launchers encode check interactivity at registration; the framework
     // redelivers flow results across recreation/process death
@@ -267,6 +272,32 @@ class HomeScreenActivity : BaseActivity() {
 
         // handle intent receiver for backup/restore
         handleIntent()
+
+        if (!isPostRestorePendingOrRestart() && !hasCheckedStasisAutoDownload) {
+            hasCheckedStasisAutoDownload = true
+            // Use process-wide appScope so closing Home before the IO job starts
+            // does not leave the process-wide flag permanently set without running recovery.
+            appScope.launch(Dispatchers.IO) {
+                try {
+                    if (
+                        BackupHelper.isBackupRestoreActive(applicationContext) ||
+                        BackupHelper.isRestoreDbSwapInProgress ||
+                        BackupHelper.isRestoreRestartPending
+                    ) {
+                        Logger.i(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "deferring startup local blocklist auto-download while backup/restore is active"
+                        )
+                        hasCheckedStasisAutoDownload = false
+                        return@launch
+                    }
+                    appDownloadManager.autoDownloadLocalBlocklistIfMissing()
+                } catch (e: CancellationException) {
+                    hasCheckedStasisAutoDownload = false
+                    throw e
+                }
+            }
+        }
 
         if (autoStartFromOnboarding && !isBackupRestore) {
             maybeAutoStartVpnAfterOnboarding(freshInstallSetupJob)
@@ -381,46 +412,41 @@ class HomeScreenActivity : BaseActivity() {
         if (isPostRestorePendingOrRestart(currentIntent)) {
             currentIntent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
-            io {
-                // post-restore DB work must run here (fresh Room connections, post
-                // process restart): the restore worker's close()/reopen() cycle
-                // permanently poisons the previous process' RoomDatabase instances
-                if (
-                    !Utilities.hasRemoteBlocklists(
-                        applicationContext,
-                        persistentState.remoteBlocklistTimestamp
-                    )
-                ) {
-                    RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
-                } else {
-                    RethinkBlocklistManager.readJson(
-                        applicationContext,
-                        RethinkBlocklistManager.DownloadType.REMOTE,
-                        persistentState.remoteBlocklistTimestamp
-                    )
-                }
-
-                if (
-                    persistentState.localBlocklistTimestamp > Constants.INIT_TIME_MS &&
-                        !Utilities.hasLocalBlocklists(
+            hasCheckedStasisAutoDownload = true
+            val appDb = get<AppDatabase>()
+            // Run on process-wide appScope so post-restore recovery completes even if
+            // the activity closes before the queued IO coroutine starts.
+            appScope.launch(Dispatchers.IO) {
+                try {
+                    // post-restore DB work must run here (fresh Room connections, post
+                    // process restart): the restore worker's close()/reopen() cycle
+                    // permanently poisons the previous process' RoomDatabase instances
+                    if (
+                        !Utilities.hasRemoteBlocklists(
                             applicationContext,
-                            persistentState.localBlocklistTimestamp
+                            persistentState.remoteBlocklistTimestamp
                         )
-                ) {
-                    Logger.i(
-                        LOG_TAG_UI,
-                        "Local blocklist files missing after restore (ts=${persistentState.localBlocklistTimestamp}); disabling local blocklist until re-downloaded"
-                    )
-                    persistentState.localBlocklistTimestamp = Constants.INIT_TIME_MS
-                    persistentState.blocklistEnabled = false
-                }
+                    ) {
+                        RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                    } else {
+                        RethinkBlocklistManager.readJson(
+                            applicationContext,
+                            RethinkBlocklistManager.DownloadType.REMOTE,
+                            persistentState.remoteBlocklistTimestamp
+                        )
+                    }
 
-                RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
-                rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
-                    PreferenceManager.getDefaultSharedPreferences(applicationContext)
-                        .edit(commit = true) {
-                            putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
-                        }
+                    RestoreAgent.reconcileSubscriptionEntries(appDb)
+                    rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
+                        PreferenceManager.getDefaultSharedPreferences(applicationContext)
+                            .edit(commit = true) {
+                                putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
+                            }
+                    }
+                    appDownloadManager.autoDownloadLocalBlocklistIfMissing()
+                } catch (e: CancellationException) {
+                    hasCheckedStasisAutoDownload = false
+                    throw e
                 }
             }
         }
@@ -1240,5 +1266,8 @@ class HomeScreenActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_AUTO_START_VPN = "extra_auto_start_vpn"
+
+        @Volatile
+        private var hasCheckedStasisAutoDownload = false
     }
 }

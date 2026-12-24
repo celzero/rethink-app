@@ -154,6 +154,7 @@ class FileHandleWorker(val context: Context, workerParameters: WorkerParameters)
             }
 
             updatePersistenceOnCopySuccess(timestamp)
+            RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)
             // delete the old files in the external directory (downloaded by the download manager)
             deleteOldFiles(context, timestamp, RethinkBlocklistManager.DownloadType.LOCAL)
             // delete the residue files in the app data directory (local_blocklist)

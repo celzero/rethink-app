@@ -2162,6 +2162,7 @@
     <string name="close_conns_dialog_desc" translatable="true">Close all connections for %1$s?</string>
 
     <string name="local_blocklist_delete_desc" translatable="true">Delete on-device blocklists?</string>
+    <string name="local_blocklist_apply_unavailable" translatable="true">On-device blocklist engine is unavailable. Start the VPN or download blocklists, then try again.</string>
 
     <string name="fail_open_network_title" translatable="true">Stall on network loss</string>
     <string name="fail_open_network_desc" translatable="true">When enabled, Rethink stalls all data when no connectivity is available, like in <i>Airplane Mode</i>.</string>

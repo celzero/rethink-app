@@ -125,11 +125,7 @@ class RethinkBlocklistFragment :
         fun newInstance() = RethinkBlocklistFragment()
     }
 
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View? {
+    private fun readBlocklistArgs(): Triple<RethinkBlocklistManager.RethinkBlocklistType, String, String> {
         val bundle = this.arguments
         val type =
             getType(
@@ -140,6 +136,15 @@ class RethinkBlocklistFragment :
             )
         val remoteName = bundle?.getString(RETHINK_BLOCKLIST_NAME, "") ?: ""
         val remoteUrl = bundle?.getString(RETHINK_BLOCKLIST_URL, "") ?: ""
+        return Triple(type, remoteName, remoteUrl)
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View? {
+        val (type, remoteName, remoteUrl) = readBlocklistArgs()
         // onCreateView() is re-invoked on view recreation while the ViewModel
         // (and its session state) survives. Avoid re-calling configure here so
         // the user's in-progress stamp/tag selection is not reset. The ViewModel
@@ -219,24 +224,33 @@ class RethinkBlocklistFragment :
                 hasBlocklist()
             }
             is AppDownloadManager.DownloadState.Starting -> {
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadStart()
                 b.lbDownloadProgress.isIndeterminate = true
             }
             is AppDownloadManager.DownloadState.Downloading -> {
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadStart()
                 b.lbDownloadProgress.isIndeterminate = false
                 b.lbDownloadProgress.progress = state.progress
                 b.lbDownloadBtn.text = getString(R.string.download_progress_format, getString(R.string.rt_download), state.progress)
             }
             is AppDownloadManager.DownloadState.Processing -> {
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadStart()
                 b.lbDownloadProgress.isIndeterminate = true
                 b.lbDownloadBtn.text = getString(R.string.notif_download_content_text)
             }
             is AppDownloadManager.DownloadState.Success -> {
-                onDownloadSuccess()
+                onDownloadSuccess(state.type)
             }
             is AppDownloadManager.DownloadState.Error -> {
+                if (state.type.isLocal() != viewModel.isLocal()) {
+                    // A different blocklist type failed (e.g. startup local recovery while
+                    // editing remote tags). Clear the sticky state without popping an error dialog.
+                    appDownloadManager.resetDownloadState()
+                    return
+                }
                 onDownloadFail(state.reason)
             }
         }
@@ -358,8 +372,18 @@ class RethinkBlocklistFragment :
         b.lbBlocklistApplyBtn.onClick = {
             val a = activity
             appScope.launch {
-                viewModel.applyStamp()
-                uiCtx { a?.finish() }
+                val applied = viewModel.applyStamp()
+                uiCtx {
+                    if (applied) {
+                        a?.finish()
+                    } else {
+                        showToastUiCentered(
+                            requireContext(),
+                            getString(R.string.local_blocklist_apply_unavailable),
+                            Toast.LENGTH_LONG
+                        )
+                    }
+                }
             }
         }
 
@@ -550,8 +574,18 @@ class RethinkBlocklistFragment :
         b.prompt = BlocklistPrompt(getString(R.string.rt_dialog_title), getString(R.string.rt_dialog_message), getString(R.string.lbl_apply), {
             val a = activity
             appScope.launch {
-                viewModel.applyStamp()
-                uiCtx { a?.finish() }
+                val applied = viewModel.applyStamp()
+                uiCtx {
+                    if (applied) {
+                        a?.finish()
+                    } else {
+                        showToastUiCentered(
+                            requireContext(),
+                            getString(R.string.local_blocklist_apply_unavailable),
+                            Toast.LENGTH_LONG
+                        )
+                    }
+                }
             }
         }, getString(R.string.notif_dialog_pause_dialog_negative), { activity?.finish() }, getString(R.string.rt_dialog_neutral), {})
     }
@@ -711,20 +745,35 @@ class RethinkBlocklistFragment :
             })
     }
 
-    private fun onDownloadSuccess() {
+    private fun onDownloadSuccess(completedType: RethinkBlocklistManager.DownloadType) {
+        val (type, remoteName, remoteUrl) = readBlocklistArgs()
+        if (completedType.isLocal() != type.isLocal()) {
+            // A different blocklist type completed (e.g. startup local recovery while
+            // editing remote tags). Clear the sticky state without discarding unsaved edits.
+            appDownloadManager.resetDownloadState()
+            return
+        }
         // update ui for download success
         b.lbDownloadProgress.visible = false
         b.lbDownloadProgressRemote.visible = false
         b.lbDownloadBtn.text = getString(R.string.rt_download)
         hideDownloadUi()
-        appDownloadManager.resetDownloadState()
-        // hasBlocklist() is triggered by resetDownloadState -> Idle
-        selectTab(false)
-        showToastUiCentered(
-            requireContext(),
-            getString(R.string.download_update_dialog_message_success),
-            Toast.LENGTH_SHORT
-        )
+        io {
+            if (type.isLocal()) {
+                RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)
+            }
+            uiCtx {
+                viewModel.reconfigure(type, remoteName, remoteUrl)
+                appDownloadManager.resetDownloadState()
+                // hasBlocklist() is triggered by resetDownloadState -> Idle
+                selectTab(false)
+                showToastUiCentered(
+                    requireContext(),
+                    getString(R.string.download_update_dialog_message_success),
+                    Toast.LENGTH_SHORT
+                )
+            }
+        }
     }
 
     private suspend fun uiCtx(f: suspend () -> Unit) {
