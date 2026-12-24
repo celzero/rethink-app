@@ -196,11 +196,13 @@ private class SafeRootFragmentFactory : FragmentFactory() {
 
 /** Native Home renderer only. The toggle records a local count and never invokes a VPN API. */
 class SyntheticHomeFragment : Fragment() {
+    lateinit var state: HomePresentation
+        private set
     var clicks = 0
         private set
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         clicks = savedInstanceState?.getInt("fixture.clicks") ?: 0
-        val state = HomePresentation(requireContext())
+        state = HomePresentation(requireContext())
         state.fhsDnsOnOffBtn.text = "Synthetic protection $clicks"
         state.fhsDnsOnOffBtn.setOnClickListener {
             clicks++

@@ -4,7 +4,9 @@ package com.celzero.bravedns.ui
 import android.app.Application
 import androidx.compose.ui.test.*
 import com.celzero.bravedns.R
+import com.celzero.bravedns.ui.compose.home.HomePages
 import com.celzero.bravedns.ui.fixture.SafeRootHostTest
+import com.celzero.bravedns.ui.fixture.SyntheticHomeFragment
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +18,30 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-rUS-w360dp-h800dp")
 class CoreNavigationTest : SafeRootHostTest() {
+    @Test fun trafficChartReattachesWhenTheLogsPagerIsRecreated() {
+        launch()
+        val state = compose.runOnIdle {
+            (navHost.childFragmentManager.primaryNavigationFragment as SyntheticHomeFragment).state
+        }
+        val chart = compose.runOnIdle {
+            val root = com.celzero.bravedns.databinding.ViewHomeLogsTrafficBinding.inflate(activity.layoutInflater).root
+            android.widget.FrameLayout(activity).addView(root)
+            state.trafficRoot = root
+            state.fhsLogsPager.adapter = object : HomePages { override val itemCount = 2 }
+            state.fhsLogsPager.setCurrentItem(1, false)
+            root
+        }
+        compose.runOnIdle {
+            assertTrue(chart.isAttachedToWindow)
+            state.fhsLogsPager.isVisible = false
+        }
+        compose.runOnIdle {
+            assertFalse(chart.isAttachedToWindow)
+            state.fhsLogsPager.isVisible = true
+        }
+        compose.runOnIdle { assertTrue(chart.isAttachedToWindow) }
+    }
+
     @Test fun testBottomNavigation() {
         launch()
         for (id in listOf(R.id.summaryStatisticsFragment, R.id.configureFragment, R.id.aboutFragment, R.id.homeScreenFragment)) {

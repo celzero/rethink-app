@@ -327,7 +327,14 @@ private fun LogsCard(b: HomePresentation, wide: Boolean, modifier: Modifier = Mo
                         when (page) {
                             0 -> ActivityPage(b.logsPage)
                             (b.fhsLogsPager.adapter?.itemCount ?: 0) - 1 -> b.trafficRoot?.let { root ->
-                                AndroidView(factory = { root }, modifier = Modifier.fillMaxWidth().height(if (wide) 168.dp else 190.dp))
+                                AndroidView(
+                                    factory = {
+                                        // The pager can recreate its host while the fragment keeps the chart.
+                                        (root.parent as? android.view.ViewGroup)?.removeView(root)
+                                        root
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(if (wide) 168.dp else 190.dp)
+                                )
                             }
                             else -> AppsPage(b.topAppsPage)
                         }
