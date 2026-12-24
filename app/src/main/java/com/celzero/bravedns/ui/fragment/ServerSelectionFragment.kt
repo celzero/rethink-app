@@ -603,7 +603,9 @@ class ServerSelectionFragment : Fragment(),
     /** Loads registration state and the server list, then re-renders. */
     private fun refreshServerState() {
         io {
-            val rpnActive = RpnProxyManager.isRpnActive()
+            val rpnActive = RpnProxyManager.isRpnActive() &&
+                !RpnProxyManager.hasExpiredSubscription() &&
+                RpnProxyManager.hasValidSubscription()
 
             // Always try to load the server list from cache/DB so the list is visible
             // even when the proxy is stopped (items will be dimmed and non-interactive).
@@ -616,7 +618,11 @@ class ServerSelectionFragment : Fragment(),
                 RpnProxyManager.registerProxy(RpnProxyManager.RpnType.WIN)
             }
 
-            val servers = RpnProxyManager.getWinServers()
+            val servers = if (rpnActive) {
+                RpnProxyManager.getWinServers()
+            } else {
+                RpnProxyManager.getCachedWinServers()
+            }
             Logger.v(LOG_TAG_UI, "$TAG; fetched ${servers.size} servers from RPN")
             val hasRealServers = servers.any { it.id != AUTO_SERVER_ID }
 
