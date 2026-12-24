@@ -245,7 +245,7 @@
     <string name="brbs_restore_no_uri_toast">فشلت الاستعادة ؛ حاول مرة أخرى</string>
     <string name="hybrid_mode_notification_title">محمي! متصل بـ DNS + جدار الحماية.</string>
     <string name="apps_info_title">التطبيقات</string>
-    <string name="firewall_act_universal_tab">عالمي</string>
+    <string name="firewall_act_universal_tab">شامل</string>
     <string name="download_update_dialog_message_success">تم تنزيل قائمة الحظر بنجاح.</string>
     <string name="download_update_dialog_trylater_message">لا يمكن تنفيذ التحديث الآن ، يرجى المحاولة مرة أخرى لاحقًا.</string>
     <string name="search_rethinkplus_file_tag"><font size="12"> البحث في قوائم الحظر </font></string>
@@ -637,7 +637,7 @@
     <string name="info_dialog_rethink_toast_msg">تم نسخه كـ RDNS + DNS-over-HTTPS URL</string>
     <string name="settings_ptrans_desc">ترجمة حركة مرور IPv6 الصادرة إلى IPv4 على الجهاز. قم بتمكينه إذا كنت متصلاً بشبكة IPv4 فقط.</string>
     <string name="orbot_stop_dialog_dns_message">تم إعداد Rethink لإعادة توجيه استعلامات DNS إلى Orbot. قم بالتغيير على النحو المطلوب.</string>
-    <string name="bsct_conn_rule_explanation">&lt;u&gt; # 1 &lt;/u&gt;: حظر أي تطبيق من الاتصال بالإنترنت. \n&lt;u&gt; # 2 &lt;/u&gt;: حظر أي تطبيق من الاتصال برقم اي بي معين. \n&lt;u&gt; # 3 &lt;/u&gt;: حظر جميع الاتصالات عند قفل الجهاز (جدار الحماية الشامل). \n&lt;u&gt; # 4 &lt;/u&gt;: حظر اتصال أي تطبيق ليس قيد الاستخدام (جدار الحماية الشامل). \n&lt;u&gt; # 5 &lt;/u&gt;: حظر الاتصالات عندما يكون مصدر التطبيق غير معروف (جدار الحماية الشامل). \n&lt;u&gt; # 6 &lt;/u&gt;: حظر جميع حركات مرور بروتوكول مخطط بيانات المستخدم (UDP) باستثناء نظام أسماء النطاقات (جدار الحماية الشامل). \n&lt;u&gt; # 7 &lt;/u&gt;: حظر الاتصالات عند تجاوز نظام أسماء النطاقات (جدار الحماية الشامل).</string>
+    <string name="bsct_conn_rule_explanation">&lt;u&gt;#1&lt;/u&gt;: منع تطبيقٍ ما من الاتصال بالإنترنت.\n&lt;u&gt;#2&lt;/u&gt;: منع أي تطبيق من الاتصال بعنوان IP محدد.\n&lt;u&gt;#3&lt;/u&gt;: حظر جميع الاتصالات عند قفل الجهاز (جدار حماية شامل).\n&lt;u&gt;#4&lt;/u&gt;: حظر أي تطبيق ليس قيد الاستخدام (جدار حماية شامل).\n&lt;u&gt;#5&lt;/u&gt;: حظر الاتصالات عندما يكون مصدر التطبيق غير معروف (جدار حماية شامل).\n&lt;u&gt;#6&lt;/u&gt;: حظر جميع حركات مرور بيانات UDP باستثناء الخاصة بـ DNS (جدار حماية شامل).\n&lt;u&gt;#7&lt;/u&gt;: حظر الاتصالات في حال تجاوز نظام DNS (جدار حماية شامل).</string>
     <string name="download_update_dialog_message">يتوفر إصدار جديد من التطبيق للتنزيل من موقع الويب. هل تريد المتابعة؟</string>
     <string name="search_custom_domains"><font size="12">ابحث في أسماء النطاقات</font></string>
     <string name="settings_check_update_heading">تحقق من وجود تحديثات التطبيق</string>
@@ -713,7 +713,7 @@
     <string name="ada_delete_logs_dialog_desc" description="Appears as dialog description to clear the logs in app specific screen">امحُ كل السجلات المتعلقة بهذا التطبيق.</string>
     <string name="rbl_privacy_desc" description="The text appears as blocklists description in configure screen">حظر برامج الانتباه وبرامج التجسس وبرامج الرعب.</string>
     <string name="rsv_blocklist_count_text" description="This label will appear in rethink configure simple view screen which shows number of blocklists for each category">%1$s قوائم الحظر</string>
-    <string name="private_dns_dialog_desc">تم تجاوز إعدادات DNS الخاصة بـ Rethink بواسطة DNS الخاص بنظام Android. \n \nلاستخدام DNS الخاص بـ Rethink، انتقل إلى إعدادات Android وقم بإيقاف تشغيل \"Private DNS\".</string>
+    <string name="private_dns_dialog_desc">تم تجاوز إعدادات DNS الخاصة بـ Rethink بواسطة DNS الخاص بنظام Android.\n\nلاستخدام DNS الخاص بـ Rethink، انتقل إلى إعدادات Android وقم بإيقاف تشغيل \"Private DNS\".</string>
     <string name="ada_delete_logs_dialog_title" description="Appears as dialog title to clear the logs in app specific screen">امحُ السجلات</string>
     <string name="rbl_security_desc" description="The text appears as blocklists description in configure screen">حظر البرامج الضارة وبرامج الفدية وبرامج التشفير والمخادعين والتهديدات الأخرى.</string>
     <string name="rbl_parental_control_desc" description="The text appears as blocklists description in configure screen">حظر مواقع البالغين والمحتوى المقرصن، مواقع المقامرة عبر الإنترنت والمواعدة، ووسائل التواصل الاجتماعي.</string>
@@ -912,8 +912,8 @@
     <string name="dns_title" translatable="true">حظر الإعلانات والبرامج الضارة باستخدام DNS</string>
     <string name="dns_desc" translatable="true">اختر من بين أكثر من 190 قائمة لإيقاف الإعلانات وأدوات التتبع والبرامج الضارة.</string>
     <string name="status_no_network" translatable="true">لا يوجد شبكة</string>
-    <string name="settings_allow_lan_heading" translatable="true">لا تقم بتوجيه عناوين IP الخاصة (تجريبي)</string>
-    <string name="settings_allow_lan_desc" translatable="true">استبعد مسارات LAN، وloopback، وmulticast، وlink-local من نفق VPN الخاص بـ Rethink.</string>
+    <string name="settings_allow_lan_heading" translatable="true">لا تقم بتوجيه عناوين IP الخاصة</string>
+    <string name="settings_allow_lan_desc" translatable="true">استبعد مسارات الشبكة المحلية (LAN) وحلقات الاتصال (loopback) والبث (broadcast) والروابط المحلية (link-local) من نفق VPN الخاص بـ Rethink.</string>
     <string name="settings_mobile_metered_heading" translatable="true">قياس شبكات الهاتف المحمول</string>
     <string name="settings_mobile_metered_desc" translatable="true">اعتبر شبكات الجوال فقط محدودة الاستهلاك، والباقي غير محدود.</string>
     <string name="settings_exclude_proxy_apps_heading" translatable="true">تطبيقات إعادة توجيه الوكيل الحلقي</string>
@@ -953,7 +953,7 @@
     <string name="fapps_bypass_block_dialog_title" translatable="true">تجاوز التطبيقات</string>
     <string name="fail_open_network_title" translatable="true">لا تتوقف عند فقدان الشبكة</string>
     <string name="fail_open_network_desc" translatable="true">عند تعطيله، يقوم Rethink بإيقاف جميع البيانات عند عدم توفر أي إتصال، كما هو الحال في <i>وضع الطائرة</i>.</string>
-    <string name="lbl_bootstrap" translatable="true">بديل احتياطي</string>
+    <string name="lbl_bootstrap" translatable="true">التمهيد (Bootstrap)</string>
     <string name="lbl_default" translatable="true">المبدئي</string>
     <string name="lbl_action" translatable="true">الإجراء</string>
     <string name="lbl_connect" translatable="true">اتصل</string>
