@@ -802,7 +802,10 @@ class HomeScreenFragment : Fragment() {
             // the health row can render the "Stopped" state instead of
             // collapsing the card to "proxy inactive".
             val isAnyProxyEnabled =
-                appConfig.isProxyEnabled() || RpnProxyManager.isRpnActive() || RpnProxyManager.hasValidSubscription()
+                appConfig.isProxyEnabled() ||
+                    RpnProxyManager.isRpnActive() ||
+                    RpnProxyManager.hasValidSubscription() ||
+                    RpnProxyManager.hasExpiredSubscription()
             Logger.vv(LOG_TAG_UI, "$TAG enableProxyCardIfNeeded: isAnyProxyEnabled=$isAnyProxyEnabled")
             if (isAnyProxyEnabled) {
                 showProxyActiveIndicator()
@@ -1055,28 +1058,24 @@ class HomeScreenFragment : Fragment() {
             return
         }
 
-        // get proxy type from app config
-        val proxyType = AppConfig.ProxyType.of(appConfig.getProxyType())
-
-        // custom socks5 can run alongside wireguard / rpn, so it is counted with them
+        val isWg = appConfig.isWireGuardEnabled()
         val isSocks5 = appConfig.isCustomSocks5Enabled()
-        if (proxyType.isProxyTypeWireguard() || RpnProxyManager.isRpnActive() || isSocks5) {
+        val isHttp = appConfig.isCustomHttpProxyEnabled()
+        val isOrbot = appConfig.isOrbotProxyEnabled()
+        if (isWg || RpnProxyManager.isRpnActive() || isSocks5 || isHttp || isOrbot) {
             withContext(Dispatchers.IO) {
                 if (view == null || !isAdded) return@withContext
 
-                val proxies =
-                    if (proxyType.isProxyTypeWireguard()) WireguardManager.getActiveConfigs() else emptyList()
+                val proxies = if (isWg) WireguardManager.getActiveConfigs() else emptyList()
                 val rpnProxies = if (RpnProxyManager.isRpnActive()) RpnProxyManager.getEnabledConfigs() else emptyList()
                 var active = 0
                 var failing = 0
                 var idle = 0
                 val now = System.currentTimeMillis()
-                Logger.v(LOG_TAG_UI, "$TAG active proxies; wg: ${proxies.size}, rpn: ${rpnProxies.size}")
+                Logger.v(LOG_TAG_UI, "$TAG active proxies; wg: ${proxies.size}, rpn: ${rpnProxies.size}, s5: $isSocks5, http: $isHttp, orbot: $isOrbot")
 
-                // If no proxies are configured but WireGuard/rpn is enabled, show appropriate message
-                if (proxies.isEmpty() && rpnProxies.isEmpty() && !isSocks5) {
-                    // counts are pending, but the RPN stopped flag is
-                    // independent of them
+                // If no proxies are configured yet while WireGuard/RPN is initializing, show checking
+                if (proxies.isEmpty() && rpnProxies.isEmpty() && !isSocks5 && !isHttp && !isOrbot) {
                     val stoppedCount =
                         (if (isRpnStoppedEarly()) RpnProxyManager.getEnabledConfigs().size else 0) +
                             getStoppedWgCount()
@@ -1112,24 +1111,46 @@ class HomeScreenFragment : Fragment() {
                     idle = triple.third
                     Logger.v(LOG_TAG_UI, "$TAG socks5 proxy status: act: $active, fail: $failing, idle: $idle")
                 }
+                if (isHttp) {
+                    val triple = getProxyStatus(ProxyManager.ID_HTTP_BASE, now, active, failing, idle)
+                    active = triple.first
+                    failing = triple.second
+                    idle = triple.third
+                    Logger.v(LOG_TAG_UI, "$TAG http proxy status: act: $active, fail: $failing, idle: $idle")
+                }
+                if (isOrbot) {
+                    val triple = getProxyStatus(ProxyManager.ID_ORBOT_BASE, now, active, failing, idle)
+                    active = triple.first
+                    failing = triple.second
+                    idle = triple.third
+                    if (AppConfig.ProxyType.of(appConfig.getOrbotProxyType()).isProxyTypeHttpSocks5()) {
+                        val dual = getProxyStatus(ProxyManager.ID_ORBOT_HTTP, now, active, failing, idle)
+                        active = dual.first
+                        failing = dual.second
+                        idle = dual.third
+                    }
+                    Logger.v(LOG_TAG_UI, "$TAG orbot proxy status: act: $active, fail: $failing, idle: $idle")
+                }
 
-                val isBoth = proxies.isNotEmpty() && rpnProxies.isNotEmpty()
-                // headline lists every kind of proxy that is on, e.g. "WireGuard / SOCKS5"
+                // headline lists every kind of proxy that is on, e.g. "WireGuard / SOCKS5 / HTTP"
                 val headlines = buildList {
                     if (rpnProxies.isNotEmpty()) add(getString(R.string.rpn_title))
                     if (proxies.isNotEmpty()) add(getString(R.string.lbl_wireguard))
                     if (isSocks5) add(getString(R.string.lbl_socks5))
+                    if (isHttp) add(getString(R.string.lbl_http))
+                    if (isOrbot) add(getString(R.string.orbot))
                 }
 
-                val isRpnStopped = RpnProxyManager.hasValidSubscription() && !RpnProxyManager.isRpnActive()
+                val isRpnStopped =
+                    (RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription()) &&
+                        !RpnProxyManager.isRpnActive()
                 val rpnStoppedCount = if (isRpnStopped) RpnProxyManager.getEnabledConfigs().size else 0
                 val stoppedCount = getStoppedWgCount() + rpnStoppedCount
 
                 uiCtx {
                     showProxyCardHeader()
                     // Colored scheme is reserved for RPN (also when RPN and
-                    // WireGuard are both active); WireGuard-only or any other
-                    // proxy renders monochrome.
+                    // other proxies are active together); non-RPN proxies render monochrome.
                     updateProxyHealthCounts(
                         active,
                         idle,
@@ -1138,26 +1159,23 @@ class HomeScreenFragment : Fragment() {
                         stopped = stoppedCount,
                         showStopped = isStoppedSlotVisible()
                     )
-                    Logger.v(LOG_TAG_UI, "$TAG overall wg proxy status; proxies: ${proxies.size}, active: $active, failing: $failing, idle: $idle")
+                    Logger.v(LOG_TAG_UI, "$TAG overall proxy status; wg: ${proxies.size}, active: $active, failing: $failing, idle: $idle")
 
                     if (active == 0 && idle == 0 && failing == 0 && (proxies.isNotEmpty() || rpnProxies.isNotEmpty())) {
                         Logger.w(LOG_TAG_UI, "$TAG proxy status empty but proxies exist, health row shows no state")
                     }
 
-                    if (isSocks5 && headlines.size > 1) {
-                        b.fhsCardOtherProxyCount.isSelected = true
-                        b.fhsCardOtherProxyCount.setTextAnimated(headlines.joinToString(" / "))
-                    } else if (isSocks5) {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.lbl_socks5))
-                    } else if (isBoth) {
-                        b.fhsCardOtherProxyCount.isSelected = true
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.two_argument, getString(R.string.rpn_title), getString(R.string.lbl_wireguard)))
-                    } else if (rpnProxies.isNotEmpty()) {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.rpn_title))
-                    } else if (proxies.isNotEmpty()) {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(R.string.lbl_wireguard))
-                    } else {
-                        b.fhsCardOtherProxyCount.setTextAnimated(getString(resId))
+                    when {
+                        headlines.size > 1 -> {
+                            b.fhsCardOtherProxyCount.isSelected = true
+                            b.fhsCardOtherProxyCount.setTextAnimated(headlines.joinToString(" / "))
+                        }
+                        headlines.size == 1 -> {
+                            b.fhsCardOtherProxyCount.setTextAnimated(headlines.first())
+                        }
+                        resId != -1 -> {
+                            b.fhsCardOtherProxyCount.setTextAnimated(getString(resId))
+                        }
                     }
                 }
             }
@@ -1167,9 +1185,9 @@ class HomeScreenFragment : Fragment() {
 
             if (appConfig.isProxyEnabled() || RpnProxyManager.isRpnActive()) {
                 showProxyActiveIndicator()
-            } else if (RpnProxyManager.hasValidSubscription()) {
-                // RPN purchased but not routing: render the RPN "Stopped"
-                // state instead of collapsing the card to "proxy inactive"
+            } else if (RpnProxyManager.hasValidSubscription() || RpnProxyManager.hasExpiredSubscription()) {
+                // RPN purchased (or expired non-revoked) and not routing: render the RPN
+                // "Stopped"/"Expired" state instead of collapsing the card to "proxy inactive"
                 showRpnStopped()
                 return
             } else {
@@ -1223,9 +1241,14 @@ class HomeScreenFragment : Fragment() {
         var idle = i
         Logger.vv(LOG_TAG_UI, "$TAG init stats check for $proxyId")
 
-        // socks5 has neither a per-proxy dns nor a wireguard handshake, so it is judged by
-        // its status the same way rpn is
-        val isRpn = proxyId.startsWith(Backend.RpnWin) || proxyId == ProxyManager.ID_S5_BASE
+        // socks5, http, and orbot have neither per-proxy dns nor a wireguard handshake, so they
+        // are judged by their status enum the same way rpn is
+        val isRpn =
+            proxyId.startsWith(Backend.RpnWin) ||
+                proxyId == ProxyManager.ID_S5_BASE ||
+                proxyId == ProxyManager.ID_HTTP_BASE ||
+                proxyId == ProxyManager.ID_ORBOT_BASE ||
+                proxyId == ProxyManager.ID_ORBOT_HTTP
 
         val stats = VpnController.getProxyStats(proxyId)
         val statusPair = VpnController.getProxyStatusById(proxyId)
@@ -3343,6 +3366,7 @@ class HomeScreenFragment : Fragment() {
     // Sets the UI DNS status on/off.
     private fun syncDnsStatus() {
         if (view == null || !isAdded) return
+        val ctx = context ?: return
         if (canRethinkBlockItself) {
             b.fhsProtectionLevelTxt.text = getString(R.string.rethink_home_screen_warning).capitalizeWords()
             return
@@ -3350,7 +3374,7 @@ class HomeScreenFragment : Fragment() {
         val vpnState = VpnController.state()
         // Change status and explanation text
         var statusId: Int
-        val privateDnsMode: Utilities.PrivateDnsMode = getPrivateDnsMode(requireContext())
+        val privateDnsMode: Utilities.PrivateDnsMode = getPrivateDnsMode(ctx)
 
         if (vpnState.on) {
             statusId = if (appConfig.getBraveMode().isFirewallMode()) {
@@ -3371,43 +3395,34 @@ class HomeScreenFragment : Fragment() {
         }
 
         if (statusId == R.string.status_protected) {
-            if (RpnProxyManager.isRpnActive()) {
-                statusId = R.string.status_protected_with_rpn
-            } else if (appConfig.getBraveMode().isDnsMode() && isPrivateDnsActive(requireContext())) {
-                statusId = R.string.status_protected_with_private_dns
-            } else if (appConfig.getBraveMode().isDnsMode()) {
-                statusId = R.string.status_protected
-            } else if (appConfig.isOrbotProxyEnabled() && isPrivateDnsActive(requireContext())) {
-                statusId = R.string.status_protected_with_tor_private_dns
-            } else if (appConfig.isOrbotProxyEnabled()) {
-                statusId = R.string.status_protected_with_tor
-            } else if (
-                appConfig.isCustomSocks5Enabled() &&
-                (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled()) &&
-                isPrivateDnsActive(requireContext())
-            ) { // SOCKS5 + (Http or WireGuard) + PrivateDns
-                statusId = R.string.status_protected_with_proxy_private_dns
-            } else if (
-                appConfig.isCustomSocks5Enabled() &&
-                (appConfig.isCustomHttpProxyEnabled() || appConfig.isWireGuardEnabled())
-            ) {
-                statusId = R.string.status_protected_with_proxy
-            } else if (appConfig.isCustomSocks5Enabled() && isPrivateDnsActive(requireContext())) {
-                statusId = R.string.status_protected_with_socks5_private_dns
-            } else if (
-                appConfig.isCustomHttpProxyEnabled() && isPrivateDnsActive(requireContext())
-            ) {
-                statusId = R.string.status_protected_with_http_private_dns
-            } else if (appConfig.isCustomHttpProxyEnabled()) {
-                statusId = R.string.status_protected_with_http
-            } else if (appConfig.isCustomSocks5Enabled()) {
-                statusId = R.string.status_protected_with_socks5
-            } else if (isPrivateDnsActive(requireContext())) {
-                statusId = R.string.status_protected_with_private_dns
-            } else if (appConfig.isWireGuardEnabled() && isPrivateDnsActive(requireContext())) {
-                statusId = R.string.status_protected_with_wg_private_dns
-            } else if (appConfig.isWireGuardEnabled()) {
-                statusId = R.string.status_protected_with_wg
+            val activeProxyCount =
+                (if (appConfig.isWireGuardEnabled()) 1 else 0) +
+                    (if (appConfig.isOrbotProxyEnabled()) 1 else 0) +
+                    (if (appConfig.isCustomHttpProxyEnabled()) 1 else 0) +
+                    (if (appConfig.isCustomSocks5Enabled()) 1 else 0)
+            val privateDnsActive = isPrivateDnsActive(ctx)
+            statusId = when {
+                RpnProxyManager.isRpnActive() -> R.string.status_protected_with_rpn
+                appConfig.getBraveMode().isDnsMode() && privateDnsActive ->
+                    R.string.status_protected_with_private_dns
+                appConfig.getBraveMode().isDnsMode() -> R.string.status_protected
+                activeProxyCount >= 2 && privateDnsActive ->
+                    R.string.status_protected_with_proxy_private_dns
+                activeProxyCount >= 2 -> R.string.status_protected_with_proxy
+                appConfig.isOrbotProxyEnabled() && privateDnsActive ->
+                    R.string.status_protected_with_tor_private_dns
+                appConfig.isOrbotProxyEnabled() -> R.string.status_protected_with_tor
+                appConfig.isCustomSocks5Enabled() && privateDnsActive ->
+                    R.string.status_protected_with_socks5_private_dns
+                appConfig.isCustomHttpProxyEnabled() && privateDnsActive ->
+                    R.string.status_protected_with_http_private_dns
+                appConfig.isWireGuardEnabled() && privateDnsActive ->
+                    R.string.status_protected_with_wg_private_dns
+                appConfig.isWireGuardEnabled() -> R.string.status_protected_with_wg
+                appConfig.isCustomHttpProxyEnabled() -> R.string.status_protected_with_http
+                appConfig.isCustomSocks5Enabled() -> R.string.status_protected_with_socks5
+                privateDnsActive -> R.string.status_protected_with_private_dns
+                else -> R.string.status_protected
             }
         }
 
