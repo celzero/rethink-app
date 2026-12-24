@@ -152,16 +152,6 @@ class HomePresentation(val context: Context) {
         textSize = context.resources.getDimension(R.dimen.small_font_text_view)
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryLightColorText))
     }
-    val fhsThroughputLl = HomeNode(context, R.id.fhs_throughput_ll).apply {
-    }
-    val fhsInternetSpeed = HomeNode(context, R.id.fhs_internet_speed).apply {
-        textSize = context.resources.getDimension(R.dimen.small_font_text_view)
-        setTextColor(UIUtils.fetchColor(context, R.attr.primaryTextColor))
-    }
-    val fhsInternetSpeedUnit = HomeNode(context, R.id.fhs_internet_speed_unit).apply {
-        textSize = context.resources.getDimension(R.dimen.mini_font_text_view)
-        setTextColor(UIUtils.fetchColor(context, R.attr.primaryLightColorText))
-    }
     val fhsFirewallProxyRow = HomeNode(context, R.id.fhs_firewall_proxy_row).apply {
     }
     val fhsCardFirewallLl = HomeNode(context, R.id.fhs_card_firewall_ll).apply {
@@ -271,7 +261,7 @@ class HomePresentation(val context: Context) {
     var trafficRoot by mutableStateOf<android.view.View?>(null)
     var assistIcons by mutableStateOf<List<android.graphics.drawable.Drawable>>(emptyList())
     var assistOverflow by mutableStateOf<String?>(null)
-    val fhsCardAssist = HomeNode(context)
+    val fhsCardAssist = HomeNode(context, R.id.fhs_card_assist_ll)
     val fhsCardAppsCv = HomeNode(context, R.id.fhs_card_apps_cv).apply {
     }
     val fhsAppsCountContainer = HomeNode(context, R.id.fhs_apps_count_container).apply {

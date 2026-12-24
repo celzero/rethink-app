@@ -18,6 +18,21 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-rUS-w360dp-h800dp")
 class CoreNavigationTest : SafeRootHostTest() {
+    @Test fun phoneShowsAssistBesideDns() = checkAssistPlacement()
+
+    @Test
+    @Config(qualifiers = "en-rUS-w800dp-h1000dp")
+    fun tabletShowsAssistBesideDns() = checkAssistPlacement()
+
+    private fun checkAssistPlacement() {
+        launch()
+        val dns = compose.onNodeWithTag("fhs_card_dns_ll").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val assist = compose.onNodeWithTag("fhs_card_assist_ll").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(assist.left >= dns.right)
+        assertTrue(assist.center.y in dns.top..dns.bottom)
+        compose.onNodeWithTag("fhs_throughput_ll").assertDoesNotExist()
+    }
+
     @Test fun trafficChartReattachesWhenTheLogsPagerIsRecreated() {
         launch()
         val state = compose.runOnIdle {

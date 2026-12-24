@@ -1124,8 +1124,6 @@
     <item name="fhs_firewall_pager_dots" type="id" />
     <item name="fhs_firewall_proxy_row" type="id" />
     <item name="fhs_firewall_rules_pager" type="id" />
-    <item name="fhs_internet_speed" type="id" />
-    <item name="fhs_internet_speed_unit" type="id" />
     <item name="fhs_logs_allowed_chip" type="id" />
     <item name="fhs_logs_allowed_header" type="id" />
     <item name="fhs_logs_blocked_chip" type="id" />
@@ -1172,7 +1170,7 @@
     <item name="fhs_rules_dot_2" type="id" />
     <item name="fhs_scroll_view" type="id" />
     <item name="fhs_start_btn_border_container" type="id" />
-    <item name="fhs_throughput_ll" type="id" />
+    <item name="fhs_card_assist_ll" type="id" />
     <item name="fhs_title_rethink" type="id" />
     <item name="fhs_title_rethink_desc" type="id" />
     <item name="fhs_top_apps_allowed_chip" type="id" />

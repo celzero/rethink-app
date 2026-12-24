@@ -47,7 +47,6 @@ import android.graphics.drawable.Drawable
 import android.icu.text.CompactDecimalFormat
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -146,6 +145,7 @@ import com.celzero.firestack.backend.Backend
 import com.facebook.shimmer.Shimmer
 import com.celzero.bravedns.ui.compose.chrome.ComposeSnackbarPresenter
 import com.waseemsabir.betterypermissionhelper.BatteryPermissionHelper
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -291,11 +291,7 @@ class HomeScreenFragment : Fragment() {
         private const val MAX_PROXY_POLL_DELAY_MS = 10_000L
         private const val TEXT_FADE_DURATION_MS = 150L
 
-        // Traffic display rotation
-        private const val TRAFFIC_DISPLAY_CYCLE_MODULO = 3
-        private const val TRAFFIC_DISPLAY_STATS_RATE = 0
-        private const val TRAFFIC_DISPLAY_BANDWIDTH = 1
-        private const val TRAFFIC_DISPLAY_DELAY_MS = 5000L
+        private const val UPTIME_REFRESH_INTERVAL_MS = 60_000L
 
         // Byte conversion constants (KB, MB, GB, TB)
         private const val BYTES_PER_KB = 1024.0
@@ -501,16 +497,6 @@ class HomeScreenFragment : Fragment() {
             )
         }
 
-        b.fhsThroughputLl.setOnClickListener {
-            Logger.v(LOG_TAG_UI, "$TAG: click event on throughput card")
-            openBottomSheet()
-            logEvent(
-                EventType.UI_NAVIGATION,
-                "HomeScreen: Throughput card clicked",
-                "Opening HomeScreen settings bottom sheet from HomeScreenFragment"
-            )
-        }
-
         b.fhsCardAssist.setOnClickListener {
             val fm = parentFragmentManager
             if (!fm.isStateSaved && fm.findFragmentByTag(FirewallAssistBottomSheet.TAG) == null) {
@@ -695,7 +681,9 @@ class HomeScreenFragment : Fragment() {
             syncDnsStatus()
             handleRethinkAppStatus()
             handleShimmer()
-            startTrafficStats()
+            startUptimeRefresh()
+            syncTrafficLiveRefresh()
+            if (!isVpnActivated) refreshFirewallAssistWidget(force = true)
         }
 
         VpnController.connectionStatus.observe(viewLifecycleOwner) {
@@ -3020,7 +3008,9 @@ class HomeScreenFragment : Fragment() {
         refreshTopAppsHistogram(force = true)
         syncDnsStatus()
         handleLockdownModeIfNeeded()
-        startTrafficStats()
+        startUptimeRefresh()
+        syncTrafficLiveRefresh()
+        if (!isVpnActivated) refreshFirewallAssistWidget(force = true)
         //maybeShowGracePeriodDialog()
         handleRethinkAppStatus()
     }
@@ -3053,70 +3043,28 @@ class HomeScreenFragment : Fragment() {
         }
     }
 
-    @Volatile
-    private var trafficStatsTicker: Job? = null
+    private var uptimeRefreshJob: Job? = null
 
-    private fun startTrafficStats() {
-        // onResume() restarts this ticker; cancel the previous job first so
-        // multiple tickers never stack up
-        stopTrafficStats()
-        // traffic-rate and protocol values only exist while the VPN tunnels
-        // traffic; with the VPN off show a static placeholder instead of
-        // polling TrafficStats every 5 s
+    private fun startUptimeRefresh() {
+        stopUptimeRefresh()
         if (!isVpnActivated) {
-            showTrafficPlaceholder()
+            updateActiveSinceUi()
             return
         }
-        trafficStatsTicker =
-            ui("trafficStatsTicker") {
-                var counter = 0
-                while (true) {
-                    // make it as 3 options and add the protos
-                    if (!isAdded) return@ui
-
-                    if (!isVpnActivated) {
-                        showTrafficPlaceholder()
-                        return@ui
-                    }
-
-                    if (counter % TRAFFIC_DISPLAY_CYCLE_MODULO == TRAFFIC_DISPLAY_STATS_RATE) {
-                        displayTrafficStatsRate()
-                    } else if (counter % TRAFFIC_DISPLAY_CYCLE_MODULO == TRAFFIC_DISPLAY_BANDWIDTH) {
-                        displayTrafficStatsBW()
-                    } else {
-                        displayProtos()
-                    }
-                    // show protos
-                    kotlinx.coroutines.delay(TRAFFIC_DISPLAY_DELAY_MS.milliseconds)
-                    counter++
+        uptimeRefreshJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                while (isActive && isAdded && view != null && isVpnActivated) {
+                    updateActiveSinceUi()
+                    kotlinx.coroutines.delay(UPTIME_REFRESH_INTERVAL_MS.milliseconds)
                 }
             }
     }
 
-    /**
-     * Static VPN-off state for the throughput card: both labels carry a
-     * neutral placeholder so the card never looks broken, without any
-     * recurring updates while the VPN is not running.
-     */
-    private fun showTrafficPlaceholder() {
-        if (view == null || !isAdded) return
-        txRx = TxRx()
-        b.fhsInternetSpeed.text = getString(R.string.lbl_inactive)
-        b.fhsInternetSpeedUnit.text = ""
+    private fun stopUptimeRefresh() {
+        uptimeRefreshJob?.cancel()
+        uptimeRefreshJob = null
     }
 
-    private fun displayProtos() {
-        b.fhsInternetSpeed.text = VpnController.protocols()
-        b.fhsInternetSpeedUnit.text = getString(R.string.lbl_protos)
-        // refresh the active-since label on the protection bar as well
-        updateActiveSinceUi()
-    }
-
-    /**
-     * Shows how long the VPN has been up on the protection bar using the same
-     * relative-time presentation as HomeScreenSettingBottomSheet.updateUptime().
-     * The label is hidden when the VPN is not running.
-     */
     private fun updateActiveSinceUi() {
         if (view == null || !isAdded) return
         val uptimeMs = VpnController.uptimeMs()
@@ -3138,75 +3086,6 @@ class HomeScreenFragment : Fragment() {
         b.fhsActiveSinceTxt.text = t
     }
 
-    private fun displayTrafficStatsBW() {
-        val txRx = convertToCommonUnit(txRx.tx, txRx.rx)
-
-        b.fhsInternetSpeed.text =
-            getString(
-                R.string.two_argument_space,
-                getString(
-                    R.string.two_argument_space,
-                    txRx.first,
-                    getString(R.string.symbol_black_up)
-                ),
-                getString(
-                    R.string.two_argument_space,
-                    txRx.second,
-                    getString(R.string.symbol_black_down)
-                )
-            )
-        b.fhsInternetSpeedUnit.text = getCommonUnit(this.txRx.tx, this.txRx.rx)
-    }
-
-    private fun stopTrafficStats() {
-        // null before the first startTrafficStats(); ?. avoids
-        // UninitializedPropertyAccessException on the initial onResume()
-        trafficStatsTicker?.cancel()
-        trafficStatsTicker = null
-    }
-
-    data class TxRx(
-        val tx: Long = TrafficStats.getTotalTxBytes(),
-        val rx: Long = TrafficStats.getTotalRxBytes(),
-        val time: Long = SystemClock.elapsedRealtime()
-    )
-
-    private var txRx = TxRx()
-
-    private fun displayTrafficStatsRate() {
-        val curr = TxRx()
-        val dur = (curr.time - txRx.time) / 1000L
-        if (txRx.time <= 0L || dur <= 0) {
-            // no measurable window yet (first tick after start, where the
-            // baseline was seeded moments ago): advance the baseline and show
-            // the cumulative counters immediately instead of hiding the row
-            // until the next cycle
-            txRx = curr
-            displayTrafficStatsBW()
-            return
-        }
-        val tx = curr.tx - txRx.tx
-        val rx = curr.rx - txRx.rx
-        txRx = curr
-        val txRx = convertToCommonUnit(tx/dur, rx/dur)
-        b.fhsInternetSpeed.text =
-            getString(
-                R.string.two_argument_space,
-                getString(
-                    R.string.two_argument_space,
-                    txRx.first,
-                    getString(R.string.symbol_black_up)
-                ),
-                getString(
-                    R.string.two_argument_space,
-                    txRx.second,
-                    getString(R.string.symbol_black_down)
-                )
-            )
-        b.fhsInternetSpeedUnit.text = getString(R.string.symbol_ps, getCommonUnit(tx/dur, rx/dur))
-    }
-
-    // TODO: Move this to a common utility class
     private fun getCommonUnit(bytes1: Long, bytes2: Long): String {
         val maxBytes = maxOf(bytes1, bytes2)
         return when {
@@ -3217,23 +3096,6 @@ class HomeScreenFragment : Fragment() {
             else -> "B"
         }
     }
-
-    private fun convertToCommonUnit(bytes1: Long, bytes2: Long): Pair<String, String> {
-        val unit = getCommonUnit(bytes1, bytes2)
-        val v = when (unit) {
-            "TB" -> Pair(bytesToTB(bytes1), bytesToTB(bytes2))
-            "GB" -> Pair(bytesToGB(bytes1), bytesToGB(bytes2))
-            "MB" -> Pair(bytesToMB(bytes1), bytesToMB(bytes2))
-            "KB" -> Pair(bytesToKB(bytes1), bytesToKB(bytes2))
-            else -> Pair(bytes1.toDouble(), bytes2.toDouble())
-        }
-        return Pair(String.format(Locale.ROOT, "%.2f", v.first), String.format(Locale.ROOT, "%.2f", v.second))
-    }
-
-    private fun bytesToKB(bytes: Long): Double = bytes / BYTES_PER_KB
-    private fun bytesToMB(bytes: Long): Double = bytes / BYTES_PER_MB
-    private fun bytesToGB(bytes: Long): Double = bytes / BYTES_PER_GB
-    private fun bytesToTB(bytes: Long): Double = bytes / BYTES_PER_TB
 
     /**
      * Issue fix - https://github.com/celzero/rethink-app/issues/57 When the application
@@ -3304,7 +3166,7 @@ class HomeScreenFragment : Fragment() {
         stopAssistWidgetRefresh()
         stopBorderAnimation()
         stopShimmer()
-        stopTrafficStats()
+        stopUptimeRefresh()
         proxyStateListenerJob?.cancel()
         dnsStateListenerJob?.cancel()
     }
@@ -3315,14 +3177,15 @@ class HomeScreenFragment : Fragment() {
         if (hidden) stopAssistWidgetRefresh() else refreshFirewallAssistWidget(force = true)
         if (hidden) {
             stopBorderAnimation()
-            stopTrafficStats()
+            stopUptimeRefresh()
         } else {
             updateMainButtonUi()
-            startTrafficStats()
+            startUptimeRefresh()
         }
     }
 
     override fun onDestroyView() {
+        stopUptimeRefresh()
         stopTrafficLiveRefresh()
         stopAssistWidgetRefresh()
         trafficInspectRevertJob?.cancel()

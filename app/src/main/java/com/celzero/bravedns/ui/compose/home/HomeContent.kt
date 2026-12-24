@@ -94,15 +94,14 @@ fun HomeContent(b: HomePresentation) {
                 WideHomeCards(b)
             } else {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    DnsCard(b, Modifier.weight(.65f), false)
-                    ThroughputCard(b, Modifier.weight(.35f).padding(end = 2.dp).fillMaxHeight(), false)
+                    DnsCard(b, Modifier.weight(.62f), false)
+                    AssistCard(b, Modifier.weight(.38f).padding(end = 2.dp).fillMaxHeight(), false)
                 }
                 Row(Modifier.fillMaxWidth().padding(start = 2.dp).heightIn(min = 120.dp), verticalAlignment = Alignment.CenterVertically) {
                     RulesCard(b, Modifier.weight(1f), false)
                     ProxyCard(b, Modifier.weight(1f).padding(end = 2.dp), false)
                 }
                 LogsCard(b, false, Modifier.fillMaxWidth().padding(horizontal = 2.dp))
-                AssistCard(b)
                 AppsCard(b, false, Modifier.fillMaxWidth().padding(horizontal = 2.dp))
             }
         }
@@ -116,12 +115,11 @@ fun HomeContent(b: HomePresentation) {
 private fun WideHomeCards(b: HomePresentation) {
     Layout(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), content = {
         Box(propagateMinConstraints = true) { DnsCard(b, Modifier.fillMaxWidth().padding(start = 2.dp), true) }
-        Box(propagateMinConstraints = true) { ThroughputCard(b, Modifier.fillMaxWidth(), true) }
+        Box(propagateMinConstraints = true) { AssistCard(b, Modifier.fillMaxWidth(), true) }
         Box(propagateMinConstraints = true) { RulesCard(b, Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp), true) }
         Box(propagateMinConstraints = true) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ProxyCard(b, Modifier.fillMaxWidth(), true)
-                AssistCard(b)
                 AppsCard(b, true)
             }
         }
@@ -129,11 +127,11 @@ private fun WideHomeCards(b: HomePresentation) {
     }) { children, constraints ->
         val width = constraints.maxWidth
         val split = (width * .58f).toInt()
-        val dnsSplit = (width * .406f).toInt()
+        val dnsSplit = (width * .38f).toInt()
         fun widthConstraints(value: Int) = Constraints(minWidth = value, maxWidth = value)
         val rules = children[2].measure(widthConstraints(width - split))
         val dns = children[0].measure(Constraints.fixed(dnsSplit, rules.height))
-        val throughput = children[1].measure(Constraints.fixed(split - dnsSplit, rules.height))
+        val assist = children[1].measure(Constraints.fixed(split - dnsSplit, rules.height))
         val right = children[3].measure(widthConstraints(width - split))
         // Normal source geometry fills to the proxy/apps bottom barrier. If translated or
         // enlarged log content needs more space, let the scrollable page grow rather than clip it.
@@ -141,7 +139,7 @@ private fun WideHomeCards(b: HomePresentation) {
         val secondRowY = rules.height + 12.dp.roundToPx()
         layout(width, secondRowY + maxOf(right.height, logs.height)) {
             dns.placeRelative(0, 0)
-            throughput.placeRelative(dnsSplit, 0)
+            assist.placeRelative(dnsSplit, 0)
             rules.placeRelative(split, 0)
             right.placeRelative(split, secondRowY)
             logs.placeRelative(0, secondRowY)
@@ -182,11 +180,36 @@ private fun DnsCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
 }
 
 @Composable
-private fun ThroughputCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
-    HomeCard(b.fhsThroughputLl, modifier, 24.dp, wide) {
-        Column(Modifier.fillMaxWidth().weight(1f, false).padding(8.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            HomeText(b.fhsInternetSpeed, align = TextAlign.Center)
-            HomeText(b.fhsInternetSpeedUnit, Modifier.padding(top = 2.dp), align = TextAlign.Center)
+private fun AssistCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
+    val card = b.fhsCardAssist
+    HomeCard(card, modifier.alpha(card.alpha).semantics {
+        card.contentDescription?.let { contentDescription = it.toString() }
+    }, 16.dp, wide, elevationOverride = 0.dp) {
+        Column(
+            Modifier.fillMaxSize().padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+                if (b.assistIcons.isEmpty()) {
+                    Icon(
+                        painterResource(R.drawable.ic_firewall_bubble), null, Modifier.size(20.dp),
+                        tint = card.textColor?.let(::Color) ?: themeColor(R.attr.primaryLightColorText)
+                    )
+                }
+                b.assistIcons.forEach { icon ->
+                    Image(remember(icon) { icon.toBitmap().asImageBitmap() }, null, Modifier.size(22.dp))
+                }
+                b.assistOverflow?.let { Text(it, Modifier.padding(start = 6.dp), fontSize = 12.sp) }
+            }
+            Text(
+                card.text?.toString().orEmpty().ifEmpty { stringResource(R.string.firewall_mode_info_title) },
+                color = card.textColor?.let(::Color) ?: themeColor(R.attr.primaryLightColorText),
+                textAlign = TextAlign.Center,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -243,28 +266,6 @@ private fun ProxyCard(b: HomePresentation, modifier: Modifier, wide: Boolean) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AssistCard(b: HomePresentation) {
-    val card = b.fhsCardAssist
-    TextButton(
-        onClick = { card.performClick() },
-        enabled = card.isEnabled,
-        modifier = Modifier.fillMaxWidth().alpha(card.alpha).semantics {
-            card.contentDescription?.let { contentDescription = it.toString() }
-        }
-    ) {
-        b.assistIcons.forEach { icon ->
-            Image(remember(icon) { icon.toBitmap().asImageBitmap() }, null, Modifier.size(24.dp))
-        }
-        b.assistOverflow?.let { Text(it) }
-        Text(
-            card.text?.toString().orEmpty().ifEmpty { stringResource(R.string.firewall_mode_info_title) },
-            modifier = Modifier.padding(start = 4.dp),
-            color = card.textColor?.let(::Color) ?: themeColor(R.attr.primaryLightColorText)
-        )
     }
 }
 
