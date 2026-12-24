@@ -509,7 +509,7 @@
     <string name="lbl_delete" translatable="true">Verwijderen</string>
     <string name="lbl_cache" translatable="true">Cache</string>
     <string name="lbl_status" translatable="true">Status</string>
-    <string name="lbl_remove" translatable="true">Verwijder</string>
+    <string name="lbl_remove" translatable="true">Verwijderen</string>
     <string name="lbl_last" translatable="true">Laatste</string>
     <string name="lbl_starting" translatable="true">Bezig met starten</string>
     <string name="lbl_stopped" translatable="true">Gestopt</string>
@@ -896,7 +896,7 @@
     <string name="lbl_protos" translatable="true">Protos</string>
     <string name="lbl_experimental" translatable="true">(Experimenteel)</string>
     <string name="lbl_service_providers" translatable="true">Dienstverleners</string>
-    <string name="lbl_hop" translatable="true">Tussenservers</string>
+    <string name="lbl_hop" translatable="true">Relay</string>
     <string name="lbl_manual" translatable="true">Handmatig</string>
     <string name="lbl_bootstrap" translatable="true">Opstarten</string>
     <string name="lbl_default" translatable="true">Standaard</string>
