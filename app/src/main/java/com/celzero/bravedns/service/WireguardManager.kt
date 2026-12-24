@@ -21,6 +21,7 @@ import android.content.Context
 import android.text.format.DateUtils
 import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.celzero.bravedns.backup.BackupHelper
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.backup.WgRestoreManifest
@@ -86,6 +87,14 @@ object WireguardManager : KoinComponent {
     // do not race while decrypting and overwriting the same files
     private val migrationMutex = Mutex()
 
+    // dedicated mutex for restore/reconciliation; never reuse migrationMutex because
+    // load(forceRefresh = true) inside restoreProcessRetrieveWireGuardConfigs() may acquire it
+    private val restoreMutex = Mutex()
+
+    internal suspend fun <T> withRestoreLock(block: suspend () -> T): T = restoreMutex.withLock {
+        block()
+    }
+
     // retrieve last added config id
     private var lastAddedConfigId = 0
 
@@ -116,28 +125,73 @@ object WireguardManager : KoinComponent {
         initJob.join()
     }
 
-    suspend fun load(forceRefresh: Boolean): Int = withContext(Dispatchers.IO) {
-        // Skip loading while an unresolved restore manifest exists so mismatched live .conf files
-        // and rolled-back DB rows are never paired together before performRestore() resolves state.
-        val pendingManifest = File(
-            BackupHelper.getWgPreserveDir(applicationContext),
-            BackupHelper.WG_RESTORE_MANIFEST_FILE
-        )
-        if (pendingManifest.exists()) {
-            // Keep DB-backed ID counter and mappings initialized while restore is pending so
-            // addConfig()/addInterface() cannot collide with existing rows and lockdown checks
-            // in getAllPossibleConfigIdsForApp() remain enforced. Only skip reading/activating
-            // .conf files so mismatched files and DB rows are never paired prematurely.
-            val dbLastId = db.getLastAddedConfigId()
-            lastAddedConfigId = maxOf(lastAddedConfigId, dbLastId)
-            val m = db.getWgConfigs().map { it.toImmutable() }
-            configs.clear()
-            mappings = CopyOnWriteArraySet(m)
-            Logger.w(
-                LOG_TAG_PROXY,
-                "load: pending ${BackupHelper.WG_RESTORE_MANIFEST_FILE} exists; loaded ${mappings.size} mappings and skipped .conf loading until restore resolves"
-            )
-            return@withContext configs.size
+    suspend fun load(forceRefresh: Boolean): Int =
+        loadInternal(forceRefresh, checkPendingManifest = true)
+
+    private suspend fun loadInternal(
+        forceRefresh: Boolean,
+        checkPendingManifest: Boolean
+    ): Int = withContext(Dispatchers.IO) {
+        if (checkPendingManifest) {
+            // Serialize the pending-manifest + staging/swap check and orphan cleanup against
+            // RestoreAgent.doRestore() and reconcilePendingRestoreIfNeeded() so an in-flight
+            // manifest can never be misclassified as an orphan, then release restoreMutex before
+            // proceeding to DB/config loading or migrationMutex.
+            val skipLoading = restoreMutex.withLock {
+                // Never touch preserveDir or query _wg_restore_pending while a DB swap is in progress.
+                if (BackupHelper.isRestoreDbSwapInProgress) {
+                    Logger.w(
+                        LOG_TAG_PROXY,
+                        "load: restore DB swap in progress; skipping .conf loading and preserveDir check"
+                    )
+                    return@withLock true
+                }
+
+                // Skip loading while an unresolved restore manifest AND DB pending marker exist so
+                // mismatched live .conf files and rolled-back DB rows are never paired prematurely.
+                // A manifest without _wg_restore_pending is a provable pre-swap/post-rollback orphan.
+                val preserveDir = BackupHelper.getWgPreserveDir(applicationContext)
+                val pendingManifest = File(preserveDir, BackupHelper.WG_RESTORE_MANIFEST_FILE)
+                if (pendingManifest.exists()) {
+                    val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+                    when (queryWgRestorePendingMarker(appDb)) {
+                        PendingMarkerState.ABSENT -> {
+                            Logger.w(
+                                LOG_TAG_PROXY,
+                                "load: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} without $WG_RESTORE_PENDING_TABLE marker; cleaning preserve dir and continuing load"
+                            )
+                            deleteDirQuietly(preserveDir)
+                            if (preserveDir.exists()) {
+                                Logger.w(
+                                    LOG_TAG_PROXY,
+                                    "load: failed removing orphan preserve dir: ${preserveDir.path}"
+                                )
+                            }
+                        }
+                        PendingMarkerState.PRESENT,
+                        PendingMarkerState.ERROR -> {
+                            // Keep DB-backed ID counter and mappings initialized while restore is pending so
+                            // addConfig()/addInterface() cannot collide with existing rows and lockdown checks
+                            // in getAllPossibleConfigIdsForApp() remain enforced. Only skip reading/activating
+                            // .conf files so mismatched files and DB rows are never paired prematurely.
+                            val dbLastId = db.getLastAddedConfigId()
+                            lastAddedConfigId = maxOf(lastAddedConfigId, dbLastId)
+                            val m = db.getWgConfigs().map { it.toImmutable() }
+                            configs.clear()
+                            mappings = CopyOnWriteArraySet(m)
+                            Logger.w(
+                                LOG_TAG_PROXY,
+                                "load: pending ${BackupHelper.WG_RESTORE_MANIFEST_FILE} exists; loaded ${mappings.size} mappings and skipped .conf loading until restore resolves"
+                            )
+                            return@withLock true
+                        }
+                    }
+                }
+                false
+            }
+            if (skipLoading) {
+                return@withContext configs.size
+            }
         }
 
         // migration: old encrypted wg configs to plain text files.
@@ -1450,16 +1504,73 @@ object WireguardManager : KoinComponent {
         return configs.find { it.getId() == id }?.getPeers()?.toMutableList() ?: mutableListOf()
     }
 
+    fun hasPendingWgRestoreManifest(context: Context): Boolean {
+        return File(
+            BackupHelper.getWgPreserveDir(context),
+            BackupHelper.WG_RESTORE_MANIFEST_FILE
+        ).exists()
+    }
+
+    suspend fun reconcilePendingRestoreIfNeeded(): Boolean = withContext(Dispatchers.IO) {
+        restoreMutex.withLock {
+            if (BackupHelper.isRestoreDbSwapInProgress) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "reconcilePendingRestoreIfNeeded: restore DB swap in progress; deferring reconciliation"
+                )
+                return@withLock false
+            }
+            val preserveDir = BackupHelper.getWgPreserveDir(applicationContext)
+            val manifestFile = File(preserveDir, BackupHelper.WG_RESTORE_MANIFEST_FILE)
+            if (!manifestFile.exists()) {
+                return@withLock false
+            }
+            val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+            when (queryWgRestorePendingMarker(appDb)) {
+                PendingMarkerState.ABSENT -> {
+                    Logger.w(
+                        LOG_TAG_PROXY,
+                        "reconcilePendingRestoreIfNeeded: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} without $WG_RESTORE_PENDING_TABLE marker; cleaning preserve dir"
+                    )
+                    deleteDirQuietly(preserveDir)
+                    false
+                }
+                PendingMarkerState.ERROR -> {
+                    Logger.e(
+                        LOG_TAG_PROXY,
+                        "reconcilePendingRestoreIfNeeded: unable to verify $WG_RESTORE_PENDING_TABLE marker; retaining preserve dir for retry"
+                    )
+                    false
+                }
+                PendingMarkerState.PRESENT -> {
+                    Logger.i(
+                        LOG_TAG_PROXY,
+                        "reconcilePendingRestoreIfNeeded: pending $WG_RESTORE_PENDING_TABLE marker present; running WG-only restore recovery"
+                    )
+                    restoreProcessRetrieveWireGuardConfigsLocked()
+                    true
+                }
+            }
+        }
+    }
+
     suspend fun restoreProcessRetrieveWireGuardConfigs() {
+        restoreMutex.withLock {
+            restoreProcessRetrieveWireGuardConfigsLocked()
+        }
+    }
+
+    private suspend fun restoreProcessRetrieveWireGuardConfigsLocked() {
         val count = db.getWgConfigs().size
         Logger.i(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: db wg entries count: $count")
         clearLoadedConfigs()
-        val restored = performRestore()
+        val restored = performRestoreLocked()
         if (!restored) {
             Logger.w(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: restore failed; skipping reload to avoid partial state")
             return
         }
-        val loadedCount = load(forceRefresh = true)
+        // Caller already holds restoreMutex; skip re-acquiring it to avoid reentrant deadlock.
+        val loadedCount = loadInternal(forceRefresh = true, checkPendingManifest = false)
         Logger.i(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: completed, loaded $loadedCount configs")
     }
 
@@ -1561,7 +1672,11 @@ object WireguardManager : KoinComponent {
     }
 
     @VisibleForTesting
-    internal suspend fun performRestore(): Boolean {
+    internal suspend fun performRestore(): Boolean = restoreMutex.withLock {
+        performRestoreLocked()
+    }
+
+    private suspend fun performRestoreLocked(): Boolean {
         try {
             val preserveDir = BackupHelper.getWgPreserveDir(applicationContext)
             val manifestFile = File(preserveDir, BackupHelper.WG_RESTORE_MANIFEST_FILE)
@@ -1578,7 +1693,8 @@ object WireguardManager : KoinComponent {
                     LOG_TAG_PROXY,
                     "performRestore: invalid wg restore manifest, deleting preserve dir and falling back to legacy restore"
                 )
-                if (!finishRestoreCleanup(preserveDir, manifestFile)) {
+                val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+                if (!finishRestoreCleanup(preserveDir, manifestFile, appDb)) {
                     return false
                 }
                 return performLegacyRestore()
@@ -1609,7 +1725,8 @@ object WireguardManager : KoinComponent {
                     ) {
                         deleteDirQuietly(tempDir)
                     }
-                    return finishRestoreCleanup(preserveDir, manifestFile)
+                    val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+                    return finishRestoreCleanup(preserveDir, manifestFile, appDb)
                 }
 
                 WgRestorePolicy.KEEP_CURRENT -> {
@@ -1621,7 +1738,7 @@ object WireguardManager : KoinComponent {
                             "performRestore(KEEP_CURRENT): resuming cleanup for already-committed restore"
                         )
                         val surviving = db.getWgConfigs()
-                        val validIds = committedIds.ifEmpty { surviving.map { it.id }.toSet() }
+                        val validIds = surviving.map { it.id }.toSet()
                         runCatching { ProxyManager.load() }
                         cleanupStaleConfigFiles(validIds)
                         reconcileProxyState(surviving, manifest)
@@ -1707,7 +1824,7 @@ object WireguardManager : KoinComponent {
                             "performRestore(MERGE_INACTIVE): resuming cleanup for already-committed merge"
                         )
                         val surviving = db.getWgConfigs()
-                        val validIds = committedIds.ifEmpty { surviving.map { it.id }.toSet() }
+                        val validIds = surviving.map { it.id }.toSet()
                         runCatching { ProxyManager.load() }
                         cleanupStaleConfigFiles(validIds)
                         reconcileProxyState(surviving, manifest)
@@ -1965,6 +2082,72 @@ object WireguardManager : KoinComponent {
     }
 
     private const val WG_RESTORE_COMMIT_TABLE = "_wg_restore_commit_marker"
+    internal const val WG_RESTORE_PENDING_TABLE = "_wg_restore_pending"
+    internal const val SQL_CREATE_WG_RESTORE_PENDING =
+        "CREATE TABLE IF NOT EXISTS $WG_RESTORE_PENDING_TABLE (id INTEGER PRIMARY KEY CHECK (id = 1))"
+    internal const val SQL_INSERT_WG_RESTORE_PENDING =
+        "INSERT OR REPLACE INTO $WG_RESTORE_PENDING_TABLE (id) VALUES (1)"
+    internal const val SQL_DROP_WG_RESTORE_PENDING =
+        "DROP TABLE IF EXISTS $WG_RESTORE_PENDING_TABLE"
+
+    internal enum class PendingMarkerState {
+        PRESENT,
+        ABSENT,
+        ERROR
+    }
+
+    internal fun queryWgRestorePendingMarker(appDb: AppDatabase?): PendingMarkerState {
+        if (appDb == null) return PendingMarkerState.ERROR
+        return try {
+            queryWgRestorePendingMarker(appDb.openHelper.readableDatabase)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_PROXY,
+                "queryWgRestorePendingMarker: unable to open database for pending marker query: ${e.message}"
+            )
+            PendingMarkerState.ERROR
+        }
+    }
+
+    internal fun queryWgRestorePendingMarker(sqlDb: SupportSQLiteDatabase): PendingMarkerState {
+        return try {
+            val hasTable = sqlDb.query(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                arrayOf(WG_RESTORE_PENDING_TABLE)
+            ).use { it.moveToFirst() }
+            if (!hasTable) {
+                PendingMarkerState.ABSENT
+            } else {
+                val hasRow = sqlDb.query(
+                    "SELECT 1 FROM $WG_RESTORE_PENDING_TABLE WHERE id = 1"
+                ).use { it.moveToFirst() }
+                if (hasRow) PendingMarkerState.PRESENT else PendingMarkerState.ABSENT
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_PROXY,
+                "queryWgRestorePendingMarker: failed querying marker: ${e.message}"
+            )
+            PendingMarkerState.ERROR
+        }
+    }
+
+    internal fun clearWgRestorePendingMarker(appDb: AppDatabase?): Boolean {
+        if (appDb == null) return false
+        return try {
+            appDb.openHelper.writableDatabase.execSQL(SQL_DROP_WG_RESTORE_PENDING)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_PROXY, "clearWgRestorePendingMarker: failed dropping pending marker table: ${e.message}")
+            false
+        }
+    }
 
     private fun manifestFingerprint(manifestText: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -2238,6 +2421,8 @@ object WireguardManager : KoinComponent {
         }
     }
 
+    // Restore marker lifecycle:
+    // PENDING (_wg_restore_pending) -> DB_COMMITTED (+ _wg_restore_commit_marker) -> CLEANED (both dropped in finishRestoreCleanup)
     private fun finishRestoreCleanup(
         preserveDir: File,
         manifestFile: File,
@@ -2252,6 +2437,12 @@ object WireguardManager : KoinComponent {
             return false
         }
         clearDbCommittedMarker(appDb)
+        if (!clearWgRestorePendingMarker(appDb)) {
+            Logger.w(
+                LOG_TAG_PROXY,
+                "finishRestoreCleanup: failed to drop $WG_RESTORE_PENDING_TABLE marker; next restore will clear it before staging"
+            )
+        }
         return true
     }
 

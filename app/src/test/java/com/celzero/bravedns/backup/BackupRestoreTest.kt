@@ -104,6 +104,7 @@ class BackupRestoreTest {
 
         mockkObject(WireguardManager)
         coEvery { WireguardManager.getAllMappings() } returns emptyList()
+        every { WireguardManager.clearWgRestorePendingMarker(any()) } returns true
 
         setupKoin(appDatabase, logDatabase, persistentState, appConfig)
     }

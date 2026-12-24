@@ -445,11 +445,11 @@ class LocalBlocklistStasisTest {
         awaitCondition { vm.selectedFileTags.value == setOf(1, 2) }
         assertEquals("1:initial", vm.modifiedStamp)
 
-        // VPN stops: user clears tags while local RDNS is unavailable (modifiedStamp stays stale non-empty)
+        // VPN stops: user clears tags while local RDNS is unavailable (modifiedStamp clears to empty)
         coEvery { VpnController.getRDNS(LOCAL) } returns null
         vm.updateSelectedFileTags(emptySet())
-        awaitCondition { vm.selectedFileTags.value == emptySet<Int>() }
-        assertEquals("1:initial", vm.modifiedStamp)
+        awaitCondition { vm.selectedFileTags.value == emptySet<Int>() && vm.modifiedStamp == "" }
+        assertEquals("", vm.modifiedStamp)
         assertTrue(vm.isStampChanged())
 
         // VPN restarts: Apply must recompute from authoritative selectedFileTags (emptySet)
@@ -458,6 +458,30 @@ class LocalBlocklistStasisTest {
         assertEquals("", vm.modifiedStamp)
         verify { persistentState.localBlocklistStamp = "" }
         verify { persistentState.numberOfLocalBlocklists = 0 }
+    }
+
+    @Test
+    fun `RethinkBlocklistViewModel restores initial stamp when re-selecting initial tags while RDNS unavailable`() = runBlocking {
+        mockkObject(VpnController)
+        mockkObject(RethinkBlocklistManager)
+
+        every { persistentState.localBlocklistStamp } returns "1:initial"
+        coEvery { VpnController.getRDNS(LOCAL) } returns null
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } returns listOf(1, 2)
+
+        val vm = RethinkBlocklistViewModel(persistentState, appConfig)
+        vm.configure(LOCAL, "", "")
+        awaitCondition { vm.selectedFileTags.value == setOf(1, 2) }
+        assertEquals("1:initial", vm.modifiedStamp)
+        assertFalse(vm.isStampChanged())
+
+        vm.updateSelectedFileTags(emptySet())
+        awaitCondition { vm.selectedFileTags.value == emptySet<Int>() && vm.modifiedStamp == "" }
+        assertTrue(vm.isStampChanged())
+
+        vm.updateSelectedFileTags(setOf(1, 2))
+        awaitCondition { vm.selectedFileTags.value == setOf(1, 2) && vm.modifiedStamp == "1:initial" }
+        assertFalse(vm.isStampChanged())
     }
 
     @Test

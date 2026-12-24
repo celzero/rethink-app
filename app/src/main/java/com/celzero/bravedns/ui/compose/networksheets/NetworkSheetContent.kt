@@ -145,6 +145,26 @@ fun BackupRestoreSheetContent(b: BackupRestoreSheetState) {
                     Switch(b.brbsIncludeLogsSwitch.isChecked, null, enabled = b.brbsIncludeLogsSwitch.isEnabled)
                 }
                 BackupRow(b.brbsBackup, R.drawable.ic_backup, R.string.brbs_backup_title, R.string.brbs_backup_desc)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(start = 42.dp, end = 10.dp, top = 4.dp)
+                        .clickable(role = Role.Checkbox) {
+                            b.brbsIncludeWgCheckbox.isChecked = !b.brbsIncludeWgCheckbox.isChecked
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = b.brbsIncludeWgCheckbox.isChecked,
+                        onCheckedChange = null,
+                        enabled = b.brbsIncludeWgCheckbox.isEnabled
+                    )
+                    Text(
+                        stringResource(R.string.brbs_include_wg_profiles),
+                        Modifier.padding(start = 5.dp, end = 5.dp),
+                        color = themeColor(R.attr.primaryTextColor),
+                        style = utilityTextStyle(size = dimen(R.dimen.large_font_text_view))
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
                 BackupRow(b.brbsRestore, R.drawable.ic_restore, R.string.brbs_restore_title, R.string.brbs_restore_desc)
                 Text(stringResource(R.string.brbs_backup_restore_desc), Modifier.fillMaxWidth().padding(top = 20.dp).alpha(.75f),
