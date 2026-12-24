@@ -235,4 +235,6 @@ interface RethinkLogDao {
         isBlocked: Boolean?
     ): PagingSource<Int, AppConnection>
 
+    @Query("select * from RethinkLog where connId = :cid order by id desc limit 1")
+    suspend fun getByConnId(cid: String): RethinkLog?
 }

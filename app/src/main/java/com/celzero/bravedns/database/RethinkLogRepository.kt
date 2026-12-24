@@ -101,4 +101,6 @@ class RethinkLogRepository(private val logDao: RethinkLogDao) {
     ): List<DomainActivityRow> {
         return logDao.getDomainActivityForUid(start, end, uid, limit)
     }
+
+    suspend fun getByConnId(cid: String): RethinkLog? = logDao.getByConnId(cid)
 }

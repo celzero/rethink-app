@@ -30,7 +30,9 @@
         android:layout_marginEnd="2dp"
         android:layout_marginBottom="2dp"
         android:clickable="true"
+        android:clipToPadding="false"
         android:focusable="true"
+        android:paddingBottom="88dp"
         app:fastScrollEnabled="false"
         app:fastScrollHorizontalThumbDrawable="@drawable/fast_scroll_thumb_drawable"
         app:fastScrollHorizontalTrackDrawable="@drawable/fast_scroll_line_drawable"
@@ -48,6 +50,22 @@
         android:textColor="?attr/primaryLightColorText"
         android:textSize="@dimen/default_font_text_view"
         android:visibility="gone"
+        tools:visibility="visible" />
+
+    <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+        android:id="@+id/fab_email_logs"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_centerHorizontal="true"
+        android:layout_marginBottom="16dp"
+        android:contentDescription="@string/about_email"
+        android:gravity="center"
+        android:text="@string/about_email"
+        android:textAlignment="center"
+        android:textColor="?attr/invertedPrimaryTextColor"
+        android:visibility="gone"
+        app:backgroundTint="?attr/buttonBackground"
         tools:visibility="visible" />
 
 </RelativeLayout>

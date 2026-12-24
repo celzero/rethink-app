@@ -593,6 +593,9 @@ interface ConnectionTrackerDAO {
         "SELECT COUNT(*) FROM ConnectionTracker WHERE isBlocked = 1 AND timeStamp >= :since"
     )
     fun getBlockedConnectionsCountLiveData(since: Long): LiveData<Int>
+
+    @Query("select * from ConnectionTracker where connId = :cid order by id desc limit 1")
+    suspend fun getByConnId(cid: String): ConnectionTracker?
 }
 
 data class BlockedAppResult(
