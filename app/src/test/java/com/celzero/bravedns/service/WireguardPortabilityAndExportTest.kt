@@ -138,7 +138,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coEvery { mockDb.disableConfig(any()) } just Runs
         coEvery { mockWgHopMapDb.deleteBySrcOrHop(any()) } just Runs
 
-        every { mockAppConfig.removeAllProxies() } just Runs
+        every { mockAppConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD) } just Runs
 
         mockkObject(ProxyManager)
         coEvery { ProxyManager.removeProxyId(any()) } just Runs
@@ -300,11 +300,11 @@ class WireguardPortabilityAndExportTest : KoinTest {
         WireguardManager.deleteAllConfigs()
 
         coVerify(exactly = 1) { mockDb.deleteConfig(11) }
-        verify(exactly = 1) { mockAppConfig.removeAllProxies() }
+        verify(exactly = 1) { mockAppConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD) }
     }
 
     @Test
-    fun `backupWireGuardConfig backs up from Room DB and canonical fallback when in-memory mappings empty`() {
+    fun `backupWireGuardConfig backs up from Room DB and canonical fallback when in-memory mappings empty`() = runBlocking {
         val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
         val canonicalFile = File(wgDir, "wg12.conf")
         canonicalFile.writeText(sampleWgConfig)
