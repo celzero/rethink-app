@@ -222,18 +222,26 @@ class DnsSettingsFragment : Fragment(),
         updateBlockFreeDnsUi()
     }
 
-    private suspend fun handleProxyDnsUi() {
-        // proxy dns
-        uiCtx { withSyncingUi { b.dcProxyDnsSwitch.isChecked = !persistentState.proxyDns } }
-
-        // if dns proxy enabled with any app, disable never proxy dns
-        if (!appConfig.isDnsProxyActive()) {
-            return
+    private fun isAppBackedProxyApp(proxyAppName: String?): Boolean {
+        if (proxyAppName.isNullOrBlank()) return false
+        if (proxyAppName.equals("None", ignoreCase = true) ||
+            proxyAppName.equals("Nobody", ignoreCase = true)
+        ) {
+            return false
         }
+        return proxyAppName != getString(R.string.cd_custom_dns_proxy_default_app)
+    }
 
-        val prxyDtls = appConfig.getSelectedDnsProxyDetails()
+    private suspend fun handleProxyDnsUi() {
+        val prxyDtls = if (appConfig.isDnsProxyActive()) {
+            appConfig.getSelectedDnsProxyDetails()
+        } else {
+            null
+        }
         uiCtx {
-            if (prxyDtls?.proxyAppName.isNullOrEmpty()) {
+            withSyncingUi { b.dcProxyDnsSwitch.isChecked = !persistentState.proxyDns }
+
+            if (prxyDtls == null || !isAppBackedProxyApp(prxyDtls.proxyAppName)) {
                 b.dcProxyDnsSwitch.isEnabled = true
                 b.dcProxyDnsSwitch.isClickable = true
 
@@ -255,18 +263,15 @@ class DnsSettingsFragment : Fragment(),
     }
 
     private suspend fun handlePreventDnsLeaksUi() {
-        // prevent dns leaks
-        uiCtx { withSyncingUi { b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks } }
-
-        // if dns proxy enabled with any app and loopback proxy frwdr is true, then disable
-        // prevent dns leaks
-        if (!appConfig.isDnsProxyActive()) {
-            return
+        val prxyDtls = if (appConfig.isDnsProxyActive()) {
+            appConfig.getSelectedDnsProxyDetails()
+        } else {
+            null
         }
-
-        val prxyDtls = appConfig.getSelectedDnsProxyDetails()
         uiCtx {
-            if (prxyDtls?.proxyAppName.isNullOrEmpty()) {
+            withSyncingUi { b.dcPreventDnsLeaksSwitch.isChecked = persistentState.preventDnsLeaks }
+
+            if (prxyDtls == null || !isAppBackedProxyApp(prxyDtls.proxyAppName) || persistentState.excludeAppsInProxy) {
                 b.dcPreventDnsLeaksSwitch.isEnabled = true
                 b.dcPreventDnsLeaksSwitch.isClickable = true
 
@@ -275,8 +280,6 @@ class DnsSettingsFragment : Fragment(),
 
                 b.dcPreventDnsLeaksRl.alpha = 1f
             } else {
-                if (persistentState.excludeAppsInProxy) return@uiCtx
-
                 // disable prevent dns leaks
                 b.dcPreventDnsLeaksSwitch.isEnabled = false
                 b.dcPreventDnsLeaksSwitch.isClickable = false
@@ -287,7 +290,6 @@ class DnsSettingsFragment : Fragment(),
                 b.dcPreventDnsLeaksRl.alpha = 0.5f
             }
         }
-
     }
 
     private fun updateLocalBlocklistUi() {
