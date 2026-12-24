@@ -1,4 +1,5 @@
 import com.android.build.api.variant.FilterConfiguration
+import org.gradle.api.provider.Property
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import java.io.FileInputStream
 import java.util.Properties
@@ -28,7 +29,7 @@ val alphaBuild = taskNames.contains("alpha")
 if (playBuild && (fdroidBuild || alphaBuild)) {
     throw GradleException(
         "Cannot mix Play tasks with F-Droid or Alpha tasks in a single Gradle invocation " +
-            "(Firebase plugins and google-services.json are configured per invocation). " +
+            "(Firebase plugins are configured per invocation). " +
             "Run them as separate Gradle commands."
     )
 }
@@ -52,65 +53,6 @@ val isWebsiteDegoogled = isIzzyBuild ||
 // file-level so the reflective lookup stays outside the buildTypes scope
 fun findMethodByName(receiver: Any, name: String): Method? =
     receiver.javaClass.methods.firstOrNull { it.name == name }
-
-// Add google-services.json only for play/website builds.
-// local dev: copy from the sibling ../firebase/{debug,release} directory (gitignored, outside repo).
-// CI: the secret is written to app/src/google-services.json by GitHub Actions, so no local copy is needed.
-if (!deGoogled) {
-    val playTasks = gradle.startParameter.taskNames.filter { it.contains("play", ignoreCase = true) }
-    val hasPlayRelease = playTasks.any {
-        it.contains("release", ignoreCase = true) && !it.contains("releasedebug", ignoreCase = true)
-    }
-    val hasPlayNonRelease = playTasks.any {
-        it.contains("debug", ignoreCase = true) || it.contains("leakcanary", ignoreCase = true)
-    }
-    if (hasPlayRelease && hasPlayNonRelease) {
-        throw GradleException(
-            "Cannot mix Play release and debug/releaseDebug tasks in a single Gradle invocation " +
-                "because they share app/google-services.json. Run them as separate Gradle commands."
-        )
-    }
-    val isRelease = hasPlayRelease
-    val buildTypeName = if (isRelease) "release" else "debug"
-    val sourceFile = file("${rootDir.parent}/firebase/$buildTypeName/google-services.json")
-    val targetFile = file("$projectDir/google-services.json")
-
-    when {
-        sourceFile.exists() -> {
-            sourceFile.copyTo(targetFile, overwrite = true)
-            logger.lifecycle("google-services.json ($buildTypeName): copied from $sourceFile")
-        }
-
-        targetFile.exists() -> {
-            if (isRelease && targetFile.readText().contains("\"rethink-dns-firewall-test\"")) {
-                throw GradleException(
-                    "Refusing to build Play release with debug google-services.json " +
-                        "(project_id 'rethink-dns-firewall-test') at $targetFile.\n" +
-                        "  Place the production google-services.json at $sourceFile."
-                )
-            }
-            logger.warn("google-services.json ($buildTypeName): reusing existing $targetFile")
-        }
-        else -> {
-            val srcDir = file("src")
-            val hasSrcSetFile = srcDir.listFiles()?.any {
-                it.isDirectory && File(it, "google-services.json").exists()
-            } == true
-            if (hasSrcSetFile || file("src/google-services.json").exists()) {
-                logger.lifecycle("google-services.json: no local copy; deferring to google-services plugin (variant source-set resolution, e.g. CI)")
-            } else {
-                throw GradleException(
-                    "google-services.json not found for '$buildTypeName' build.\n" +
-                            "  Local dev : place it at $sourceFile\n" +
-                            "             (or directly at $targetFile)\n" +
-                            "  CI        : ensure the secret is written to app/src/google-services.json"
-                )
-            }
-        }
-    }
-} else {
-    logger.info("skipping google-services.json for non-play build")
-}
 
 logger.info("app-task names: '$taskNames'")
 logger.info("gradle deGoogled? $deGoogled (playBuild: $playBuild, fdroidBuild: $fdroidBuild, fdroidBuildServer: $isFdroidBuildServer)")
@@ -212,6 +154,9 @@ android {
             storeFile =
                 keystoreProperties.getProperty("storeFile")?.let { file(it) } ?: file("/dev/null")
             storePassword = keystoreProperties.getProperty("storePassword", "")
+            enableV1Signing = true // required for minSdk 23 (Android 6.0) on full
+            enableV2Signing = true // Android 7.0–8.1
+            enableV3Signing = true // Android 9.0+ (supports v3 verification & key rotation)
         }
         // archive.is/wlwD8
         create("alpha") {
@@ -466,6 +411,34 @@ androidComponents {
     val tvReleaseSigningConfig =
         if (hasTvReleaseSigningConfig) android.signingConfigs.findByName("tvRelease") else null
     onVariants(selector().all()) { variant ->
+        if (!deGoogled) {
+            val isRelease = variant.buildType == "release"
+            val sourceFile = file(
+                "${rootDir.parent}/firebase/${if (isRelease) "release" else "debug"}/google-services.json"
+            )
+            val processTaskName =
+                "process${variant.name.replaceFirstChar { it.uppercaseChar() }}GoogleServices"
+            tasks.named(processTaskName).configure {
+                @Suppress("UNCHECKED_CAST")
+                val jsonFiles = findMethodByName(this, "getGoogleServicesJsonFiles")
+                    ?.invoke(this) as? Property<Collection<File>>
+                    ?: throw GradleException("$processTaskName has no getGoogleServicesJsonFiles()")
+                val candidates = listOf(sourceFile) + jsonFiles.get()
+                jsonFiles.set(candidates)
+                inputs.property("isReleaseGoogleServices", isRelease)
+                doFirst {
+                    val selected = candidates.firstOrNull { it.isFile }
+                    if (isRelease && selected != null &&
+                        selected.readText().contains("\"rethink-dns-firewall-test\"")
+                    ) {
+                        throw GradleException(
+                            "Refusing to build Play release with debug google-services.json at $selected. " +
+                                "Place production google-services.json at $sourceFile."
+                        )
+                    }
+                }
+            }
+        }
         // Billing-capable TV RPN screens shared by play/website TV (fdroidTv stays unbilled).
         if (variant.flavorName == "playTv" || variant.flavorName == "websiteTv") {
             variant.sources.java?.addStaticSourceDirectory("src/tvBilling/java")
