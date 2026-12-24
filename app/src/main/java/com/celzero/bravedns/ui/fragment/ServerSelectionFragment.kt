@@ -2139,6 +2139,10 @@ class ServerSelectionFragment : Fragment(),
             handleExpiredStartRpnTap()
             return
         }
+        if (isProxyStopped && !RpnProxyManager.hasValidSubscription()) {
+            openResubscribePaymentScreen(resubscribeMode = false)
+            return
+        }
         if (toggleProxyInFlight) return
         toggleProxyInFlight = true
         ui.fabStopProxy.isClickable  = false
