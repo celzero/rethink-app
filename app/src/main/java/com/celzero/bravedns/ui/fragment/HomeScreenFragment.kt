@@ -206,8 +206,6 @@ class HomeScreenFragment : Fragment() {
     private var lastGridTouchX = 0f
     private var lastGridTouchY = 0f
 
-    // pre-inflated pages of the logs card pager; created once per view and
-    // (re)attached by LogsPagesAdapter on bind
     private val trafficStatsAggregator by inject<TrafficStatsAggregator>()
     private val appInfoRepository by inject<AppInfoRepository>()
     private var _trafficPage: ViewHomeLogsTrafficBinding? = null
@@ -1596,14 +1594,7 @@ class HomeScreenFragment : Fragment() {
         updateLogsHeaderEmphasis(blocked)
     }
 
-    /**
-     * Builds the two-page swipeable logs card. Page 1 is the activity wall
-     * with the heatmap grid (the card's default view); the top-apps
-     * histogram sits on page 2, one swipe to the right. The histogram page
-     * exists only when the active brave mode enforces the firewall —
-     * DNS-only mode shows a single page (the activity wall) with no page
-     * dots.
-     */
+    // Traffic follows the activity wall and the optional firewall apps page.
     private fun setupLogsPager() {
         _trafficPage = ViewHomeLogsTrafficBinding.inflate(layoutInflater)
         b.trafficRoot = trafficPage.root
@@ -1679,8 +1670,6 @@ class HomeScreenFragment : Fragment() {
         }
 
         renderTopAppsHeader(null)
-        // the histogram is the card's trailing page; prime it so it is ready
-        // on the first swipe
         refreshTopAppsHistogram()
     }
 
@@ -1858,45 +1847,37 @@ class HomeScreenFragment : Fragment() {
         }
     }
 
-    /**
-     * Updates the header blocks above the histogram, mirroring the activity
-     * wall's header: two value-over-label stacks (Wi-Fi, Mobile data) in
-     * allowed mode, a single total stack in blocked mode. With no selection
-     * the values are the window totals; a tapped slot temporarily swaps in
-     * that app's values and names it in the window caption.
-     */
     private fun renderTopAppsHeader(entry: AppHistogramView.Entry?) {
         if (view == null || !isAdded) return
-
-        val wifiValue = topAppsPage.fhsTopAppsWifiValue
-        val wifiLabel = topAppsPage.fhsTopAppsWifiLabel
-        val mobileHeader = topAppsPage.fhsTopAppsMobileHeader
-        val mobileValue = topAppsPage.fhsTopAppsMobileValue
-
-        // the tapped app is named in the window caption for as long as its
-        // values are shown; otherwise the caption carries the window text
-        val windowCaption = topAppsPage.fhsTopAppsWindow
-        windowCaption.text =
-            if (entry == null) getString(R.string.logs_card_heatmap_window)
-            else entry.appName
-
+        val histogram = topAppsPage.fhsTopAppsHistogram
+        topAppsPage.fhsTopAppsWindow.text = entry?.appName ?: getString(R.string.logs_card_heatmap_window)
+        topAppsPage.fhsTopAppsDownloadHeader.isVisible = !topAppsBlockedMode
         if (topAppsBlockedMode) {
-            // blocked has no connection-type split: one total, one block
-            mobileHeader.isVisible = false
-            wifiValue.text =
-                formatDecimal(entry?.blockedCount ?: topAppsEntries.sumOf { it.blockedCount })
-            wifiLabel.setText(R.string.logs_card_apps_count_label_blocked)
+            val total = formatDecimal(entry?.blockedCount ?: topAppsEntries.sumOf { it.blockedCount })
+            topAppsPage.fhsTopAppsUploadValue.text = total
+            topAppsPage.fhsTopAppsUploadLabel.setText(R.string.logs_card_apps_count_label_blocked)
+            histogram.contentDescription = getString(R.string.logs_card_apps_chart_blocked_desc, total)
             return
         }
 
-        mobileHeader.isVisible = true
-        wifiValue.text = formatBytesCompact(
-            entry?.unmeteredTotalBytes() ?: topAppsEntries.sumOf { it.unmeteredTotalBytes() }
-        )
-        mobileValue.text = formatBytesCompact(
-            entry?.meteredTotalBytes() ?: topAppsEntries.sumOf { it.meteredTotalBytes() }
-        )
-        wifiLabel.setText(R.string.logs_card_apps_legend_wifi)
+        val upWifi = entry?.unmeteredUploadBytes ?: topAppsEntries.sumOf { it.unmeteredUploadBytes }
+        val upMob = entry?.meteredUploadBytes ?: topAppsEntries.sumOf { it.meteredUploadBytes }
+        val downWifi = entry?.unmeteredDownloadBytes ?: topAppsEntries.sumOf { it.unmeteredDownloadBytes }
+        val downMob = entry?.meteredDownloadBytes ?: topAppsEntries.sumOf { it.meteredDownloadBytes }
+
+        val up = formatBytesCompact(upWifi + upMob)
+        val down = formatBytesCompact(downWifi + downMob)
+        val upDetail = getString(R.string.logs_card_apps_totals, formatBytesCompact(upWifi), formatBytesCompact(upMob))
+        val downDetail = getString(R.string.logs_card_apps_totals, formatBytesCompact(downWifi), formatBytesCompact(downMob))
+        topAppsPage.fhsTopAppsUploadValue.text = getString(R.string.two_argument_space, getString(R.string.ada_insights_uploaded), up)
+        topAppsPage.fhsTopAppsDownloadValue.text = getString(R.string.two_argument_space, getString(R.string.ada_insights_downloaded), down)
+        topAppsPage.fhsTopAppsUploadLabel.text = upDetail
+        topAppsPage.fhsTopAppsDownloadLabel.text = downDetail
+        histogram.contentDescription = if (topAppsEntries.isEmpty()) {
+            getString(R.string.logs_card_apps_chart_desc)
+        } else {
+            getString(R.string.logs_card_apps_chart_summary_desc, up, upDetail, down, downDetail)
+        }
     }
 
     /**
@@ -1913,9 +1894,12 @@ class HomeScreenFragment : Fragment() {
         renderTopAppsHeader(entry)
         if (entry == null) return
 
-        topAppsHeaderRevertJob = lifecycleScope.launch {
+        topAppsHeaderRevertJob = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(TOP_APPS_HEADER_REVERT_MS.milliseconds)
-            if (isAdded && view != null) renderTopAppsHeader(null)
+            if (isAdded && view != null) {
+                topAppsPage.fhsTopAppsHistogram.selectedIndex = -1
+                renderTopAppsHeader(null)
+            }
         }
     }
 
@@ -1936,19 +1920,8 @@ class HomeScreenFragment : Fragment() {
         return getString(R.string.two_argument_no_space, text, unit)
     }
 
-    /**
-     * Pager adapter over pre-inflated page views. RecyclerView detaches and
-     * re-attaches pages as the user swipes, so each bind re-parents the page
-     * into the holder's container.
-     */
     private class LogsPagesAdapter(override val itemCount: Int) : HomePages
 
-    /**
-     * Collects [LogActivityAggregator.activity] (a map of epoch-day to
-     * [LogActivityState]); the fragment never queries the log databases for the
-     * grid nor maintains any counters itself. It renders the trailing
-     * 24-hour window split into 10-minute buckets.
-     */
     private fun observeTrafficPulse() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -3368,8 +3341,6 @@ class HomeScreenFragment : Fragment() {
         stopBorderAnimation()
         lastGridSignature = null
         lastGridSignatureMode = null
-        // ViewPager2 keeps a global reference to its callback; unregistering
-        // here prevents it from outliving the (recreated) view
         logsPagerCallback?.let { b.fhsLogsPager.unregisterOnPageChangeCallback(it) }
         logsPagerCallback = null
         logsDotsHideJob?.cancel()
@@ -3378,8 +3349,6 @@ class HomeScreenFragment : Fragment() {
         topAppsHeaderRevertJob = null
         rulesPagerCallback?.let { b.fhsFirewallRulesPager.unregisterOnPageChangeCallback(it) }
         rulesPagerCallback = null
-        // RecyclerView unregisters its AdapterDataObserver only on adapter
-        // swap; the lazy rulesPagesAdapter outlives the view, so detach it
         b.fhsFirewallRulesPager.adapter = null
         b.fhsLogsPager.adapter = null
         super.onDestroyView()

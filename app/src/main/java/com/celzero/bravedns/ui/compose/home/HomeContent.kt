@@ -18,6 +18,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.viewinterop.AndroidView
+import com.celzero.bravedns.ui.custom.computeAllowedBarLayout
+import com.celzero.bravedns.ui.custom.computeStackedSegmentHeights
+import com.celzero.bravedns.ui.custom.computeSharedTrafficMax
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.text.BasicText
@@ -441,9 +444,9 @@ private fun HeatmapLegend(light: Boolean) {
 private fun AppsPage(page: HomeTopAppsPage) {
     Column(Modifier.fillMaxWidth().clickable(onClick = page.root::performClick)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Column { HomeText(page.fhsTopAppsWifiValue); HomeText(page.fhsTopAppsWifiLabel) }
-                if (page.fhsTopAppsMobileHeader.isVisible) Column { HomeText(page.fhsTopAppsMobileValue); HomeText(page.fhsTopAppsMobileLabel) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column { HomeText(page.fhsTopAppsUploadValue); HomeText(page.fhsTopAppsUploadLabel) }
+                if (page.fhsTopAppsDownloadHeader.isVisible) Column { HomeText(page.fhsTopAppsDownloadValue); HomeText(page.fhsTopAppsDownloadLabel) }
             }
             ToggleChips(page.fhsTopAppsToggleGroup, page.fhsTopAppsAllowedChip, page.fhsTopAppsBlockedChip)
         }
@@ -463,6 +466,13 @@ private fun AppsPage(page: HomeTopAppsPage) {
 private fun HomeHistogramCanvas(histogram: HomeHistogram) {
     val entries = histogram.entries
     val base = themeColor(R.attr.primaryLightColorText)
+    val upload = themeColor(R.attr.accentWarning)
+    val download = themeColor(R.attr.accentGood)
+    val blocked = themeColor(R.attr.accentBad)
+    val maxValue = remember(entries, histogram.blocked) {
+        if (histogram.blocked) entries.maxOfOrNull { it.blockedCount } ?: 1L
+        else computeSharedTrafficMax(entries.map { it.uploadTotalBytes() }, entries.map { it.downloadTotalBytes() })
+    }
     val density = LocalDensity.current
     val icons = remember(entries, density) { entries.map { it.icon?.toBitmap(width = with(density) { 14.dp.roundToPx() }, height = with(density) { 14.dp.roundToPx() })?.asImageBitmap() } }
     // Each slot is an accessible target as well as a touch target. No database
@@ -478,34 +488,35 @@ private fun HomeHistogramCanvas(histogram: HomeHistogram) {
         } }
         .semantics {
             customActions = entries.mapIndexed { index, entry -> CustomAccessibilityAction(entry.appName) { histogram.select(index); true } }
-            contentDescription = entries.joinToString { entry -> if (histogram.blocked) "${entry.appName}: ${entry.blockedCount}" else "${entry.appName}: ${entry.unmeteredTotalBytes() + entry.meteredTotalBytes()}" }
+            contentDescription = histogram.contentDescription?.toString().orEmpty()
         }.testTag("home_apps_histogram")) {
         if (entries.isEmpty()) return@Canvas
         val slot = minOf(size.width / entries.size, 40.dp.toPx()).coerceAtLeast(1f)
         val start = ((size.width - slot * entries.size) / 2f).coerceAtLeast(0f)
         val barWidth = minOf(10.dp.toPx(), slot - 3.dp.toPx()).coerceAtLeast(2f)
         val barTop = 19.dp.toPx()
-        val barHeight = max(1f, size.height - barTop)
-        val maxValue = max(1f, entries.maxOf { if (histogram.blocked) it.blockedCount else it.unmeteredTotalBytes() + it.meteredTotalBytes() }.toFloat())
-        fun segmentHeight(value: Long): Float = if (value <= 0) 0f else max(barHeight * value / maxValue, 2.dp.toPx())
+        val layout = computeAllowedBarLayout(size.height, 14.dp.toPx(), 5.dp.toPx(), 2.dp.toPx())
         entries.forEachIndexed { index, entry ->
             val center = start + (index + .5f) * slot
             if (index == histogram.selectedIndex) drawRoundRect(Color.Gray.copy(alpha = 0x1A / 255f), Offset(center - slot / 2 + 3.dp.toPx(), 0f), Size((slot - 6.dp.toPx()).coerceAtLeast(1f), size.height), CornerRadius(barWidth))
-            val rect = Rect(center - barWidth / 2f, barTop, center + barWidth / 2f, size.height)
-            val path = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(barWidth / 2f))) }
-            drawRoundRect(base.copy(alpha = (if (histogram.light) 0x1F else 0x24) / 255f), rect.topLeft, rect.size, CornerRadius(barWidth / 2f))
-            clipPath(path) {
-                var bottom = size.height
-                if (histogram.blocked) {
-                    val h = segmentHeight(entry.blockedCount)
-                    drawRect(Color(histogram.unmeteredColor()), Offset(rect.left, bottom - h), Size(barWidth, h))
-                } else {
-                    val wifiH = segmentHeight(entry.unmeteredTotalBytes())
-                    drawRect(Color(histogram.unmeteredColor()), Offset(rect.left, bottom - wifiH), Size(barWidth, wifiH))
-                    bottom -= wifiH
-                    val mobileH = segmentHeight(entry.meteredTotalBytes())
-                    drawRect(Color(histogram.meteredColor()), Offset(rect.left, bottom - mobileH), Size(barWidth, mobileH))
+            val left = center - barWidth / 2f
+            fun bar(top: Float, bottom: Float, wifi: Long, mobile: Long, color: Color, upwards: Boolean) {
+                val height = bottom - top
+                val radius = CornerRadius(barWidth / 2f)
+                val rect = Rect(left, top, left + barWidth, bottom)
+                drawRoundRect(base.copy(alpha = if (histogram.light) .12f else .14f), rect.topLeft, rect.size, radius)
+                val segments = computeStackedSegmentHeights(wifi, mobile, maxValue, height, 2.dp.toPx())
+                clipPath(Path().apply { addRoundRect(RoundRect(rect, radius)) }) {
+                    val split = if (upwards) bottom - segments.primaryPx else top + segments.primaryPx
+                    drawRect(color, Offset(left, if (upwards) split else top), Size(barWidth, segments.primaryPx))
+                    drawRect(color.copy(alpha = .5f), Offset(left, if (upwards) split - segments.secondaryPx else split), Size(barWidth, segments.secondaryPx))
                 }
+            }
+            if (histogram.blocked) {
+                bar(barTop, size.height, entry.blockedCount, 0, blocked, true)
+            } else {
+                bar(layout.uploadTop, layout.uploadBottom, entry.unmeteredUploadBytes, entry.meteredUploadBytes, upload, true)
+                bar(layout.downloadTop, layout.downloadBottom, entry.unmeteredDownloadBytes, entry.meteredDownloadBytes, download, false)
             }
             icons[index]?.let { icon ->
                 val iconSize = 14.dp.toPx()

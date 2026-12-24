@@ -115,8 +115,6 @@ class HomeHistogram(context: Context, id: Int) : HomeNode(context, id) {
         selectedIndex = if (selectedIndex == index) -1 else index
         onEntrySelected?.invoke(entries.getOrNull(selectedIndex))
     }
-    fun unmeteredColor(): Int = androidx.core.graphics.ColorUtils.setAlphaComponent(UIUtils.fetchColor(context, R.attr.primaryLightColorText), if (light) 230 else 204)
-    fun meteredColor(): Int = androidx.core.graphics.ColorUtils.setAlphaComponent(UIUtils.fetchColor(context, R.attr.primaryLightColorText), if (light) 115 else 82)
 }
 
 class HomePresentation(val context: Context) {
@@ -446,29 +444,25 @@ class HomeTopAppsPage(val context: Context) {
     val root = HomeNode(context)
     val fhsTopAppsHeader = HomeNode(context, R.id.fhs_top_apps_header).apply {
     }
-    val fhsTopAppsWifiHeader = HomeNode(context, R.id.fhs_top_apps_wifi_header).apply {
-    }
-    val fhsTopAppsWifiValue = HomeNode(context, R.id.fhs_top_apps_wifi_value).apply {
+    val fhsTopAppsUploadValue = HomeNode(context, R.id.fhs_top_apps_wifi_value).apply {
         textSize = context.resources.getDimension(R.dimen.heading_font_text_view)
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryTextColor))
         monospace = true
     }
-    val fhsTopAppsWifiLabel = HomeNode(context, R.id.fhs_top_apps_wifi_label).apply {
-        text = context.getString(R.string.logs_card_apps_legend_wifi)
+    val fhsTopAppsUploadLabel = HomeNode(context, R.id.fhs_top_apps_wifi_label).apply {
         textSize = context.resources.getDimension(R.dimen.small_font_text_view)
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryLightColorText))
         alpha = 0.8f
         allCaps = true
     }
-    val fhsTopAppsMobileHeader = HomeNode(context, R.id.fhs_top_apps_mobile_header).apply {
+    val fhsTopAppsDownloadHeader = HomeNode(context, R.id.fhs_top_apps_mobile_header).apply {
     }
-    val fhsTopAppsMobileValue = HomeNode(context, R.id.fhs_top_apps_mobile_value).apply {
+    val fhsTopAppsDownloadValue = HomeNode(context, R.id.fhs_top_apps_mobile_value).apply {
         textSize = context.resources.getDimension(R.dimen.heading_font_text_view)
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryTextColor))
         monospace = true
     }
-    val fhsTopAppsMobileLabel = HomeNode(context, R.id.fhs_top_apps_mobile_label).apply {
-        text = context.getString(R.string.logs_card_apps_legend_mobile)
+    val fhsTopAppsDownloadLabel = HomeNode(context, R.id.fhs_top_apps_mobile_label).apply {
         textSize = context.resources.getDimension(R.dimen.small_font_text_view)
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryLightColorText))
         alpha = 0.8f
