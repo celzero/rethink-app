@@ -20,12 +20,20 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.annotation.VisibleForTesting
+import androidx.room.withTransaction
+import com.celzero.bravedns.backup.BackupHelper
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
+import com.celzero.bravedns.backup.WgRestoreManifest
+import com.celzero.bravedns.backup.WgRestorePolicy
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.SsidItem
+import com.celzero.bravedns.database.AppDatabase
+import com.celzero.bravedns.database.ProxyApplicationMapping
+import com.celzero.bravedns.database.ProxyApplicationMappingDAO
 import com.celzero.bravedns.database.WgConfigFiles
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.database.WgConfigFilesRepository
+import com.celzero.bravedns.database.WgHopMap
 import com.celzero.bravedns.database.WgHopMapRepository
 import com.celzero.bravedns.service.ProxyManager.ID_RPN_WIN
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
@@ -38,6 +46,7 @@ import com.celzero.bravedns.wireguard.WgHopManager
 import com.celzero.bravedns.wireguard.WgInterface
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RouterStats
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +58,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 
 object WireguardManager : KoinComponent {
@@ -106,6 +117,29 @@ object WireguardManager : KoinComponent {
     }
 
     suspend fun load(forceRefresh: Boolean): Int = withContext(Dispatchers.IO) {
+        // Skip loading while an unresolved restore manifest exists so mismatched live .conf files
+        // and rolled-back DB rows are never paired together before performRestore() resolves state.
+        val pendingManifest = File(
+            BackupHelper.getWgPreserveDir(applicationContext),
+            BackupHelper.WG_RESTORE_MANIFEST_FILE
+        )
+        if (pendingManifest.exists()) {
+            // Keep DB-backed ID counter and mappings initialized while restore is pending so
+            // addConfig()/addInterface() cannot collide with existing rows and lockdown checks
+            // in getAllPossibleConfigIdsForApp() remain enforced. Only skip reading/activating
+            // .conf files so mismatched files and DB rows are never paired prematurely.
+            val dbLastId = db.getLastAddedConfigId()
+            lastAddedConfigId = maxOf(lastAddedConfigId, dbLastId)
+            val m = db.getWgConfigs().map { it.toImmutable() }
+            configs.clear()
+            mappings = CopyOnWriteArraySet(m)
+            Logger.w(
+                LOG_TAG_PROXY,
+                "load: pending ${BackupHelper.WG_RESTORE_MANIFEST_FILE} exists; loaded ${mappings.size} mappings and skipped .conf loading until restore resolves"
+            )
+            return@withContext configs.size
+        }
+
         // migration: old encrypted wg configs to plain text files.
         // must run before any config read so that the rest of this always uses plaintext files
         migrateEncryptedConfigsIfNeeded()
@@ -117,13 +151,15 @@ object WireguardManager : KoinComponent {
         // go through all files in the wireguard directory and load them
         // parse the files as those are now plain text
         // increment the id by 1, as the first config id is 0
-        lastAddedConfigId = db.getLastAddedConfigId()
+        val dbLastId = db.getLastAddedConfigId()
+        lastAddedConfigId = maxOf(lastAddedConfigId, dbLastId)
         val m = db.getWgConfigs().map { it.toImmutable() }
         mappings = CopyOnWriteArraySet(m)
         for (it in mappings) {
             var current = it
             val canonicalFile = File(getConfigFilePath(), getConfigFileName(it.id))
-            val path = if (it.configPath != canonicalFile.absolutePath && canonicalFile.exists()) {
+            val storedExists = it.configPath.isNotBlank() && File(it.configPath).exists()
+            val path = if (!storedExists && it.configPath != canonicalFile.absolutePath && canonicalFile.exists()) {
                 val rebased = it.copy(configPath = canonicalFile.absolutePath)
                 mappings.remove(it)
                 mappings.add(rebased)
@@ -1404,8 +1440,8 @@ object WireguardManager : KoinComponent {
     internal fun resolveConfigFile(id: Int, storedPath: String): File {
         val canonicalFile = File(getConfigFilePath(), getConfigFileName(id))
         return when {
-            canonicalFile.exists() -> canonicalFile
             storedPath.isNotBlank() && File(storedPath).exists() -> File(storedPath)
+            canonicalFile.exists() -> canonicalFile
             else -> canonicalFile
         }
     }
@@ -1418,9 +1454,63 @@ object WireguardManager : KoinComponent {
         val count = db.getWgConfigs().size
         Logger.i(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: db wg entries count: $count")
         clearLoadedConfigs()
-        performRestore()
+        val restored = performRestore()
+        if (!restored) {
+            Logger.w(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: restore failed; skipping reload to avoid partial state")
+            return
+        }
         val loadedCount = load(forceRefresh = true)
         Logger.i(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: completed, loaded $loadedCount configs")
+    }
+
+    private fun hopRepoOrNull(): WgHopMapRepository? =
+        runCatching { getKoin().getOrNull<WgHopMapRepository>() }.getOrNull()
+
+    internal data class WgKeyIdentity(
+        val privateKey: String,
+        val peerPublicKeys: Set<String>
+    )
+
+    internal fun extractWgKeyIdentity(confText: String): WgKeyIdentity? {
+        var currentSection = ""
+        var privateKey = ""
+        val peerPublicKeys = mutableSetOf<String>()
+
+        for (rawLine in confText.lineSequence()) {
+            val line = rawLine.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[") && line.endsWith("]")) {
+                currentSection = line.substring(1, line.length - 1).trim().lowercase(Locale.ROOT)
+                continue
+            }
+            val eqIdx = line.indexOf('=')
+            if (eqIdx <= 0) continue
+            val key = line.substring(0, eqIdx).trim().lowercase(Locale.ROOT)
+            val value = line.substring(eqIdx + 1).trim()
+            if (currentSection == "interface" && key == "privatekey") {
+                privateKey = value
+            } else if (currentSection == "peer" && key == "publickey" && value.isNotEmpty()) {
+                peerPublicKeys.add(value)
+            }
+        }
+
+        return if (privateKey.isBlank()) null else WgKeyIdentity(privateKey, peerPublicKeys.toSet())
+    }
+
+    internal fun disambiguateWgName(baseName: String, existingLowerNames: MutableSet<String>): String {
+        val baseLower = baseName.lowercase(Locale.ROOT)
+        if (baseLower !in existingLowerNames) {
+            existingLowerNames.add(baseLower)
+            return baseName
+        }
+        var candidate = "$baseName (imported)"
+        var counter = 2
+        while (candidate.lowercase(Locale.ROOT) in existingLowerNames) {
+            candidate = "$baseName (imported $counter)"
+            counter++
+        }
+        existingLowerNames.add(candidate.lowercase(Locale.ROOT))
+        return candidate
     }
 
     @VisibleForTesting
@@ -1471,7 +1561,708 @@ object WireguardManager : KoinComponent {
     }
 
     @VisibleForTesting
-    internal suspend fun performRestore() {
+    internal suspend fun performRestore(): Boolean {
+        try {
+            val preserveDir = BackupHelper.getWgPreserveDir(applicationContext)
+            val manifestFile = File(preserveDir, BackupHelper.WG_RESTORE_MANIFEST_FILE)
+            if (!manifestFile.exists()) {
+                return performLegacyRestore()
+            }
+
+            // Let I/O errors propagate so the outer handler retains preserveDir for retry
+            // instead of treating an unreadable manifest as invalid and falling back.
+            val manifestText = manifestFile.readText(Charsets.UTF_8)
+            val manifest = BackupHelper.parseWgRestoreManifest(manifestText)
+            if (manifest == null) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "performRestore: invalid wg restore manifest, deleting preserve dir and falling back to legacy restore"
+                )
+                if (!finishRestoreCleanup(preserveDir, manifestFile)) {
+                    return false
+                }
+                return performLegacyRestore()
+            }
+            val manifestKey = manifestFingerprint(manifestText)
+
+            Logger.i(
+                LOG_TAG_PROXY,
+                "performRestore: applying policy ${manifest.policy} (preserved=${manifest.configs.size}, hops=${manifest.hops.size}, wgExcluded=${manifest.wgExcludedBackup})"
+            )
+
+            val tempDir = File(applicationContext.filesDir, TEMP_WG_DIR)
+            when (manifest.policy) {
+                WgRestorePolicy.REPLACE -> {
+                    if (!performLegacyRestore()) {
+                        return false
+                    }
+                    val surviving = db.getWgConfigs()
+                    cleanupStaleConfigFiles(surviving.map { it.id }.toSet())
+                    if (surviving.none { it.isActive } &&
+                        persistentState.proxyProvider == AppConfig.ProxyProvider.WIREGUARD.name
+                    ) {
+                        persistentState.proxyProvider = AppConfig.ProxyProvider.NONE.name
+                        persistentState.proxyType = AppConfig.ProxyType.NONE.name
+                    }
+                    if (tempDir.exists() &&
+                        tempDir.listFiles()?.none { it.name.endsWith(".conf") } == true
+                    ) {
+                        deleteDirQuietly(tempDir)
+                    }
+                    return finishRestoreCleanup(preserveDir, manifestFile)
+                }
+
+                WgRestorePolicy.KEEP_CURRENT -> {
+                    val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+                    val committedIds = readCommittedIds(preserveDir, appDb, manifestKey)
+                    if (committedIds != null) {
+                        Logger.i(
+                            LOG_TAG_PROXY,
+                            "performRestore(KEEP_CURRENT): resuming cleanup for already-committed restore"
+                        )
+                        val surviving = db.getWgConfigs()
+                        val validIds = committedIds.ifEmpty { surviving.map { it.id }.toSet() }
+                        runCatching { ProxyManager.load() }
+                        cleanupStaleConfigFiles(validIds)
+                        reconcileProxyState(surviving, manifest)
+                        deleteDirQuietly(tempDir)
+                        return finishRestoreCleanup(preserveDir, manifestFile, appDb)
+                    }
+
+                    val hopRepo = hopRepoOrNull()
+                    val mappingDao = appDb?.wgApplicationMappingDao()
+                    val backupDbConfs = db.getWgConfigs()
+                    val backupHops =
+                        hopRepo?.getAll()?.filter { isWgProxyId(it.src) || isWgProxyId(it.hop) }
+                            ?: emptyList()
+                    val backupAppMappings =
+                        mappingDao?.getWgAppMapping()?.filter { isWgProxyId(it.proxyId) }
+                            ?: emptyList()
+
+                    // Stage preserved plan and files before clearing backup tables so a failure
+                    // leaves both the database and live .conf files recoverable.
+                    val plan = preparePreservedConfigsAndHops(manifest, preserveDir)
+                    val replayedIds = plan.entities.map { it.id }.toSet()
+                    val fileBackup = stageAndInstallConfigFiles(plan.filesToWrite)
+
+                    val applyKeepDbChanges: suspend () -> Unit = {
+                        db.deleteOnAppRestore()
+                        hopRepo?.getAll()?.forEach { hop ->
+                            if (isWgProxyId(hop.src) || isWgProxyId(hop.hop)) {
+                                hopRepo.delete(hop)
+                            }
+                        }
+                        clearWgAppMappings(mappingDao)
+                        for (entity in plan.entities) {
+                            db.insert(entity)
+                        }
+                        for (hop in plan.hops) {
+                            hopRepo?.insert(hop)
+                        }
+                        if (mappingDao != null) {
+                            for (mapping in plan.appMappings) {
+                                mappingDao.insert(mapping)
+                            }
+                        }
+                        if (appDb != null) {
+                            persistDbCommittedMarker(appDb, manifestKey, replayedIds)
+                        }
+                    }
+
+                    var committed = false
+                    try {
+                        if (appDb != null) {
+                            appDb.withTransaction {
+                                applyKeepDbChanges()
+                            }
+                        } else {
+                            applyKeepDbChanges()
+                        }
+                        committed = true
+                    } finally {
+                        if (!committed && !isDbCommitPersisted(appDb, manifestKey)) {
+                            restoreLiveFileBackup(fileBackup)
+                            if (appDb == null) {
+                                backupDbConfs.forEach { runCatching { db.insert(it) } }
+                                backupHops.forEach { runCatching { hopRepo?.insert(it) } }
+                                backupAppMappings.forEach { runCatching { mappingDao?.insert(it) } }
+                            }
+                        }
+                    }
+
+                    persistCommittedMarker(preserveDir, replayedIds)
+                    syncProxyCacheAfterRestore(backupDbConfs, replayedIds)
+                    cleanupStaleConfigFiles(replayedIds)
+                    reconcileProxyState(db.getWgConfigs(), manifest)
+                    deleteDirQuietly(tempDir)
+                    return finishRestoreCleanup(preserveDir, manifestFile, appDb)
+                }
+
+                WgRestorePolicy.MERGE_INACTIVE -> {
+                    val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+                    val committedIds = readCommittedIds(preserveDir, appDb, manifestKey)
+                    if (committedIds != null) {
+                        Logger.i(
+                            LOG_TAG_PROXY,
+                            "performRestore(MERGE_INACTIVE): resuming cleanup for already-committed merge"
+                        )
+                        val surviving = db.getWgConfigs()
+                        val validIds = committedIds.ifEmpty { surviving.map { it.id }.toSet() }
+                        runCatching { ProxyManager.load() }
+                        cleanupStaleConfigFiles(validIds)
+                        reconcileProxyState(surviving, manifest)
+                        deleteDirQuietly(tempDir)
+                        return finishRestoreCleanup(preserveDir, manifestFile, appDb)
+                    }
+
+                    val hopRepo = hopRepoOrNull()
+                    val backupDbConfs = db.getWgConfigs().sortedBy { it.id }
+                    val backupHops =
+                        hopRepo?.getAll()?.filter { isWgProxyId(it.src) || isWgProxyId(it.hop) }
+                            ?: emptyList()
+                    val pairedBackupConfs = backupDbConfs.mapNotNull { cfg ->
+                        val confFile = findTempConfFile(tempDir, cfg.id)
+                        if (confFile != null && confFile.exists()) {
+                            cfg to confFile.readBytes()
+                        } else {
+                            Logger.w(
+                                LOG_TAG_PROXY,
+                                "performRestore(MERGE_INACTIVE): missing .conf for backup entry ${cfg.id}/${cfg.name}, skipping"
+                            )
+                            null
+                        }
+                    }
+
+                    // Stage all preserved and merged records in memory before mutating the DB
+                    // so a merge failure cannot leave backup configs deleted and unmerged.
+                    val mappingDao = appDb?.wgApplicationMappingDao()
+                    val backupAppMappings =
+                        mappingDao?.getWgAppMapping()?.filter { isWgProxyId(it.proxyId) }
+                            ?: emptyList()
+                    val preservedPlan = preparePreservedConfigsAndHops(manifest, preserveDir)
+                    val existingKeys = mutableSetOf<WgKeyIdentity>()
+                    val existingLowerNames = mutableSetOf<String>()
+                    preservedPlan.confTexts.values.forEach { confText ->
+                        extractWgKeyIdentity(confText)?.let { existingKeys.add(it) }
+                    }
+                    preservedPlan.entities.forEach { cfg ->
+                        existingLowerNames.add(cfg.name.lowercase(Locale.ROOT))
+                    }
+
+                    val filesToWrite = LinkedHashMap<String, String>()
+                    filesToWrite.putAll(preservedPlan.filesToWrite)
+
+                    val replayedIds = preservedPlan.entities.map { it.id }.toSet()
+                    val finalIds = replayedIds.toMutableSet()
+                    var nextId = maxOf(replayedIds.maxOrNull() ?: 1, 1) + 1
+                    val idRemap = mutableMapOf<Int, Int>()
+                    val mergedEntities = mutableListOf<WgConfigFiles>()
+
+                    for ((backupCfg, confBytes) in pairedBackupConfs) {
+                        val confText = confBytes.toString(Charsets.UTF_8)
+                        val keyId = extractWgKeyIdentity(confText)
+                        if (keyId != null && keyId in existingKeys) {
+                            Logger.i(
+                                LOG_TAG_PROXY,
+                                "performRestore(MERGE_INACTIVE): skipping exact-key duplicate ${backupCfg.id}/${backupCfg.name}"
+                            )
+                            continue
+                        }
+                        val newId = nextId++
+                        val finalName = disambiguateWgName(backupCfg.name, existingLowerNames)
+                        val fileName = getConfigFileName(newId)
+                        filesToWrite[fileName] = confText
+                        val canonicalFile = File(getConfigFilePath(), fileName)
+                        val merged = WgConfigFiles(
+                            id = newId,
+                            name = finalName,
+                            configPath = canonicalFile.absolutePath,
+                            serverResponse = backupCfg.serverResponse,
+                            isActive = false,
+                            isCatchAll = false,
+                            isLockdown = false,
+                            oneWireGuard = false,
+                            useOnlyOnMetered = backupCfg.useOnlyOnMetered,
+                            isDeletable = backupCfg.isDeletable,
+                            ssidEnabled = backupCfg.ssidEnabled,
+                            ssids = backupCfg.ssids
+                        ).apply { modifiedTs = backupCfg.modifiedTs }
+                        mergedEntities.add(merged)
+                        idRemap[backupCfg.id] = newId
+                        if (keyId != null) existingKeys.add(keyId)
+                        finalIds.add(newId)
+                    }
+
+                    val mergedHops = mutableListOf<WgHopMap>()
+                    for (h in backupHops) {
+                        val oldSrc = extractWgNumericId(h.src)
+                        val oldHop = extractWgNumericId(h.hop)
+                        if (oldSrc != null && oldHop != null) {
+                            val newSrc = idRemap[oldSrc]
+                            val newHop = idRemap[oldHop]
+                            if (newSrc != null && newHop != null) {
+                                mergedHops.add(
+                                    WgHopMap(
+                                        0,
+                                        "$ID_WG_BASE$newSrc",
+                                        "$ID_WG_BASE$newHop",
+                                        false,
+                                        ""
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // Stage new .conf files outside the live directory first, then install with
+                    // compensating rollback so a partial write never leaves mismatched live files.
+                    val fileBackup = stageAndInstallConfigFiles(filesToWrite)
+
+                    val applyDbChanges: suspend () -> Unit = {
+                        db.deleteOnAppRestore()
+                        hopRepo?.getAll()?.forEach { hop ->
+                            if (isWgProxyId(hop.src) || isWgProxyId(hop.hop)) {
+                                hopRepo.delete(hop)
+                            }
+                        }
+                        // Deliberately remove backup wg* app mappings before replaying preserved
+                        // local mappings so no backup row can point at a local tunnel sharing an ID.
+                        clearWgAppMappings(mappingDao)
+                        for (entity in preservedPlan.entities) {
+                            db.insert(entity)
+                        }
+                        for (hop in preservedPlan.hops) {
+                            hopRepo?.insert(hop)
+                        }
+                        if (mappingDao != null) {
+                            for (mapping in preservedPlan.appMappings) {
+                                mappingDao.insert(mapping)
+                            }
+                        }
+                        for (merged in mergedEntities) {
+                            db.insert(merged)
+                        }
+                        for (hop in mergedHops) {
+                            hopRepo?.insert(hop)
+                        }
+                        if (appDb != null) {
+                            persistDbCommittedMarker(appDb, manifestKey, finalIds)
+                        }
+                    }
+
+                    var committed = false
+                    try {
+                        if (appDb != null) {
+                            appDb.withTransaction {
+                                applyDbChanges()
+                            }
+                        } else {
+                            applyDbChanges()
+                        }
+                        committed = true
+                    } finally {
+                        if (!committed && !isDbCommitPersisted(appDb, manifestKey)) {
+                            restoreLiveFileBackup(fileBackup)
+                            if (appDb == null) {
+                                // Best-effort rollback when no Room AppDatabase is bound (e.g. unit tests)
+                                backupDbConfs.forEach { runCatching { db.insert(it) } }
+                                backupHops.forEach { runCatching { hopRepo?.insert(it) } }
+                                backupAppMappings.forEach { runCatching { mappingDao?.insert(it) } }
+                            }
+                        }
+                    }
+
+                    persistCommittedMarker(preserveDir, finalIds)
+                    syncProxyCacheAfterRestore(backupDbConfs, replayedIds)
+                    cleanupStaleConfigFiles(finalIds)
+                    reconcileProxyState(db.getWgConfigs(), manifest)
+                    deleteDirQuietly(tempDir)
+                    return finishRestoreCleanup(preserveDir, manifestFile, appDb)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(LOG_TAG_PROXY, "performRestore: err restoring wg configs, ${e.message}", e)
+            return false
+        }
+    }
+
+    private data class LiveFileBackup(
+        val originalContents: Map<String, ByteArray?>
+    )
+
+    private suspend fun stageAndInstallConfigFiles(
+        filesToWrite: Map<String, String>
+    ): LiveFileBackup {
+        val stageDir = File(applicationContext.filesDir, "temp_wireguard_stage")
+        deleteDirQuietly(stageDir)
+        stageDir.mkdirs()
+
+        val originalContents = LinkedHashMap<String, ByteArray?>()
+        val liveDir = WireguardConfigFileManager.getConfigDirectory(applicationContext)
+        try {
+            // Stage every file outside the live directory before mutating any live file.
+            for ((fileName, confText) in filesToWrite) {
+                WireguardConfigFileManager.write(File(stageDir, fileName), confText)
+            }
+            for ((fileName, _) in filesToWrite) {
+                val target = File(liveDir, fileName)
+                originalContents[fileName] = if (target.exists()) target.readBytes() else null
+            }
+            for ((fileName, confText) in filesToWrite) {
+                WireguardConfigFileManager.write(applicationContext, confText, fileName)
+            }
+            return LiveFileBackup(originalContents)
+        } catch (t: Throwable) {
+            restoreLiveFileBackup(LiveFileBackup(originalContents))
+            throw t
+        } finally {
+            deleteDirQuietly(stageDir)
+        }
+    }
+
+    private fun restoreLiveFileBackup(backup: LiveFileBackup) {
+        val liveDir = File(getConfigFilePath())
+        for ((fileName, previousBytes) in backup.originalContents) {
+            val target = File(liveDir, fileName)
+            runCatching {
+                if (previousBytes == null) {
+                    if (target.exists()) target.delete()
+                } else {
+                    target.parentFile?.mkdirs()
+                    target.writeBytes(previousBytes)
+                }
+            }.onFailure { ex ->
+                Logger.w(LOG_TAG_PROXY, "restoreLiveFileBackup: failed restoring $fileName: ${ex.message}")
+            }
+        }
+    }
+
+    private fun clearWgAppMappings(mappingDao: ProxyApplicationMappingDAO?) {
+        mappingDao?.getWgAppMapping()?.forEach { mapping ->
+            if (isWgProxyId(mapping.proxyId)) {
+                mappingDao.delete(mapping)
+            }
+        }
+    }
+
+    private suspend fun syncProxyCacheAfterRestore(
+        backupConfs: List<WgConfigFiles>,
+        replayedIds: Set<Int>
+    ) {
+        // Never invoke removeProxyId() for IDs preserved in this restore, because it deletes
+        // rows matching that proxyId from both cache and DB.
+        backupConfs.forEach { cfg ->
+            if (cfg.id !in replayedIds) {
+                ProxyManager.removeProxyId("$ID_WG_BASE${cfg.id}")
+            }
+        }
+        runCatching { ProxyManager.load() }
+            .onFailure { ex ->
+                Logger.w(LOG_TAG_PROXY, "syncProxyCacheAfterRestore: ProxyManager.load() failed: ${ex.message}")
+            }
+    }
+
+    private const val WG_RESTORE_COMMIT_TABLE = "_wg_restore_commit_marker"
+
+    private fun manifestFingerprint(manifestText: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(manifestText.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    // Persist the committed marker inside the same SQLite transaction as the restored WG rows
+    // so a process stop between DB commit and filesystem marker write cannot rebuild a merge.
+    private fun persistDbCommittedMarker(
+        appDb: AppDatabase,
+        manifestKey: String,
+        finalIds: Set<Int>
+    ) {
+        val sqlDb = appDb.openHelper.writableDatabase
+        sqlDb.execSQL(
+            "CREATE TABLE IF NOT EXISTS $WG_RESTORE_COMMIT_TABLE (" +
+                "id INTEGER PRIMARY KEY, " +
+                "manifest_key TEXT NOT NULL, " +
+                "committed_ids TEXT NOT NULL)"
+        )
+        sqlDb.execSQL(
+            "INSERT OR REPLACE INTO $WG_RESTORE_COMMIT_TABLE (id, manifest_key, committed_ids) VALUES (1, ?, ?)",
+            arrayOf(manifestKey, finalIds.joinToString(","))
+        )
+    }
+
+    private fun readDbCommittedIds(appDb: AppDatabase, manifestKey: String): Set<Int>? {
+        val sqlDb = appDb.openHelper.writableDatabase
+        val hasTable = sqlDb.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            arrayOf(WG_RESTORE_COMMIT_TABLE)
+        ).use { it.moveToFirst() }
+        if (!hasTable) return null
+        return sqlDb.query(
+            "SELECT committed_ids FROM $WG_RESTORE_COMMIT_TABLE WHERE id = 1 AND manifest_key = ?",
+            arrayOf(manifestKey)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            cursor.getString(0)
+                .split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+                .toSet()
+        }
+    }
+
+    // Verify commit state against the atomic DB marker before rolling back live files so
+    // cancellation after Room commits cannot leave live files reverted behind committed rows.
+    private fun isDbCommitPersisted(appDb: AppDatabase?, manifestKey: String): Boolean {
+        if (appDb == null) return false
+        return runCatching { readDbCommittedIds(appDb, manifestKey) != null }
+            .onFailure { ex ->
+                Logger.w(LOG_TAG_PROXY, "isDbCommitPersisted: unable to verify commit state: ${ex.message}")
+            }
+            .getOrDefault(true)
+    }
+
+    private fun clearDbCommittedMarker(appDb: AppDatabase?) {
+        if (appDb == null) return
+        runCatching {
+            appDb.openHelper.writableDatabase.execSQL("DROP TABLE IF EXISTS $WG_RESTORE_COMMIT_TABLE")
+        }.onFailure { ex ->
+            Logger.w(LOG_TAG_PROXY, "clearDbCommittedMarker: failed dropping marker table: ${ex.message}")
+        }
+    }
+
+    private fun persistCommittedMarker(preserveDir: File, finalIds: Set<Int>) {
+        runCatching {
+            val marker = File(preserveDir, BackupHelper.WG_RESTORE_COMMITTED_MARKER)
+            val tmp = File(preserveDir, "${BackupHelper.WG_RESTORE_COMMITTED_MARKER}.tmp")
+            tmp.writeText(finalIds.joinToString(","), Charsets.UTF_8)
+            if (!tmp.renameTo(marker)) {
+                marker.writeText(finalIds.joinToString(","), Charsets.UTF_8)
+                tmp.delete()
+            }
+        }.onFailure { ex ->
+            Logger.w(LOG_TAG_PROXY, "persistCommittedMarker: failed writing marker: ${ex.message}")
+        }
+    }
+
+    private fun readCommittedIds(
+        preserveDir: File,
+        appDb: AppDatabase?,
+        manifestKey: String
+    ): Set<Int>? {
+        val marker = File(preserveDir, BackupHelper.WG_RESTORE_COMMITTED_MARKER)
+        if (marker.exists()) {
+            return runCatching {
+                marker.readText(Charsets.UTF_8)
+                    .split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                    .toSet()
+            }.getOrDefault(emptySet())
+        }
+        return if (appDb != null) readDbCommittedIds(appDb, manifestKey) else null
+    }
+
+    private fun extractWgNumericId(pid: String): Int? {
+        if (!isWgProxyId(pid)) return null
+        return pid.substring(ID_WG_BASE.length).toIntOrNull()
+    }
+
+    private fun findTempConfFile(tempDir: File, id: Int): File? {
+        val primary = File(tempDir, "$id.conf")
+        if (primary.exists()) return primary
+        val fallback = File(tempDir, getConfigFileName(id))
+        return if (fallback.exists()) fallback else null
+    }
+
+    private suspend fun clearBackupWgTables(
+        backupConfs: List<WgConfigFiles>,
+        hopRepo: WgHopMapRepository?
+    ) {
+        backupConfs.forEach { ProxyManager.removeProxyId("$ID_WG_BASE${it.id}") }
+        db.deleteOnAppRestore()
+        hopRepo?.getAll()?.forEach { hop ->
+            if (isWgProxyId(hop.src) || isWgProxyId(hop.hop)) {
+                hopRepo.delete(hop)
+            }
+        }
+    }
+
+    private data class PreservedReplayPlan(
+        val entities: List<WgConfigFiles>,
+        val confTexts: Map<Int, String>,
+        val filesToWrite: Map<String, String>,
+        val hops: List<WgHopMap>,
+        val appMappings: List<ProxyApplicationMapping>
+    )
+
+    private fun preparePreservedConfigsAndHops(
+        manifest: WgRestoreManifest,
+        preserveDir: File
+    ): PreservedReplayPlan {
+        val entities = mutableListOf<WgConfigFiles>()
+        val confTexts = linkedMapOf<Int, String>()
+        val filesToWrite = linkedMapOf<String, String>()
+        val replayedIds = mutableSetOf<Int>()
+        for (entry in manifest.configs) {
+            val preservedFile =
+                if (entry.confFileName.isNotBlank()) File(preserveDir, entry.confFileName) else null
+            val canonicalFile = File(getConfigFilePath(), getConfigFileName(entry.id))
+            val sourceFile = when {
+                preservedFile != null && preservedFile.isFile -> preservedFile
+                canonicalFile.isFile -> canonicalFile
+                else -> null
+            }
+            if (sourceFile == null) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "replayPreservedConfigs: missing conf file for preserved config ${entry.id}/${entry.name}"
+                )
+                continue
+            }
+            val confText = sourceFile.readBytes().toString(Charsets.UTF_8)
+            val fileName = getConfigFileName(entry.id)
+            val targetPath = File(getConfigFilePath(), fileName).absolutePath
+            val entity = WgConfigFiles(
+                id = entry.id,
+                name = entry.name,
+                configPath = targetPath,
+                serverResponse = entry.serverResponse,
+                isActive = entry.isActive,
+                isCatchAll = entry.isCatchAll,
+                isLockdown = entry.isLockdown,
+                oneWireGuard = entry.oneWireGuard,
+                useOnlyOnMetered = entry.useOnlyOnMetered,
+                isDeletable = entry.isDeletable,
+                ssidEnabled = entry.ssidEnabled,
+                ssids = entry.ssids
+            ).apply { modifiedTs = entry.modifiedTs }
+            entities.add(entity)
+            confTexts[entry.id] = confText
+            filesToWrite[fileName] = confText
+            replayedIds.add(entry.id)
+        }
+
+        val hops = mutableListOf<WgHopMap>()
+        for (h in manifest.hops) {
+            val srcOk = !isWgProxyId(h.src) || extractWgNumericId(h.src) in replayedIds
+            val hopOk = !isWgProxyId(h.hop) || extractWgNumericId(h.hop) in replayedIds
+            if (srcOk && hopOk) {
+                hops.add(WgHopMap(0, h.src, h.hop, h.isActive, h.status))
+            }
+        }
+        val appMappings =
+            if (manifest.appMappings.isNotEmpty() && replayedIds.isNotEmpty()) {
+                manifest.appMappings
+                    .filter { extractWgNumericId(it.proxyId) in replayedIds }
+                    .map { m ->
+                        ProxyApplicationMapping(
+                            uid = m.uid,
+                            packageName = m.packageName,
+                            appName = m.appName,
+                            proxyName = m.proxyName,
+                            isActive = m.isActive,
+                            proxyId = m.proxyId
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+        return PreservedReplayPlan(
+            entities = entities,
+            confTexts = confTexts,
+            filesToWrite = filesToWrite,
+            hops = hops,
+            appMappings = appMappings
+        )
+    }
+
+    private suspend fun replayPreservedConfigsAndHops(
+        manifest: WgRestoreManifest,
+        preserveDir: File,
+        hopRepo: WgHopMapRepository?
+    ): Map<Int, Pair<WgConfigFiles, String>> {
+        val plan = preparePreservedConfigsAndHops(manifest, preserveDir)
+        val replayed = linkedMapOf<Int, Pair<WgConfigFiles, String>>()
+        for ((fileName, confText) in plan.filesToWrite) {
+            WireguardConfigFileManager.write(applicationContext, confText, fileName)
+        }
+        for (entity in plan.entities) {
+            db.insert(entity)
+            val confText = plan.confTexts[entity.id].orEmpty()
+            replayed[entity.id] = entity to confText
+        }
+        for (hop in plan.hops) {
+            hopRepo?.insert(hop)
+        }
+        if (plan.appMappings.isNotEmpty()) {
+            val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+            val mappingDao = appDb?.wgApplicationMappingDao()
+            if (mappingDao != null) {
+                for (mapping in plan.appMappings) {
+                    mappingDao.insert(mapping)
+                }
+            }
+        }
+        return replayed
+    }
+
+    private suspend fun cleanupStaleConfigFiles(validIds: Set<Int>) {
+        val configDir = WireguardConfigFileManager.getConfigDirectory(applicationContext)
+        val files = configDir.listFiles() ?: return
+        val regex = Regex("^wg(\\d+)\\.conf$")
+        for (file in files) {
+            val match = regex.matchEntire(file.name) ?: continue
+            val id = match.groupValues[1].toIntOrNull() ?: continue
+            if (id !in validIds) {
+                WireguardConfigFileManager.delete(file)
+            }
+        }
+    }
+
+    private fun reconcileProxyState(configs: List<WgConfigFiles>, manifest: WgRestoreManifest) {
+        val backupProvider = persistentState.proxyProvider
+        val canRestoreLocalWg =
+            backupProvider == AppConfig.ProxyProvider.NONE.name ||
+                backupProvider == AppConfig.ProxyProvider.ORBOT.name
+        if (configs.any { it.isActive } &&
+            manifest.localProxyProvider == AppConfig.ProxyProvider.WIREGUARD.name &&
+            canRestoreLocalWg
+        ) {
+            persistentState.proxyProvider = AppConfig.ProxyProvider.WIREGUARD.name
+            persistentState.proxyType = manifest.localProxyType
+        } else if (configs.none { it.isActive } &&
+            persistentState.proxyProvider == AppConfig.ProxyProvider.WIREGUARD.name
+        ) {
+            persistentState.proxyProvider = AppConfig.ProxyProvider.NONE.name
+            persistentState.proxyType = AppConfig.ProxyType.NONE.name
+        }
+    }
+
+    private fun finishRestoreCleanup(
+        preserveDir: File,
+        manifestFile: File,
+        appDb: AppDatabase? = null
+    ): Boolean {
+        deleteDirQuietly(preserveDir)
+        if (manifestFile.exists() && !manifestFile.delete()) {
+            Logger.e(
+                LOG_TAG_PROXY,
+                "performRestore: failed to remove ${BackupHelper.WG_RESTORE_MANIFEST_FILE}; retaining restore state for retry"
+            )
+            return false
+        }
+        clearDbCommittedMarker(appDb)
+        return true
+    }
+
+    private fun deleteDirQuietly(dir: File) {
+        if (!dir.exists()) return
+        if (!Utilities.deleteRecursive(dir)) {
+            dir.deleteRecursively()
+        }
+    }
+
+    private suspend fun performLegacyRestore(): Boolean {
         try {
             // during restore process, plain text wg configs are present in the temp dir
             // move the files to the wireguard directory and load the configs
@@ -1490,7 +2281,7 @@ object WireguardManager : KoinComponent {
                 }
                 clearLegacyRestoreInstalledIds()
                 Logger.i(LOG_TAG_PROXY, "performRestore: no temp files and no db entries, nothing to restore")
-                return
+                return true
             }
 
             if (tempFiles.isEmpty()) {
@@ -1512,7 +2303,7 @@ object WireguardManager : KoinComponent {
                         LOG_TAG_PROXY,
                         "performRestore: no temp .conf files and all ${dbconfs.size} configs have restore proof and exist; keeping restored configs enabled"
                     )
-                    return
+                    return true
                 }
                 Logger.w(
                     LOG_TAG_PROXY,
@@ -1524,7 +2315,7 @@ object WireguardManager : KoinComponent {
                         VpnController.removeWireGuardProxy(c.id)
                     }
                 }
-                return
+                return true
             }
 
             if (dbconfs.isEmpty()) {
@@ -1532,11 +2323,12 @@ object WireguardManager : KoinComponent {
                     LOG_TAG_PROXY,
                     "performRestore: ${tempFiles.size} temp .conf files found but db has 0 entries. Files cannot be restored without db metadata. Preserving temp files for manual recovery."
                 )
-                return
+                return true
             }
 
             val restoredIds = mutableSetOf<Int>()
             val matchedFileNames = mutableSetOf<String>()
+            var hadFailure = false
 
             suspend fun deleteOrphanedConfig(id: Int) {
                 val proxyId = ID_WG_BASE + id
@@ -1572,6 +2364,7 @@ object WireguardManager : KoinComponent {
                 val parentDir = targetFile.parentFile
                 if (parentDir == null) {
                     Logger.e(LOG_TAG_PROXY, "performRestore: wg restore failed, invalid path: ${targetFile.absolutePath}")
+                    hadFailure = true
                     deleteOrphanedConfig(c.id)
                     return@forEach
                 }
@@ -1587,6 +2380,7 @@ object WireguardManager : KoinComponent {
                         LOG_TAG_PROXY,
                         "performRestore: wg restore failed, unable to create file: ${targetFile.absolutePath}, err: ${ex.message}"
                     )
+                    hadFailure = true
                     deleteOrphanedConfig(c.id)
                     return@forEach
                 }
@@ -1595,6 +2389,7 @@ object WireguardManager : KoinComponent {
                         LOG_TAG_PROXY,
                         "performRestore: wg restore failed, createNewFile returned false: ${targetFile.absolutePath}"
                     )
+                    hadFailure = true
                     deleteOrphanedConfig(c.id)
                     return@forEach
                 }
@@ -1608,6 +2403,7 @@ object WireguardManager : KoinComponent {
                     matchedFileNames.add(file.name)
                     Logger.i(LOG_TAG_PROXY, "performRestore: restored wg config: ${c.id}, ${c.name} -> ${targetFile.absolutePath}")
                 } catch (e: java.io.IOException) {
+                    hadFailure = true
                     Logger.e(
                         LOG_TAG_PROXY,
                         "performRestore: I/O failure restoring wg config: ${c.id}, ${c.name}",
@@ -1620,6 +2416,14 @@ object WireguardManager : KoinComponent {
             // removing tempDir so an empty-temp replay never binds to unrelated pre-existing files.
             writeLegacyRestoreInstalledIds(restoredIds)
 
+            if (hadFailure) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "performRestore: legacy restore failed for one or more configs; preserving temp dir for retry"
+                )
+                return false
+            }
+
             // identify files that were not matched to any db entry
             val unmatchedFiles = tempFiles.filter { it.name !in matchedFileNames }.map { it.name }
 
@@ -1629,7 +2433,7 @@ object WireguardManager : KoinComponent {
                     "performRestore: ${unmatchedFiles.size} temp .conf files unmatched to any db entry: ${unmatchedFiles.joinToString()}. Preserving temp dir for manual recovery."
                 )
                 // do not delete temp dir, unmatched files may be needed
-                return
+                return true
             }
 
             Logger.i(LOG_TAG_PROXY, "performRestore: successfully restored ${restoredIds.size} configs, cleaning up temp dir")
@@ -1643,8 +2447,12 @@ object WireguardManager : KoinComponent {
                 )
                 tempDir.deleteRecursively()
             }
+            return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "performRestore: err restoring wg configs, ${e.message}", e)
+            return false
         }
     }
 
