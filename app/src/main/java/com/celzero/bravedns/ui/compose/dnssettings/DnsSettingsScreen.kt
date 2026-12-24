@@ -42,6 +42,15 @@ fun DnsSettingsScreen(b: DnsSettingsState, onRestore: () -> Unit, onCopySystemDn
                 } else 0f
                 IconButton(onClick = b.dcRefresh.onClick, enabled = b.dcRefresh.isEnabled, modifier = Modifier.testTag("dns-refresh")) { Icon(painterResource(R.drawable.ic_refresh_white), stringResource(R.string.dns_settings_refresh_action), Modifier.rotate(rotation), tint = Color.Unspecified) }
             }
+            if (b.dcDnsAutomationWarningCard.visible) {
+                Card(onClick = b.dcDnsAutomationWarningCard.onClick,
+                    modifier = Modifier.fillMaxWidth().padding(8.dp).testTag("dns-automation")) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(b.dcDnsAutomationWarningTitle.text, style = MaterialTheme.typography.titleMedium)
+                        Text(b.dcDnsAutomationWarningDesc.text, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
             SettingsCard(Modifier.padding(4.dp), contentPadding = 10.dp, cornerRadius = 8.dp) {
                 DnsChoice(b.networkDnsRb, R.string.network_dns, "network", b.networkDnsInfo.onClick)
                 DnsChoice(b.customDnsRb, R.string.dc_custom_dns_radio, "custom")

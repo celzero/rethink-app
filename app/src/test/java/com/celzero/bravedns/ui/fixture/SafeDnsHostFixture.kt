@@ -40,6 +40,10 @@ abstract class SafeDnsHostTest {
         stopKoin()
         preferences = mockk(); config = mockk()
         val events = mockk<EventLogger>()
+        val store = org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("dns-test", 0)
+        every { preferences.sharedPreferences } returns store
+        every { preferences.dnsTaskerAutomationEnabled } returns false
+        every { preferences.connectedDnsName } returns "Network"
         every { preferences.theme } returns Themes.LIGHT.id
         every { preferences.fetchFavIcon } returns false
         every { preferences.enableDnsAlg } returns false

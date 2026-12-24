@@ -69,7 +69,7 @@ internal class DnsEndpointPresenter(
             // Preserve the original adapter's branch precedence when bootstrap IPs are present.
             val ips = e.dohIp
             val message = e.dohURL + if (!ips.isNullOrEmpty()) "\n\n$ips" else "" + "\n\n" + dnsDesc(e.dohExplanation)
-            metadata(e.dohName, message, e.dohURL, noDim = true)
+            metadata("doh", e.id, e.dohName, message, e.dohURL, noDim = true)
         })
 
     fun dot(e: DoTEndpoint) = row(e.id, secureName(e.name, e.isSecure), e.isSelected, e.isDeletable(), e.url,
@@ -78,7 +78,7 @@ internal class DnsEndpointPresenter(
         deleteTitle = R.string.dot_custom_url_remove_dialog_title,
         deleteMessage = R.string.dot_custom_url_remove_dialog_message,
         success = R.string.doh_custom_url_remove_success,
-        info = { metadata(e.name, e.url + "\n\n" + dnsDesc(e.desc), e.url, noDim = true) })
+        info = { metadata("dot", e.id, e.name, e.url + "\n\n" + dnsDesc(e.desc), e.url, noDim = true) })
 
     fun odoh(e: ODoHEndpoint) = row(e.id, e.name, e.isSelected, e.isDeletable(), e.resolver,
         select = { e.isSelected = true; appConfig.handleODoHChanges(e) },
@@ -86,7 +86,7 @@ internal class DnsEndpointPresenter(
         deleteTitle = R.string.dot_custom_url_remove_dialog_title,
         deleteMessage = R.string.dot_custom_url_remove_dialog_message,
         success = R.string.doh_custom_url_remove_success,
-        info = { metadata(e.name, e.proxy + "\n\n" + e.resolver + "\n\n" + dnsDesc(e.desc), e.resolver) })
+        info = { metadata("odoh", e.id, e.name, e.proxy + "\n\n" + e.resolver + "\n\n" + dnsDesc(e.desc), e.resolver) })
 
     fun crypt(e: DnsCryptEndpoint) = row(e.id, e.dnsCryptName, e.isSelected, e.isDeletable(), e.dnsCryptURL,
         select = { e.isSelected = true; appConfig.handleDnscryptChanges(e) },
@@ -94,7 +94,7 @@ internal class DnsEndpointPresenter(
         deleteTitle = R.string.dns_crypt_custom_url_remove_dialog_title,
         deleteMessage = R.string.dns_crypt_url_remove_dialog_message,
         success = R.string.dns_crypt_url_remove_success, noDimDelete = true,
-        info = { metadata(e.dnsCryptName, cryptMessage(e.dnsCryptURL, e.dnsCryptExplanation), e.dnsCryptURL, noDim = true) })
+        info = { metadata("dnscrypt", e.id, e.dnsCryptName, cryptMessage(e.dnsCryptURL, e.dnsCryptExplanation), e.dnsCryptURL, noDim = true) })
 
     fun relay(e: DnsCryptRelayEndpoint) = row(e.id, e.dnsCryptRelayName, e.isSelected, e.isDeletable(), e.dnsCryptRelayURL,
         select = {
@@ -110,7 +110,7 @@ internal class DnsEndpointPresenter(
         deleteTitle = R.string.dns_crypt_relay_remove_dialog_title,
         deleteMessage = R.string.dns_crypt_relay_remove_dialog_message,
         success = R.string.dns_crypt_relay_remove_success, noDimDelete = true,
-        info = { metadata(e.dnsCryptRelayName, cryptMessage(e.dnsCryptRelayURL, e.dnsCryptRelayExplanation), e.dnsCryptRelayURL, noDim = true) },
+        info = { metadata(null, e.id, e.dnsCryptRelayName, cryptMessage(e.dnsCryptRelayURL, e.dnsCryptRelayExplanation), e.dnsCryptRelayURL, noDim = true) },
         relay = true, polling = false,
         description = if (e.isSelected && !appConfig.isSmartDnsEnabled()) ::dnsStatus else null)
 
@@ -137,7 +137,7 @@ internal class DnsEndpointPresenter(
             val app = FirewallManager.getAppInfoByPackage(e.getPackageName())?.appName
             val message = if (!app.isNullOrEmpty()) context.getString(R.string.dns_proxy_dialog_message, app, e.proxyIP, e.proxyPort.toString())
                 else context.getString(R.string.dns_proxy_dialog_message_no_app, e.proxyIP, e.proxyPort.toString())
-            metadata(e.proxyName, message, e.proxyIP, ip = true)
+            metadata("dnsproxy", e.id, e.proxyName, message, e.proxyIP, ip = true)
         }, directIp = true, polling = false,
         description = {
             val appInfo = FirewallManager.getAppInfoByPackage(e.proxyAppName)
@@ -161,7 +161,8 @@ internal class DnsEndpointPresenter(
             selectedLabel = { context.getString(R.string.rt_filter_parent_selected) },
             status = ::dnsStatus
         ) else DnsEndpointDescriptionState(read = description)
-        return DnsEndpointRowState(id, name, selected, deletable, address,
+        val label = if (relay) name else "$name " + context.getString(R.string.single_argument_parenthesis, id.toString())
+        return DnsEndpointRowState(id, label, selected, deletable, address,
             boundDescription.poll, relay,
             boundDescription.read, { flag(address, selected, directIp) },
             onSelect = { io(select) },
@@ -176,10 +177,12 @@ internal class DnsEndpointPresenter(
             flagStyle = if (directIp) DnsEndpointFlagStyle.Proxy else DnsEndpointFlagStyle.Standard)
     }
 
-    private suspend fun metadata(title: String, message: String, copy: String?, noDim: Boolean = false, ip: Boolean = false) {
+    private suspend fun metadata(kind: String?, id: Int, title: String, message: String, copy: String?, noDim: Boolean = false, ip: Boolean = false) {
         ui {
             WgAlertDialogBuilder(context, if (noDim) R.style.App_Dialog_NoDim else 0)
-                .setTitle(title).setMessage(message).setCancelable(true)
+                .setTitle(title).setMessage(if (kind == null) message else
+                    message + "\n\n" + context.getString(R.string.dns_automation_endpoint_info, kind, id)
+                ).setCancelable(true)
                 .setPositiveButton(R.string.dns_info_positive) { dialog, _ -> dialog.dismiss() }
                 .setNeutralButton(R.string.dns_info_neutral) { _, _ ->
                     if (copy != null) {

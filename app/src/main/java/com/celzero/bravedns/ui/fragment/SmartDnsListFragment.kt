@@ -52,7 +52,7 @@ class SmartDnsListFragment : Fragment() {
                 onSelect = { endpoint -> io { appConfig.enableSmartDns(endpoint.id) } },
                 onInfo = { endpoint ->
                     WgAlertDialogBuilder(requireContext(), R.style.App_Dialog_NoDim)
-                        .setTitle(endpoint.dnsName).setMessage(endpoint.dnsExplanation).setCancelable(true)
+                        .setTitle(endpoint.dnsName).setMessage(endpoint.dnsExplanation + "\n\n" + getString(R.string.dns_automation_endpoint_info, "smart", endpoint.id)).setCancelable(true)
                         .setPositiveButton(R.string.dns_info_positive) { dialog, _ -> dialog.dismiss() }.show()
                 })
         } }

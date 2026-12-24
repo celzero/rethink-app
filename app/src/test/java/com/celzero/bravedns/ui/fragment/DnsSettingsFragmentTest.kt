@@ -16,6 +16,18 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "en-rUS-w360dp-h800dp")
 class DnsSettingsFragmentTest : SafeDnsHostTest() {
+    @Test fun automationChangeUpdatesWarningWhileVisible() {
+        compose.onNodeWithTag("dns-automation").assertDoesNotExist()
+        io.mockk.every { preferences.dnsTaskerAutomationEnabled } returns true
+        io.mockk.every { preferences.appTriggerPackages } returns ""
+        compose.runOnIdle {
+            preferences.sharedPreferences.edit()
+                .putBoolean(com.celzero.bravedns.service.PersistentState.DNS_TASKER_AUTOMATION_ENABLED, true)
+                .apply()
+        }
+        compose.onNodeWithTag("dns-automation").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun captivePortalPreferenceRemainsAvailableAfterMigration() {
         compose.onNodeWithTag("dns-switch-dcCaptivePortalRl").performScrollTo().assertIsOff()
     }

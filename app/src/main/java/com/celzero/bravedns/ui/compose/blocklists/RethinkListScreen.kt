@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Composable fun RethinkListScreen(state: RethinkListState?, pages: Flow<PagingData<RethinkDnsEndpoint>>, owner: LifecycleOwner, context: Context, appConfig: AppConfig, configure: (() -> Unit)? = null) {
     val presenter = remember(context, owner, appConfig) { RethinkEndpointPresenter(context, appConfig, owner) }
+    LaunchedEffect(presenter) { presenter.loadAutomationIds() }
     val flow = remember(pages, owner) { pages.flowWithLifecycle(owner.lifecycle) }
     val list = flow.collectAsLazyPagingItems()
     Surface(color = themeColor(R.attr.background)) {
@@ -84,7 +85,9 @@ import kotlinx.coroutines.flow.Flow
             Surface(shape = MaterialTheme.shapes.extraLarge, color = themeColor(R.attr.background)) {
                 Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState())) {
                     Text(endpoint.name, style = MaterialTheme.typography.headlineSmall, color = themeColor(R.attr.primaryTextColor))
-                    Text(endpoint.url + "\n\n" + endpoint.desc, Modifier.padding(vertical = 16.dp), color = themeColor(R.attr.primaryTextColor))
+                    val id = presenter.automationId(endpoint)
+                    val info = if (id > 0) "\n\n" + stringResource(R.string.dns_automation_endpoint_info, "rdns", id) else ""
+                    Text(endpoint.url + "\n\n" + endpoint.desc + info, Modifier.padding(vertical = 16.dp), color = themeColor(R.attr.primaryTextColor))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         OriginalButton("@dialog_positive", onClick = { presenter.copy(endpoint); presenter.metadata = null }) { Text(stringResource(R.string.dns_info_neutral), color = themeColor(R.attr.secondaryTextColor)) }
                         OriginalButton("@dialog_positive", onClick = { if (presenter.editable(endpoint)) presenter.edit(endpoint); presenter.metadata = null }) { Text(stringResource(if (presenter.editable(endpoint)) R.string.rt_edit_dialog_positive else R.string.dns_info_positive), color = themeColor(androidx.appcompat.R.attr.colorPrimary)) }
@@ -110,12 +113,14 @@ import kotlinx.coroutines.flow.Flow
 @Composable private fun RethinkEndpointRow(endpoint: RethinkDnsEndpoint, presenter: RethinkEndpointPresenter, spacing: Dp) {
     val bound = remember(System.identityHashCode(endpoint), endpoint.url, endpoint.isActive, endpoint.blocklistCount) { presenter.bind(endpoint) }
     DisposableEffect(bound) { onDispose { bound.dispose() } }
-    val label = stringResource(if (endpoint.isActive) R.string.dns_list_item_selected_cd else R.string.dns_list_item_select_cd, endpoint.name)
+    val id = presenter.automationId(endpoint)
+    val name = if (id > 0) endpoint.name + " " + stringResource(R.string.single_argument_parenthesis, id.toString()) else endpoint.name
+    val label = stringResource(if (endpoint.isActive) R.string.dns_list_item_selected_cd else R.string.dns_list_item_select_cd, name)
     SettingsCard(Modifier.padding(spacing), contentPadding = 0.dp, cornerRadius = 12.dp) {
         Row(Modifier.fillMaxWidth().semantics { contentDescription = label; selected = endpoint.isActive }.clickable { presenter.select(endpoint) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bound.rethinkEndpointListUrlFlagText.visible) Text(bound.rethinkEndpointListUrlFlagText.text, Modifier.padding(end = 10.dp).sizeIn(minWidth = 32.dp, minHeight = 32.dp), fontSize = 25.sp)
             Column(Modifier.weight(1f)) {
-                Text(endpoint.name, color = themeColor(R.attr.primaryTextColor), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(name, color = themeColor(R.attr.primaryTextColor), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (bound.rethinkEndpointListUrlExplanation.visible) Text(bound.rethinkEndpointListUrlExplanation.text, Modifier.padding(top = 2.dp), color = themeColor(R.attr.primaryLightColorText), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { presenter.metadata = endpoint }, modifier = Modifier.padding(end = 4.dp).alpha(.55f)) { Icon(painterResource(if (presenter.editable(endpoint)) R.drawable.ic_edit_icon else R.drawable.ic_info), stringResource(if (presenter.editable(endpoint)) R.string.rt_edit_dialog_positive else R.string.dns_info_positive), Modifier.size(24.dp), tint = themeColor(R.attr.primaryTextColor)) }

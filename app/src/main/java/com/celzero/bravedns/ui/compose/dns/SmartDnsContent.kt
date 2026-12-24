@@ -25,9 +25,11 @@ import com.celzero.bravedns.database.SmartDnsEndpoint
         val info by rememberUpdatedState(onInfo)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items.orEmpty(), key = { it.id }) { endpoint ->
+                val label = endpoint.dnsName + " " + androidx.compose.ui.res.stringResource(
+                    com.celzero.bravedns.R.string.single_argument_parenthesis, endpoint.id.toString())
                 val selected = endpoint.isSelected && active
                 val row = remember(endpoint, selected, selectedLabel) {
-                    DnsEndpointRowState(endpoint.id, endpoint.dnsName, selected, false, "",
+                    DnsEndpointRowState(endpoint.id, label, selected, false, "",
                         description = null, flag = { null },
                         onSelect = { select(endpoint) }, onInfo = { info(endpoint) },
                         initialDescription = if (selected) selectedLabel else null)

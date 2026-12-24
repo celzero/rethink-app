@@ -26,6 +26,17 @@ import kotlinx.coroutines.*
 
 class RethinkEndpointPresenter(private val context: Context, private val appConfig: AppConfig, private val lifecycleOwner: LifecycleOwner, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
     private val TAG = "RethinkEndpointAdapter"
+    private var globalEndpoints by mutableStateOf(emptyList<RethinkDnsEndpoint>())
+
+    suspend fun loadAutomationIds() {
+        globalEndpoints = withContext(ioDispatcher) { appConfig.getGlobalRethinkEndpoints() }
+    }
+
+    fun automationId(endpoint: RethinkDnsEndpoint): Int =
+        if (endpoint.uid == com.celzero.bravedns.util.Constants.MISSING_UID)
+            RethinkDnsEndpoint.automationId(endpoint, globalEndpoints)
+        else -1
+
     var metadata by mutableStateOf<RethinkDnsEndpoint?>(null)
     fun editable(endpoint: RethinkDnsEndpoint) = endpoint.isEditable(context)
     fun select(endpoint: RethinkDnsEndpoint) = updateConnection(endpoint)

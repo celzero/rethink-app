@@ -60,6 +60,9 @@ class DnsSettingsState {
     val dcProxyDnsRl = DnsControl()
     val dcProxyDnsSwitch = DnsControl()
     val dcRefresh = DnsControl()
+    val dcDnsAutomationWarningCard = DnsControl().apply { visible = false }
+    val dcDnsAutomationWarningTitle = DnsControl()
+    val dcDnsAutomationWarningDesc = DnsControl()
     val dcRestoreDefaults = DnsControl()
     val dcSplitDnsDesc = DnsControl()
     val dcSplitDnsIcon = DnsControl()
