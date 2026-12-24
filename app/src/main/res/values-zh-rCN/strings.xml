@@ -7,7 +7,7 @@
     <string name="settings_orbot_disabled_error">关闭 HTTP(S) 与/或 SOCKS5 代理以继续设置 Tor 代理。</string>
     <string name="settings_orbot_notification_content">启动 Tor 代理失败。请手动开启 Orbot 应用。</string>
     <string name="settings_https_disabled_error">已连接至 %1$s 。请先将其关闭。</string>
-    <string name="settings_socks5_dialog_hint_username">帐号（可选）</string>
+    <string name="settings_socks5_dialog_hint_username">用户名（可选）</string>
     <string name="fapps_info_dialog_message">阻止应用连接互联网。限制访问互联网有助于避免不必要的数据使用，也有助于省电。</string>
     <string name="fapps_info_dialog_positive_btn">了解</string>
     <string name="other_dns_list_tab1">DoH</string>
@@ -68,13 +68,13 @@
     <string name="app_mode_dns">DNS</string>
     <string name="settings_enable_logs">启用本地日志</string>
     <string name="settings_allow_bypass_heading">于网络可见</string>
-    <string name="settings_socks5_heading">设置 SOCKS5 代理</string>
+    <string name="settings_socks5_heading">SOCKS5 代理</string>
     <string name="orbot">Orbot</string>
     <string name="orbot_socks5">仅 TCP 代理</string>
     <string name="settings_orbot_notification_action">打开 Orbot</string>
     <string name="settings_dns_proxy_dialog_positive_btn">设置</string>
     <string name="settings_notification_desc3">无</string>
-    <string name="hsf_vpn_dialog_header">注意！</string>
+    <string name="hsf_vpn_dialog_header">本地 VPN 权限</string>
     <string name="settings_import_export_desc">手动备份或恢复应用数据与设置。</string>
     <string name="hsf_whats_new_remove_text">关闭中……</string>
     <string name="dc_entries">%1$s 条目 »</string>
@@ -104,7 +104,7 @@
     <string name="orbot_both_desc">包含上述所有功能。</string>
     <string name="orbot_none_desc">不包含上述任一功能。</string>
     <string name="settings_theme_heading">外观</string>
-    <string name="settings_theme_desc">暗色/亮色主题</string>
+    <string name="settings_theme_desc">深色/浅色主题</string>
     <string name="settings_notification_desc2">DNS / DNS + 防火墙</string>
     <string name="apps_card_ips_count">%1$s 项 IP 与端口规则</string>
     <string name="hsf_proxy_chip_removed_toast">已移除代理</string>
@@ -131,7 +131,7 @@
     <string name="skip">跳过</string>
     <string name="status_app_error">应用程序错误</string>
     <string name="brave_dns_connect_mode_change_dns">选择模式。</string>
-    <string name="always_on_dialog">「永久连接的 VPN 」已在此设备上启用。为启动 Rethink ，请移步系统设置并禁用「永久连接的 VPN 」。</string>
+    <string name="always_on_dialog">此设备上已启用“始终开启的 VPN”。要启动 Rethink，请前往“设置”应用并禁用“始终开启的 VPN”。</string>
     <string name="always_on_dialog_positive_btn">前往设置</string>
     <string name="dns_crypt_relay_remove_success">DNSCrypt 中继已删除。</string>
     <string name="settings_ptrans_desc">于本地将出站的 IPv6 流量转换为 IPv4 流量。在您连接至仅有 IPv4 的网络时使用。</string>
@@ -162,8 +162,8 @@
     <string name="notification_action_dns_mode">DNS</string>
     <string name="firewall_rules">网络规则</string>
     <string name="dns_query_clear_logs_title">是否删除所有 DNS 日志？</string>
-    <string name="always_on_dialog_heading">禁用永久连接的 VPN</string>
-    <string name="settings_https_heading">设置 HTTP(S) CONNECT 代理</string>
+    <string name="always_on_dialog_heading">禁用始终开启的 VPN</string>
+    <string name="settings_https_heading">HTTP 代理</string>
     <string name="orbot_both">TCP + HTTP 代理</string>
     <string name="orbot_bs_status_1">将 %1$s 连接转发至 Orbot。</string>
     <string name="orbot_stop_dialog_negative">停止 Orbot</string>
@@ -196,12 +196,12 @@
     <string name="always_on_dialog_positive">停止</string>
     <string name="dns_crypt_url_remove_dialog_message">于已保存的配置中删除此 DNSCrypt 解析服务。</string>
     <string name="local_blocklist_download">下载屏蔽名单</string>
-    <string name="blocklist_update_check_failure">似乎有什么出错了。请稍后重试！</string>
+    <string name="blocklist_update_check_failure">出了点问题。请重试！</string>
     <string name="download_update_dialog_message_ok_title">已为最新！</string>
     <string name="info_dialog_rethink_toast_msg">已作为 RDNS+ DNS-over-HTTPS URL 复制</string>
     <string name="settings_proxy_header">代理</string>
     <string name="settings_http_proxy_error_text2">无效端口</string>
-    <string name="settings_dns_proxy_dialog_username">帐号</string>
+    <string name="settings_dns_proxy_dialog_username">用户名</string>
     <string name="settings_ip_dialog_ipv46">自动</string>
     <string name="firewall_status_block_unmetered">已阻止连接非计费（ WiFi ）网络</string>
     <string name="firewall_status_blocked">已拦截</string>
@@ -285,13 +285,13 @@
     <string name="dns_query_clear_logs_message">这会删除所有在设备上保存的 DNS 日志。此操作不可逆。请问您是否想要继续？</string>
     <string name="dns_crypt_custom_url_remove_dialog_title">是否删除 DNSCrypt 解析服务？</string>
     <string name="dns_proxy_remove_success">DNS 代理已删除。</string>
-    <string name="download_update_dialog_message">已有新版本可于网站下载。您是否想要继续？</string>
+    <string name="download_update_dialog_message">该应用的新版本可从网站下载。要继续吗？</string>
     <string name="download_update_dialog_trylater_message">现在无法更新，请稍后重试。</string>
     <string name="orbot_stop_dialog_message_combo" translatable="false">%1$s \n \n%2$s</string>
     <string name="orbot_stop_dialog_message">Rethink 已停止向 Orbot 转发连接，但 Orbot 可能仍于后台运行。</string>
     <string name="orbot_install_dialog_positive">安装</string>
-    <string name="settings_theme_dialog_themes_2">亮色</string>
-    <string name="settings_theme_dialog_themes_3">暗色</string>
+    <string name="settings_theme_dialog_themes_2">浅色</string>
+    <string name="settings_theme_dialog_themes_3">深色</string>
     <string name="settings_ip_dialog_ipv6">IPv6</string>
     <string name="settings_notification_desc">与 Rethink 的通知一同显示的操作按钮：%1$s</string>
     <string name="dns_card_latency_active">%1$sms</string>
@@ -357,7 +357,7 @@
     <string name="settings_theme_dialog_themes_1">由系统设置</string>
     <string name="settings_notification_desc1">暂停 / 停止（默认）</string>
     <string name="apps_icon_content_desc">应用图标</string>
-    <string name="hsf_vpn_prepare_failure">可能是丟失 VPN 权限，亦可能是另一应用正处于永久连接 VPN 模式中。</string>
+    <string name="hsf_vpn_prepare_failure">缺少 VPN 权限，或者已有其他应用处于“始终开启的 VPN”模式。</string>
     <string name="about_github">于 GitHub 贡献</string>
     <string name="about_settings_app_info">应用数据</string>
     <string name="about_app_contributors">作者</string>
@@ -379,7 +379,7 @@
     <string name="status_protected_with_proxy_private_dns">受代理与私人 DNS 保护</string>
     <string name="apps_info_title">应用程序</string>
     <string name="dns_firewall_mode_info_explanation_new">上述所有功能及绕过互联网审查。</string>
-    <string name="always_on_dialog_stop_heading">永久连接的 VPN</string>
+    <string name="always_on_dialog_stop_heading">始终开启的 VPN</string>
     <string name="local_blocklist_redownload_desc">本地屏蔽名单已为最新版本 v%1$s 。</string>
     <string name="blocklist_update_check_not_required">屏蔽名单已为最新版本。</string>
     <string name="download_update_dialog_message_success">屏蔽名单下载成功。</string>
@@ -406,7 +406,7 @@
     <string name="rbl_privacy">隐私</string>
     <string name="rbl_security">安全</string>
     <string name="brbs_restore_title">恢复</string>
-    <string name="brbs_backup_complete_toast">备份完毕</string>
+    <string name="brbs_backup_complete_toast">备份已完成</string>
     <string name="status_protected_with_http">受 HTTP 代理保护</string>
     <string name="firewall_mode_info_title">防火墙</string>
     <string name="download_update_dialog_title">更新可用！</string>
@@ -537,7 +537,7 @@
     <string name="settings_check_update_desc">每周一次自动检查应用是否有可用更新。</string>
     <string name="settings_http_proxy_error_text3">域名为空</string>
     <string name="firewall_status_excluded">已排除在 DNS 与防火墙外</string>
-    <string name="hsf_vpn_dialog_message">Rethink 需要权限来设置本地 VPN，以加密设备的 DNS 请求、实现网络监控并强制执行防火墙规则。\n\n基于 Wi-Fi 的代理自动化需要位置权限来识别连接的 Wi-Fi 网络（SSID）。此权限仅在您启用该功能时请求。\n\nRethink 不会以任何方式收集您的信息或监视您。</string>
+    <string name="hsf_vpn_dialog_message">Rethink 使用本地的设备上 VPN 隧道来加密 DNS，监控连接并强制实施防火墙规则。除非启用 RPN 或配置代理，你的流量不会被发送到远程 VPN 服务器。</string>
     <string name="dc_check_update_desc">每<i>三</i>天检查一次屏蔽名单更新。</string>
     <string name="about_settings">系统</string>
     <string name="cd_dnscrypt_relay_heading">中继</string>
@@ -590,14 +590,14 @@
     <string name="conn_track_clear_logs_message">这仅会删除网络日志，不会触及防火墙规则。此操作不可逆。请问您是否想要继续？</string>
     <string name="alert_firewall_accessibility_explanation">Rethink 使用无障碍服务来关注正在使用的应用（前台）与未使用的应用（后台）。 \n \nRethink 并不会收集任何数据，且不会以任何方式监视您。</string>
     <string name="bsct_conn_block_desc">由 %2$s 拦截 %1$s</string>
-    <string name="always_on_dialog_stop_message">永久连接的 VPN 已对 Rethink 启用。您是否仍想要停止 Rethink ？</string>
+    <string name="always_on_dialog_stop_message">Rethink 已启用“始终开启的 VPN”。确定仍要停止 Rethink 吗？</string>
     <string name="dns_crypt_relay_remove_dialog_message">于已保存的配置中删除此 DNSCrypt 中继。</string>
     <string name="dns_proxy_remove_dialog_title">是否删除此 DNS 代理？</string>
     <string name="download_update_dialog_failure_message">可能是我们的服务器下线了，或者是网络问题。请稍后重试。</string>
     <string name="settings_ip_network_heading">选择 IP 版本</string>
     <string name="hsf_blocklist_chip_text_no_data">启用 RDNS+</string>
     <string name="hsf_exclude_error">VPN 闭关模式下无法排除</string>
-    <string name="settings_https_desc">将连接转发至 HTTP(S) CONNECT 端点。</string>
+    <string name="settings_https_desc">通过 HTTP 代理转发连接。</string>
     <string name="hsf_start_dialog_message">您距安全的 Android 系统仅有一步之遥：即时查看网络活动，拦截网站、 IP 与不听话的应用。</string>
     <string name="app_info_error">无法打开应用信息。</string>
     <string name="doh_custom_url_remove_dialog_title">是否删除 DoH 端点？</string>
@@ -622,7 +622,7 @@
     <string name="cd_custom_doh_url_name">DoH %1$s</string>
     <string name="settings_custom_downloader_heading">使用应用内下载器</string>
     <string name="settings_notification_dialog_option_2">\nDNS / DNS + 防火墙：\n显示两个按钮来快速在省电的 DNS 模式和普通的 DNS + 防火墙模式间切换。</string>
-    <string name="contributors_list"><![CDATA[<i>Rethink 开源项目</i> 的存在归功于这些贡献了不计其数时间在其开发工作上的志愿者们。<br/><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🛡️ Android 应用 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/anthonyryan1">Anthony Ryan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arifpedia">Arif Budiman</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/BayLee4">BayLee4</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Coding-Young">Coding-Young</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/samthesamman">CodingAttack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dsremo">dsremo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fernandovelarde559-maker">fernandovelarde559-maker</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fluffylenny">fluffylenny</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/HrBDev">HrBDev</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/hussainmohd-a">hussainmohd-a</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ironveil">ironveil</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/LeoPrissberg">LeoPrissberg</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/markwmuller">markwmuller</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mohammaduvez">Mohammaduvez</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mvanhorn">Matt Van Horn</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Mygod">Mygod</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Poussinou">Poussinou</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/pjosingh">pjosingh</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/RohitSurwase">RohitSurwase</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/rootshel">rootshel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ayeeeruben">Ruben</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ShantanuVichare">Shantanu</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Uldiniad">Uldiniad</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/VASHvic">VASHvic</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/yurtpage">yurtpage</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/WhoIsDevelop">WhoIsDevelop</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🚂 网络引擎 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/alalamav">alalamav</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bemasc">bemasc</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dmcardle">dmcardle</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fortuna">fortuna</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/SeanBurford">SeanBurford</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📚 解析器 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ahmed-tasaly">ahmed-tasaly</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arfshl">arfshl</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/badmojr">badmojr</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bongochong">bongochong</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/elliotwutingfeng">elliotwutingfeng</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/georgyo">georgyo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/GiddyGoatGaming">GiddyGoatGaming</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Harish-Narayan">Harish-Narayan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/JakeChampion">JakeChampion</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/MasterKia">MasterKia</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mtxadmin">mtxadmin</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/neneeen">neneeen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shruuub">shruuub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shuvashish76">shuvashish76</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>⚜ 社区管理员 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TronSlayer">Andersen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/ppatra">ppatra</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 <a href="https://t.me/InFamous23">InFamous23</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TheTr1ckst3r">TheTr1ckst3r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Billi_ance">Billi_ance</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/kaliangel">kaliangel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PoneyClairDeLune">PoneyClairDeLune</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📌 Geo-IP 库 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://db-ip.com">db-ip.com</a> / <a href="https://ipinfo.io/lite">IPinfo Lite</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>❇ 翻译 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://weblate.org/en/">Weblate</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🦆 图标 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/celzero/rethink-app/issues/346">Icons</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📦 构建服务器 <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://jitpack.io/">JitPack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/">GitHub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://central.sonatype.com/">Sonatype</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020]]></string>
+    <string name="contributors_list"><![CDATA[<i>Rethink 开源项目</i> 的存在归功于这些贡献了不计其数时间在其开发工作上的志愿者们。<br/><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🛡️ Android app <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/anthonyryan1">Anthony Ryan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arifpedia">Arif Budiman</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/BayLee4">BayLee4</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Coding-Young">Coding-Young</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Crissal1995">Crissal1995</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/samthesamman">CodingAttack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dsremo">dsremo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fernandovelarde559-maker">fernandovelarde559-maker</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fluffylenny">fluffylenny</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/HrBDev">HrBDev</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/hussainmohd-a">hussainmohd-a</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ironveil">ironveil</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/jfdl1991">jfdl1991</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/LeoPrissberg">LeoPrissberg</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/majcosta">majcosta</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/markwmuller">markwmuller</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mohammaduvez">Mohammaduvez</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mvanhorn">Matt Van Horn</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Mygod">Mygod</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Poussinou">Poussinou</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/pjosingh">pjosingh</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/RazzoR023">RazzoR023</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/RohitSurwase">RohitSurwase</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/rootshel">rootshel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ayeeeruben">Ruben</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ShantanuVichare">Shantanu</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Uldiniad">Uldiniad</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/VASHvic">VASHvic</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/yurtpage">yurtpage</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/weedy">weedy</a><br/> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/WhoIsDevelop">WhoIsDevelop</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🚂 Network engine <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/alalamav">alalamav</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bemasc">bemasc</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dmcardle">dmcardle</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fortuna">fortuna</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/SeanBurford">SeanBurford</a><br/> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/weedy">weedy</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📚 Resolver <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ahmed-tasaly">ahmed-tasaly</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arfshl">arfshl</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/badmojr">badmojr</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bongochong">bongochong</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/elliotwutingfeng">elliotwutingfeng</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/georgyo">georgyo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/GiddyGoatGaming">GiddyGoatGaming</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Harish-Narayan">Harish-Narayan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/JakeChampion">JakeChampion</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/MasterKia">MasterKia</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mtxadmin">mtxadmin</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/neneeen">neneeen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shruuub">shruuub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shuvashish76">shuvashish76</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>⚜ Community mods <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TronSlayer">Andersen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/ppatra">ppatra</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 <a href="https://t.me/InFamous23">InFamous23</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TheTr1ckst3r">TheTr1ckst3r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Billi_ance">Billi_ance</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/kaliangel">kaliangel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PoneyClairDeLune">PoneyClairDeLune</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📌 Geo-IP <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://db-ip.com">db-ip.com</a> / <a href="https://ipinfo.io/lite">IPinfo Lite</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>❇ Translations <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://weblate.org/en/">Weblate</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🦆 Icons <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/celzero/rethink-app/issues/346">Icons</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📦 Build servers <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://jitpack.io/">JitPack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/">GitHub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://central.sonatype.com/">Sonatype</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020]]></string>
     <string name="hs_download_positive_default">确定</string>
     <string name="firewall_rule_block_app_unmetered_desc"><![CDATA[一项用户定义的防火墙规则在此<i>应用</i>尝试连接至<i>非计费网络</i>时将其拦截。<br><br>若需更改，请移步<i>所有应用</i>选项卡。]]></string>
     <string name="settings_protocol_translation_dns_inactive">切换至 DNS 或 DNS + 防火墙模式以启用此设置</string>
@@ -667,12 +667,12 @@
     <string name="brbs_restore_desc">从备份文件中恢复</string>
     <string name="rethink_max_desc">逾 50 处地点；更私密；于 fly.io 运行的递归解析服务</string>
     <string name="lbbs_heading">配置逾 195 个屏蔽名单</string>
-    <string name="brbs_backup_dialog_message">将应用设置、网络日志与 DNS 日志备份至单个文件内。这将重启 VPN 。</string>
+    <string name="brbs_backup_dialog_message">将应用设置、防火墙规则和代理配置备份至单个文件。</string>
     <string name="brbs_backup_dialog_failure_title">备份失败</string>
     <string name="dc_rethink_dns" translatable="false">Rethink DNS</string>
     <string name="lbbs_configure">配置</string>
     <string name="lbbs_search">于屏蔽名单内查找域名</string>
-    <string name="brbs_backup_desc">备份应用设置、网络日志与 DNS 日志</string>
+    <string name="brbs_backup_desc">备份应用设置、防火墙规则和代理</string>
     <string name="brbs_backup_dialog_title">执行备份</string>
     <string name="brbs_restore_dialog_title">恢复备份</string>
     <string name="brbs_restore_dialog_message">从单个备份文件中恢复应用设置、网络日志与 DNS 日志。这将重启应用。</string>
@@ -683,7 +683,7 @@
     <string name="brbs_backup_dialog_failure_positive">重试备份</string>
     <string name="brbs_restore_dialog_failure_message">当前无法恢复。再来试一试吗？</string>
     <string name="brbs_restore_dialog_positive">恢复</string>
-    <string name="brbs_restore_complete_toast">恢复完毕，正在重启应用……</string>
+    <string name="brbs_restore_complete_toast">恢复已完成，正在重启应用…</string>
     <string name="brbs_restore_no_uri_toast">恢复失败；请重试</string>
     <string name="hsf_notification_permission_failure">于设置屏启用通知权限</string>
     <string name="about_translate_link" translatable="false">https://svc.rethinkdns.com/r/translate</string>
@@ -763,7 +763,7 @@
     <string name="lbl_dismiss" translatable="true">关闭</string>
     <string name="lbl_allowed" translatable="true">放行</string>
     <string name="lbl_action_required" translatable="true">需采取行动</string>
-    <string name="lbl_disabled" translatable="true">禁用</string>
+    <string name="lbl_disabled" translatable="true">已禁用</string>
     <string name="cd_no_rules_text" translatable="true">无域名规则。</string>
     <string name="firewall_rule_trusted_domain" translatable="true">信任域名（应用）</string>
     <string name="firewall_rule_block_domain" translatable="true">域名（应用）</string>
@@ -809,10 +809,10 @@
     <string name="dc_setting_dns_cache_heading" translatable="true">DNS 加速器</string>
     <string name="dc_setting_dns_cache_desc" translatable="true">合并请求，缓存响应，弹性应对错误。</string>
     <string name="ada_app_firewall" translatable="true">防火墙</string>
-    <string name="brbs_backup_restore_desc" translatable="true">无法跨版本使用</string>
+    <string name="brbs_backup_restore_desc" translatable="true">来自较老版本的备份会自动迁移到新版应用。在老版本应用上导入新版本的备份需要先更新旧版应用。</string>
     <string name="lbl_maybe_blocked" translatable="true">或被拦截</string>
     <string name="lbl_network" translatable="true">网络</string>
-    <string name="settings_allow_lan_desc" translatable="true">将局域网、环回、广播与本地链路路由排除于 Rethink 的 VPN 隧道外。</string>
+    <string name="settings_allow_lan_desc" translatable="true">将局域网、环回、广播与本地链路路由从 Rethink 的 VPN 隧道中排除。</string>
     <string name="settings_allow_lan_heading" translatable="true">勿路由私有 IP</string>
     <string name="lbl_delete" translatable="true">删除</string>
     <string name="lbl_private_key" translatable="true">私钥</string>
@@ -831,7 +831,7 @@
     <string name="key_length_explanation_base64" translatable="true">： WireGuard Base64 密钥必须为 44 字符（ 32 字节）</string>
     <string name="illegal_filename_error" translatable="true">非法文件名“%s”</string>
     <string name="add_peer" translatable="true">添加对等端点</string>
-    <string name="config_delete_dialog_desc">您是否仍想删除此配置？</string>
+    <string name="config_delete_dialog_desc">确定要删除此 WireGuard VPN 配置吗？</string>
     <string name="config_delete_dialog_title">删除配置</string>
     <string name="include_all_app_wg_dialog_desc">是否通过此隧道代理所有应用？</string>
     <string name="exclude_all_app_wg_dialog_title">排除所有应用</string>
@@ -869,7 +869,7 @@
     <string name="lbl_allowed_ips" translatable="true">放行 IP</string>
     <string name="lbl_save" translatable="true">保存</string>
     <string name="status_protected_with_wg_private_dns" translatable="true">受 WireGuard 与私人 DNS 保护</string>
-    <string name="http_proxy_dialog_desc" translatable="true">设置符合下述格式的 URL ： &lt;协议&gt;://&lt;帐号&gt;:&lt;密码&gt;@&lt;域名或 IP&gt;:&lt;端口&gt;&lt;路径&gt; 。例如：http://proxy.example.com:8080/</string>
+    <string name="http_proxy_dialog_desc" translatable="true">设置符合下述格式的 URL ： &lt;协议&gt;://&lt;用户名&gt;:&lt;密码&gt;@&lt;域名或 IP&gt;:&lt;端口&gt;&lt;路径&gt; 。例如：http://proxy.example.com:8080/</string>
     <string name="search_proxy_add_apps" translatable="true">以应用名搜索应用程序</string>
     <string name="fapps_info_bypass_dns_firewall_msg" translatable="true">绕过 DNS 与防火墙规则。</string>
     <string name="firewall_rule_proxied" translatable="true">代理</string>
@@ -948,7 +948,7 @@
     <string name="settings_rinr_desc_disabled" translatable="true">将如下载屏蔽名单、连接检查与 DNS 连接等的 Rethink 自身流量路由回隧道。</string>
     <string name="one_wg_apps_added" translatable="true">正在路由所有应用</string>
     <string name="one_wg_dialog_desc" translatable="true">包括 DNS 在内的来自所有应用的流量将被单个活跃的 WireGuard VPN 路由。其他活跃的 WireGuard VPN 将被停止。</string>
-    <string name="catch_all_wg_dialog_title" translatable="true">永久连接</string>
+    <string name="catch_all_wg_dialog_title" translatable="true">始终开启</string>
     <string name="catch_all_wg_dialog_desc" translatable="true">所有未被其他 WireGuard VPN 路由的应用的连接将经此 VPN 路由。</string>
     <string name="routing_remaining_apps" translatable="true">路由余下所有应用</string>
     <string name="lbl_remaining_apps" translatable="true">余下应用</string>
@@ -966,7 +966,7 @@
     <string name="cd_toast_edit" translatable="true">已编辑</string>
     <string name="one_wg_error_toast" translatable="true">停用简单模式的 WireGuard 以切换至高级模式</string>
     <string name="wireguard_apps_proxy_map_desc" translatable="true">%1$s 的一部分</string>
-    <string name="wireguard_disable_failure" translatable="true">无法关闭「永久连接的 WireGuard 」</string>
+    <string name="wireguard_disable_failure" translatable="true">无法关闭“始终开启的 WireGuard”</string>
     <string name="wg_apps_dialog_title_include" translatable="true">包含 %1$s 个应用</string>
     <string name="wg_apps_dialog_title_exclude" translatable="true">排除 %1$s 个应用</string>
     <string name="wireguard_disable_title" translatable="true">停止 WireGuard</string>
@@ -976,7 +976,7 @@
     <string name="lbl_unselected" translatable="true">未选</string>
     <string name="battery_optimization_dialog_heading" translatable="true">禁用 %1$s</string>
     <string name="dc_proxy_dns_heading" translatable="true">从不代理 DNS</string>
-    <string name="dc_proxy_dns_desc" translatable="true">勿由永久连接的 WireGuard 、 SOCKS5 、 HTTP 代理来代理 DNS 。</string>
+    <string name="dc_proxy_dns_desc" translatable="true">请勿通过始终开启的 WireGuard、SOCKS5 或 HTTP 代理来代理 DNS。</string>
     <string name="lbl_battery_optimization" translatable="true">电池优化</string>
     <string name="lbl_idle" translatable="true">闲置</string>
     <string name="lbl_split" translatable="true">拆分</string>
@@ -1004,8 +1004,8 @@
     <string name="dns_desc" translatable="true">从逾 190 条屏蔽名单中选择以拦截广告、追踪器与恶意软件。</string>
     <string name="status_no_network" translatable="true">无网络连接</string>
     <string name="conn_track_clear_rule_logs_title" translatable="true">是否删除此规则的日志？</string>
-    <string name="settings_theme_dialog_themes_5" translatable="true">亮色+</string>
-    <string name="settings_theme_dialog_themes_6" translatable="true">暗色+</string>
+    <string name="settings_theme_dialog_themes_5" translatable="true">浅色+</string>
+    <string name="settings_theme_dialog_themes_6" translatable="true">深色+</string>
     <string name="settings_biometric_dialog_heading" translatable="true">生物识别认证</string>
     <string name="settings_biometric_dialog_option_0" translatable="true">无</string>
     <string name="settings_biometric_dialog_option_1" translatable="true">立刻</string>
@@ -1239,8 +1239,8 @@
     <string name="fapps_filter_sort_package" translatable="true">包名</string>
     <string name="fapps_filter_sort_uid" translatable="true">UID</string>
     <string name="lbl_unknown" translatable="true">未知</string>
-    <string name="lbl_on" translatable="true">开</string>
-    <string name="lbl_off" translatable="true">关</string>
+    <string name="lbl_on" translatable="true">已开启</string>
+    <string name="lbl_off" translatable="true">已关闭</string>
     <string name="log_activity_conn_count" translatable="true">%1$d 个连接</string>
     <string name="log_activity_interval_empty" translatable="true">此时间段内未录得活动</string>
     <string name="logs_card_grid_desc" translatable="true">活动网格图，轻触查看详情</string>
@@ -1252,7 +1252,7 @@
     <string name="hsf_firewall_mode_off_indicator" translatable="true">防火墙 · off</string>
     <string name="hsf_proxy_off_indicator" translatable="true">代理不活跃</string>
     <string name="logs_card_heatmap_window" translatable="true">最近 24 小时</string>
-    <string name="hsf_vpn_lockdown_prepare_failure" translatable="true">通过“阻止不使用 VPN 的连接”（锁定模式）将另一个应用设为“始终开启的 VPN” 应用时无法启动 Rethink。要继续请编辑 VPN 设置。</string>
+    <string name="hsf_vpn_lockdown_prepare_failure" translatable="true">当另一个应用已设置为“始终开启的 VPN”且启用了“屏蔽未使用 VPN 的所有连接”（锁定模式）时，Rethink 无法启动。请编辑 VPN 设置以继续操作。</string>
     <string name="cd_doh_dialog_resolver_ip" translatable="true">解析器 IP 地址（可选）</string>
     <string name="ci_dialog_error_invalid_cidr" translatable="true">不是有效的 CIDR。不支持 IP 段（如 1.1.1.1-55）和没对齐的通配符。使用类似 1.1.1.0/24 的 CIDR 符号。</string>
     <string name="notif_download_progress_content" translatable="true">下载中 … %1$d%%</string>
@@ -1308,11 +1308,11 @@
     <string name="logs_card_apps_hint_blocked" translatable="true">连接尝试拦截最多的应用· 近24小时</string>
     <string name="logs_card_apps_count_label_allowed" translatable="true">所用数据</string>
     <string name="logs_card_apps_count_label_blocked" translatable="true">拦截</string>
-    <string name="logs_card_apps_totals" translatable="true">%1$s Wi-Fi · %2$s 蜂窝网络</string>
+    <string name="logs_card_apps_totals" translatable="true">%1$s Wi-Fi · %2$s 移动网络</string>
     <string name="logs_card_apps_empty" translatable="true">还没有可显示的</string>
     <string name="logs_card_apps_legend_wifi" translatable="true">Wi-Fi</string>
-    <string name="logs_card_apps_legend_mobile" translatable="true">蜂窝网络</string>
-    <string name="logs_card_pager_desc" translatable="true">滑动切换活动和 top 应用</string>
+    <string name="logs_card_apps_legend_mobile" translatable="true">移动网络</string>
+    <string name="logs_card_pager_desc" translatable="true">滑动在活动、top 应用和流量历史间切换</string>
     <string name="logs_card_disabled_logs_hint" translatable="true">启用日志查看近期活动</string>
     <string name="dns_btm_blocked" translatable="true">已拦截 %1$s</string>
     <string name="dns_btm_resolved_anonymously" translatable="true">匿名解析了 %1$s</string>
@@ -1331,7 +1331,7 @@
     <string name="bsdl_rule_status_none" translatable="true">无规则</string>
     <string name="bsdl_rule_status_blocked" translatable="true">已拦截</string>
     <string name="bsdl_rule_status_trusted" translatable="true">已信任</string>
-    <string name="download_update_dialog_message_play" translatable="true">Google 商城上有本应用的新版本。要更新吗？</string>
+    <string name="download_update_dialog_message_play" translatable="true">该应用的新版本已在 Google Play 上发布。要更新吗？</string>
     <string name="pcap_mode_section_title" translatable="true">捕获模式</string>
     <string name="pcap_files_section_title" translatable="true">捕获的文件</string>
     <string name="pcap_empty_state" translatable="true">还没有 pcap 文件。数据包捕获功能写入的文件出现在这里。</string>
@@ -1349,7 +1349,7 @@
     <string name="ada_insights_downloaded" description="Label for the total download volume of a single app in the app info insights view." translatable="true">已下载</string>
     <string name="bsac_universal_rule_hint" translatable="true">该域名或 IP 存在一条通用规则。</string>
     <string name="bsdl_open_app_info" translatable="true">打开应用信息</string>
-    <string name="brbs_no_file_picker_backup" translatable="true">没有文件选择器且无法使用应用文件夹。未保存备份文件。</string>
+    <string name="brbs_no_file_picker_backup" translatable="true">没有文件选择器且无法写入应用存储。未保存备份文件。</string>
     <string name="brbs_backup_saved_app_folder_warning" translatable="true">将保存备份到 %1$s。如果卸载了本应用，此处的文件将被删除。</string>
     <string name="brbs_no_file_picker_restore" translatable="true">这台设备上没有文件选择器。</string>
     <string name="brbs_restore_folder_empty" translatable="true">在 %2$s 中没找到 %1$s 备份。把你的备份文件复制到这里并重试。</string>
@@ -1397,18 +1397,14 @@
     <string name="tv_open_action" translatable="true">打开 ›</string>
     <string name="tv_rpn_stats_title" translatable="true">RPN 统计数字</string>
     <string name="tv_rpn_stats_subtitle_fmt" translatable="true">过去 %1$d 小时 RPN 路由的流量。</string>
-    <string name="tv_rpn_stats_top_apps_fmt" translatable="true">Top 应用 · 过去 %1$d 小时</string>
-    <string name="tv_rpn_stats_empty_fmt" translatable="true">过去 %1$d 小时中还没有连接经过所选的服务器。</string>
-    <string name="tv_rpn_stats_logs_subtitle" translatable="true">检视单独的 RPN 路由的连接。</string>
+    <string name="tv_rpn_stats_top_apps_fmt" translatable="true">Top 应用（过去 %1$d 小时）</string>
+    <string name="tv_rpn_stats_empty_fmt" translatable="true">过去 %1$d 小时内没有记录 RPN 流量。</string>
+    <string name="tv_rpn_stats_logs_subtitle" translatable="true">检视单个 RPN 连接。</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$d 小时</string>
     <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
     <string name="proxy_app_routed_via" translatable="true">经 %1$s 路由</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s 已通过 %2$s 路由。先从那里删除它。</string>
     <string name="settings_socks5_apps_btn" translatable="true">应用 (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">未选中应用。 SOCKS5 只路由你选择的应用。</string>
-    <string name="socks5_enable_cd" translatable="true">使用 SOCKS5 代理</string>
-    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 代理开启</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d WireGuard-Konfig ist aktiv</item>
         <item quantity="other">%1$d 个 WireGuard 配置处于开启状态</item>
@@ -1418,19 +1414,145 @@
     <string name="socks5_auth_none" translatable="true">无身份认证</string>
     <string name="socks5_auth_user" translatable="true">用户名：%1$s</string>
     <string name="socks5_options_title" translatable="true">选项</string>
-    <string name="socks5_apps_desc" translatable="true">只有你选择的应用使用 SOCKS5。已通过 WireGuard 配置路由流量的应用会变灰。</string>
     <string name="socks5_forwarder_title" translatable="true">转发器应用</string>
-    <string name="socks5_forwarder_desc" translatable="true">在这台设备上运行 SOCKS5 的应用。这个应用自己的流量永远不会被发送回 SOCKS5.</string>
-    <string name="socks5_forwarder_value" translatable="true">转发器应用：%1$s</string>
-    <string name="socks5_unsaved" translatable="true">未保存的更改</string>
     <string name="socks5_revert" translatable="true">撤销</string>
-    <string name="socks5_saved_toast" translatable="true">已保存 SOCKS5 设置</string>
     <string name="socks5_discard_title" translatable="true">丢弃未保存的更改？</string>
-    <string name="socks5_discard" translatable="true">丢弃</string>
-    <string name="socks5_simple_desc" translatable="true">所有应用均使用 SOCKS5，除了经 WireGuard 配置路由流量的应用。</string>
     <string name="socks5_all_apps_label" translatable="true">所有应用</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">Wireguard 正在路由所有应用的流量（简单模式或一个适用所有应用程序的配置）。要通过 SOCKS5 发送所有应用的流量请先关闭它。</string>
-    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 正在路由所有应用的流量。先将 SOCKS5 切换到“高级”。</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 正在路由所有应用的流量。关闭 SOCKS5 或先禁用“路由所有应用的流量”。</string>
     <string name="socks5_uptime" translatable="true">%1$s · 已运行 %2$s</string>
-    <string name="socks5_lockdown_loopback" translatable="true">安卓系统的“拦截不使用 VPN 的连接”选项开启时始终启用：系统会拦截 VPN 外面的应用，因此转发器应用的流量流经 Rethink。<u>见 VPN 设置</u>。</string>
+    <string name="socks5_lockdown_loopback" translatable="true">当 Android 的“屏蔽未使用 VPN 的所有连接”处于开启状态时始终启用，因为 Android 会阻止从 VPN 中排除的应用。<u>查看 VPN 设置</u>。</string>
+    <string name="settings_proxy_heading_on" translatable="true">%1$s 代理已开启</string>
+    <string name="proxy_saved_toast" translatable="true">代理设置已保存</string>
+    <string name="automation_dns_set_title" translatable="true">切换 DNS</string>
+    <string name="copy_failed_toast" translatable="true">无法复制到剪贴板</string>
+    <string name="assist_blocked_domains_count" translatable="true">%d 个域名</string>
+    <string name="assist_blocked_apps_count" translatable="true">%d 个应用</string>
+    <string name="assist_search_domains_empty" translatable="true">没有匹配的域名</string>
+    <string name="assist_view_all_in_logs" translatable="true">查看日志中的所有 %d</string>
+    <string name="assist_undo_btn" translatable="true">撤销</string>
+    <string name="tour_step_proxy_title" translatable="true">代理和路由</string>
+    <string name="fs_configure_category_protection" translatable="true">保护和路由</string>
+    <string name="fs_configure_category_apps_activity" translatable="true">应用和活动</string>
+    <string name="fs_configure_category_system" translatable="true">系统</string>
+    <string name="qs_remote_service_label" translatable="true">连接</string>
+    <string name="rpn_remote_service_title" translatable="true">连接任何设备</string>
+    <string name="rpn_remote_service_subtitle" translatable="true">通过 Wi-Fi 共享 RPN 服务器</string>
+    <string name="rpn_remote_service_mode_both" translatable="true">两者</string>
+    <string name="rpn_remote_service_caption_socks5" translatable="true">适用于大多数应用和浏览器</string>
+    <string name="rpn_remote_service_caption_http" translatable="true">适用于浏览器和应用的 HTTP/HTTPS 代理</string>
+    <string name="rpn_remote_service_caption_both" translatable="true">同时运行 SOCKS5 和 HTTP 代理</string>
+    <string name="rpn_remote_service_hero_stopped" translatable="true">服务已停止</string>
+    <string name="rpn_remote_service_hero_starting" translatable="true">正在启动…</string>
+    <string name="rpn_remote_service_hero_stopping" translatable="true">正在停止…</string>
+    <string name="rpn_remote_service_hero_listening" translatable="true">正在运行</string>
+    <string name="rpn_remote_service_hero_listening_hint" translatable="true">在同一 Wi-Fi 上，在其他设备的代理设置中输入以下地址。</string>
+    <string name="rpn_remote_service_start" translatable="true">启动服务</string>
+    <string name="rpn_remote_service_waiting" translatable="true">正在等待连接…</string>
+    <string name="rpn_remote_service_not_ok" translatable="true">无法访问</string>
+    <string name="rpn_remote_service_failed" translatable="true">无法启动</string>
+    <string name="rpn_remote_service_no_tunnel_hint" translatable="true">启动 Rethink VPN 并连接到 Wi-Fi 以与其他设备共享 RPN。</string>
+    <string name="rpn_remote_service_no_rpn" translatable="true">请先启用 RPN</string>
+    <string name="rpn_remote_service_no_rpn_hint" translatable="true">开启 RPN 以通过 Wi-Fi 与其他设备共享。</string>
+    <string name="rpn_remote_service_no_wifi" translatable="true">连接到 Wi-Fi</string>
+    <string name="rpn_remote_service_no_wifi_hint" translatable="true">连接到 Wi-Fi 以与网络上的其他设备共享 RPN。</string>
+    <string name="rpn_remote_service_info_action" translatable="true">工作原理和设置指南</string>
+    <string name="rpn_remote_service_info_title" translatable="true">远程服务的工作原理</string>
+    <string name="rpn_remote_service_no_addr" translatable="true">无法确定地址</string>
+    <string name="rpn_remote_service_settings_locked_hint" translatable="true">请停止服务以更改设置</string>
+    <string name="rpn_remote_service_error_same_port" translatable="true">SOCKS5 和 HTTP 不能使用同一端口</string>
+    <string name="rpn_remote_service_error_credentials" translatable="true">请输入用户名和密码，或将两者留空</string>
+    <string name="rpn_remote_service_notif_running_title" translatable="true">远程服务正在运行</string>
+    <string name="rpn_remote_service_notif_stopped_title" translatable="true">远程服务已停止</string>
+    <string name="rpn_remote_service_notif_stopped_wifi" translatable="true">Wi-Fi 已断开连接。请重新连接到 Wi-Fi 以再次启动远程服务。</string>
+    <string name="rpn_remote_service_logs_subtitle" translatable="true">检查远程设备连接</string>
+    <string name="rpn_remote_service_logs_screen_title" translatable="true">远程服务日志</string>
+    <string name="rpn_remote_service_logs_search_hint" translatable="true">搜索 IP、主机、代理或 ID</string>
+    <string name="rpn_remote_service_logs_empty" translatable="true">无远程服务日志</string>
+    <string name="rpn_remote_service_logs_empty_desc" translatable="true">使用远程服务的其他设备的连接将显示在此处。</string>
+    <string name="rpn_remote_service_logs_disabled_hint" translatable="true">在设置中已禁用连接日志记录。请启用日志以记录远程服务连接。</string>
+    <string name="rpn_remote_service_logs_clear_title" translatable="true">清除远程服务日志？</string>
+    <string name="rpn_remote_service_logs_clear_desc" translatable="true">这将删除所有已保存的远程服务连接条目。</string>
+    <string name="rpn_remote_service_logs_status_closed" translatable="true">已关闭</string>
+    <string name="rpn_remote_service_logs_active_badge" translatable="true">%1$d 已连接</string>
+    <string name="rpn_remote_service_logs_client_fmt" translatable="true">来自 %1$s</string>
+    <string name="rpn_remote_service_logs_unknown_target" translatable="true">未知目标</string>
+    <string name="rpn_remote_service_logs_unknown_client" translatable="true">未知客户端</string>
+    <string name="rpn_remote_service_logs_detail_title" translatable="true">连接详情</string>
+    <plurals name="rpn_remote_service_selected_count">
+        <item quantity="one">%1$d location selected</item>
+        <item quantity="other">已选择 %1$d 个位置</item>
+    </plurals>
+    <string name="rpn_remote_service_select_prompt" translatable="true">请至少选择一个位置</string>
+    <string name="rpn_remote_service_hero_idle_hint" translatable="true">通过 Wi-Fi 为所选位置启动 SOCKS5 和 HTTP 代理。</string>
+    <string name="rpn_remote_service_sharing_count" translatable="true">正在共享 %1$d 个位置（共 %2$d 个）</string>
+    <string name="rpn_remote_service_start_count" translatable="true">启动服务（%1$d）</string>
+    <string name="rpn_remote_service_stop_all_count" translatable="true">全部停止（%1$d）</string>
+    <string name="rpn_remote_service_auto_only" translatable="true">仅自动</string>
+    <string name="rpn_remote_service_ports_socks5_hint" translatable="true">SOCKS5 端口</string>
+    <string name="rpn_remote_service_ports_http_hint" translatable="true">HTTP 端口</string>
+    <string name="rpn_remote_service_ports_auto_helper" translatable="true">留空以自动选择端口</string>
+    <string name="rpn_remote_service_custom_ports_action" translatable="true">配置端口</string>
+    <string name="import_rules_err_file" translatable="true">无法从所选文件中读取纯文本规则。</string>
+    <string name="import_rules_err_file_too_large" translatable="true">此文件太大，无法导入（最多允许 %1$s 条全局规则）。</string>
+    <string name="import_rules_err_no_valid_rules" translatable="true">在此文件中未找到有效规则（%1$s 条被跳过）。</string>
+    <string name="import_rules_non_ascii_notice" translatable="true">国际域名：%1$s 个已转换，%2$s 个被跳过</string>
+    <string name="proxy_forwarder_desc" translatable="true">此设备上运行代理服务器的应用。其自身的流量绝不会被发回此代理。</string>
+    <string name="proxy_route_all_apps_title" translatable="true">路由所有应用</string>
+    <string name="proxy_route_all_apps_desc" translatable="true">通过此代理转发来自所有应用的连接。</string>
+    <string name="proxy_list_subtitle_single_active" translatable="true">此列表中一次只能有一个配置文件处于活动状态</string>
+    <string name="proxy_list_empty_title" translatable="true">未添加 %1$s 代理</string>
+    <string name="proxy_list_empty_desc" translatable="true">添加代理端点以路由所选应用或所有流量。</string>
+    <string name="proxy_list_add_btn" translatable="true">添加代理</string>
+    <string name="proxy_list_switched_toast" translatable="true">已切换到 %1$s</string>
+    <string name="proxy_list_active_no_apps_warning" translatable="true">未选择任何应用。请选择应用或开启“路由所有应用”。</string>
+    <string name="proxy_list_chip_auth" translatable="true">认证</string>
+    <string name="proxy_list_chip_forwarder" translatable="true">通过 %1$s</string>
+    <string name="proxy_editor_server_tip" translatable="true">将名称留空以使用服务器地址。有效端口：1-65535。</string>
+    <string name="proxy_editor_err_host_invalid" translatable="true">请输入有效的主机名或 IP 地址</string>
+    <string name="proxy_editor_save_activate" translatable="true">保存并激活</string>
+    <string name="proxy_editor_delete_msg_active" translatable="true">此代理当前处于活动状态。删除它将关闭该代理并移除其分配的应用。</string>
+    <string name="proxy_editor_delete_msg" translatable="true">这将删除已保存的代理配置文件及其分配的应用。</string>
+    <string name="proxy_editor_https_not_supported" translatable="true">不支持 HTTPS 代理地址。请改用 http://。</string>
+    <string name="proxy_editor_save_before_apps" translatable="true">请先输入有效的主机和端口</string>
+    <string name="bootstrap_dns_unreachable_notification_title" translatable="true">Bootstrap DNS 无法访问</string>
+    <string name="bootstrap_dns_unreachable_notification_content" translatable="true">Bootstrap DNS（%1$s）没有响应，这可能会阻止您的加密 DNS 连接。点击可选择不同的 Bootstrap DNS。</string>
+    <string name="settings_exclude_carrier_ips_heading" translatable="true">不路由运营商 IP</string>
+    <string name="settings_exclude_carrier_ips_desc" translatable="true">将您的 SIM 卡运营商的 Wi-Fi 通话 IP 范围从 Rethink 的 VPN 隧道中排除。</string>
+    <string name="settings_notification_activity_summary_heading" translatable="true">活动摘要</string>
+    <string name="settings_notification_activity_summary_desc" translatable="true">在 VPN 通知中显示最近的数据使用情况和拦截次数</string>
+    <string name="logs_card_apps_chart_desc" translatable="true">过去 24 小时内数据使用量排名前列的应用，上传量在上方，下载量在下方，按 Wi-Fi 和移动数据分类。点击条形图可查看具体应用详情。</string>
+    <string name="logs_card_apps_chart_summary_desc" translatable="true">上传 %1$s（%2$s）。下载 %3$s（%4$s）。</string>
+    <string name="logs_card_apps_chart_blocked_desc" translatable="true">被拦截次数最多的应用：%1$s 次拦截尝试。</string>
+    <string name="logs_card_traffic_stat_min" translatable="true">最小</string>
+    <string name="logs_card_traffic_stat_avg" translatable="true">平均</string>
+    <string name="logs_card_traffic_stat_max" translatable="true">最大</string>
+    <string name="logs_card_traffic_chart_desc" translatable="true">显示过去 24 小时内全设备的上传（上方）和下载（下方）情况，包括最小、平均和峰值流量。点击某一点可查看 10 分钟的时间段。</string>
+    <string name="logs_card_traffic_chart_summary_desc" translatable="true">上传 %1$s：最小 %2$s，平均 %3$s，最大 %4$s。下载 %5$s：最小 %6$s，平均 %7$s，最大 %8$s。</string>
+    <string name="notif_traffic_last_window" translatable="true">最后 %1$s：%2$s</string>
+    <string name="notif_traffic_trend_quiet" translatable="true">安静</string>
+    <string name="notif_traffic_trend_normal" translatable="true">正常</string>
+    <string name="notif_traffic_blocked_10m_delta" translatable="true">过去 10 分钟内 %1$s</string>
+    <string name="fapps_installed_apps_perm_banner_msg" translatable="true">某些已安装的应用可能会被您的设备隐藏。请授予“读取已安装应用”权限以列出所有应用。</string>
+    <string name="fapps_installed_apps_perm_dialog_msg" translatable="true">%1$s 需要此设备上的“读取已安装应用”（获取已安装的应用）权限才能显示用户安装的应用。请打开“应用信息”→“权限”，允许访问，然后返回此处。</string>
+    <string name="cd_dialog_error_non_ascii" translatable="true">包含不受支持的字符。请使用标准字母、数字、连字符、句点（.）和通配符（*）。</string>
+    <string name="cd_dialog_idn_converted_hint" translatable="true">国际域名将保存为 %1$s</string>
+    <string name="brbs_include_logs_title" translatable="true">包括网络和 DNS 日志</string>
+    <string name="brbs_include_logs_desc" translatable="true">默认关闭，以实现更小、更快的备份</string>
+    <string name="brbs_backup_in_progress" translatable="true">正在创建备份…</string>
+    <string name="brbs_restore_in_progress" translatable="true">正在恢复备份…</string>
+    <string name="brbs_restore_complete_logs_skipped_toast" translatable="true">恢复已完成（日志已跳过），正在重启应用…</string>
+    <string name="brbs_backup_complete_logs_skipped_toast" translatable="true">备份已完成（日志已跳过）</string>
+    <string name="brbs_err_invalid_input" translatable="true">未提供备份文件或目标位置。</string>
+    <string name="brbs_err_unzip_failed" translatable="true">无法将所选文件作为有效的备份归档打开。</string>
+    <string name="brbs_err_unsupported_version" translatable="true">此备份格式来自不受支持的应用版本。</string>
+    <string name="brbs_err_newer_backup" translatable="true">此备份由较新版本的 Rethink 创建。请更新应用并重试。</string>
+    <string name="brbs_err_missing_app_db" translatable="true">备份归档中缺少应用配置数据库。</string>
+    <string name="brbs_err_corrupt_app_db" translatable="true">备份数据库已损坏或不完整。您的当前设置未被更改。</string>
+    <string name="brbs_err_app_db_migration_failed" translatable="true">备份数据库无法升级到此版本。您的当前设置未被更改。</string>
+    <string name="brbs_err_prefs_failed" translatable="true">无法从备份中读取或应用偏好设置。</string>
+    <string name="brbs_err_db_swap_failed" translatable="true">无法替换存储上的数据库文件。</string>
+    <string name="brbs_err_backup_db_failed" translatable="true">无法对应用数据库进行备份快照。</string>
+    <string name="brbs_err_backup_zip_failed" translatable="true">无法打包备份归档文件。</string>
+    <string name="brbs_err_backup_write_failed" translatable="true">无法将备份文件写入所选位置。</string>
+    <string name="brbs_err_storage_full" translatable="true">可用存储空间不足，无法完成操作。</string>
 </resources>

@@ -191,10 +191,6 @@
     <string name="proxy_app_routed_via" translatable="true">Δρομολόγηση μέσω %1$s</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">Το %1$s έχει ήδη δρομολογηθεί μέσω %2$s. Αφαιρέστε το πρώτα από εκεί.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Εφαρμογές (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Δεν έχουν επιλεγεί εφαρμογές. Το SOCKS5 δρομολογεί μόνο τις εφαρμογές που επιλέγετε.</string>
-    <string name="socks5_enable_cd" translatable="true">Χρήση διακομιστή μεσολάβησης SOCKS5</string>
-    <string name="settings_socks5_heading_on" translatable="true">Ο διακομιστής μεσολάβησης SOCKS5 είναι ενεργοποιημένος</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d ρύθμιση WireGuard είναι ενεργή</item>
         <item quantity="other">Είναι ενεργές %1$d ρυθμίσεις WireGuard</item>
@@ -204,18 +200,10 @@
     <string name="socks5_auth_none" translatable="true">Χωρίς έλεγχο ταυτότητας</string>
     <string name="socks5_auth_user" translatable="true">Όνομα χρήστη: %1$s</string>
     <string name="socks5_options_title" translatable="true">Επιλογές</string>
-    <string name="socks5_apps_desc" translatable="true">Μόνο οι εφαρμογές που επιλέγετε χρησιμοποιούν SOCKS5. Οι εφαρμογές που δρομολογούνται ήδη μέσω ρύθμισης WireGuard εμφανίζονται με γκρι χρώμα.</string>
     <string name="socks5_forwarder_title" translatable="true">Εφαρμογή προώθησης</string>
-    <string name="socks5_forwarder_desc" translatable="true">Η εφαρμογή που εκτελεί τον διακομιστή SOCKS5 σε αυτήν τη συσκευή. Η δική της κίνηση δικτύου δεν δρομολογείται ποτέ ξανά μέσω SOCKS5.</string>
-    <string name="socks5_forwarder_value" translatable="true">Εφαρμογή προώθησης: %1$s</string>
-    <string name="socks5_unsaved" translatable="true">Μη αποθηκευμένες αλλαγές</string>
     <string name="socks5_revert" translatable="true">Επαναφορά αλλαγών</string>
-    <string name="socks5_saved_toast" translatable="true">Οι ρυθμίσεις SOCKS5 αποθηκεύτηκαν</string>
     <string name="socks5_discard_title" translatable="true">Απόρριψη μη αποθηκευμένων αλλαγών;</string>
-    <string name="socks5_discard" translatable="true">Απόρριψη</string>
-    <string name="socks5_simple_desc" translatable="true">Όλες οι εφαρμογές χρησιμοποιούν SOCKS5, εκτός από όσες δρομολογούνται μέσω ρύθμισης WireGuard.</string>
     <string name="socks5_all_apps_label" translatable="true">Όλες οι εφαρμογές</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">Το WireGuard δρομολογεί όλη την κίνηση των εφαρμογών (Απλή λειτουργία ή ρύθμιση για όλες τις εφαρμογές). Απενεργοποιήστε το πρώτα για να δρομολογήσετε όλες τις εφαρμογές μέσω SOCKS5.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">Το SOCKS5 δρομολογεί όλες τις εφαρμογές. Αλλάξτε πρώτα το SOCKS5 σε Σύνθετη λειτουργία.</string>
     <string name="socks5_uptime" translatable="true">%1$s · ενεργό εδώ και %2$s</string>
     <string name="socks5_lockdown_loopback" translatable="true">Πάντα ενεργό όσο είναι ενεργοποιημένη η ρύθμιση «Αποκλεισμός συνδέσεων χωρίς VPN» του Android: το Android αποκλείει τις εφαρμογές εκτός VPN, οπότε η κίνηση της εφαρμογής προώθησης δρομολογείται μέσω του Rethink. <u>Δείτε τις ρυθμίσεις VPN</u>.</string>

@@ -1407,5 +1407,4 @@
     <string name="lbl_wireguard_socks5" translatable="true">WireGuard и SOCKS5</string>
     <string name="proxy_app_routed_via" translatable="true">Маршрутизация через %1$s</string>
     <string name="settings_socks5_apps_btn" translatable="true">Приложения (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s %3$s</string>
 </resources>

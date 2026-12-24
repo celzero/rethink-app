@@ -1407,26 +1407,14 @@
     <string name="proxy_app_routed_via" translatable="true">Über %1$s geroutet</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s wird bereits über %2$s geroutet. Bitte entferne es zuerst dort.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Apps (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Kein Apps ausgewählt. SOCKS5 routet nur App, die von Dir ausgewählt wurden.</string>
-    <string name="socks5_enable_cd" translatable="true">SOCKS5 Proxy verwenden</string>
-    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 Proxy ein</string>
     <string name="socks5_server_title" translatable="true">Server</string>
     <string name="socks5_auth_title" translatable="true">Authentifizierung (optional)</string>
     <string name="socks5_auth_none" translatable="true">Keine Authentifizierung</string>
     <string name="socks5_auth_user" translatable="true">Benutzername: %1$s</string>
     <string name="socks5_options_title" translatable="true">Optionen</string>
-    <string name="socks5_apps_desc" translatable="true">Nur von dir ausgewählte Apps benutzen SOCKS5. Apps, die bereits durch eine Wireguard-Konfig geroutet werden, sind ausgegraut.</string>
     <string name="socks5_forwarder_title" translatable="true">Forwarder App</string>
-    <string name="socks5_forwarder_desc" translatable="true">Die App, die den SOCKS5 Server auf diesem Gerät bereitstellt. Ihr eigener Traffic wird niemals zurück an SOCKS5 gesendet.</string>
-    <string name="socks5_forwarder_value" translatable="true">Forwarder App: %1$s</string>
-    <string name="socks5_unsaved" translatable="true">Ungespeicherte Änderungen</string>
-    <string name="socks5_saved_toast" translatable="true">SOCKS5 Einstellungen gespeichert</string>
     <string name="socks5_discard_title" translatable="true">Ungesicherte Änderungen verwerfen?</string>
-    <string name="socks5_discard" translatable="true">Verwerfen</string>
-    <string name="socks5_simple_desc" translatable="true">Alle Apps benutzen SOCKS5, außer Apps, die durch eine WireGuardhKonfig geroutet werden.</string>
     <string name="socks5_all_apps_label" translatable="true">Alle Apps</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard routet alle Apps (Einfacher Modus oder eine Konfiguration, die auf alle Apps eingestellt ist). Schalte das zuerst aus, um alle Apps über SOCKS5 zu senden.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 Router alle Apps. Schalte zuerst SOCKS5 auf Erweitert.</string>
     <string name="socks5_uptime" translatable="true">%1$s · läuft %2$s</string>
     <string name="socks5_lockdown_loopback" translatable="true">Immer ein, während Androids \"Verbindungen ohne VPN blockieren\" eingeschaltet ist: Android blockiert Apps außerhalb des VPN, so dass der Datenverkehr der Forwarder-App durch Rethink geht. <u>Siehe VPN-Einstellungen</u>.</string>
