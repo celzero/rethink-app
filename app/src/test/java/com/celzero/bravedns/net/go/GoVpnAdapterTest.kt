@@ -2140,4 +2140,20 @@ class GoVpnAdapterTest : KoinTest {
                 remoteDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun `removeWgProxy untracks id and skips removeResolver when proxies handle is null`() = runTest {
+        GlobalProxyHandler.stop()
+        val tunnel = mockk<Tunnel>(relaxed = true)
+        every { tunnel.isConnected } returns true
+        every { tunnel.proxies } returns null
+        GlobalProxyHandler.track(ProxyManager.ID_WG_BASE + "7")
+
+        val adapter = spyk(newAdapter(tunnel), recordPrivateCalls = true)
+        adapter.removeWgProxy(7)
+
+        assertFalse(GlobalProxyHandler.stats().contains("wg7"))
+        verify(exactly = 0) { adapter["removeResolver"](ProxyManager.ID_WG_BASE + "7") }
+        GlobalProxyHandler.stop()
+    }
 }
