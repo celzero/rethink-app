@@ -15,7 +15,7 @@
     <string name="bsct_block">Blokkeren, omzeilen, uitsluiten, lockdown &lt;u&gt;deze app&lt;/u&gt;</string>
     <string name="dns_act_configure_tab">Configureren</string>
     <string name="dns_proxy_remove_dialog_message">Verwijder de DNS-proxy uit de opgeslagen configuratie.</string>
-    <string name="local_blocklist_download_desc">Blocklists downloaden (ongeveer 60MB) om deze functie te gebruiken?</string>
+    <string name="local_blocklist_download_desc">Blokkeerlijsten downloaden (ongeveer 60MB) om deze functie te gebruiken?</string>
     <string name="orbot">Orbot</string>
     <string name="settings_general_header">algemeen</string>
     <string name="configure_dns_connected_doh_status">DNS over HTTPS</string>
@@ -68,7 +68,7 @@
     <string name="connection_http3">HTTP3</string>
     <string name="always_on_dialog_heading">VPN altijd aan uitschakelen</string>
     <string name="always_on_dialog_stop_heading">Altijd VPN</string>
-    <string name="always_on_dialog_lockdown_stop_message">RethinkDNS draait VPN in <i>Lockdown</i> mode. Stoppen zou resulteren in verlies van internet connectiviteit op dit gebruikers profiel. Wil je toch doorgaan?</string>
+    <string name="always_on_dialog_lockdown_stop_message">RethinkDNS draait VPN in <i>Lockdown</i> mode. Stoppen zou resulteren in verlies van internet connectiviteit op dit gebruikers profiel. Wilt u toch doorgaan?</string>
     <string name="always_on_dialog_positive">Stop</string>
     <string name="always_on_dialog_neutral">Instellingen</string>
     <string name="univ_firewall_dialog_title">IP-regel verwijderen?</string>
@@ -77,12 +77,12 @@
     <string name="doh_custom_url_remove_dialog_message">Verwijder het DNS over Https eindpunt uit de opgeslagen configuratie.</string>
     <string name="doh_custom_url_remove_success">Eindpunt verwijderd.</string>
     <string name="dns_proxy_remove_success">DNS Proxy verwijderd.</string>
-    <string name="local_blocklist_redownload_desc">On-device blocklists zijn al op de laatste versie v%1$s.</string>
+    <string name="local_blocklist_redownload_desc">Blokkeerlijsten op dit apparaat zijn al op de laatste versie v%1$s.</string>
     <string name="blocklist_update_check_failure">Er ging iets mis. Probeer het later nog eens!</string>
     <string name="http_proxy_dialog_heading">HTTP(S)-proxy instellen</string>
     <string name="download_update_dialog_title">Nieuwe update!</string>
     <string name="download_update_dialog_message">Een nieuwe versie van de app is te downloaden van de website. Wilt u doorgaan?</string>
-    <string name="download_update_dialog_message_success">Blocklist download succesvol.</string>
+    <string name="download_update_dialog_message_success">Download van blokkeerlijst succesvol.</string>
     <string name="download_update_dialog_failure_title">Iets ging fout!</string>
     <string name="app_mode_dns">DNS</string>
     <string name="info_dialog_url_copy_toast_msg">URL gekopieerd</string>
@@ -97,7 +97,7 @@
     <string name="next">Volgende</string>
     <string name="skip">Overslaan</string>
     <string name="slide_1_title">Gratis en open source</string>
-    <string name="block">blokkeren</string>
+    <string name="block">Blokkeren</string>
     <string name="dns_mode_notification_title">Beschermd! Verbonden met snelle en veilige DNS.</string>
     <string name="hybrid_mode_notification_title">Beschermd! Verbonden met DNS + Firewall.</string>
     <string name="status_protected" description="This is a large message in a reassuring color.  It indicates that DNS queries can't be surveilled or modified in transit.">beschermd</string>
@@ -216,7 +216,7 @@
     <string name="notification_action_dns_mode">DNS</string>
     <string name="dns_mode_info_explanation_new">DNS-verzoeken bewaken, blokkeren en versleutelen.</string>
     <string name="dns_query_clear_logs_message">Hiermee worden DNS-logboeken op het apparaat verwijderd. Deze operatie is niet omkeerbaar. Wilt u doorgaan?</string>
-    <string name="always_on_dialog_stop_message">Always-on VPN is ingeschakeld voor Rethink. Weet je zeker dat je Rethink toch wilt stoppen?</string>
+    <string name="always_on_dialog_stop_message">Always-on VPN is ingeschakeld voor Rethink. Weet u zeker dat u Rethink toch wilt stoppen?</string>
     <string name="app_mode_dns_low_battery">DNS (batterijbesparing)</string>
     <string name="info_dialog_copy_toast_msg">IP adres gekopieerd.</string>
     <string name="status_strict" description="This is similar to dns_on, but the protection is being provided by the operating system, not by Rethink.  It is not color-highlighted.">private dns is ingeschakeld</string>
@@ -225,11 +225,11 @@
     <string name="bsct_conn_rule_explanation">&lt;u&gt;#1&lt;/u&gt;: Blokkeert een app om verbinding te maken met het internet. \n &lt;u&gt;#2&lt;/u&gt;: Blokkeert een app om verbinding te maken met een bepaald IP-adres. \n &lt;u&gt;#3&lt;/u&gt;: Blokkeert alle verbindingen wanneer het apparaat is vergrendeld (Universal Firewall). \n &lt;u&gt;#4&lt;/u&gt;: Blokkeert elke app die niet in gebruik is (Universal Firewall). \n &lt;u&gt;#5&lt;/u&gt;: Blokkeert verbindingen wanneer bron app onbekend is (Universal Firewall). \n &lt;u&gt;#6&lt;/u&gt;: Blokkeert alle UDP verkeer behalve DNS (Universal Firewall). \n &lt;u&gt;#7&lt;/u&gt;: Blokkeert verbindingen wanneer DNS wordt omzeild (Universal Firewall).</string>
     <string name="firewall_act_universal_tab">Universele</string>
     <string name="always_on_dialog">\"Always-On VPN\" is ingeschakeld op dit apparaat. Om Rethink te starten, ga naar Instellingen app en schakel \"Always-on VPN\" uit.</string>
-    <string name="download_update_dialog_message_ok">Je zit al op de laatste versie.</string>
+    <string name="download_update_dialog_message_ok">U gebruikt de laatste versie al.</string>
     <string name="about_translate_link" translatable="false">https://svc.rethinkdns.com/r/translate</string>
     <string name="firewall_rule_foreground">App Niet in gebruik</string>
     <string name="univ_firewall_rule_1">Alle apps blokkeren wanneer het apparaat is vergrendeld</string>
-    <string name="dc_local_block_desc_1">Kies uit 185+ blocklists. Klik hier om bloklijsten te downloaden of te configureren.</string>
+    <string name="dc_local_block_desc_1">Kies uit 195+ blokkeerlijsten. Klik hier om bloklijsten te downloaden of te configureren.</string>
     <string name="alert_firewall_accessibility_regrant_explanation">Rethink toegankelijkheidsdienst is gestopt of gecrasht. <i><b>Ga naar Instellingen en Forceer Stop</b></i> van Rethink en start het opnieuw om de <i>Blokkeer elke app die niet in gebruik is</i> functie te gebruiken.\n\nRethink gebruikt de toegankelijkheidsdienst om bij te houden welke apps in gebruik zijn (voorgrond) versus welke niet in gebruik zijn (achtergrond).</string>
     <string name="show_logs_disabled_dns_message">Het loggen van DNS-verzoeken is uitgeschakeld. Om dit opnieuw in te schakelen, gaat u naar <i>Instellingen</i> en schakelt u <i>Inschakelen van on-device logging in.</i></string>
     <string name="firewall_status_unknown">onbekend</string>
@@ -248,11 +248,11 @@
     <string name="dc_local_block_heading">Blokkeringslijsten op het apparaat</string>
     <string name="dc_dns_website_desc">Haalt websitepictogrammen op van <i>nextdns.io</i> en <i>duckduckgo.com</i>. Verbruikt tot 350 mb aan schijfruimte.</string>
     <string name="univ_firewall_rule_5">Blokkeren wanneer DNS wordt omzeild</string>
-    <string name="dc_check_update_desc">Controleer eenmaal per <i>drie</i> dagen of de blocklist is bijgewerkt.</string>
+    <string name="dc_check_update_desc">Controleer eenmaal per <i>drie</i> dagen of de blokkeerlijst is bijgewerkt.</string>
     <string name="about_bravedns_explantion">Rethink is de eenvoudigste manier om de activiteit van apps te controleren, internetcensuur te omzeilen en apps op uw Android-toestel te firewallen.</string>
     <string name="about_app">app</string>
     <string name="about_settings">systeem</string>
-    <string name="about_bravedns_whoarewe">RethinkDNS is een gratis en open-source project, geleid door ex-ingenieurs van Amazon, IBM en Scientific Games.</string>
+    <string name="about_bravedns_whoarewe">Rethink is een gratis en open-source project, geleid door ex-ingenieurs van Amazon, IBM en Scientific Games.</string>
     <string name="about_privacy_policy">Privacybeleid</string>
     <string name="about_settings_app_info">App-informatie</string>
     <string name="about_settings_vpn_profile">VPN-profiel</string>
@@ -262,7 +262,7 @@
     <string name="about_mail_bugreport_text">Stuur deze e-mail naar : hello@celzero.com</string>
     <string name="about_docs_link" translatable="false">https://docs.rethinkdns.com/</string>
     <string name="about_github_link" translatable="false">https://github.com/celzero/rethink-app</string>
-    <string name="about_mail_subject">[RethinkDNS]:</string>
+    <string name="about_mail_subject">[Rethink]:</string>
     <string name="about_faq_link" translatable="false">https://www.rethinkdns.com/faq</string>
     <string name="about_website_link" translatable="false">https://www.rethinkdns.com/</string>
     <string name="about_privacy_policy_link" translatable="false">https://www.rethinkdns.com/privacy</string>
@@ -293,7 +293,7 @@
     <string name="dns_crypt_relay_error_toast">Geen resolver geselecteerd</string>
     <string name="dns_proxy_ip_address">IP-adres</string>
     <string name="univ_firewall_rule_8">Poort 80 (onveilig HTTP-verkeer) blokkeren</string>
-    <string name="univ_delete_firewall_dialog_message">Door deze regels te verwijderen, zou elke toepassing verbinding kunnen maken met de momenteel geblokkeerde IP\'s.</string>
+    <string name="univ_delete_firewall_dialog_message">Door deze regels te verwijderen, zou elke toepassing verbinding mogen maken met de momenteel geblokkeerde IP\'s.</string>
     <string name="dns_connected">Verbonden</string>
     <string name="dns_proxy_desc" translatable="false">%1$s:%2$s, %3$s</string>
     <string name="dns_proxy_port">Poortnummer</string>
@@ -311,10 +311,10 @@
     <string name="dns_proxy_connection_failure_lockdown">Het uitsluiten van %1$s voor %2$s in lockdown modus kan problemen met de internetverbinding veroorzaken.</string>
     <string name="system_dns_connection_failure">Kan de huidige DNS-server niet bepalen</string>
     <string name="settings_local_blocklist_version">Versie: %1$s</string>
-    <string name="accessibility_notification_content">RethinkDNS toegankelijkheidsdienst is gestopt of gecrasht. Het blokkeert niet langer apps op de achtergrond. Tik om opnieuw in te schakelen.</string>
+    <string name="accessibility_notification_content">Rethink toegankelijkheidsdienst is gestopt of gecrasht. Het blokkeert niet langer apps op de achtergrond. Tik om opnieuw in te schakelen.</string>
     <string name="coming_soon_toast">binnenkort</string>
     <string name="pause_text">gepauzeerd</string>
-    <string name="accessibility_failure_toast">RethinkDNS toegankelijkheidsdienst is gestopt of gecrasht. Het blokkeert niet langer apps op de achtergrond.</string>
+    <string name="accessibility_failure_toast">Rethink toegankelijkheidsdienst is gestopt of gecrasht. Het blokkeert niet langer apps op de achtergrond.</string>
     <string name="firewall_rule_device_lock">Apparaat vergrendeld</string>
     <string name="other_dns_list_tab2">Dnscrypt</string>
     <string name="other_dns_list_tab3">Dns Proxy</string>
@@ -344,10 +344,10 @@
     <string name="configure_dns_crypt">DNSCrypt: %1$s resolvers</string>
     <string name="download_update_dialog_trylater_title">Ik kan nu niet updaten</string>
     <string name="title_about">Over</string>
-    <string name="accessibility_service_description">Rethink gebruikt de toegankelijkheidsdienst om achtergrondtoepassingen te detecteren en firewallen. Rethink verzamelt of verkoopt geen informatie.</string>
+    <string name="accessibility_service_description">Rethink gebruikt de toegankelijkheidsdienst om achtergrondtoepassingen te detecteren en te firewallen. Rethink verzamelt of verkoopt geen informatie.</string>
     <string name="finish">Einde</string>
-    <string name="slide_1_desc">RethinkDNS is een open source software ondersteund door het Mozilla Builders MVP programma.</string>
-    <string name="allow">laat toe</string>
+    <string name="slide_1_desc">Rethink is een open source software ondersteund door het Mozilla Builders MVP programma, en de FOSS United Foundation.</string>
+    <string name="allow">Toestaan</string>
     <string name="untracked">ongetraceerd</string>
     <string name="isolate">isoleren</string>
     <string name="pause_mode_notification_title">Gepauzeerd! Geblokkeerde apps blijven geblokkeerd.</string>
@@ -381,7 +381,7 @@
     <string name="hsf_exclude_error">Uitsluiten niet mogelijk in VPN-lockdownsmodus</string>
     <string name="hsf_chip_appearance">Thema: %1$s</string>
     <string name="dc_custom_block_heading">Individuele domeinen toestaan of weigeren</string>
-    <string name="dc_dns_website_heading">Toon website-icoontje in DNS-logs (experimenteel)</string>
+    <string name="dc_dns_website_heading">Toon websitepictogram in DNS-logs</string>
     <string name="about_bravedns_toreport_text">hulp en feedback</string>
     <string name="about_bug_report_desc">e-mail crash logs</string>
     <string name="about_join_telegram">Telegram</string>
@@ -455,7 +455,7 @@
     <string name="firewall_rule_block_app_desc"><![CDATA[Een door de gebruiker ingestelde firewallregel blokkeerde deze <i>app</i>.<br><br> Om te wijzigen ga naar <i>Alle Apps</i> tabblad.]]></string>
     <string name="firewall_rule_global_lockdown">Lockdown</string>
     <string name="settings_ptrans_desc">Vertaal uitgaand IPv6-verkeer naar IPv4 op het apparaat. Inschakelen als u verbonden bent met een netwerk dat alleen uit IPv4 bestaat.</string>
-    <string name="settings_allow_bypass_desc">Sta toe dat aanvragende apps de RethinkDNS firewall on-demand omzeilen. Sommige audio/video conferentie apps zoals Zoom en WhatsApp kunnen een on-demand bypass nodig hebben om goed te functioneren.</string>
+    <string name="settings_allow_bypass_desc">Sta toe dat aanvragende apps toegang hebben tot alle beschikbare netwerken. Deze apps kunnen de VPN-tunnel van Rethink on-demand omzeilen. Sommige audio/video conferentie apps zoals Zoom en Meet kunnen dit nodig hebben om goed te functioneren.</string>
     <string name="orbot_stop_dialog_title">Handmatige tussenkomst vereist</string>
     <string name="cd_custom_dns_proxy_title">Aangepaste DNS-proxy</string>
     <string name="cd_custom_dns_proxy_name_default">Proxy</string>
@@ -540,7 +540,7 @@
     <string name="download_update_dialog_message_ok_title" translatable="true">Up-to-date!</string>
     <string name="settings_locale_dialog_title" translatable="true">Voorkeurstaal kiezen</string>
     <string name="public_key_copy_toast_msg" translatable="true">Publieke sleutel gekopieerd.</string>
-    <string name="notif_channel_desc_vpn_notification" translatable="true">Informeren wanneer RethinkDNS actief is en op de achtergrond draait</string>
+    <string name="notif_channel_desc_vpn_notification" translatable="true">Informeren wanneer Rethink actief is en op de achtergrond draait</string>
     <string name="new_app_bulk_notification_title" translatable="true">Opgelet</string>
     <string name="notif_channel_desc_proxy_failure" translatable="true">Waarschuwing voor proxy-fouten en anomalieën</string>
     <string name="notif_dialog_pause_dialog_neutral" translatable="true">Toon</string>
@@ -579,7 +579,7 @@
     <string name="cd_dns_crypt_relay_heading" translatable="true">Relay</string>
     <string name="cd_doh_dialog_resolver_name" translatable="true">Resolver Naam</string>
     <string name="cd_doh_dialog_resolver_url" translatable="true">Resolver URL</string>
-    <string name="cd_doh_dialog_checkbox_desc" translatable="true">TLS certificaten niet valideren (Alleen aanzetten als je weet wat je doet)</string>
+    <string name="cd_doh_dialog_checkbox_desc" translatable="true">TLS certificaten niet valideren (Alleen aanzetten als u weet wat u doet)</string>
     <string name="new_app_notification_action_deny" translatable="true">Blijven blokkeren</string>
     <string name="new_app_notification_action_toast_deny" translatable="true">Netwerkverbinding geweigerd voor de app</string>
     <string name="notif_dialog_pause_dialog_title" translatable="true">App gepauzeerd!</string>
@@ -620,7 +620,7 @@
     <string name="lbl_fast" translatable="true">snel</string>
     <string name="lbl_slow" translatable="true">langzaam</string>
     <string name="lbl_very" translatable="true">heel</string>
-    <string name="lbl_app_wise" translatable="true">per applicatie</string>
+    <string name="lbl_app_wise" translatable="true">Per App</string>
     <string name="lbl_sec" translatable="true">s</string>
     <string name="lbl_min" translatable="true">min</string>
     <string name="lbl_hour" translatable="true">uur</string>
@@ -629,8 +629,8 @@
     <string name="lbl_insecure" translatable="true">(onveilig)</string>
     <string name="lbl_optional" translatable="true">(optioneel)</string>
     <string name="lbl_allowed_ips" translatable="true">Toegestane IPs</string>
-    <string name="lbl_save" translatable="true">opslaan</string>
-    <string name="private_dns_dialog_desc" translatable="true">De DNS instellingen van Rethink worden overgenomen door Android\'s Privé DNS. \n \nOm Rethink\'s DNS te gebruiken moet je in de Android Instellingen \"Privé DNS\" uitschakelen.</string>
+    <string name="lbl_save" translatable="true">Opslaan</string>
+    <string name="private_dns_dialog_desc" translatable="true">De DNS instellingen van Rethink worden overgenomen door Android\'s Privé DNS. \n \nOm Rethink\'s DNS te gebruiken moet u in de Android Instellingen \"Privé DNS\" uitschakelen.</string>
     <string name="local_blocklist_redownload" translatable="true">Up-to-date!</string>
     <string name="hs_biometeric_feature_not_supported" translatable="true">Biometrische authenticatie is niet ondersteund of uitgeschakeld op dit apparaat</string>
     <string name="about_connect" translatable="true">contact</string>
@@ -642,7 +642,7 @@
     <string name="ci_trust_initial" translatable="true">T</string>
     <string name="ci_trust_txt" translatable="true">Vertrouwd</string>
     <string name="settings_orbot_heading" translatable="true">Orbot Configureren</string>
-    <string name="new_app_notification_content" translatable="true">RethinkDNS blokkeerde onlangs geïnstalleerde app, %1$s.</string>
+    <string name="new_app_notification_content" translatable="true">Rethink blokkeerde onlangs geïnstalleerde app, %1$s.</string>
     <string name="notif_dialog_pause_dialog_positive" translatable="true">Hervatten</string>
     <string name="notif_channel_vpn_failure" translatable="true">Inactieve VPN</string>
     <string name="notif_channel_firewall_alerts" translatable="true">Firewall waarschuwingen</string>
@@ -654,12 +654,12 @@
     <string name="cd_dns_crypt_title" translatable="true">resolvers</string>
     <string name="orbot_bs_status_trying_connect" translatable="true">Bezig met opzetten van Orbot…</string>
     <string name="firewall_status_bypass_dns_firewall" translatable="true">omzeilt dns &amp; firewall regels</string>
-    <string name="dc_check_update_heading" translatable="true">Prompt bij blocklist updates</string>
+    <string name="dc_check_update_heading" translatable="true">Melding bij updates van blokkeerlijsten</string>
     <string name="private_dns_error" translatable="true">Kan privé dns scherm niet starten.</string>
     <string name="cd_dns_alg_desc" translatable="true">Uniek IP toewijzen per DNS aanvraag.</string>
     <string name="cd_dns_alg_heading" translatable="true">Geavanceerde DNS-filtering (experimenteel)</string>
     <string name="ctbs_app_info_not_available_toast" translatable="true">App instellingen pagina niet gevonden</string>
-    <string name="new_app_bulk_notification_content" translatable="true">RethinkDNS blokkeerde %1$s nieuwe apps. Tik om te bekijken of te wijzigen.</string>
+    <string name="new_app_bulk_notification_content" translatable="true">Rethink blokkeerde %1$s nieuwe apps. Tik om te bekijken of te wijzigen.</string>
     <string name="category_name_sys_components" translatable="true">Systeemcomponenten</string>
     <string name="cd_dialog_desc" translatable="true">Een URL of domeinnaam met een optionele wildcard: *.test.com, test.com/test</string>
     <string name="cd_blocked_initial" translatable="true">B</string>
@@ -690,7 +690,7 @@
     <string name="dns_desc" translatable="true">Kies uit meer dan 190 lijsten om advertenties, trackers en malware te blokkeren.</string>
     <string name="status_no_network" translatable="true">Geen netwerkverbinding</string>
     <string name="conn_track_clear_rule_logs_title" translatable="true">Loggegevens voor deze regel verwijderen?</string>
-    <string name="conn_track_clear_rule_logs_message" translatable="true">Hiermee worden alleen de netwerklogboeken voor de momenteel bekeken firewallregel verwijderd. Deze actie kan niet ongedaan worden gemaakt. Wil je doorgaan?</string>
+    <string name="conn_track_clear_rule_logs_message" translatable="true">Hiermee worden alleen de netwerklogboeken voor de momenteel bekeken firewallregel verwijderd. Deze actie kan niet ongedaan worden gemaakt. Wilt u doorgaan?</string>
     <string name="doh_empty_state_title" translatable="true">Geen DoH-eindpunten</string>
     <string name="doh_empty_state_desc" translatable="true">Voeg een DNS-over-HTTPS-eindpunt toe om te beginnen.</string>
     <string name="odoh_empty_state_title" translatable="true">Geen ODoH-eindpunten</string>
@@ -706,16 +706,16 @@
     <string name="settings_mobile_metered_heading" translatable="true">Mobiele netwerken met datalimiet meten</string>
     <string name="settings_mobile_metered_desc" translatable="true">Alleen mobiele netwerken als netwerken met datalimiet behandelen, de rest als netwerken zonder datalimiet.</string>
     <string name="settings_exclude_proxy_apps_desc" translatable="true">Als dit is uitgeschakeld, worden proxy-apps (SOCKS5, HTTP, DNS) uitgesloten van de VPN-tunnel van Rethink.</string>
-    <string name="settings_lock_down_proxy_desc" translatable="true">Je kunt geen proxy\'s instellen wanneer de VPN in de modus Alleen DNS draait.</string>
-    <string name="orbot_explanation" translatable="true">Orbot is een gratis proxy-app waarmee andere apps veiliger gebruik kunnen maken van internet.\nOrbot gebruikt Tor om je internetverkeer te versleutelen. Dit helpt censuur te omzeilen en beschermt tegen vormen van netwerkbewaking die je persoonlijke vrijheid en privacy bedreigen.\nTCP-proxy: Rethink stuurt alleen TCP-verbindingen van &lt;i&gt;opgenomen&lt;/i&gt; apps door naar Orbot.\nHTTP-proxy: Rethink &lt;i&gt;maakt&lt;/i&gt; een HTTP CONNECT-tunnel naar Orbot en stuurt alleen TCP-verbindingen van &lt;i&gt;opgenomen&lt;/i&gt; apps door.</string>
+    <string name="settings_lock_down_proxy_desc" translatable="true">U kunt geen proxy\'s instellen wanneer de VPN in de modus Alleen DNS draait.</string>
+    <string name="orbot_explanation" translatable="true">Orbot is een gratis proxy-app waarmee andere apps veiliger gebruik kunnen maken van internet.\nOrbot gebruikt Tor om uw internetverkeer te versleutelen. Dit helpt censuur te omzeilen en beschermt tegen vormen van netwerkbewaking die uw persoonlijke vrijheid en privacy bedreigen.\nTCP-proxy: Rethink stuurt alleen TCP-verbindingen van &lt;i&gt;opgenomen&lt;/i&gt; apps door naar Orbot.\nHTTP-proxy: Rethink &lt;i&gt;maakt&lt;/i&gt; een HTTP CONNECT-tunnel naar Orbot en stuurt alleen TCP-verbindingen van &lt;i&gt;opgenomen&lt;/i&gt; apps door.</string>
     <string name="settings_go_log_desc" translatable="true">Voor foutopsporingsdoeleinden</string>
     <string name="settings_rinr_desc_disabled" translatable="true">Stuur Rethinks eigen verkeer, zoals downloads van blokkeerlijsten, connectiviteitscontroles en DNS-verbindingen, terug door de tunnel.</string>
-    <string name="settings_rinr_desc_enabled" translatable="true">Rethinks eigen verkeer door de tunnel sturen. Schakel dit uit, tenzij je weet wat je doet.</string>
+    <string name="settings_rinr_desc_enabled" translatable="true">Rethinks eigen verkeer door de tunnel sturen. Schakel dit uit, tenzij u weet wat je doet.</string>
     <string name="settings_rinr_btmsht_title" translatable="true">Loopback (experimenteel)</string>
     <string name="settings_rinr_btmsht_desc" translatable="true">In de Loopback-modus kan Rethink zijn eigen netwerkverkeer omleiden. Dit betekent dat Rethink IP- en domeinregels, algemene firewallregels en proxyregels kan toepassen op zijn eigen verkeer alsof het een gewone app is. Hoewel Loopback meer controle biedt, is het gedrag dat hieruit voortkomt niet altijd wenselijk.\n\n\nHet wordt aanbevolen om Rethink uit te sluiten van firewall-, DNS- en proxyregels. Dit heeft geen invloed op netwerkmonitoring of logboeken, maar alleen op de regels.\n\n\nIn de Loopback-modus wordt Proxy Lockdown voorlopig niet afgedwongen.</string>
     <string name="settings_rinr_exempt_btn" translatable="true">Rethink uitsluiten</string>
     <string name="app_info_rethink_warning_title" translatable="true">Let op</string>
-    <string name="app_info_rethink_warning_desc" translatable="true">Je staat op het punt de firewallregels voor Rethink te wijzigen. Omdat Rethink de VPN-tunnel beheert, kan het toestaan, blokkeren of isoleren van het eigen verkeer van Rethink de netwerktoegang volledig verbreken.</string>
+    <string name="app_info_rethink_warning_desc" translatable="true">U staat op het punt de firewallregels voor Rethink te wijzigen. Omdat Rethink de VPN-tunnel beheert, kan het toestaan, blokkeren of isoleren van het eigen verkeer van Rethink de netwerktoegang volledig verbreken.</string>
     <string name="app_info_rethink_warning_proceed" translatable="true">Ik begrijp het</string>
     <string name="rethink_home_screen_warning" translatable="true">kan de verbinding beïnvloeden ⚠️</string>
     <string name="settings_theme_dialog_themes_5" translatable="true">Licht plus</string>
@@ -743,7 +743,7 @@
     <string name="hsf_packet_capture_chip_disabled_toast" translatable="true">Pakketregistratie uitgeschakeld</string>
     <string name="battery_optimization_dialog_heading" translatable="true">%1$s uitschakelen</string>
     <string name="restrict_dialog_message" translatable="true"><i>%1$s</i> kan leiden tot verlies van de verbinding. Wijzig de instelling zodat Rethink gegevens en andere bronnen op de achtergrond kan gebruiken.</string>
-    <string name="sponser_dialog_usage_msg" translatable="true">Je gebruikt Rethink al <b>%1$s dagen</b>, wat neerkomt op gebruikskosten van <b>$%2$s</b>. Zou je willen overwegen om de ontwikkeling te steunen?</string>
+    <string name="sponser_dialog_usage_msg" translatable="true">U gebruikt Rethink al <b>%1$s dagen</b>, wat neerkomt op gebruikskosten van <b>$%2$s</b>. Zou u willen overwegen om de ontwikkeling te steunen?</string>
     <string name="dc_global_heading" translatable="true">Globaal</string>
     <string name="dc_proxy_dns_desc" translatable="true">DNS niet via Always-on WireGuard, SOCKS5- of HTTP-proxy\'s laten lopen.</string>
     <string name="dc_block_unknown_heading" translatable="true">DNS van onbekende bron blokkeren</string>
@@ -755,7 +755,7 @@
     <string name="about_bug_no_log_dialog_title" translatable="true">Foutrapport</string>
     <string name="about_mail_bugreport_subject" translatable="true">[Rethink]: Foutrapport</string>
     <string name="intent_launch_error" translatable="true">Kan %1$s niet starten</string>
-    <string name="contributors_list" translatable="true"><![CDATA[Het <i>Rethink Open Source Project</i> bestaat dankzij deze vrijwilligers, die talloze uren besteden aan de ontwikkeling ervan.<br/>\n<br/>🛡️ Android-app <br/>\n<a href="https://github.com/anthonyryan1">Anthony Ryan</a> /\n<a href="https://github.com/BayLee4">BayLee4</a> /\n<a href="https://github.com/Coding-Young">Coding-Young</a> /\n<a href="https://github.com/Ch4t4r">Ch4t4r</a> /\n<a href="https://github.com/samthesamman">CodingAttack</a> /\n<a href="https://github.com/dsremo">dsremo</a> /\n<a href="https://github.com/HrBDev">HrBDev</a> /\n<a href="https://github.com/hussainmohd-a">hussainmohd-a</a> /\n<a href="https://github.com/ignoramous">ignoramous</a> /\n<a href="https://github.com/ironveil">ironveil</a> /\n<a href="https://github.com/markwmuller">markwmuller</a> /\n<a href="https://github.com/mohammaduvez">Mohammaduvez</a> /\n<a href="https://github.com/Mygod">Mygod</a> /\n<a href="https://github.com/Poussinou">Poussinou</a> /\n<a href="https://github.com/pjosingh">pjosingh</a> /\n<a href="https://github.com/RohitSurwase">RohitSurwase</a> /\n<a href="https://github.com/rootshel">rootshel</a> /\n<a href="https://github.com/ShantanuVichare">Shantanu</a> /\n<a href="https://github.com/Uldiniad">Uldiniad</a> /\n<a href="https://github.com/VASHvic">VASHvic</a> /\n<a href="https://github.com/yurtpage">yurtpage</a> /\n<a href="https://github.com/WhoIsDevelop">WhoIsDevelop</a><br/>\n<br/>🚂 Netwerkmotor <br/>\n<a href="https://github.com/alalamav">alalamav</a> /\n<a href="https://github.com/bemasc">bemasc</a> /\n<a href="https://github.com/dmcardle">dmcardle</a> /\n<a href="https://github.com/fortuna">fortuna</a> /\n<a href="https://github.com/ignoramous">ignoramous</a> /\n<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n<a href="https://github.com/SeanBurford">SeanBurford</a><br/>\n<br/>📚 Resolver <br/>\n<a href="https://github.com/ahmed-tasaly">ahmed-tasaly</a> /\n<a href="https://github.com/amithm7">amithm7</a> /\n<a href="https://github.com/arfshl">arfshl</a> /\n<a href="https://github.com/arfshl">arfshl</a> /\n<a href="https://github.com/badmojr">badmojr</a> /\n<a href="https://github.com/bongochong">bongochong</a> /\n<a href="https://github.com/elliotwutingfeng">elliotwutingfeng</a> /\n<a href="https://github.com/georgyo">georgyo</a> /\n<a href="https://github.com/GiddyGoatGaming">GiddyGoatGaming</a> /\n<a href="https://github.com/Harish-Narayan">Harish-Narayan</a> /\n<a href="https://github.com/ignoramous">ignoramous</a> /\n<a href="https://github.com/JakeChampion">JakeChampion</a> /\n<a href="https://github.com/MasterKia">MasterKia</a> /\n<a href="https://github.com/mtxadmin">mtxadmin</a> /\n<a href="https://github.com/neneeen">neneeen</a> /\n<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n<a href="https://github.com/shruuub">shruuub</a> /\n<a href="https://github.com/shuvashish76">shuvashish76</a><br/>\n<br/>⚜ Communitymoderators <br/>\n<a href="https://t.me/amithm7">amithm7</a> /\n<a href="https://t.me/TronSlayer">Andersen</a> /\n<a href="https://t.me/ppatra">ppatra</a> /\n<a href="https://t.me/InFamous23">InFamous23</a> /\n<a href="https://t.me/TheTr1ckst3r">TheTr1ckst3r</a> /\n<a href="https://t.me/Ch4t4r">Ch4t4r</a> /\n<a href="https://t.me/Billi_ance">Billi_ance</a> /\n<a href="https://t.me/kaliangel">kaliangel</a> /\n<a href="https://github.com/PoneyClairDeLune">PoneyClairDeLune</a><br/>\n<br/>📌 Geo-IP <br/>\n<a href="https://db-ip.com">db-ip.com</a> / <a href="https://ipinfo.io/lite">IPinfo Lite</a><br/>\n<br/>❇ Vertalingen <br/>\n<a href="https://weblate.org/en/">Weblate</a><br/>\n<br/>🦆 Pictogrammen <br/>\n<a href="https://github.com/celzero/rethink-app/issues/346">Pictogrammen</a><br/>\n<br/>📦 Buildservers <br/>\n<a href="https://jitpack.io/">JitPack</a> /\n<a href="https://github.com/">GitHub</a> /\n<a href="https://central.sonatype.com/">Sonatype</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020]]></string>
+    <string name="contributors_list" translatable="true"><![CDATA[Het <i>Rethink Open Source Project</i> bestaat dankzij deze vrijwilligers, die talloze uren besteden aan de ontwikkeling ervan.<br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🛡️ Android app <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/anthonyryan1">Anthony Ryan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arifpedia">Arif Budiman</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/BayLee4">BayLee4</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Coding-Young">Coding-Young</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/samthesamman">CodingAttack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dsremo">dsremo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fernandovelarde559-maker">fernandovelarde559-maker</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fluffylenny">fluffylenny</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/HrBDev">HrBDev</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/hussainmohd-a">hussainmohd-a</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ironveil">ironveil</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/LeoPrissberg">LeoPrissberg</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/markwmuller">markwmuller</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mohammaduvez">Mohammaduvez</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mvanhorn">Matt Van Horn</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Mygod">Mygod</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Poussinou">Poussinou</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/pjosingh">pjosingh</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/RohitSurwase">RohitSurwase</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/rootshel">rootshel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ayeeeruben">Ruben</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ShantanuVichare">Shantanu</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Uldiniad">Uldiniad</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/VASHvic">VASHvic</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/yurtpage">yurtpage</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/WhoIsDevelop">WhoIsDevelop</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🚂 Network engine <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/alalamav">alalamav</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bemasc">bemasc</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/dmcardle">dmcardle</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/fortuna">fortuna</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/SeanBurford">SeanBurford</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📚 Resolver <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ahmed-tasaly">ahmed-tasaly</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/arfshl">arfshl</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/badmojr">badmojr</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/bongochong">bongochong</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/elliotwutingfeng">elliotwutingfeng</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/georgyo">georgyo</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/GiddyGoatGaming">GiddyGoatGaming</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/Harish-Narayan">Harish-Narayan</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/ignoramous">ignoramous</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/JakeChampion">JakeChampion</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/MasterKia">MasterKia</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/mtxadmin">mtxadmin</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/neneeen">neneeen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PeterDaveHello">PeterDaveHello</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/santhosh-ponnusamy">santhosh-ponnusamy</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shruuub">shruuub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/shuvashish76">shuvashish76</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>⚜ Gemeenschappelijke mods <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/amithm7">amithm7</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TronSlayer">Andersen</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/ppatra">ppatra</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 <a href="https://t.me/InFamous23">InFamous23</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/TheTr1ckst3r">TheTr1ckst3r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Ch4t4r">Ch4t4r</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/Billi_ance">Billi_ance</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://t.me/kaliangel">kaliangel</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/PoneyClairDeLune">PoneyClairDeLune</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📌 Geo-IP <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://db-ip.com">db-ip.com</a> / <a href="https://ipinfo.io/lite">IPinfo Lite</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>❇ Translations <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://weblate.org/en/">Weblate</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>🦆 Pictogrammen <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/celzero/rethink-app/issues/346">Icons</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<br/>📦 Build servers <br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://jitpack.io/">JitPack</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://github.com/">GitHub</a> /\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020<a href="https://central.sonatype.com/">Sonatype</a><br/>\n \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020 \u0020]]></string>
     <string name="cd_split_dns_heading" translatable="true">Gesplitste DNS (experimenteel)</string>
     <string name="cd_split_dns_desc" translatable="true">DNS-verzoeken van apps die via een proxy lopen, doorsturen naar de DNS-servers van de proxy.</string>
     <string name="dns_record_types_auto_mode_status" translatable="true">Automatisch (alle types)</string>
@@ -766,8 +766,8 @@
     <string name="univ_firewall_rule_9" translatable="true">Blokkeren op (mobiele) netwerken met een datalimiet</string>
     <string name="univ_firewall_rule_11" translatable="true">Alle lokale hostverbindingen blokkeren</string>
     <string name="univ_delete_domain_dialog_title" translatable="true">Alle domeinregels verwijderen?</string>
-    <string name="univ_delete_domain_dialog_message" translatable="true">Door deze regels te verwijderen, kunnen alle apps verbinding maken met de momenteel geblokkeerde domeinen.</string>
-    <string name="univ_accessibility_dialog_positive" translatable="true">Toestaan</string>
+    <string name="univ_delete_domain_dialog_message" translatable="true">Door deze regels te verwijderen, mogen alle apps verbinding maken met de momenteel geblokkeerde domeinen.</string>
+    <string name="univ_accessibility_dialog_positive" translatable="true">Toekennen</string>
     <string name="univ_firewall_heading" translatable="true">Universele firewallregels</string>
     <string name="app_ip_domain_rules" translatable="true">IP-/domeinregels per app</string>
     <string name="app_ip_domain_rules_desc" translatable="true">IP-/domeinregels per app wijzigen.</string>
@@ -775,7 +775,7 @@
     <string name="dns_info_positive" translatable="true">Ok</string>
     <string name="dns_proxy_name" translatable="true">Naam van proxy</string>
     <string name="fapps_filter_filter_heading" translatable="true">Type</string>
-    <string name="fapps_info_dialog_message" translatable="true">Apps blokkeren om verbinding te maken met internet. Door internettoegang te beperken, voorkom je onnodig dataverbruik en bespaar je batterij.</string>
+    <string name="fapps_info_dialog_message" translatable="true">Apps blokkeren om verbinding te maken met internet. Door internettoegang te beperken, voorkomt u onnodig dataverbruik en bespaart u batterijcapaciteit.</string>
     <string name="fapps_info_unmetered_msg" translatable="true">Toestaan / Blokkeren op een (WiFi-) netwerk zonder datalimiet.</string>
     <string name="fapps_info_metered_msg" translatable="true">Toestaan / Blokkeren op een (Mobiel) netwerk met datalimiet.</string>
     <string name="fapps_info_bypass_msg" translatable="true">Universele firewallregels omzeilen.</string>
@@ -823,7 +823,7 @@
     <string name="firewall_rule_block_app_unmetered_desc" translatable="true"><![CDATA[Een door de gebruiker ingestelde firewallregel heeft deze <i>app</i> geblokkeerd bij het verbinden via een <i>Netwerk zonder datalimiet</i>.<br><br> Om te wijzigen ga naar <i>Alle Apps</i> tabblad.]]></string>
     <string name="firewall_rule_block_app_mobile_desc" translatable="true"><![CDATA[Een door de gebruiker ingestelde firewallregel heeft deze <i>app</i> geblokkeerd bij het verbinden via een <i>netwerk met datalimiet</i>.<br><br>Ga naar het tabblad <i>Alle apps</i> om dit te wijzigen.]]></string>
     <string name="firewall_rule_block_app_univ_mobile_desc" translatable="true"><![CDATA[Een door de gebruiker ingestelde universele firewallregel heeft deze <i>app</i> geblokkeerd bij het verbinden via een (mobiel) <i>netwerk met datalimiet</i>.<br><br> Ga naar het tabblad <i>Universeel</i> om dit te wijzigen.]]></string>
-    <string name="firewall_rule_bypass_dns_firewall_desc" translatable="true"><![CDATA[Deze verbinding is toegestaan omdat de <i>bron-app</i> is ingesteld om de DNS- en firewallregels te <i>omzeilen</i>.<br><br>Ga naar het scherm <i>App-specifieke firewall</i> om dit te wijzigen.]]></string>
+    <string name="firewall_rule_bypass_dns_firewall_desc" translatable="true"><![CDATA[Deze verbinding werd toegestaan omdat de <i>bron app</i> is ingesteld op <i>omzeilen dns en firewall</i> regels.<br><br> Ga om te wijzigen naar <i>App-specifieke firewall</i> scherm.]]></string>
     <string name="firewall_rule_block_ip_univ_desc" translatable="true"><![CDATA[Een door de gebruiker ingestelde firewallregel heeft het <i>doel-IP-adres / de poort</i> geblokkeerd.<br><br>Ga naar het tabblad <i>Universeel</i> om dit te wijzigen.]]></string>
     <string name="firewall_rule_block_ip_desc" translatable="true"><![CDATA[Een door de gebruiker ingestelde firewallregel heeft het <i>doel-IP-adres</i> geblokkeerd.<br><br>Ga naar het scherm <i>App-specifieke firewall</i> om dit te wijzigen.]]></string>
     <string name="firewall_rule_trusted_ip_desc" translatable="true"><![CDATA[Deze verbinding is toegestaan omdat het <i>doel-IP-adres</i> is ingesteld als <i>vertrouwd IP-adres</i>.<br><br>Ga naar het scherm <i>App-specifieke firewall</i> om dit te wijzigen.]]></string>
@@ -851,7 +851,7 @@
     <string name="notif_channed_desc_download" translatable="true">Melding over de downloadvoortgang van blokkeerlijsten op het apparaat</string>
     <string name="build_flavor_website_degoogled" translatable="true">Gede-Doogelde website</string>
     <string name="cd_dialog_edittext_hint" translatable="true">Voer %1$s in</string>
-    <string name="ci_dialog_desc" translatable="true">IP-adres, IP-subnet (bereik) of poort toestaan (omzeilen) of blokkeren. Voorbeeld: 10.10.10.10, 10.1.1.*, 10.2.2/24, ffff::/104, [::]:80, [10.1.0.0/16]:80, .:80</string>
+    <string name="ci_dialog_desc" translatable="true">IP-adres, IP-subnet (bereik) of poort toestaan (omzeilen) of blokkeren. Voorbeeld: 10.10.10.10, 10.1.1.*, 10.2.2/24, ffff::/104, [::]:80, [10.1.0.0/16]:80, *.*:80</string>
     <string name="ci_block" translatable="true">Blokkeer</string>
     <string name="ci_bypass_universal" translatable="true">Universele regels omzeilen</string>
     <string name="ci_trust_rule" translatable="true">Vertrouwen</string>
@@ -868,8 +868,8 @@
     <string name="ada_app_status_block_wifi" translatable="true">is geblokkeerd op (wifi-) netwerken zonder datalimiet</string>
     <string name="ada_app_status_block_md" translatable="true">is geblokkeerd op (mobiele) netwerken met datalimiet</string>
     <string name="ada_app_status_whitelist" translatable="true">zal universele firewallregels omzeilen</string>
-    <string name="ada_app_status_exclude" translatable="true">is uitgesloten van DNS en firewall</string>
-    <string name="ada_app_status_bypass_dns_firewall" translatable="true">zal universele DNS- en firewallregels omzeilen</string>
+    <string name="ada_app_status_exclude" translatable="true">is uitgesloten van dns en firewall</string>
+    <string name="ada_app_status_bypass_dns_firewall" translatable="true">zal universele dns &amp; firewall regels omzeilen</string>
     <string name="ada_app_status_unknown" translatable="true">is onbekend</string>
     <string name="ada_firewall_title" translatable="true">Firewallregels voor deze app</string>
     <string name="ada_network_log_title" translatable="true">Netwerklogboek voor deze app</string>
@@ -882,7 +882,7 @@
     <string name="ada_app_dns_settings" translatable="true">DNS-instellingen</string>
     <string name="ada_delete_logs_dialog_title" description="Appears as dialog title to clear the logs in app specific screen" translatable="true">Logboeken wissen</string>
     <string name="ada_delete_logs_dialog_desc" description="Appears as dialog description to clear the logs in app specific screen" translatable="true">Alle logboeken met betrekking tot deze applicatie wissen.</string>
-    <string name="exclude_apps_from_proxy">App vrijstellen van alle proxy\'s</string>
+    <string name="exclude_apps_from_proxy">App omzeilen vanaf alle proxies</string>
     <string name="exclude_apps_from_proxy_failure_toast">Deze app omzeilt proxy\'s</string>
     <string name="bsac_title_desc" translatable="true">De regels gelden alleen voor deze app.</string>
     <string name="lbl_saving" translatable="true">Opslaan…</string>
@@ -904,14 +904,14 @@
     <string name="lbl_connect" translatable="true">Verbinden</string>
     <string name="lbl_criteria" translatable="true">Voorwaarden</string>
     <string name="ip_mismatch_notification_title" translatable="true">Netwerkprotocol komt niet overeen</string>
-    <string name="ip_mismatch_notification_content" translatable="true">Je geselecteerde IP-protocol is niet beschikbaar op het huidige netwerk. Schakel over naar \"IPv4 &amp; IPv6\" of \"Auto\" om verbonden te blijven.</string>
+    <string name="ip_mismatch_notification_content" translatable="true">Uw geselecteerde IP-protocol is niet beschikbaar op het huidige netwerk. Schakel over naar \"IPv4 &amp; IPv6\" of \"Auto\" om verbonden te blijven.</string>
     <string name="wireguard_title" translatable="true">Veilig internet met WireGuard</string>
-    <string name="wireguard_desc" translatable="true">Versleutel je internetverkeer met WireGuard. Kies verschillende routes voor verschillende apps.</string>
-    <string name="firewall_title" translatable="true">Bescherm je Android met Firewall</string>
+    <string name="wireguard_desc" translatable="true">Versleutel uw internetverkeer met WireGuard. Kies verschillende routes voor verschillende apps.</string>
+    <string name="firewall_title" translatable="true">Bescherm uw Android met Firewall</string>
     <string name="build__flavor_play_store" translatable="true">Afspelen</string>
     <string name="bsdl_blocked_desc" translatable="true">Geblokkeerd door %2$s: %1$s</string>
     <string name="network_dns" translatable="true">Systeem DNS</string>
-    <string name="notif_download_content_title" translatable="true">On-Device Blocklist download</string>
+    <string name="notif_download_content_title" translatable="true">Download Blokkeerlijst Op dit apparaat</string>
     <string name="notif_download_content_text" translatable="true">Download in uitvoering…</string>
     <string name="notif_download_failure_content" translatable="true">Downloaden is mislukt. Probeer het opnieuw.</string>
     <string name="notif_download_cancel_content" translatable="true">Download geannuleerd.</string>
@@ -923,7 +923,7 @@
     <string name="rbl_security" description="The text appears as part of the blocklist setup screen as categories or headlines" translatable="true">Beveiliging</string>
     <string name="rbl_security_desc" description="The text appears as blocklists description in configure screen" translatable="true">Blokkeer malware, ransomware, cryptoware, phishers en andere bedreigingen.</string>
     <string name="rt_dialog_title" translatable="true">Wijzigingen opslaan</string>
-    <string name="rt_dialog_message" translatable="true">Wilt u nieuw geconfigureerde blocklists toepassen?</string>
+    <string name="rt_dialog_message" translatable="true">Wilt u nieuw geconfigureerde blokkeerlijsten toepassen?</string>
     <string name="rt_dialog_neutral" translatable="true">Doorgaan</string>
     <string name="rt_edit_dialog_positive" translatable="true">Bewerken</string>
     <string name="rt_download_start" translatable="true">Het downloaden van bloklijsten…</string>
@@ -946,7 +946,7 @@
     <string name="bsrf_clear_filter" translatable="true">Wissen</string>
     <string name="dc_local_block_enabled" translatable="true">Ingeschakeld</string>
     <string name="dc_setting_dns_cache_heading" translatable="true">DNS booster</string>
-    <string name="dc_setting_dns_cache_desc" translatable="true">Samenvoegen van verzoeken, cache van antwoorden, veerkrachtige foutafhandeling</string>
+    <string name="dc_setting_dns_cache_desc" translatable="true">Samenvoegen van verzoeken, cache van antwoorden, veerkrachtige foutafhandeling.</string>
     <string name="dc_refresh_toast" translatable="true">verversing voltooid</string>
     <string name="lbbs_enabled" translatable="true">Ingeschakeld</string>
     <string name="lbbs_configure" translatable="true">Configureren</string>
@@ -1019,7 +1019,7 @@
     <string name="illegal_filename_error" translatable="true">Ongeldige bestandsnaam “%s”</string>
     <string name="no_configs_error" translatable="true">Geen configuraties gevonden</string>
     <string name="bad_extension_error" translatable="true">Bestand moet .conf of .zip zijn</string>
-    <string name="setup_wireguard" translatable="true">Setup WireGuard</string>
+    <string name="setup_wireguard" translatable="true">Configureer WireGuard</string>
     <string name="wireguard_description" translatable="true">WireGuard als proxy.</string>
     <string name="new_warp_config_desc" translatable="true">Haal WARP-configuratie van de server</string>
     <string name="new_warp_error_toast" translatable="true">Kan WARP-configuratie niet ophalen</string>
@@ -1032,7 +1032,7 @@
     <string name="add_remove_apps" translatable="true">Toevoegen / verwijderen (%1$s apps)</string>
     <string name="routing_remaining_apps" translatable="true">Resterende apps routeren</string>
     <string name="add_peer" translatable="true">Verbonden apparaat toevoegen</string>
-    <string name="config_delete_dialog_desc" translatable="true">Weet je zeker dat je deze WireGuard-VPN-configuratie wilt verwijderen?</string>
+    <string name="config_delete_dialog_desc" translatable="true">Weet u zeker dat u deze WireGuard-VPN-configuratie wilt verwijderen?</string>
     <string name="config_delete_dialog_title" translatable="true">Verwijderen</string>
     <string name="config_add_success_toast" translatable="true">Klaar</string>
     <string name="config_delete_all_dialog_desc" translatable="true">Weet u zeker dat u ALLE WireGuard-VPN-configuraties wilt verwijderen? Dit kan NIET ongedaan worden gemaakt.</string>
@@ -1069,12 +1069,12 @@
     <string name="google_dns_desc" translatable="true">Blokkeert geen DNS-verzoeken. Gebruikt het DNS-eindpunt van Google.</string>
     <string name="cleanbrowsing_family_dns_desc" translatable="true">Gezinsfilter blokkeert alle sites voor volwassenen, pornografische en expliciete sites. Ook proxy- en VPN-domeinen die kunnen worden gebruikt om de filters te omzeilen, worden geblokkeerd. Sites met gemengde inhoud (zoals Reddit) worden ook geblokkeerd. Google, Bing en YouTube staan ingesteld op de veilige modus.</string>
     <string name="cleanbrowsing_adult_dns_desc" translatable="true">Volwassenenfilter blokkeert alle sites voor volwassenen, pornografische en expliciete sites. Proxy\'s en VPN\'s worden niet geblokkeerd, en sites met gemengde inhoud ook niet. Sites zoals Reddit zijn toegestaan. Google en Bing staan ingesteld op de veilige modus.</string>
-    <string name="quad9_dns_desc" translatable="true">Quad9 stuurt je DNS-verzoeken via een beveiligd netwerk van servers over de hele wereld.</string>
+    <string name="quad9_dns_desc" translatable="true">Quad9 stuurt uw DNS-verzoeken via een beveiligd netwerk van servers over de hele wereld.</string>
     <string name="crypt_cleanbrowsing_family_desc" translatable="true">Blokkeert alle sites voor volwassenen, pornografische en expliciete sites. Ook proxy- en VPN-domeinen die worden gebruikt om de filters te omzeilen, worden geblokkeerd. Sites met gemengde inhoud (zoals Reddit) worden ook geblokkeerd. Google, Bing en YouTube staan ingesteld op de veilige modus.</string>
-    <string name="crypt_adguard_desc" translatable="true">Beschermt je apparaat tegen malware en meer.</string>
+    <string name="crypt_adguard_desc" translatable="true">Beschermt uw apparaat tegen malware en meer.</string>
     <string name="crypt_adguard_family_desc" translatable="true">AdGuard DNS met veilig zoeken en blokkeren van inhoud voor volwassenen.</string>
-    <string name="crypt_quad9_security_desc" translatable="true">Quad9 (Anycast) DNSSEC / geen logs / filter 9.9.9.9 – 149.112.112.9 – 149.112.112.112</string>
-    <string name="crypt_quad9_desc" translatable="true">Quad9 (Anycast) geen DNSSEC / geen logs / geen filter / ECS 9.9.9.12 – 149.112.112.12</string>
+    <string name="crypt_quad9_security_desc" translatable="true">Quad9 (anycast) Dnssec/no - filter 9.9.9.9.9 - 149.112.112.112.112.112.112</string>
+    <string name="crypt_quad9_desc" translatable="true">Quad9 (anycast) No -dnsec/no -filter/ecs 9.9.9.9.12 - 149.112.112</string>
     <string name="crypt_relay_netherlands" translatable="true">Anonieme DNS-relay gehost in Nederland</string>
     <string name="crypt_relay_france" translatable="true">Anonieme DNS relais in Parijs, Frankrijk geleverd door HTTTPS:.</string>
     <string name="crypt_relay_sweden" translatable="true">Anonieme DNS-relais in Zweden gepresenteerd door HTTPS:.</string>
