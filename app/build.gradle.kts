@@ -365,8 +365,6 @@ android {
     lint {
         abortOnError = true
         ignoreTestSources = true
-        // Weblate locales are partial; Android falls back to the default English resources.
-        warning.add("MissingTranslation")
         disable.addAll(
             listOf(
                 "FragmentLiveDataObserve",
@@ -651,7 +649,6 @@ dependencies {
     implementation(libs.androidxComposeRuntimeRuntimeLivedata)
     implementation(libs.androidxComposeMaterial3Material3)
     "tvImplementation"(platform(libs.androidxComposeComposeBomTv))
-    "tvImplementation"(libs.androidxComposeMaterial3Material3Expressive)
     "tvImplementation"(libs.androidxTvTvMaterial)
     implementation(libs.androidxActivityActivityCompose)
     implementation(libs.androidxLifecycleLifecycleRuntimeCompose)
