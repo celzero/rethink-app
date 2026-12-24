@@ -102,6 +102,7 @@ class WgIncludeAppsActivity : BaseActivity(),
         observeApps()
         initializeClickListeners()
         syncBulkToggleState()
+        refreshDatabase()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
