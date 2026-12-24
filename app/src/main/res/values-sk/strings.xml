@@ -323,4 +323,7 @@
     <string name="socks5_discard_title" translatable="true">Zahodiť neuložené zmeny?</string>
     <string name="socks5_discard" translatable="true">Odhodiť</string>
     <string name="socks5_simple_desc" translatable="true">Všetky aplikácie používajú SOCKS5, s výnimkou aplikácií smerovaných cez konfiguráciu WireGuard.</string>
+    <string name="socks5_all_apps_label" translatable="true">Všetky aplikácie</string>
+    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard smeruje všetky aplikácie (v jednoduchom mőde, alebo v nastaveniach pre všetky aplikácie). Najprv vypnite tento mód, nech všetky aplikácie smerujű cez SOCKS5.</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 smeruje všetky aplikácie.\nNajprv prepnite SOCKS5 na Pokročilý.</string>
 </resources>
