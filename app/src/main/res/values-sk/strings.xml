@@ -15,8 +15,8 @@
     <string name="lbl_action_required" translatable="true">Vyžaduje sa akcia</string>
     <string name="lbl_rules" translatable="true">pravidlá</string>
     <string name="lbl_configure" translatable="true">Nastaviť</string>
-    <string name="lbl_logs" translatable="true">bezpečnostné záznamy</string>
-    <string name="lbl_network" translatable="true">sieť</string>
+    <string name="lbl_logs" translatable="true">Záznamy</string>
+    <string name="lbl_network" translatable="true">Sieť</string>
     <string name="lbl_create" translatable="true">Vytvor</string>
     <string name="lbl_qr_code" translatable="true">QR Kód</string>
     <string name="lbl_import" translatable="true">Importovať</string>
@@ -283,4 +283,44 @@
     <string name="settings_socks5_vpn_disabled_error" translatable="true">Zapnite Rethink k pokračovaniu.</string>
     <string name="settings_orbot_disabled_error" translatable="true">Vypnite HTTP(S) a/alebo SOCKS5 proxy aby ste mohli pokračovať s nastavením Tor-as-a-proxy.</string>
     <string name="settings_https_disabled_error" translatable="true">Pripojené k %1$s. Vypnite ho aby ste mohli pokračovať.</string>
+    <string name="lbl_unknown" translatable="true">Neznáme</string>
+    <string name="lbl_on" translatable="true">Zapnuté</string>
+    <string name="lbl_off" translatable="true">Vypnuté</string>
+    <string name="log_activity_conn_count" translatable="true">Pripojenia</string>
+    <string name="log_activity_interval_empty" translatable="true">V tomto období nebola zaznamenaná žiadna aktivita</string>
+    <string name="logs_card_grid_desc" translatable="true">Mriežka aktivít, ťuknutím zobrazíte podrobnosti</string>
+    <string name="lbl_enable" translatable="true">Povoliť</string>
+    <string name="restore_defaults_dialog_title" translatable="true">Obnoviť predvolené nastavenia?</string>
+    <string name="restore_defaults_dialog_message" translatable="true">Všetky nastavenia na tejto obrazovke sa obnovia na predvolené hodnoty. Túto akciu nie je možné vrátiť späť.</string>
+    <string name="restore_defaults_success_toast" translatable="true">Nastavenia boli obnovené na predvolené hodnoty</string>
+    <string name="lbl_app_rules" translatable="true">Pravidlá aplikácie</string>
+    <string name="lbl_notes" translatable="true">Poznámky</string>
+    <string name="hint_notes" translatable="true">Pridajte poznámky k tejto aplikácii</string>
+    <string name="ctbs_note_char_counter" translatable="true">%1$d/%2$d</string>
+    <string name="ctbs_app_notes_too_long" translatable="true">Poznámky môžu mať najviac 500 znakov</string>
+    <string name="ctbs_app_notes_save_failed" translatable="true">Uloženie poznámok zlyhalo</string>
+    <string name="lbl_unselect_all" translatable="true">Odznačiť všetky</string>
+    <string name="lbl_wireguard_socks5" translatable="true">WireGuard a SOCKS5</string>
+    <string name="proxy_app_routed_via" translatable="true">Smerované cez %1$s</string>
+    <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s je už smerovaný cez %2$s. Najprv to odstráňte tam.</string>
+    <string name="settings_socks5_apps_btn" translatable="true">Aplikácie (%1$s)</string>
+    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
+    <string name="settings_socks5_no_apps_hint" translatable="true">Žiadne aplikácie nie sú vybrané. SOCKS5 presmeruje len aplikácie, ktoré vyberiete.</string>
+    <string name="socks5_enable_cd" translatable="true">Použi SOCKS5 proxy</string>
+    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 proxy je zqpnuté</string>
+    <string name="socks5_server_title" translatable="true">Server</string>
+    <string name="socks5_auth_title" translatable="true">Autentifikácia (voliteľné)</string>
+    <string name="socks5_auth_none" translatable="true">Žiadne overovanie</string>
+    <string name="socks5_auth_user" translatable="true">Používateľské meno: %1$s</string>
+    <string name="socks5_options_title" translatable="true">Nastavenia</string>
+    <string name="socks5_apps_desc" translatable="true">SOCKS5 využívajú iba aplikácie, ktoré si vyberiete. Aplikácie, ktoré sú už smerované cez konfiguráciu WireGuard, sú zobrazené sivou farbou.</string>
+    <string name="socks5_forwarder_title" translatable="true">Aplikácia pre špeditérov</string>
+    <string name="socks5_forwarder_desc" translatable="true">Aplikácia, ktorá na tomto zariadení prevádzkuje server SOCKS5. Jej vlastná prevádzka sa nikdy neposiela späť do SOCKS5.</string>
+    <string name="socks5_forwarder_value" translatable="true">Aplikácia na preposielanie: %1$s</string>
+    <string name="socks5_unsaved" translatable="true">Neuložené zmeny</string>
+    <string name="socks5_revert" translatable="true">Vrátiť</string>
+    <string name="socks5_saved_toast" translatable="true">Nastavenia SOCKS5 boli uložené</string>
+    <string name="socks5_discard_title" translatable="true">Zahodiť neuložené zmeny?</string>
+    <string name="socks5_discard" translatable="true">Odhodiť</string>
+    <string name="socks5_simple_desc" translatable="true">Všetky aplikácie používajú SOCKS5, s výnimkou aplikácií smerovaných cez konfiguráciu WireGuard.</string>
 </resources>
