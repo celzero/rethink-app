@@ -2803,7 +2803,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 io("braveModeChange") {
                     // change in brave mode, requires restart of the vpn (to set routes in vpn),
                     // tunMode (to set the tun mode), and dnsAlg (to update the dns alg) in go
-                    val reason = "braveMode: ${appConfig.getBraveMode()}}"
+                    val reason = "braveMode: ${appConfig.getBraveMode()}"
                     requestVpnRestart(reason)
                     setTunMode("pref:BRAVE_MODE")
                     updateDnsAlg("pref:BRAVE_MODE")
