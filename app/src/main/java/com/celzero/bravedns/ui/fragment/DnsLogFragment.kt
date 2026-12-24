@@ -24,6 +24,7 @@ import com.celzero.bravedns.database.*
 import com.celzero.bravedns.service.*
 import com.celzero.bravedns.ui.activity.NetworkLogsActivity
 import com.celzero.bravedns.ui.activity.NetworkLogsActivity.Companion.RULES_SEARCH_ID_WIREGUARD
+import com.celzero.bravedns.ui.activity.NetworkLogsActivity.Companion.RULES_SEARCH_ID_PROXY
 import com.celzero.bravedns.ui.activity.NetworkLogsActivity.Companion.RULES_SEARCH_ID_RPN
 import com.celzero.bravedns.ui.activity.UniversalFirewallSettingsActivity
 import com.celzero.bravedns.ui.compose.RethinkTheme
@@ -95,6 +96,9 @@ class DnsLogFragment : Fragment() {
                 val rpnId = query.substringAfter(RULES_SEARCH_ID_RPN)
                 hideSearchLayout()
                 viewModel.setIsRpnLogs(true, rpnId)
+            } else if (query.contains(RULES_SEARCH_ID_PROXY)) {
+                hideSearchLayout()
+                viewModel.setIsProxyLogs(true, query.substringAfter(RULES_SEARCH_ID_PROXY))
             } else {
                 if (query.isEmpty()) return
                 if (query.contains(UniversalFirewallSettingsActivity.RULES_SEARCH_ID)) {

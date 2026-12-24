@@ -72,6 +72,8 @@ class NetworkLogsActivityTest {
         every { config.isRethinkDnsConnected() } returns false
         every { network.connectionTrackerListMerged } returns networkData
         every { network.setFilter(any(), any(), any()) } answers { calls += "network:${arg<String>(0)}:${arg<Set<String>>(1).sorted()}:${arg<ConnectionTrackerViewModel.TopLevelFilter>(2)}" }
+        every { network.setProxyFilter(any()) } answers { calls += "network-proxy:" + firstArg<String>() }
+        every { dns.setIsProxyLogs(true, any()) } answers { calls += "dns-proxy:" + secondArg<String>() }
         every { dns.dnsLogsList } returns dnsData
         every { dns.setFilter(any(), any()) } answers { calls += "dns:${arg<String>(0)}:${arg<DnsLogFragment.DnsLogFilter>(1)}" }
         startKoin { modules(module {
@@ -152,6 +154,18 @@ class NetworkLogsActivityTest {
         compose.onNodeWithTag("log-list").assertDoesNotExist()
         compose.onNodeWithTag("log-search").assertIsDisplayed()
     }
+    @Test fun customProxyIdScopesBothLogTabsWithoutShowingTextSearch() {
+        mode = AppConfig.BraveMode.DNS_FIREWALL
+        launch(NetworkLogsActivity.RULES_SEARCH_ID_PROXY + "socks5-42")
+        assertTrue("network-proxy:socks5-42" in calls)
+        compose.onNodeWithTag("log-search").assertDoesNotExist()
+        compose.onNodeWithText(host!!.get().getString(R.string.dns_mode_info_title)).performClick()
+        compose.waitForIdle()
+        assertTrue("dns-proxy:socks5-42" in calls)
+        compose.onNodeWithTag("log-search").assertDoesNotExist()
+        assertFalse(calls.any { it.startsWith("network:") })
+    }
+
     @Test fun nativeTabsMountActualDnsFragmentWithoutTouchingAnyService() {
         mode = AppConfig.BraveMode.DNS_FIREWALL
         launch("synthetic.example")

@@ -53,6 +53,8 @@ class ConnectionTrackerFragment : Fragment() {
     private val logActivityAggregator by inject<LogActivityAggregator>()
     private var fromWireGuardScreen = false
     private var fromRpnScreen = false
+    private var fromProxyScreen = false
+    private val scoped get() = fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen || fromProxyScreen
     private var fromUniversalFirewallScreen = false
     private lateinit var state: LogScreenState
     private var parentChip by mutableIntStateOf(TopLevelFilter.ALL.id)
@@ -95,6 +97,7 @@ class ConnectionTrackerFragment : Fragment() {
             fromUniversalFirewallScreen = query.contains(UniversalFirewallSettingsActivity.RULES_SEARCH_ID)
             fromWireGuardScreen = query.contains(NetworkLogsActivity.RULES_SEARCH_ID_WIREGUARD)
             fromRpnScreen = query.contains(NetworkLogsActivity.RULES_SEARCH_ID_RPN)
+            fromProxyScreen = query.contains(NetworkLogsActivity.RULES_SEARCH_ID_PROXY)
             if (fromUniversalFirewallScreen) {
                 val rule = query.split(UniversalFirewallSettingsActivity.RULES_SEARCH_ID)[1]
                 filterCategories.add(rule)
@@ -113,6 +116,11 @@ class ConnectionTrackerFragment : Fragment() {
                 filterType = TopLevelFilter.ALL
                 viewModel.setFilter(filterQuery, filterCategories, filterType)
                 hideSearchLayout()
+            } else if (fromProxyScreen) {
+                filterQuery = query.substringAfter(NetworkLogsActivity.RULES_SEARCH_ID_PROXY)
+                filterType = TopLevelFilter.ALL
+                viewModel.setProxyFilter(filterQuery)
+                hideSearchLayout()
             } else {
                 state.search.setQuery(query, true)
                 viewModel.setFilter(query, filterCategories, filterType)
@@ -126,7 +134,7 @@ class ConnectionTrackerFragment : Fragment() {
 
     private fun initView() {
         if (!persistentState.logsEnabled) { state.message = getString(R.string.show_logs_disabled_network_message); state.showSearch = false; return }
-        state.showSearch = !(fromWireGuardScreen || fromUniversalFirewallScreen)
+        state.showSearch = !scoped
         state.search.listener = { onQueryTextChange(it) }
         state.search.submitListener = { onQueryTextSubmit(it) }
         if (MERGE_RETHINK_LOGS) {
@@ -141,7 +149,6 @@ class ConnectionTrackerFragment : Fragment() {
     }
     private fun updateLoadState(loadState: androidx.paging.CombinedLoadStates, count: Int, remove: () -> Unit) {
         if (loadState.refresh is LoadState.Loading && count < 1) { state.message = getString(R.string.loading); state.showList = false; return }
-        val scoped = fromUniversalFirewallScreen || fromWireGuardScreen || fromRpnScreen
         if (loadState.append.endOfPaginationReached && count < 1) {
             state.message = if (scoped) getString(R.string.ada_ip_no_connection) else null
             state.showSearch = !scoped; remove(); state.showList = false
