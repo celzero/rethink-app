@@ -1378,10 +1378,6 @@
     <string name="proxy_app_routed_via" translatable="true">Direcționat via %1$s</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s este deja direcționat via %2$s. Mai întâi, anulează asta.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Aplicații (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Nu sunt aplicații selectate. SOCKS5 direcționează numai aplicațiile alese.</string>
-    <string name="socks5_enable_cd" translatable="true">Folosește proxy SOCKS5</string>
-    <string name="settings_socks5_heading_on" translatable="true">Proxy SOCKS5 este activ</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d configurație WireGuard activă</item>
         <item quantity="few">%1$d configurații WireGuard active</item>
@@ -1392,18 +1388,10 @@
     <string name="socks5_auth_none" translatable="true">Fără autentificare</string>
     <string name="socks5_auth_user" translatable="true">Nume utilizator: %1$s</string>
     <string name="socks5_options_title" translatable="true">Opțiuni</string>
-    <string name="socks5_apps_desc" translatable="true">Numai aplicațiile alese folosesc SOCKS5. Aplicațiile direcționate deja printr-o configurație WireGuard sunt excluse.</string>
     <string name="socks5_forwarder_title" translatable="true">Aplicația expeditoare</string>
-    <string name="socks5_forwarder_desc" translatable="true">Aplicația care rulează serverul SOCKS5 pe acest dispozitiv. Traficul său propriu nu e trimis înapoi la SOCKS5.</string>
-    <string name="socks5_forwarder_value" translatable="true">Aplicația expeditoare: %1$s</string>
-    <string name="socks5_unsaved" translatable="true">Schimbări nesalvate</string>
     <string name="socks5_revert" translatable="true">Undo</string>
-    <string name="socks5_saved_toast" translatable="true">Setări SOCKS5 salvate</string>
     <string name="socks5_discard_title" translatable="true">Renunți la schimbările nesalvate?</string>
-    <string name="socks5_discard" translatable="true">Renunță</string>
-    <string name="socks5_simple_desc" translatable="true">Toate aplicațiile folosesc SOCKS5, cu excepția celor direcționate printr-o configurație WireGuard.</string>
     <string name="socks5_all_apps_label" translatable="true">Toate aplicațiile</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard direcționează toate aplicațiile (modul Simplu sau o configurație pentru toate aplicațiile). Oprește asta înainte de a trimite toate aplicațiile prin SOCKS5.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 direcționează toate aplicațiile. Mai întâi comută SOCKS5 la Avansat.</string>
     <string name="socks5_uptime" translatable="true">%1$s · up %2$s</string>
     <string name="socks5_lockdown_loopback" translatable="true">Întotdeauna activ când blocarea conexiunilor fără VPN este activă: Android blochează aplicațiile din afara VPN, așa că traficul aplicației de redirecționare trece prin Rethink. <u>Vezi setările VPN</u>.</string>

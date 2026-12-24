@@ -1194,10 +1194,6 @@
     <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
     <string name="proxy_app_routed_via" translatable="true">Routé par %1$s</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s est déjà routé via %2$s. Supprimez-le d\'abord.</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s ·%3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Aucune application sélectionnée. SOCKS5 n\'achemine que les applications que vous choisissez.</string>
-    <string name="socks5_enable_cd" translatable="true">Utiliser le proxy SOCKS5</string>
-    <string name="settings_socks5_heading_on" translatable="true">Proxy SOCKS5 activé</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d configuration WireGuard active</item>
         <item quantity="many">%1$d configurations WireGuard actives</item>
@@ -1207,9 +1203,6 @@
     <string name="socks5_auth_none" translatable="true">Pas d\'authentification</string>
     <string name="socks5_auth_user" translatable="true">Nom d\'utilisateur : %1$s</string>
     <string name="socks5_options_title" translatable="true">Options</string>
-    <string name="socks5_apps_desc" translatable="true">Seules les applications que vous choisissez utilisent SOCKS5. Les applications déjà acheminées via une configuration WireGuard sont grisées.</string>
-    <string name="socks5_forwarder_desc" translatable="true">L\'application qui exécute le serveur SOCKS5 sur cet appareil. Son propre trafic n\'est jamais renvoyé dans SOCKS5.</string>
-    <string name="socks5_unsaved" translatable="true">Modifications non-enregistrées</string>
     <string name="socks5_revert" translatable="true">Revenir</string>
     <string name="odoh_empty_state_title" translatable="true">Pas de points de terminaison ODoH</string>
     <string name="odoh_empty_state_desc" translatable="true">Ajoutez un point de terminaison Oblivious DNS-over-HTTPS pour commencer.</string>

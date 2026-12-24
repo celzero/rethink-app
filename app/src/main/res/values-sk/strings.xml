@@ -304,26 +304,14 @@
     <string name="proxy_app_routed_via" translatable="true">Smerované cez %1$s</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s je už smerovaný cez %2$s. Najprv to odstráňte tam.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Aplikácie (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Žiadne aplikácie nie sú vybrané. SOCKS5 presmeruje len aplikácie, ktoré vyberiete.</string>
-    <string name="socks5_enable_cd" translatable="true">Použi SOCKS5 proxy</string>
-    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 proxy je zqpnuté</string>
     <string name="socks5_server_title" translatable="true">Server</string>
     <string name="socks5_auth_title" translatable="true">Autentifikácia (voliteľné)</string>
     <string name="socks5_auth_none" translatable="true">Žiadne overovanie</string>
     <string name="socks5_auth_user" translatable="true">Používateľské meno: %1$s</string>
     <string name="socks5_options_title" translatable="true">Nastavenia</string>
-    <string name="socks5_apps_desc" translatable="true">SOCKS5 využívajú iba aplikácie, ktoré si vyberiete. Aplikácie, ktoré sú už smerované cez konfiguráciu WireGuard, sú zobrazené sivou farbou.</string>
     <string name="socks5_forwarder_title" translatable="true">Aplikácia pre špeditérov</string>
-    <string name="socks5_forwarder_desc" translatable="true">Aplikácia, ktorá na tomto zariadení prevádzkuje server SOCKS5. Jej vlastná prevádzka sa nikdy neposiela späť do SOCKS5.</string>
-    <string name="socks5_forwarder_value" translatable="true">Aplikácia na preposielanie: %1$s</string>
-    <string name="socks5_unsaved" translatable="true">Neuložené zmeny</string>
     <string name="socks5_revert" translatable="true">Vrátiť</string>
-    <string name="socks5_saved_toast" translatable="true">Nastavenia SOCKS5 boli uložené</string>
     <string name="socks5_discard_title" translatable="true">Zahodiť neuložené zmeny?</string>
-    <string name="socks5_discard" translatable="true">Odhodiť</string>
-    <string name="socks5_simple_desc" translatable="true">Všetky aplikácie používajú SOCKS5, s výnimkou aplikácií smerovaných cez konfiguráciu WireGuard.</string>
     <string name="socks5_all_apps_label" translatable="true">Všetky aplikácie</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard smeruje všetky aplikácie (v jednoduchom mőde, alebo v nastaveniach pre všetky aplikácie). Najprv vypnite tento mód, nech všetky aplikácie smerujű cez SOCKS5.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 smeruje všetky aplikácie.\nNajprv prepnite SOCKS5 na Pokročilý.</string>
 </resources>

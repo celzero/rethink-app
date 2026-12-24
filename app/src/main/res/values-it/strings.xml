@@ -1043,8 +1043,6 @@
     <string name="lbl_enable" translatable="true">Attiva</string>
     <string name="lbl_app_rules" translatable="true">Regole app</string>
     <string name="lbl_unselect_all" translatable="true">Deseleziona tutto</string>
-    <string name="socks5_enable_cd" translatable="true">Utilizzare il proxy SOCKS5</string>
-    <string name="settings_socks5_heading_on" translatable="true">Il proxy SOCKS5 è acceso</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="many">%1$d Le configurazioni WireGuard sono accese</item>
         <item quantity="other">%1$d Le configurazioni WireGuard sono accese</item>
@@ -1055,6 +1053,5 @@
     <string name="restore_defaults_dialog_message" translatable="true">Tutte le impostazioni di questa schermata verranno ripristinate ai valori predefiniti. Questa azione non può essere annullata.</string>
     <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
     <string name="settings_socks5_apps_btn" translatable="true">App (%1$s)</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Nessuna applicazione selezionata. SOCKS5 instrada solo le app che scegli.</string>
     <string name="socks5_server_title" translatable="true">Server</string>
 </resources>

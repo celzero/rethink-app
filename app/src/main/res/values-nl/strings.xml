@@ -1117,10 +1117,6 @@
     <string name="proxy_app_routed_via" translatable="true">Via %1$s gerouteerd</string>
     <string name="proxy_app_owned_by_other_toast" translatable="true">%1$s is al gerouteerd via %2$s. Verwijder het daar eerst.</string>
     <string name="settings_socks5_apps_btn" translatable="true">Apps (%1$s)</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">Geen apps geselecteerd. SOCKS5 routeert alleen de apps die u kiest.</string>
-    <string name="socks5_enable_cd" translatable="true">Gebruik SOCKS5-proxy</string>
-    <string name="settings_socks5_heading_on" translatable="true">SOCKS5-proxy staat aan</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d WireGuard-configuratie staat aan</item>
         <item quantity="other">%1$d WireGuard-configuraties staan aan</item>
@@ -1130,18 +1126,10 @@
     <string name="socks5_auth_none" translatable="true">Geen authenticatie</string>
     <string name="socks5_auth_user" translatable="true">Gebruikersnaam: %1$s</string>
     <string name="socks5_options_title" translatable="true">Opties</string>
-    <string name="socks5_apps_desc" translatable="true">Alleen de apps die u kiest gebruiken SOCKS5. Apps die al gerouteerd worden via een WireGuard-configuratie zijn grijs gemaakt.</string>
     <string name="socks5_forwarder_title" translatable="true">Forwarder-app</string>
-    <string name="socks5_forwarder_desc" translatable="true">De app die de SOCKS5-server op dit apparaat uitvoert. Het eigen verkeer wordt nooit teruggestuurd naar SOCKS5.</string>
-    <string name="socks5_forwarder_value" translatable="true">Forwarder-app: %1$s</string>
-    <string name="socks5_unsaved" translatable="true">Niet-opgeslagen wijzigingen</string>
     <string name="socks5_revert" translatable="true">Ongedaan maken</string>
-    <string name="socks5_saved_toast" translatable="true">SOCKS5-instellingen opgeslagen</string>
     <string name="socks5_discard_title" translatable="true">Niet-opgeslagen wijzigingen weggooien?</string>
-    <string name="socks5_discard" translatable="true">Weggooien</string>
-    <string name="socks5_simple_desc" translatable="true">Alle apps gebruiken SOCKS5 behalve apps die gerouteerd worden via een WireGuard-configuratie.</string>
     <string name="socks5_all_apps_label" translatable="true">Alle apps</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard routeert alle apps (Eenvoudige modus of een configuratie die is ingesteld voor alle apps). Schakel dat eerst uit om alle apps via SOCKS5 te versturen.</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 routeert alle apps. Schakel SOCKS5 eerst om naar Geavanceerd.</string>
     <string name="socks5_uptime" translatable="true">%1$s · up %2$s</string>
     <string name="socks5_lockdown_loopback" translatable="true">Altijd aan wanneer Android\'s \"Blokkeer verbindingen zonder VPN\" aan staat: Android blokkeert apps buiden de VPN zodat het appverkeer van de forwarder door Rethink verloopt. <u>Zie ook VPN instellingen</u>.</string>

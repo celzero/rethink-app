@@ -1350,10 +1350,7 @@
     <string name="conn_id_logs_empty" translatable="true">이 연결의 로그가 없습니다</string>
     <string name="wg_automation_tasker_managed" translatable="true">외부 앱(Tasker 등)에서 관리됩니다. 이 구성의 앱 내 자동화는 비활성화되었습니다.</string>
     <string name="lbl_wireguard_socks5" translatable="true">WireGuard 및 SOCKS5</string>
-    <string name="settings_socks5_status" translatable="true">%1$s:%2$s · %3$s</string>
     <string name="settings_socks5_apps_btn" translatable="true">앱 (%1$s)</string>
-    <string name="socks5_enable_cd" translatable="true">SOCKS5 프록시 사용</string>
-    <string name="settings_socks5_heading_on" translatable="true">SOCKS5 프록시 켜짐</string>
     <plurals name="settings_wireguard_heading_on">
         <item quantity="one">%1$d WireGuard config is on</item>
         <item quantity="other">WireGuard 구성 %1$d개 켜짐</item>
@@ -1363,22 +1360,13 @@
     <string name="socks5_auth_none" translatable="true">인증 없음</string>
     <string name="socks5_auth_user" translatable="true">사용자 이름: %1$s</string>
     <string name="socks5_options_title" translatable="true">설정</string>
-    <string name="socks5_apps_desc" translatable="true">선택한 앱만 SOCKS5를 사용합니다. 이미 WireGuard 구성으로 라우팅한 앱은 회색으로 표시합니다.</string>
     <string name="socks5_discard_title" translatable="true">저장하지 않은 변경 사항을 버리시겠습니까?</string>
-    <string name="socks5_discard" translatable="true">버리기</string>
     <string name="socks5_all_apps_label" translatable="true">모든 앱</string>
-    <string name="socks5_simple_desc" translatable="true">WireGuard 구성으로 라우팅한 앱을 제외하고, 모든 앱이 SOCKS5를 사용합니다.</string>
     <string name="ada_insights_uploaded" description="Label for the total upload volume of a single app in the app info insights view." translatable="true">업로드</string>
     <string name="ada_insights_downloaded" description="Label for the total download volume of a single app in the app info insights view." translatable="true">다운로드</string>
-    <string name="settings_socks5_no_apps_hint" translatable="true">앱을 선택하지 않았습니다. SOCKS5는 사용자가 선택한 앱만 라우팅합니다.</string>
     <string name="socks5_forwarder_title" translatable="true">포워더 앱</string>
-    <string name="socks5_unsaved" translatable="true">저장하지 않은 변경 사항</string>
     <string name="socks5_revert" translatable="true">되돌리기</string>
-    <string name="socks5_saved_toast" translatable="true">SOCKS5 설정을 저장했습니다</string>
     <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5가 모든 앱을 라우팅합니다. 먼저 SOCKS5를 고급 모드로 전환하세요.</string>
-    <string name="socks5_forwarder_value" translatable="true">포워더 앱: %1$s</string>
-    <string name="socks5_forwarder_desc" translatable="true">이 기기에서 SOCKS5 서버를 구동하는 앱입니다. 해당 앱의 자체 트래픽은 다시 SOCKS5로 돌아가지 않습니다.</string>
-    <string name="socks5_all_apps_wg_conflict" translatable="true">WireGuard가 모든 앱을 라우팅합니다(간단 모드 또는 구성에서 모든 앱으로 설정됨). 모든 앱 트래픽을 SOCKS5로 전송하려면 먼저 해당 설정을 끄세요.</string>
     <string name="dc_use_sys_dns_captive_heading" translatable="true">캡티브 포털에서 시스템 DNS 사용</string>
     <string name="dc_use_sys_dns_captive_desc" translatable="true">캡티브 포털 로그인이 끝나기 전까지는 도메인 리졸빙에 시스템 DNS를 사용합니다.</string>
     <string name="bsac_universal_rule_hint" translatable="true">이 도메인이나 IP에 전역 규칙이 존재합니다.</string>
