@@ -42,6 +42,7 @@ import com.google.common.collect.Multimap
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -448,8 +449,9 @@ object RethinkBlocklistManager : KoinComponent {
             return
         }
 
+        var needsRdnsReload = false
+        var stampToApply: String? = null
         val ran = BackupHelper.runWithBlocklistWriteExclusion {
-            pendingLocalBlocklistReconcile = false
             val stamp = persistentState.localBlocklistStamp
             if (stamp.isNotEmpty()) {
                 val tags =
@@ -495,9 +497,9 @@ object RethinkBlocklistManager : KoinComponent {
                         persistentState.localBlocklistStamp = computedStamp
                         persistentState.numberOfLocalBlocklists = dbTags.size
                         if (reloadRdns) {
-                            VpnController.setRDNS()
+                            needsRdnsReload = true
                         } else {
-                            rdns.stamp = computedStamp
+                            stampToApply = computedStamp
                         }
                     }
                 }
@@ -506,6 +508,47 @@ object RethinkBlocklistManager : KoinComponent {
         if (ran == null) {
             pendingLocalBlocklistReconcile = true
             Logger.w(LOG_TAG_DNS, "reconcileLocalBlocklistState: deferred because restore is active or awaiting restart")
+            return
+        }
+
+        // Apply the computed stamp or reload RDNS strictly outside
+        // BackupHelper.runWithBlocklistWriteExclusion so GoVpnAdapter.setRDNSLocal() ->
+        // replayPendingLocalBlocklistReconciliation() cannot re-enter the non-reentrant
+        // blocklistDbMutex and deadlock. Clear pendingLocalBlocklistReconcile only after
+        // the apply succeeds; re-mark it pending if apply throws so the next reload retries.
+        val appliedStamp = stampToApply
+        if (needsRdnsReload) {
+            try {
+                VpnController.setRDNS()
+                pendingLocalBlocklistReconcile = false
+            } catch (e: CancellationException) {
+                pendingLocalBlocklistReconcile = true
+                throw e
+            } catch (e: Exception) {
+                pendingLocalBlocklistReconcile = true
+                Logger.e(
+                    LOG_TAG_DNS,
+                    "reconcileLocalBlocklistState: failed to reload RDNS after computing stamp: ${e.message}",
+                    e
+                )
+            }
+        } else if (appliedStamp != null) {
+            try {
+                rdns.stamp = appliedStamp
+                pendingLocalBlocklistReconcile = false
+            } catch (e: CancellationException) {
+                pendingLocalBlocklistReconcile = true
+                throw e
+            } catch (e: Exception) {
+                pendingLocalBlocklistReconcile = true
+                Logger.e(
+                    LOG_TAG_DNS,
+                    "reconcileLocalBlocklistState: failed to apply computed stamp to LOCAL RDNS: ${e.message}",
+                    e
+                )
+            }
+        } else {
+            pendingLocalBlocklistReconcile = false
         }
     }
 

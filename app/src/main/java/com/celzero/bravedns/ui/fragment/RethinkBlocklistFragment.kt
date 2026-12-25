@@ -197,7 +197,7 @@ class RethinkBlocklistFragment :
     private fun initObservers() {
         appDownloadManager.observeWorkManager(viewLifecycleOwner)
 
-        appDownloadManager.downloadState.observe(viewLifecycleOwner) {
+        appDownloadManager.getDownloadState(downloadType()).observe(viewLifecycleOwner) {
             handleDownloadState(it)
         }
 
@@ -245,12 +245,7 @@ class RethinkBlocklistFragment :
                 onDownloadSuccess(state.type)
             }
             is AppDownloadManager.DownloadState.Error -> {
-                if (state.type.isLocal() != viewModel.isLocal()) {
-                    // A different blocklist type failed (e.g. startup local recovery while
-                    // editing remote tags). Clear the sticky state without popping an error dialog.
-                    appDownloadManager.resetDownloadState()
-                    return
-                }
+                if (state.type.isLocal() != viewModel.isLocal()) return
                 onDownloadFail(state.reason)
             }
         }
@@ -364,8 +359,8 @@ class RethinkBlocklistFragment :
         b.lbCancelDownloadBtn.onClick = {
             cancelDownload()
             // the screen is going away; clear the sticky terminal state the cancellation
-            // produces so no later screen re-delivers it as an error dialog
-            appDownloadManager.resetDownloadState()
+            // produces for this type so no later screen re-delivers it as an error dialog
+            appDownloadManager.resetDownloadState(downloadType())
             activity?.finish()
         }
 
@@ -427,7 +422,8 @@ class RethinkBlocklistFragment :
     }
 
     private fun maybeResetStaleTerminalDownloadState() {
-        val state = appDownloadManager.downloadState.value ?: return
+        val type = downloadType()
+        val state = appDownloadManager.getDownloadState(type).value ?: return
         if (
             state !is AppDownloadManager.DownloadState.Error &&
                 state !is AppDownloadManager.DownloadState.Success
@@ -435,17 +431,10 @@ class RethinkBlocklistFragment :
             return
         }
 
-        // only clear when no download work is actually active; otherwise the live
-        // observers will re-drive the UI from the real worker states anyway
-        val ctx = requireContext()
-        val active =
-            WorkScheduler.isWorkScheduled(ctx, DOWNLOAD_TAG) ||
-                WorkScheduler.isWorkScheduled(ctx, FILE_TAG) ||
-                WorkScheduler.isWorkScheduled(ctx, CUSTOM_DOWNLOAD) ||
-                WorkScheduler.isWorkScheduled(ctx, RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER)
-
-        if (!active) {
-            appDownloadManager.resetDownloadState()
+        // only clear when no download work for this type is actually active; otherwise the
+        // live observers will re-drive the UI from the real worker states anyway
+        if (!appDownloadManager.isDownloadWorkActive(type)) {
+            appDownloadManager.resetDownloadState(type)
         }
     }
 
@@ -734,25 +723,20 @@ class RethinkBlocklistFragment :
         val custom = persistentState.useCustomDownloadManager
         b.prompt = BlocklistPrompt(getString(R.string.download_update_dialog_failure_title), getString(R.string.download_update_dialog_failure_message) + "\n\n" + reason,
             getString(R.string.retry), {
-                appDownloadManager.resetDownloadState()
+                appDownloadManager.resetDownloadState(downloadType())
                 downloadBlocklist(viewModel.getType())
-            }, getString(R.string.lbl_cancel), { appDownloadManager.resetDownloadState() },
+            }, getString(R.string.lbl_cancel), { appDownloadManager.resetDownloadState(downloadType()) },
             getString(if (custom) R.string.download_switch_to_system else R.string.settings_custom_downloader_heading), {
                 appDownloadManager.cancelDownload(type = downloadType())
                 persistentState.useCustomDownloadManager = !custom
-                appDownloadManager.resetDownloadState()
+                appDownloadManager.resetDownloadState(downloadType())
                 downloadBlocklist(viewModel.getType())
             })
     }
 
     private fun onDownloadSuccess(completedType: RethinkBlocklistManager.DownloadType) {
         val (type, remoteName, remoteUrl) = readBlocklistArgs()
-        if (completedType.isLocal() != type.isLocal()) {
-            // A different blocklist type completed (e.g. startup local recovery while
-            // editing remote tags). Clear the sticky state without discarding unsaved edits.
-            appDownloadManager.resetDownloadState()
-            return
-        }
+        if (completedType.isLocal() != type.isLocal()) return
         // update ui for download success
         b.lbDownloadProgress.visible = false
         b.lbDownloadProgressRemote.visible = false
@@ -764,7 +748,7 @@ class RethinkBlocklistFragment :
             }
             uiCtx {
                 viewModel.reconfigure(type, remoteName, remoteUrl)
-                appDownloadManager.resetDownloadState()
+                appDownloadManager.resetDownloadState(downloadType())
                 // hasBlocklist() is triggered by resetDownloadState -> Idle
                 selectTab(false)
                 showToastUiCentered(

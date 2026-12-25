@@ -23,6 +23,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.work.BackoffPolicy
 import androidx.work.Data
@@ -76,11 +77,29 @@ class AppDownloadManager(
         data class Error(val reason: String, val type: DownloadType) : DownloadState
     }
 
-    val downloadState: MutableLiveData<DownloadState> = MutableLiveData(DownloadState.Idle)
+    private val localDownloadState: MutableLiveData<DownloadState> =
+        MutableLiveData(DownloadState.Idle)
+    private val remoteDownloadState: MutableLiveData<DownloadState> =
+        MutableLiveData(DownloadState.Idle)
 
-    fun resetDownloadState() {
-        downloadState.postValue(DownloadState.Idle)
-        persistentState.lastDownloadFailureReason = ""
+    /** Returns the isolated sticky [LiveData] stream for the requested [DownloadType]. */
+    fun getDownloadState(type: DownloadType): LiveData<DownloadState> = stateLiveData(type)
+
+    private fun stateLiveData(type: DownloadType): MutableLiveData<DownloadState> {
+        return if (type.isLocal()) localDownloadState else remoteDownloadState
+    }
+
+    /**
+     * Resets only [type]'s download state to [DownloadState.Idle]. Preserves the shared
+     * [PersistentState.lastDownloadFailureReason] while the sibling download stream is
+     * still displaying an [DownloadState.Error].
+     */
+    fun resetDownloadState(type: DownloadType) {
+        stateLiveData(type).postValue(DownloadState.Idle)
+        val siblingType = if (type.isLocal()) DownloadType.REMOTE else DownloadType.LOCAL
+        if (stateLiveData(siblingType).value !is DownloadState.Error) {
+            persistentState.lastDownloadFailureReason = ""
+        }
     }
 
 
@@ -97,18 +116,18 @@ class AppDownloadManager(
     }
 
     /**
-     * The sticky [downloadState] can be left in an in progress state (Starting/Downloading/
+     * A sticky per-type [LiveData] can be left in an in-progress state (Starting/Downloading/
      * Processing) when the download finished while no screen observing [observeWorkManager]
      * was alive eg, the download was started from LocalBlocklistsBottomSheet, whose own
      * observers prune the finished WorkInfos. The terminal (Success/Error) transition is
      * then lost forever and every later screen misreads the stale value as "download in
-     * progress". Reconcile: if the sticky state claims a download is in flight but no
-     * download work actually is, reset to Idle.
+     * progress". Reconcile: if [type]'s sticky state claims a download is in flight but no
+     * download work for [type] actually is, reset only [type] to Idle.
      *
      * Blocking WorkManager queries: must not be called on the main thread.
      */
     fun reconcileStaleInFlightDownloadState(type: DownloadType) {
-        val state = downloadState.value ?: return
+        val state = stateLiveData(type).value ?: return
         val stateType =
             when (state) {
                 is DownloadState.Starting -> state.type
@@ -116,13 +135,13 @@ class AppDownloadManager(
                 is DownloadState.Processing -> state.type
                 else -> return
             }
-        if (isDownloadWorkActive(stateType)) return
+        if (stateType != type || isDownloadWorkActive(stateType)) return
 
         Logger.i(
             LOG_TAG_DOWNLOAD,
-            "reconciling stale in-flight download state: $state, no download work active for ${stateType.name} (requested: ${type.name})"
+            "reconciling stale in-flight download state: $state, no download work active for ${stateType.name}"
         )
-        resetDownloadState()
+        resetDownloadState(type)
     }
 
     private fun mapWorkInfoToDownloadState(tag: String, workInfo: androidx.work.WorkInfo): DownloadState {
@@ -167,6 +186,12 @@ class AppDownloadManager(
     fun observeWorkManager(lifecycleOwner: androidx.lifecycle.LifecycleOwner) {
         val tags = listOf(DOWNLOAD_TAG, FILE_TAG, LocalBlocklistCoordinator.CUSTOM_DOWNLOAD, RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER)
         tags.forEach { tag ->
+            val tagType = if (tag == RemoteBlocklistCoordinator.REMOTE_DOWNLOAD_WORKER) {
+                DownloadType.REMOTE
+            } else {
+                DownloadType.LOCAL
+            }
+            val targetState = stateLiveData(tagType)
             workManager.getWorkInfosByTagLiveData(tag).observe(lifecycleOwner) { workInfoList ->
                 // Finished WorkInfos linger in WorkManager until pruned; they must not
                 // shadow a newer attempt for the same tag (a stale FAILED entry would
@@ -179,9 +204,9 @@ class AppDownloadManager(
                 }
                 val workInfo = active ?: workInfoList?.lastOrNull() ?: return@observe
                 val newState = mapWorkInfoToDownloadState(tag, workInfo)
-                val currentState = downloadState.value
+                val currentState = targetState.value
                 if (shouldUpdateState(currentState, newState)) {
-                    downloadState.postValue(newState)
+                    targetState.postValue(newState)
                     if (newState is DownloadState.Error || newState is DownloadState.Success) {
                         // Drop finished entries (incl. stale ones) so terminal states
                         // cannot be re-delivered as duplicate/spurious dialogs later.
@@ -206,8 +231,11 @@ class AppDownloadManager(
         if (current == null) return true
         val currentType = downloadTypeOf(current)
         val nextType = downloadTypeOf(next)
-        if (currentType != null && nextType != null && currentType != nextType) return true
-        // Terminal states are final: a later WorkManager tag callback (e.g. a finished
+        // Each DownloadType has an isolated LiveData stream; reject cross-type updates
+        // defensively so one type can never bypass the other's terminal-state finality.
+        if (currentType != null && nextType != null && currentType != nextType) return false
+        // Terminal states are final within their DownloadType stream until explicitly reset
+        // or a new download starts: a later WorkManager tag callback (e.g. a finished
         // WorkInfo observed before pruneWork() takes effect) must not flip Success ->
         // Error or Error -> Success, which would trigger the wrong dialog or toast.
         // Reject any transition out of a terminal state before evaluating next.
@@ -397,7 +425,7 @@ class AppDownloadManager(
         // local blocklist available only in fdroid and website version
         if ((!Utilities.isWebsiteFlavour() && !Utilities.isFdroidFlavour()) || Utilities.isTvFlavour()) {
             val msg = context.getString(R.string.download_err_flavor_not_supported)
-            downloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
+            localDownloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
             return DownloadManagerStatus.FAILURE
         }
 
@@ -416,7 +444,7 @@ class AppDownloadManager(
                 LOG_TAG_DNS,
                 "local blocklist update check is null, ts: $currentTs, app version: ${persistentState.appVersion}"
             )
-            downloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
+            localDownloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
             return DownloadManagerStatus.FAILURE
         }
 
@@ -424,7 +452,7 @@ class AppDownloadManager(
         if (updatableTs == INIT_TIME_MS) {
             val msg = context.getString(R.string.download_err_internal)
             Logger.w(LOG_TAG_DNS, "local blocklist: updatableTs is (0), aborting download")
-            downloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
+            localDownloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
             return DownloadManagerStatus.FAILURE
         }
 
@@ -436,7 +464,7 @@ class AppDownloadManager(
                 LOG_TAG_DNS,
                 "local blocklist update not required, current ts: $currentTs, updatable ts: $updatableTs"
             )
-            downloadState.postValue(DownloadState.Idle)
+            localDownloadState.postValue(DownloadState.Idle)
             return DownloadManagerStatus.NOT_REQUIRED
         } else {
             // no-op
@@ -445,7 +473,7 @@ class AppDownloadManager(
         // A download is about to start; publish the Starting state only now (posting it
         // earlier would make the Idle transitions above get rejected by shouldUpdateState,
         // leaving the UI stuck on "Starting").
-        downloadState.postValue(DownloadState.Starting(DownloadType.LOCAL))
+        localDownloadState.postValue(DownloadState.Starting(DownloadType.LOCAL))
         if (forceInApp || persistentState.useCustomDownloadManager) {
             if (forceInApp) {
                 Logger.i(
@@ -507,7 +535,7 @@ class AppDownloadManager(
             Logger.w(LOG_TAG_DNS, "partial local blocklist enqueue; cancelling orphans")
             cancelAndroidDownloadManagerDownloads(enqueued)
             val msg = context.getString(R.string.download_err_system_manager)
-            downloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
+            localDownloadState.postValue(DownloadState.Error(msg, DownloadType.LOCAL))
             persistentState.lastDownloadFailureReason = msg
             return DownloadManagerStatus.FAILURE
         }
@@ -538,7 +566,7 @@ class AppDownloadManager(
         if (response == null) {
             val msg = context.getString(R.string.download_err_network)
             Logger.w(LOG_TAG_DNS, "remote blocklist update check is null")
-            downloadState.postValue(DownloadState.Error(msg, DownloadType.REMOTE))
+            remoteDownloadState.postValue(DownloadState.Error(msg, DownloadType.REMOTE))
             downloadRequired.postValue(DownloadManagerStatus.FAILURE)
             return false
         }
@@ -549,7 +577,7 @@ class AppDownloadManager(
         if (updatableTs == INIT_TIME_MS) {
             val msg = context.getString(R.string.download_err_internal)
             Logger.w(LOG_TAG_DNS, "remote blocklist: updatableTs is (0), aborting download")
-            downloadState.postValue(DownloadState.Error(msg, DownloadType.REMOTE))
+            remoteDownloadState.postValue(DownloadState.Error(msg, DownloadType.REMOTE))
             return false
         }
 
@@ -558,7 +586,7 @@ class AppDownloadManager(
                 LOG_TAG_DNS,
                 "remote blocklist update not required, current ts: $currentTs, updatable ts: $updatableTs"
             )
-            downloadState.postValue(DownloadState.Idle)
+            remoteDownloadState.postValue(DownloadState.Idle)
             return false
         } else {
             // no-op
@@ -567,7 +595,7 @@ class AppDownloadManager(
         // A download is about to start; publish the Starting state only now (posting it
         // earlier would make the Idle transition above get rejected by shouldUpdateState,
         // leaving the UI stuck on "Starting").
-        downloadState.postValue(DownloadState.Starting(DownloadType.REMOTE))
+        remoteDownloadState.postValue(DownloadState.Starting(DownloadType.REMOTE))
         return initiateRemoteBlocklistDownload(updatableTs)
     }
 

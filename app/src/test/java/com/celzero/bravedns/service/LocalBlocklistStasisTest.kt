@@ -281,7 +281,7 @@ class LocalBlocklistStasisTest {
         val status = manager.downloadLocalBlocklist(1700000000000L, isRedownload = false)
 
         assertEquals(AppDownloadManager.DownloadManagerStatus.FAILURE, status)
-        assertTrue(manager.downloadState.value is AppDownloadManager.DownloadState.Error)
+        assertTrue(manager.getDownloadState(DownloadType.LOCAL).value is AppDownloadManager.DownloadState.Error)
     }
 
     @Test
@@ -603,5 +603,134 @@ class LocalBlocklistStasisTest {
         assertFalse(RethinkBlocklistManager.pendingLocalBlocklistReconcile)
         assertEquals(listOf(2, 3), currentDbTags)
         verify(exactly = 1) { persistentState.numberOfLocalBlocklists = 2 }
+    }
+
+    @Test
+    fun `RethinkBlocklistManager reconcileLocalBlocklistState releases mutex before setRDNS reload`() = runBlocking {
+        mockkObject(VpnController)
+        mockkObject(RethinkBlocklistManager)
+
+        var storedStamp = ""
+        var setRdnsCalls = 0
+        val localRdns = mockk<RDNS>(relaxed = true)
+        every { persistentState.localBlocklistStamp } answers { storedStamp }
+        every { persistentState.localBlocklistStamp = any() } answers { storedStamp = firstArg() }
+        every {
+            localRdns.flagsToStamp("2,3", com.celzero.firestack.backend.Backend.EB32)
+        } returns "1:computed"
+        every { localRdns.stampToFlags("1:computed") } returns "2,3"
+        coEvery { VpnController.getRDNS(LOCAL) } returns localRdns
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } returns listOf(2, 3)
+        coEvery { VpnController.setRDNS() } coAnswers {
+            setRdnsCalls++
+            if (setRdnsCalls == 2) {
+                // Simulate GoVpnAdapter.setRDNSLocal() re-entering reconciliation during reload;
+                // this would deadlock if blocklistDbMutex were still held.
+                RethinkBlocklistManager.reconcileLocalBlocklistState(
+                    persistentState,
+                    reloadRdns = false,
+                    localRdns = localRdns
+                )
+            }
+        }
+
+        kotlinx.coroutines.withTimeout(2_000L) {
+            RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState, reloadRdns = true)
+        }
+
+        assertEquals(2, setRdnsCalls)
+        assertEquals("1:computed", storedStamp)
+        assertFalse(RethinkBlocklistManager.pendingLocalBlocklistReconcile)
+    }
+
+    @Test
+    fun `RethinkBlocklistManager reconcileLocalBlocklistState retains pending flag on stamp apply failure`() = runBlocking {
+        mockkObject(RethinkBlocklistManager)
+
+        var storedStamp = ""
+        val localRdns = mockk<RDNS>(relaxed = true)
+        every { persistentState.localBlocklistStamp } answers { storedStamp }
+        every { persistentState.localBlocklistStamp = any() } answers { storedStamp = firstArg() }
+        every {
+            localRdns.flagsToStamp("2,3", com.celzero.firestack.backend.Backend.EB32)
+        } returns "1:computed"
+        every { localRdns.stampToFlags("1:computed") } returns "2,3"
+        every { localRdns.stamp = any() } throws RuntimeException("boom")
+        coEvery { RethinkBlocklistManager.getSelectedFileTagsLocal() } returns listOf(2, 3)
+
+        try {
+            RethinkBlocklistManager.reconcileLocalBlocklistState(
+                persistentState,
+                reloadRdns = false,
+                localRdns = localRdns
+            )
+            assertTrue(RethinkBlocklistManager.pendingLocalBlocklistReconcile)
+
+            // Retry with a healthy RDNS clears the pending flag.
+            every { localRdns.stamp = any() } just Runs
+            RethinkBlocklistManager.replayPendingLocalBlocklistReconciliation(
+                persistentState,
+                localRdns
+            )
+            assertFalse(RethinkBlocklistManager.pendingLocalBlocklistReconcile)
+        } finally {
+            every { localRdns.stamp = any() } just Runs
+            RethinkBlocklistManager.replayPendingLocalBlocklistReconciliation(
+                persistentState,
+                localRdns
+            )
+        }
+    }
+
+    @Test
+    fun `AppDownloadManager isolates LOCAL and REMOTE download states and preserves sibling error reason`() = runBlocking {
+        mockkObject(Utilities)
+        every { Utilities.isWebsiteFlavour() } returns true
+        every { Utilities.isFdroidFlavour() } returns false
+        every { Utilities.isPlayStoreFlavour() } returns false
+        every { Utilities.isTvFlavour() } returns false
+
+        var failureReason = "local fail"
+        every { persistentState.lastDownloadFailureReason } answers { failureReason }
+        every { persistentState.lastDownloadFailureReason = any() } answers {
+            failureReason = firstArg()
+        }
+        every { persistentState.appVersion } returns 100
+        every { persistentState.routeRethinkInRethink } returns false
+
+        mockkObject(BlocklistDownloadHelper.Companion)
+        val badResponse = BlocklistDownloadHelper.BlocklistUpdateServerResponse(
+            version = 1,
+            update = false,
+            timestamp = Constants.INIT_TIME_MS
+        )
+        coEvery {
+            BlocklistDownloadHelper.checkBlocklistUpdate(any(), 100, 0, false)
+        } returns badResponse
+        every { BlocklistDownloadHelper.getDownloadableTimestamp(badResponse) } returns Constants.INIT_TIME_MS
+
+        val spiedContext = spyk(context)
+        every { spiedContext.getString(R.string.download_err_internal) } returns "Internal error"
+
+        val manager = AppDownloadManager(spiedContext, persistentState)
+        assertEquals(
+            AppDownloadManager.DownloadManagerStatus.FAILURE,
+            manager.downloadLocalBlocklist(1700000000000L, isRedownload = false)
+        )
+        assertTrue(manager.getDownloadState(DownloadType.LOCAL).value is AppDownloadManager.DownloadState.Error)
+        assertEquals(AppDownloadManager.DownloadState.Idle, manager.getDownloadState(DownloadType.REMOTE).value)
+
+        // Resetting REMOTE must not clear LOCAL's Error state or the shared failure reason.
+        assertFalse(manager.downloadRemoteBlocklist(1700000000000L, isRedownload = false))
+        assertTrue(manager.getDownloadState(DownloadType.REMOTE).value is AppDownloadManager.DownloadState.Error)
+        manager.resetDownloadState(DownloadType.REMOTE)
+        assertEquals(AppDownloadManager.DownloadState.Idle, manager.getDownloadState(DownloadType.REMOTE).value)
+        assertTrue(manager.getDownloadState(DownloadType.LOCAL).value is AppDownloadManager.DownloadState.Error)
+        assertEquals("local fail", failureReason)
+
+        // Resetting LOCAL once REMOTE is Idle clears both LOCAL state and the failure reason.
+        manager.resetDownloadState(DownloadType.LOCAL)
+        assertEquals(AppDownloadManager.DownloadState.Idle, manager.getDownloadState(DownloadType.LOCAL).value)
+        assertEquals("", failureReason)
     }
 }

@@ -211,27 +211,24 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
         }
     }
 
-    // downloadState is a sticky, process-wide LiveData; Error/Success left
-    // over from an earlier screen must be reconciled, not re-delivered.
-    val downloadState by appDownloadManager.downloadState.observeAsState()
+    // Observe only REMOTE state so sibling local downloads cannot clobber or clear it.
+    val downloadState by appDownloadManager
+        .getDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
+        .observeAsState()
     LaunchedEffect(downloadState) {
         when (val s = downloadState) {
             is AppDownloadManager.DownloadState.Success -> {
-                if (s.type.isLocal()) {
-                    appDownloadManager.resetDownloadState()
-                } else {
+                if (!s.type.isLocal()) {
                     downloadError = null
                     updateNotice = context.getString(R.string.tv_rdns_updated)
-                    appDownloadManager.resetDownloadState()
+                    appDownloadManager.resetDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
                     refreshState()
                 }
             }
             is AppDownloadManager.DownloadState.Error -> {
-                if (s.type.isLocal()) {
-                    appDownloadManager.resetDownloadState()
-                } else {
+                if (!s.type.isLocal()) {
                     downloadError = s.reason
-                    appDownloadManager.resetDownloadState()
+                    appDownloadManager.resetDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
                     refreshState()
                 }
             }
@@ -496,7 +493,7 @@ fun RdnsPlusBlocklistScreen(navController: NavController? = null) {
                             onCancel = {
                                 suppressed = true
                                 RdnsPlusBlocklistStore.cancelDownload()
-                                appDownloadManager.resetDownloadState()
+                                appDownloadManager.resetDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
                                 refreshState()
                             },
                         )

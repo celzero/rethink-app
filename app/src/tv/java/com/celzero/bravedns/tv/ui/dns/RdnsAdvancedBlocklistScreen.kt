@@ -192,16 +192,16 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
     }
 
     var awaitingDownloadReload by remember { mutableStateOf(false) }
-    val downloadState by appDownloadManager.downloadState.observeAsState()
+    val downloadState by appDownloadManager
+        .getDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
+        .observeAsState()
     LaunchedEffect(downloadState) {
         when (val s = downloadState) {
             is AppDownloadManager.DownloadState.Success -> {
-                if (s.type.isLocal()) {
-                    appDownloadManager.resetDownloadState()
-                } else {
+                if (!s.type.isLocal()) {
                     downloadError = null
                     notice = context.getString(R.string.tv_rdns_updated)
-                    appDownloadManager.resetDownloadState()
+                    appDownloadManager.resetDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
                     val shouldReload = downloading || awaitingDownloadReload
                     downloading = false
                     awaitingDownloadReload = false
@@ -212,13 +212,11 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                 }
             }
             is AppDownloadManager.DownloadState.Error -> {
-                if (s.type.isLocal()) {
-                    appDownloadManager.resetDownloadState()
-                } else {
+                if (!s.type.isLocal()) {
                     downloadError = s.reason
                     downloading = false
                     awaitingDownloadReload = false
-                    appDownloadManager.resetDownloadState()
+                    appDownloadManager.resetDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
                     refreshDownloadFlags()
                 }
             }
@@ -573,7 +571,7 @@ fun RdnsAdvancedBlocklistScreen(navController: NavController? = null) {
                         onCancel = {
                             suppressed = true
                             RdnsPlusBlocklistStore.cancelDownload()
-                            appDownloadManager.resetDownloadState()
+                            appDownloadManager.resetDownloadState(RethinkBlocklistManager.DownloadType.REMOTE)
                             refreshDownloadFlags()
                         },
                     )
