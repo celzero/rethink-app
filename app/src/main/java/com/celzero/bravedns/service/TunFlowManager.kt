@@ -389,16 +389,25 @@ object TunFlowManager : KoinComponent {
         val connId = cid
 
         // TODO: handle multiple domains, for now, use the first domain
-        var domains = parseDomainsCsv(d)
-        if (domains.isEmpty()) {
-            // add probableDomains in case of empty domains, do this only when the log level is
-            // debug or below, and when in play-version.
-            val canAddProbableDomains = isPlayStoreFlavour() || Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
-                ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
-            if (canAddProbableDomains) {
-                domains = parseDomainsCsv(probableDomains)
+        // Keep resolved domains separate from probableDomains so speculative
+        // probableDomains never populate cm.query during firewall evaluation
+        // (prevents CWE-693 bypass of TunFirewallManager.dnsBypassed()).
+        val realDomains = parseDomainsCsv(d)
+        val probableDomainList =
+            if (realDomains.isEmpty()) {
+                // add probableDomains in case of empty domains only for logging,
+                // when the log level is debug or below, or in the play-version.
+                val canAddProbableDomains = isPlayStoreFlavour() || Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
+                    ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
+                if (canAddProbableDomains) {
+                    parseDomainsCsv(probableDomains)
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
             }
-        }
+        val domains = realDomains.ifEmpty { probableDomainList }
 
         // if `d` is blocked, then at least one of the real ips is unspecified
         val anyRealIpBlocked = !ips.none { isUnspecifiedIp(it.trim()) }
@@ -420,7 +429,7 @@ object TunFlowManager : KoinComponent {
                 protocol,
                 proxyDetails = "", // set later
                 blocklists.orEmpty(),
-                domains.firstOrNull(),
+                realDomains.firstOrNull(),
                 connId,
                 connType
             )
@@ -491,6 +500,11 @@ object TunFlowManager : KoinComponent {
             return persistAndConstructFlowResponse(ctx, null, Backend.Base, connId, uid)
         }
         processFirewallRequest(ctx, cm, d, anyRealIpBlocked, blocklists ?: "", isSplApp, rinr, isAlg)
+
+        // Restore probableDomain onto cm.query strictly for logging after firewall evaluation.
+        if (cm.query.isNullOrEmpty() && probableDomainList.isNotEmpty()) {
+            cm.query = probableDomainList.first()
+        }
 
         if (cm.isBlocked) {
             // return Ipn.Block, no need to check for other rules
