@@ -21,6 +21,8 @@ import android.net.ConnectivityManager
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.ConnTrackerMetaData
 import com.celzero.bravedns.net.manager.ConnectionTracer
+import com.celzero.bravedns.shadows.ShadowGoSeq
+import com.celzero.bravedns.shadows.ShadowMark
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.Logger
 import com.celzero.firestack.backend.Backend
@@ -48,7 +50,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [28], shadows = [ShadowGoSeq::class, ShadowMark::class])
 class TunFlowManagerTest : KoinTest {
 
     companion object {
