@@ -602,4 +602,90 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coVerify(exactly = 0) { VpnController.removeWireGuardProxy(1) }
         assertTrue(legacyFile.exists())
     }
+
+    @Test
+    fun `clearLegacyRestoreInstalledIds prevents empty-temp restore from binding to pre-existing same-ID file`() = runBlocking {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val preExistingFile = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+        WireguardManager.writeLegacyRestoreInstalledIds(setOf(3))
+
+        WireguardManager.clearLegacyRestoreInstalledIds()
+        assertFalse(WireguardManager.legacyRestoreInstalledIdsFile().exists())
+
+        val restoredEntry = WgConfigFiles(
+            id = 3,
+            name = "StaleProofRow",
+            configPath = preExistingFile.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(restoredEntry)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 1) { mockDb.disableConfig(3) }
+        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
+        coVerify(exactly = 0) { mockDb.deleteConfig(any()) }
+        assertTrue(preExistingFile.exists())
+    }
+
+    @Test
+    fun `deleteConfig removes id from legacy restore proof so empty-temp restore cannot bind to pre-existing file`() = runBlocking {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val file3 = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+        val file4 = File(wgDir, "wg4.conf").apply { writeText(sampleWgConfig) }
+        WireguardManager.writeLegacyRestoreInstalledIds(setOf(3, 4))
+
+        WireguardManager.deleteConfig(3)
+        assertEquals(setOf(4), WireguardManager.readLegacyRestoreInstalledIds())
+
+        // Recreate an unrelated pre-existing wg3.conf before a subsequent empty-temp restore.
+        file3.writeText(sampleWgConfig)
+        val entry3 = WgConfigFiles(
+            id = 3,
+            name = "ReusedId3",
+            configPath = file3.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        val entry4 = WgConfigFiles(
+            id = 4,
+            name = "StillProvenId4",
+            configPath = file4.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(entry3, entry4)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 1) { mockDb.disableConfig(3) }
+        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
+        coVerify(exactly = 0) { mockDb.disableConfig(4) }
+        coVerify(exactly = 0) { VpnController.removeWireGuardProxy(4) }
+        assertTrue(file3.exists())
+        assertTrue(file4.exists())
+    }
+
+    @Test
+    fun `performRestore clears stale legacy restore proof when temp dir and db are both empty`() = runBlocking {
+        WireguardManager.writeLegacyRestoreInstalledIds(setOf(3))
+        coEvery { mockDb.getWgConfigs() } returns emptyList()
+
+        WireguardManager.performRestore()
+
+        assertFalse(WireguardManager.legacyRestoreInstalledIdsFile().exists())
+    }
 }

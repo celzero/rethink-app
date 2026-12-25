@@ -956,6 +956,7 @@ object WireguardManager : KoinComponent {
             if (config != null) configs.remove(config)
             WgHopManager.handleWgDelete(id)
             wgHopMapDb.deleteBySrcOrHop(proxyId)
+            removeLegacyRestoreInstalledId(id)
         }
     }
 
@@ -964,6 +965,7 @@ object WireguardManager : KoinComponent {
         allIds.forEach { id ->
             deleteConfig(id)
         }
+        clearLegacyRestoreInstalledIds()
         wgHopMapDb.deleteAllWgMappings()
         appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
     }
@@ -1455,6 +1457,19 @@ object WireguardManager : KoinComponent {
         }
     }
 
+    internal fun clearLegacyRestoreInstalledIds() {
+        val marker = legacyRestoreInstalledIdsFile()
+        if (marker.exists()) {
+            marker.delete()
+        }
+    }
+
+    internal fun removeLegacyRestoreInstalledId(id: Int) {
+        val current = readLegacyRestoreInstalledIds()
+        if (id !in current) return
+        writeLegacyRestoreInstalledIds(current - id)
+    }
+
     @VisibleForTesting
     internal suspend fun performRestore() {
         try {
@@ -1473,6 +1488,7 @@ object WireguardManager : KoinComponent {
                 if (tempDir.exists() && !Utilities.deleteRecursive(tempDir)) {
                     tempDir.deleteRecursively()
                 }
+                clearLegacyRestoreInstalledIds()
                 Logger.i(LOG_TAG_PROXY, "performRestore: no temp files and no db entries, nothing to restore")
                 return
             }
