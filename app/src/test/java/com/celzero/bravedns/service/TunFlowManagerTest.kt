@@ -15,12 +15,22 @@
  */
 package com.celzero.bravedns.service
 
+import android.app.NotificationManager
+import android.content.Context
+import android.net.ConnectivityManager
+import com.celzero.bravedns.data.ConnTrackerMetaData
 import com.celzero.bravedns.util.InternetProtocol
+import com.celzero.bravedns.util.Logger
+import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.intra.Mark
 import io.mockk.clearMocks
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.slot
 import io.mockk.unmockkAll
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +53,9 @@ class TunFlowManagerTest : KoinTest {
         // TunFlowManager is a Kotlin object whose `by inject<>()` delegates are
         // resolved once and cached, so this mock must be shared across test instances.
         private val persistentState = mockk<PersistentState>(relaxed = true)
+        private val appConfig = mockk<AppConfig>(relaxed = true)
+        private val netLogTracker = mockk<NetLogTracker>(relaxed = true)
+        private val activityAggregator = mockk<LogActivityAggregator>(relaxed = true)
     }
 
     @Before
@@ -51,9 +64,12 @@ class TunFlowManagerTest : KoinTest {
         startKoin {
             modules(module {
                 single { persistentState }
+                single { appConfig }
+                single { netLogTracker }
+                single { activityAggregator }
             })
         }
-        clearMocks(persistentState)
+        clearMocks(persistentState, appConfig, netLogTracker, activityAggregator)
         every { persistentState.customLanIpMode } returns false
         every { persistentState.customLanDnsIpv4 } returns ""
         every { persistentState.customLanDnsIpv6 } returns ""
@@ -193,5 +209,76 @@ class TunFlowManagerTest : KoinTest {
             null,
             TunFlowManager.getConnTrackerMetaData("uncached-single-proxy-cid")
         )
+    }
+
+    @Test
+    fun `handleFlow keeps probableDomains out of cm query during firewall evaluation`() = runTest {
+        every { persistentState.goLoggerLevel } returns Logger.LoggerLevel.DEBUG.id
+        every { persistentState.routeRethinkInRethink } returns false
+        every { persistentState.getDisallowDnsBypass() } returns true
+
+        val mark = mockk<Mark>(relaxed = true)
+        var assignedPid = ""
+        every { mark.pidcsv = any() } answers { assignedPid = firstArg() }
+        TunFlowManager.setMarkFactoryForTest { mark }
+
+        val capturedParams = slot<TunFirewallManager.FirewallParameters>()
+        var queryDuringFirewall: String? = "UNSET"
+        mockkObject(TunFirewallManager)
+        coEvery { TunFirewallManager.firewall(capture(capturedParams)) } answers {
+            queryDuringFirewall = capturedParams.captured.connInfo.query
+            FirewallRuleset.RULE7
+        }
+
+        val loggedMeta = slot<ConnTrackerMetaData>()
+        every { netLogTracker.writeIpLog(capture(loggedMeta)) } returns Unit
+
+        val ctx = TunFlowManager.FlowContext(
+            connectivityManager = mockk<ConnectivityManager>(relaxed = true),
+            underlyingNetworks = null,
+            keyguardManager = null,
+            vpnAdapter = null,
+            connTracer = mockk<ConnectionTracer>(relaxed = true),
+            prevDns = emptySet(),
+            isPrimaryUser = true,
+            context = mockk<Context>(relaxed = true),
+            notificationManager = mockk<NotificationManager>(relaxed = true),
+            scope = this,
+            isLockdownEnabled = { false },
+            isAppPaused = { false },
+            accessibilityServiceFunctional = { false },
+            onAccessibilityFailure = {},
+            onVpnLockdownStateChanged = {},
+            handleWgOrRpnProxiesToPing = {},
+            isIfaceCellular = { false },
+            isIfaceMetered = { false },
+            isActiveIfaceCellular = { false },
+            isActiveIfaceMetered = { false }
+        )
+
+        try {
+            TunFlowManager.handleFlow(
+                ctx = ctx,
+                protocol = 6,
+                _uid = 10123,
+                cid = "cid-cwe-693",
+                src = "10.111.222.1:45678",
+                dst = "1.1.1.1:443",
+                realIps = "1.1.1.1",
+                d = "",
+                probableDomains = "probable.example",
+                blocklists = "",
+                isAlg = false
+            )
+
+            assertTrue(
+                "probableDomains must not leak into cm.query during firewall evaluation (got: $queryDuringFirewall)",
+                queryDuringFirewall.isNullOrEmpty()
+            )
+            assertEquals(Backend.Block, assignedPid)
+            assertEquals("probable.example", loggedMeta.captured.query)
+        } finally {
+            TunFlowManager.setMarkFactoryForTest(::Mark)
+        }
     }
 }
