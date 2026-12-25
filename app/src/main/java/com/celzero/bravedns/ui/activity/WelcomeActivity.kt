@@ -20,41 +20,24 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.drawable.GradientDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.util.TypedValue
-import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.RecyclerView
-import androidx.viewpager2.widget.ViewPager2
 import com.celzero.bravedns.R
 import com.celzero.bravedns.database.RefreshDatabase
-import com.celzero.bravedns.databinding.ActivityWelcomeBinding
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.ui.BaseActivity
 import com.celzero.bravedns.ui.HomeScreenActivity
-import com.celzero.bravedns.ui.custom.WelcomeIllustrationView
 import com.celzero.bravedns.util.InstalledAppsPermission
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -69,25 +52,24 @@ import com.celzero.bravedns.util.Utilities.isAtleastT
 import com.celzero.bravedns.util.Utilities.isOtherVpnHasAlwaysOn
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import dev.androidbroadcast.vbpd.viewBinding
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.android.inject
 
-class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
+import androidx.activity.addCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.utilities.WelcomeScreen
+import com.celzero.bravedns.ui.compose.utilities.WelcomeUiState
+import com.celzero.bravedns.ui.compose.utilities.WelcomePermission
+import com.celzero.bravedns.ui.compose.wireguard.WgAlertDialogBuilder
 
-    private val b by viewBinding(ActivityWelcomeBinding::bind)
-    private val layouts: IntArray = SLIDE_LAYOUTS
+class WelcomeActivity : BaseActivity() {
+    private lateinit var presentation: WelcomeUiState
     private val persistentState by inject<PersistentState>()
-    private lateinit var dots: Array<View>
-
-    private var slide5View: View? = null
     private var pendingAutoStartAfterGrant: Boolean = false
     private var openedSettingsForInstalledAppsPerm: Boolean = false
     private var notifPromptedInOnboarding: Boolean = false
@@ -97,7 +79,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
     private val vpnPrepareLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             refreshPermissionCardsUi()
-            updateNavigationControls(b.viewPager.currentItem)
             if (
                 result.resultCode == RESULT_OK &&
                     isVpnPermissionGranted() &&
@@ -125,7 +106,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             localNetPromptedInOnboarding = true
             Logger.i(LOG_TAG_UI, "Welcome local network permission granted? $granted")
             refreshPermissionCardsUi()
-            updateNavigationControls(b.viewPager.currentItem)
             if (granted && pendingAutoStartAfterGrant) {
                 continueAutoStartFlow()
             } else {
@@ -151,6 +131,8 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         val resolvedTheme = Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme)
         theme.applyStyle(resolvedTheme, true)
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        presentation = WelcomeUiState(savedInstanceState?.getInt("welcome.page") ?: 0)
 
         savedInstanceState?.let {
             pendingAutoStartAfterGrant = it.getBoolean(KEY_PENDING_AUTO_START, false)
@@ -170,67 +152,17 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             window.isNavigationBarContrastEnforced = false
         }
 
-        ViewCompat.setOnApplyWindowInsetsListener(b.welcomeRoot) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            view.updatePadding(left = bars.left, right = bars.right)
-            b.topBar.updatePadding(top = bars.top + dpToPx(12))
-            b.bottomBar.updatePadding(bottom = bars.bottom + dpToPx(20))
-            insets
+        setContent {
+            RethinkTheme { WelcomeScreen(presentation, ::handleSkipAction, ::handleFinalSlidePrimaryAction) }
         }
-        ViewCompat.requestApplyInsets(b.welcomeRoot)
-
-        b.viewPager.adapter = WelcomePagerAdapter(layouts)
-        b.viewPager.setPageTransformer { page, position ->
-            val absPos = abs(position).coerceIn(0f, 1f)
-            page.alpha = 1f - (absPos * 0.55f)
-            val scale = 0.96f + ((1f - absPos) * 0.04f)
-            page.scaleX = scale
-            page.scaleY = scale
+        onBackPressedDispatcher.addCallback(this) {
+            if (presentation.currentItem > 0) presentation.goTo(presentation.currentItem - 1)
+            else launchHomeScreen()
         }
-        setupDots()
-        updateNavigationControls(0)
-
-        b.viewPager.registerOnPageChangeCallback(
-            object : ViewPager2.OnPageChangeCallback() {
-                override fun onPageSelected(position: Int) {
-                    super.onPageSelected(position)
-                    updateDots(position)
-                    updateNavigationControls(position)
-                    if (position == layouts.lastIndex) {
-                        refreshPermissionCardsUi()
-                    }
-                }
-            }
-        )
-
-        b.btnSkip.setOnClickListener { handleSkipAction() }
-        b.btnNext.setOnClickListener {
-            val currentItem = b.viewPager.currentItem
-            if (currentItem + 1 < layouts.size) {
-                b.viewPager.currentItem = currentItem + 1
-            } else {
-                handleFinalSlidePrimaryAction()
-            }
-        }
-
-        onBackPressedDispatcher.addCallback(
-            this,
-            object : OnBackPressedCallback(enabled = true) {
-                override fun handleOnBackPressed() {
-                    val currentItem = b.viewPager.currentItem
-                    if (currentItem > 0) {
-                        b.viewPager.currentItem = currentItem - 1
-                    } else {
-                        launchHomeScreen(autoStartVpn = false)
-                    }
-                }
-            }
-        )
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("welcome.page", presentation.currentItem)
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_PENDING_AUTO_START, pendingAutoStartAfterGrant)
         outState.putBoolean(KEY_OPENED_SETTINGS_INSTALLED_APPS, openedSettingsForInstalledAppsPerm)
@@ -250,19 +182,16 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
             }
         }
         refreshPermissionCardsUi()
-        if (::dots.isInitialized) {
-            updateDots(b.viewPager.currentItem)
-            updateNavigationControls(b.viewPager.currentItem)
-        }
+
         if (resumeAutoStartFromSettings) {
             continueAutoStartFlow()
         }
     }
 
     private fun handleSkipAction() {
-        when (resolveSkipAction(b.viewPager.currentItem, layouts.size)) {
+        when (resolveSkipAction(presentation.currentItem, SLIDE_COUNT)) {
             SkipAction.JUMP_TO_FINAL_SLIDE -> {
-                b.viewPager.setCurrentItem(layouts.lastIndex, false)
+                presentation.goTo(SLIDE_COUNT - 1)
             }
             SkipAction.LAUNCH_HOME_SCREEN -> {
                 launchHomeScreen(autoStartVpn = false)
@@ -355,7 +284,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
 
         if (prepareVpnIntent == null) {
             refreshPermissionCardsUi()
-            updateNavigationControls(b.viewPager.currentItem)
             if (autoStartAfterGrant) {
                 pendingAutoStartAfterGrant = true
                 continueAutoStartFlow()
@@ -411,7 +339,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
     private fun requestLocalNetworkPermission(autoStartAfterGrant: Boolean) {
         if (hasLocalNetworkPermission()) {
             refreshPermissionCardsUi()
-            updateNavigationControls(b.viewPager.currentItem)
             if (autoStartAfterGrant) {
                 pendingAutoStartAfterGrant = true
                 continueAutoStartFlow()
@@ -460,7 +387,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
 
     private fun showAlwaysOnVpnConflictDialog() {
         if (isFinishing || isDestroyed) return
-        val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.always_on_dialog_heading)
         builder.setMessage(R.string.always_on_dialog)
         builder.setPositiveButton(R.string.always_on_dialog_positive_btn) { _, _ ->
@@ -469,7 +396,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         builder.setNegativeButton(R.string.lbl_cancel, null)
         val dialog = builder.create()
         dialog.show()
-        UIUtils.capDialogWidth(dialog)
     }
 
     private fun showLocalNetworkSettingsDialog() {
@@ -477,7 +403,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         val appName =
             if (Utilities.isAlphaBuild()) getString(R.string.app_name_alpha)
             else getString(R.string.app_name)
-        val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.hsf_local_network_permission_dialog_heading)
         builder.setMessage(getString(R.string.hsf_local_network_permission_dialog_message, appName))
         builder.setPositiveButton(R.string.lbl_proceed) { _, _ ->
@@ -486,7 +412,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         builder.setNegativeButton(R.string.lbl_dismiss, null)
         val dialog = builder.create()
         dialog.show()
-        UIUtils.capDialogWidth(dialog)
     }
 
     private fun openNotificationSettings() {
@@ -510,7 +435,7 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         val appName =
             if (Utilities.isAlphaBuild()) getString(R.string.app_name_alpha)
             else getString(R.string.app_name)
-        val builder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        val builder = WgAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
         builder.setTitle(R.string.category_name_installed)
         builder.setMessage(getString(R.string.fapps_installed_apps_perm_dialog_msg, appName))
         builder.setPositiveButton(R.string.always_on_dialog_positive_btn) { _, _ ->
@@ -530,7 +455,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         }
         val dialog = builder.create()
         dialog.show()
-        UIUtils.capDialogWidth(dialog)
     }
 
     private fun refreshInstalledAppsDatabase() {
@@ -591,296 +515,29 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         )
     }
 
-    private fun bindSlide1(root: View) {
-        root.findViewById<WelcomeIllustrationView>(R.id.illustration_s1)?.mode =
-            WelcomeIllustrationView.Mode.HERO_SHIELD
-        val isLight = Themes.isActivityLightTheme(isDarkThemeOn(), persistentState.theme)
-        val accent = resolveAttrColor(R.attr.accentGood)
-        root.findViewById<MaterialCardView>(R.id.card_logo_medallion)?.strokeColor =
-            ColorUtils.setAlphaComponent(accent, if (isLight) 68 else 90)
-    }
-
-    private fun bindSlide2(root: View) {
-        root.findViewById<WelcomeIllustrationView>(R.id.illustration_s2)?.mode =
-            WelcomeIllustrationView.Mode.DNS_FILTER
-        root.findViewById<TextView>(R.id.tv_s2_pill_1)?.text =
-            getString(
-                R.string.two_argument_dot,
-                getString(R.string.other_dns_list_tab1),
-                getString(R.string.lbl_dot)
-            )
-    }
-
-    private fun bindSlide3(root: View) {
-        root.findViewById<WelcomeIllustrationView>(R.id.illustration_s3)?.mode =
-            WelcomeIllustrationView.Mode.FIREWALL_APPS
-    }
-
-    private fun bindSlide4(root: View) {
-        root.findViewById<WelcomeIllustrationView>(R.id.illustration_s4)?.mode =
-            WelcomeIllustrationView.Mode.RPN_ROUTE
-
-        val isLight = Themes.isActivityLightTheme(isDarkThemeOn(), persistentState.theme)
-        val accent = resolveAttrColor(R.attr.accentGood)
-        root.findViewById<View>(R.id.chip_rpn_status)?.background =
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpToPx(100).toFloat()
-                setColor(ColorUtils.setAlphaComponent(accent, if (isLight) 26 else 36))
-                setStroke(
-                    dpToPx(1),
-                    ColorUtils.setAlphaComponent(accent, if (isLight) 84 else 110)
-                )
-            }
-
-        val rpnBadgeText = root.findViewById<TextView>(R.id.tv_rpn_badge_text) ?: return
-        if (
-            shouldShowComingSoonForRpn(
-                isFdroid = Utilities.isFdroidFlavour(),
-                isAlpha = Utilities.isAlphaBuild()
-            )
-        ) {
-            rpnBadgeText.text = getString(R.string.coming_soon_toast).uppercase()
-        } else {
-            rpnBadgeText.text = getString(R.string.rpn_title)
-        }
-    }
-
-    private fun bindSlide5(root: View) {
-        slide5View = root
-        root.findViewById<WelcomeIllustrationView>(R.id.illustration_s5)?.mode =
-            WelcomeIllustrationView.Mode.SETUP_HALO
-        val appName =
-            if (Utilities.isAlphaBuild()) getString(R.string.app_name_alpha)
-            else getString(R.string.app_name)
-        root.findViewById<TextView>(R.id.tv_title)?.text =
-            getString(R.string.hsf_start_dialog_header, appName)
-
-        val vpnCard = root.findViewById<MaterialCardView>(R.id.card_perm_vpn)
-        val vpnBtn = root.findViewById<MaterialButton>(R.id.btn_perm_vpn)
-        val vpnClickListener = View.OnClickListener {
-            if (!isVpnPermissionGranted()) {
-                requestVpnConsent(autoStartAfterGrant = false)
-            }
-        }
-        vpnCard?.setOnClickListener(vpnClickListener)
-        vpnBtn?.setOnClickListener(vpnClickListener)
-
-        val localNetCard = root.findViewById<MaterialCardView>(R.id.card_perm_local_net)
-        val localNetBtn = root.findViewById<MaterialButton>(R.id.btn_perm_local_net)
-        if (isAtleast37()) {
-            localNetCard?.visibility = View.VISIBLE
-            val localNetClickListener = View.OnClickListener {
-                if (!hasLocalNetworkPermission()) {
-                    requestLocalNetworkPermission(autoStartAfterGrant = false)
-                }
-            }
-            localNetCard?.setOnClickListener(localNetClickListener)
-            localNetBtn?.setOnClickListener(localNetClickListener)
-        } else {
-            localNetCard?.visibility = View.GONE
-        }
-
-        val notifCard = root.findViewById<MaterialCardView>(R.id.card_perm_notif)
-        val notifBtn = root.findViewById<MaterialButton>(R.id.btn_perm_notif)
-        val showNotif = isAtleastT()
-        if (showNotif) {
-            notifCard?.visibility = View.VISIBLE
-            val notifClickListener = View.OnClickListener {
-                if (!hasNotificationPermission()) {
-                    requestNotificationPermission(autoStartAfterGrant = false)
-                }
-            }
-            notifCard?.setOnClickListener(notifClickListener)
-            notifBtn?.setOnClickListener(notifClickListener)
-        } else {
-            notifCard?.visibility = View.GONE
-        }
-
-        val appsCard = root.findViewById<MaterialCardView>(R.id.card_perm_installed_apps)
-        val appsBtn = root.findViewById<MaterialButton>(R.id.btn_perm_apps)
-        val showInstalledApps = InstalledAppsPermission.isOemPermissionSupported(this)
-        if (showInstalledApps) {
-            appsCard?.visibility = View.VISIBLE
-            val appsClickListener = View.OnClickListener {
-                if (!InstalledAppsPermission.isPermissionGranted(this)) {
-                    requestInstalledAppsPermission(autoStartAfterGrant = false)
-                }
-            }
-            appsCard?.setOnClickListener(appsClickListener)
-            appsBtn?.setOnClickListener(appsClickListener)
-        } else {
-            appsCard?.visibility = View.GONE
-        }
-
-        root.findViewById<TextView>(R.id.tv_section_optional)?.apply {
-            text = getString(R.string.lbl_optional).trim('(', ')', '（', '）')
-            visibility = if (shouldShowOptionalSection(showInstalledApps)) View.VISIBLE else View.GONE
-        }
-
-        refreshPermissionCardsUi()
-    }
-
     private fun refreshPermissionCardsUi() {
-        val root = slide5View ?: return
-
-        root.findViewById<WelcomeIllustrationView>(R.id.illustration_s5)?.isReadyState =
-            isReadyToAutoStartVpn()
-
-        applyPermissionRowState(
-            card = root.findViewById(R.id.card_perm_vpn),
-            iconWell = root.findViewById(R.id.icon_well_vpn),
-            iconView = root.findViewById(R.id.iv_perm_vpn),
-            button = root.findViewById(R.id.btn_perm_vpn),
-            granted = isVpnPermissionGranted()
-        )
-
-        if (isAtleast37()) {
-            applyPermissionRowState(
-                card = root.findViewById(R.id.card_perm_local_net),
-                iconWell = root.findViewById(R.id.icon_well_local_net),
-                iconView = root.findViewById(R.id.iv_perm_local_net),
-                button = root.findViewById(R.id.btn_perm_local_net),
-                granted = hasLocalNetworkPermission()
-            )
-        }
-
-        if (isAtleastT()) {
-            applyPermissionRowState(
-                card = root.findViewById(R.id.card_perm_notif),
-                iconWell = root.findViewById(R.id.icon_well_notif),
-                iconView = root.findViewById(R.id.iv_perm_notif),
-                button = root.findViewById(R.id.btn_perm_notif),
-                granted = hasNotificationPermission()
-            )
-        }
-
-        if (InstalledAppsPermission.isOemPermissionSupported(this)) {
-            applyPermissionRowState(
-                card = root.findViewById(R.id.card_perm_installed_apps),
-                iconWell = root.findViewById(R.id.icon_well_apps),
-                iconView = root.findViewById(R.id.iv_perm_apps),
-                button = root.findViewById(R.id.btn_perm_apps),
-                granted = InstalledAppsPermission.isPermissionGranted(this)
-            )
-        }
-    }
-
-    private fun applyPermissionRowState(
-        card: MaterialCardView?,
-        iconWell: View?,
-        iconView: ImageView?,
-        button: MaterialButton?,
-        granted: Boolean
-    ) {
-        val isLight = Themes.isActivityLightTheme(isDarkThemeOn(), persistentState.theme)
-        val positiveColor = resolveAttrColor(R.attr.chipTextPositive)
-        val accentColor = resolveAttrColor(R.attr.accentGood)
-        val dividerColor = resolveAttrColor(R.attr.divider)
-        val tone = if (granted) positiveColor else accentColor
-
-        iconWell?.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(12).toFloat()
-            setColor(ColorUtils.setAlphaComponent(tone, if (isLight) 26 else 36))
-        }
-        iconView?.imageTintList = ColorStateList.valueOf(tone)
-
-        card?.apply {
-            isClickable = !granted
-            strokeColor = if (granted) {
-                ColorUtils.setAlphaComponent(positiveColor, if (isLight) 96 else 112)
-            } else {
-                dividerColor
+        presentation.ready = isReadyToAutoStartVpn()
+        presentation.permissions = buildList {
+            add(WelcomePermission(R.string.hsf_vpn_dialog_header, R.string.fs_configure_network_desc,
+                isVpnPermissionGranted()) { requestVpnConsent(false) })
+            if (isAtleast37()) {
+                add(WelcomePermission(R.string.hsf_local_network_permission_dialog_heading,
+                    R.string.welcome_perm_local_net_desc, hasLocalNetworkPermission()) {
+                    requestLocalNetworkPermission(false)
+                })
             }
-        }
-
-        button?.apply {
-            alpha = 1f
-            if (granted) {
-                isEnabled = false
-                isClickable = false
-                text = getString(R.string.lbl_allowed)
-                setIconResource(R.drawable.ic_tick)
-                iconTint = ColorStateList.valueOf(positiveColor)
-                setTextColor(positiveColor)
-                backgroundTintList = ColorStateList.valueOf(
-                    ColorUtils.setAlphaComponent(positiveColor, if (isLight) 28 else 38)
-                )
-            } else {
-                isEnabled = true
-                isClickable = true
-                text = getString(R.string.allow)
-                icon = null
-                setTextColor(accentColor)
-                backgroundTintList = ColorStateList.valueOf(
-                    ColorUtils.setAlphaComponent(accentColor, if (isLight) 30 else 42)
-                )
+            if (isAtleastT()) {
+                add(WelcomePermission(R.string.lbl_notification, R.string.notif_channel_desc_vpn_notification,
+                    hasNotificationPermission()) { requestNotificationPermission(false) })
+            }
+            if (InstalledAppsPermission.isOemPermissionSupported(this@WelcomeActivity)) {
+                add(WelcomePermission(R.string.category_name_installed, R.string.fs_configure_apps_desc,
+                    InstalledAppsPermission.isPermissionGranted(this@WelcomeActivity), optional = true) {
+                    requestInstalledAppsPermission(false)
+                })
             }
         }
     }
-
-    private fun updateNavigationControls(position: Int) {
-        val (nextTextRes, skipVisibility) = resolveNavigationState(
-            position = position,
-            slideCount = layouts.size,
-            readyToAutoStartVpn = isReadyToAutoStartVpn()
-        )
-        b.btnNext.text = getString(nextTextRes)
-        b.btnSkip.visibility = skipVisibility
-    }
-
-    private fun setupDots() {
-        b.layoutDots.removeAllViews()
-        dots = Array(layouts.size) { index ->
-            View(this).also { segment ->
-                val params = LinearLayout.LayoutParams(0, dpToPx(4), 1f).apply {
-                    marginEnd = if (index < layouts.lastIndex) dpToPx(6) else 0
-                }
-                segment.layoutParams = params
-                segment.background = progressSegmentDrawable(completedOrActive = index == 0)
-                b.layoutDots.addView(segment)
-            }
-        }
-    }
-
-    private fun updateDots(selectedIndex: Int) {
-        dots.forEachIndexed { index, segment ->
-            segment.background = progressSegmentDrawable(completedOrActive = index <= selectedIndex)
-        }
-    }
-
-    private fun progressSegmentDrawable(completedOrActive: Boolean): GradientDrawable {
-        val isLight = Themes.isActivityLightTheme(isDarkThemeOn(), persistentState.theme)
-        val activeColor = resolveAttrColor(R.attr.accentGood)
-        val inactiveBase = resolveAttrColor(R.attr.primaryTextColor)
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(2).toFloat()
-            setColor(
-                if (completedOrActive) {
-                    activeColor
-                } else {
-                    ColorUtils.setAlphaComponent(inactiveBase, if (isLight) 32 else 42)
-                }
-            )
-        }
-    }
-
-    private fun resolveAttrColor(attrRes: Int): Int {
-        val tv = TypedValue()
-        return if (theme.resolveAttribute(attrRes, tv, true)) {
-            if (tv.resourceId != 0) {
-                ContextCompat.getColor(this, tv.resourceId)
-            } else {
-                tv.data
-            }
-        } else {
-            0
-        }
-    }
-
-    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
 
     private fun isDarkThemeOn(): Boolean {
         return resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -898,38 +555,6 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
         )
         startActivity(homeIntent)
         finish()
-    }
-
-    private inner class WelcomePagerAdapter(private val layouts: IntArray) :
-        RecyclerView.Adapter<WelcomePagerAdapter.ViewHolder>() {
-
-        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view)
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val view = LayoutInflater.from(parent.context).inflate(viewType, parent, false)
-            return ViewHolder(view)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            when (layouts[position]) {
-                R.layout.welcome_slide1 -> bindSlide1(holder.itemView)
-                R.layout.welcome_slide2 -> bindSlide2(holder.itemView)
-                R.layout.welcome_slide3 -> bindSlide3(holder.itemView)
-                R.layout.welcome_slide4 -> bindSlide4(holder.itemView)
-                R.layout.welcome_slide5 -> bindSlide5(holder.itemView)
-            }
-        }
-
-        override fun onViewRecycled(holder: ViewHolder) {
-            super.onViewRecycled(holder)
-            if (holder.itemView === slide5View) {
-                slide5View = null
-            }
-        }
-
-        override fun getItemCount(): Int = layouts.size
-
-        override fun getItemViewType(position: Int): Int = layouts[position]
     }
 
     internal enum class OnboardingActionStep {
@@ -952,19 +577,12 @@ class WelcomeActivity : BaseActivity(R.layout.activity_welcome) {
     )
 
     companion object {
+        const val SLIDE_COUNT = 5
         private const val KEY_PENDING_AUTO_START = "pending_auto_start_after_grant"
         private const val KEY_OPENED_SETTINGS_INSTALLED_APPS = "opened_settings_installed_apps"
         private const val KEY_NOTIF_PROMPTED = "notif_prompted_in_onboarding"
         private const val KEY_INSTALLED_APPS_PROMPTED = "installed_apps_prompted_in_onboarding"
         private const val KEY_LOCAL_NET_PROMPTED = "local_net_prompted_in_onboarding"
-
-        internal val SLIDE_LAYOUTS: IntArray = intArrayOf(
-            R.layout.welcome_slide1,
-            R.layout.welcome_slide2,
-            R.layout.welcome_slide3,
-            R.layout.welcome_slide4,
-            R.layout.welcome_slide5
-        )
 
         internal fun resolveNextOnboardingStep(
             otherVpnAlwaysOn: Boolean,

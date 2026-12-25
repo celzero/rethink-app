@@ -42,15 +42,14 @@ import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.restoreFrost
 import com.celzero.bravedns.viewmodel.RemoteServiceLogsViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import dev.androidbroadcast.vbpd.viewBinding
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
 class RemoteServiceLogsActivity :
-    BaseActivity(R.layout.activity_remote_service_logs),
+    BaseActivity(),
     SearchView.OnQueryTextListener {
 
-    private val b by viewBinding(ActivityRemoteServiceLogsBinding::bind)
+    private lateinit var b: ActivityRemoteServiceLogsBinding
     private val persistentState by inject<PersistentState>()
     private val viewModel: RemoteServiceLogsViewModel by viewModel()
 
@@ -64,6 +63,8 @@ class RemoteServiceLogsActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
+        b = ActivityRemoteServiceLogsBinding.inflate(layoutInflater)
+        setContentView(b.root)
         b.root.applySystemBarEdgeInsets()
 
         handleFrostEffectIfNeeded(persistentState.theme)

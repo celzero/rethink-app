@@ -59,7 +59,6 @@ import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.restoreFrost
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -69,9 +68,9 @@ import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import kotlin.time.Duration.Companion.milliseconds
 
-class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_service) {
+class RpnRemoteServiceActivity : BaseActivity() {
 
-    private val b by viewBinding(ActivityRpnRemoteServiceBinding::bind)
+    private lateinit var b: ActivityRpnRemoteServiceBinding
     private val persistentState by inject<PersistentState>()
     private val remoteServiceLogRepository by inject<RemoteServiceLogRepository>()
 
@@ -115,6 +114,8 @@ class RpnRemoteServiceActivity : BaseActivity(R.layout.activity_rpn_remote_servi
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
+        b = ActivityRpnRemoteServiceBinding.inflate(layoutInflater)
+        setContentView(b.root)
         applyEdgeToEdgeInsets()
 
         handleFrostEffectIfNeeded(persistentState.theme)

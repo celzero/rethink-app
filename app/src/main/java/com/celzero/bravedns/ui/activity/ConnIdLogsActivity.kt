@@ -20,29 +20,37 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
-import android.view.View
 import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.paging.PagingData
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.celzero.bravedns.R
-import com.celzero.bravedns.adapter.ConsoleLogAdapter
 import com.celzero.bravedns.database.ConnectionTrackerRepository
 import com.celzero.bravedns.database.ConsoleLog
 import com.celzero.bravedns.database.ConsoleLogRepository
 import com.celzero.bravedns.database.DnsLog
 import com.celzero.bravedns.database.DnsLogRepository
 import com.celzero.bravedns.database.RethinkLogRepository
-import com.celzero.bravedns.databinding.ActivityConnIdLogsBinding
 import com.celzero.bravedns.scheduler.BugReportZipper
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.ui.BaseActivity
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.trafficlogs.ConsoleLogRow
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
 import com.celzero.bravedns.util.Protocol
-import com.celzero.bravedns.util.SnackbarHelper.applySystemBarEdgeInsets
 import com.celzero.bravedns.util.SnackbarHelper.capitalizeWords
 import com.celzero.bravedns.util.SupportDiagnostics
 import com.celzero.bravedns.util.Themes
@@ -51,33 +59,31 @@ import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.disableFrostTemporarily
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.restoreFrost
-import dev.androidbroadcast.vbpd.viewBinding
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.koin.android.ext.android.inject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.koin.android.ext.android.inject
 
 // shows all log lines mentioning a single conn-id: db rows plus live go-side trace logs
-class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
+class ConnIdLogsActivity : BaseActivity() {
 
-    private val b by viewBinding(ActivityConnIdLogsBinding::bind)
     private val persistentState by inject<PersistentState>()
     private val consoleLogRepository by inject<ConsoleLogRepository>()
     private val connectionTrackerRepository by inject<ConnectionTrackerRepository>()
     private val rethinkLogRepository by inject<RethinkLogRepository>()
     private val dnsLogRepository by inject<DnsLogRepository>()
 
-    private var recyclerAdapter: ConsoleLogAdapter? = null
+    private var logs by mutableStateOf<List<ConsoleLog>?>(null)
     private var connId: String = ""
     private var loadedGoLines: List<String> = emptyList()
     private var loadedDbLogs: List<ConsoleLog> = emptyList()
-    private var isExportInProgress: Boolean = false
+    private var isExportInProgress by mutableStateOf(false)
 
     companion object {
         const val EXTRA_CONN_ID = "conn_id"
@@ -230,7 +236,6 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -249,28 +254,43 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
         }
 
         connId = cid
-        b.connIdLogsInfoText.text = cid
-        val emailLabel = getString(R.string.about_email).capitalizeWords()
-        b.fabEmailLogs.text = emailLabel
-        b.fabEmailLogs.contentDescription = emailLabel
-        b.fabEmailLogs.visibility = View.GONE
-        b.fabEmailLogs.setOnClickListener { emailLogs() }
-        setAdapter()
+        setContent {
+            RethinkTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.safeDrawingPadding()) {
+                        val rows = logs
+                        Column(Modifier.fillMaxSize()) {
+                            Text(cid, Modifier.padding(16.dp))
+                            if (rows != null && rows.isEmpty()) {
+                                Text(stringResource(R.string.conn_id_logs_empty), Modifier.padding(16.dp))
+                            } else if (rows != null) {
+                                LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                                    items(rows) { row ->
+                                        if (row.id == LIVE_TRACE_DIVIDER_ID) HorizontalDivider()
+                                        else ConsoleLogRow(row)
+                                    }
+                                }
+                            }
+                        }
+                        if (!rows.isNullOrEmpty()) {
+                            Button(
+                                onClick = ::emailLogs,
+                                enabled = !isExportInProgress,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
+                            ) {
+                                Text(stringResource(R.string.about_email).capitalizeWords())
+                            }
+                        }
+                    }
+                }
+            }
+        }
         loadLogs(cid)
     }
 
     override fun onResume() {
         super.onResume()
         restoreFrost(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme))
-    }
-
-    private fun setAdapter() {
-        b.connIdLogsList.setHasFixedSize(true)
-        b.connIdLogsList.itemAnimator = null
-        b.connIdLogsList.layoutManager = LinearLayoutManager(this)
-        val adapter = ConsoleLogAdapter(this)
-        recyclerAdapter = adapter
-        b.connIdLogsList.adapter = adapter
     }
 
     private fun loadLogs(cid: String) {
@@ -311,14 +331,11 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
             )
             val merged = liveTraceSection + sortedDbLogs
             val rawGoLines = goLines.map { it.message }
-            val hasLogs = rawGoLines.isNotEmpty() || sortedDbLogs.isNotEmpty()
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed) return@withContext
                 loadedGoLines = rawGoLines
                 loadedDbLogs = sortedDbLogs
-                recyclerAdapter?.submitData(lifecycle, PagingData.from(merged))
-                b.connIdLogsEmpty.visibility = if (hasLogs) View.GONE else View.VISIBLE
-                b.fabEmailLogs.visibility = if (hasLogs) View.VISIBLE else View.GONE
+                logs = merged
             }
         }
     }
@@ -371,7 +388,6 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
         val appVersion = SupportDiagnostics.appVersionName(this)
         val exportCacheDir = cacheDir
         isExportInProgress = true
-        b.fabEmailLogs.isEnabled = false
 
         lifecycleScope.launch {
             try {
@@ -437,9 +453,6 @@ class ConnIdLogsActivity : BaseActivity(R.layout.activity_conn_id_logs) {
                 }
             } finally {
                 isExportInProgress = false
-                if (!isFinishing && !isDestroyed) {
-                    b.fabEmailLogs.isEnabled = true
-                }
             }
         }
     }
