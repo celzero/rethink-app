@@ -362,6 +362,20 @@ class ConnectionMonitorTest {
         assertEquals("Unknown", ConnectionMonitor.networkType(null))
     }
 
+    @Test
+    fun `isCellularOnly returns true only for cellular without wifi or ethernet`() {
+        val cellularOnly = mockNetworkCapabilities(hasCellular = true)
+        val cellularAndWifi = mockNetworkCapabilities(hasCellular = true, hasWifi = true)
+        val cellularAndEthernet = mockNetworkCapabilities(hasCellular = true, hasEthernet = true)
+        val wifiOnly = mockNetworkCapabilities(hasWifi = true)
+
+        assertFalse(ConnectionMonitor.isCellularOnly(null))
+        assertTrue(ConnectionMonitor.isCellularOnly(cellularOnly))
+        assertFalse(ConnectionMonitor.isCellularOnly(cellularAndWifi))
+        assertFalse(ConnectionMonitor.isCellularOnly(cellularAndEthernet))
+        assertFalse(ConnectionMonitor.isCellularOnly(wifiOnly))
+    }
+
     private fun newMonitor(): ConnectionMonitor {
         return ConnectionMonitor(context, networkListener, dispatcher as CoroutineDispatcher, scope)
     }

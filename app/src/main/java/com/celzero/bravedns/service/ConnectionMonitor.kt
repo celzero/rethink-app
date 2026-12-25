@@ -665,6 +665,15 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         }
 
 
+        internal fun isCellularOnly(cap: NetworkCapabilities?): Boolean {
+            if (cap == null) return false
+            // when "use all available networks" is enabled, both cellular and wifi/ethernet can be active.
+            // mark cellular networks as true only if wifi and ethernet are not active.
+            return cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }
+
         fun netId(nwHandle: Long?): Long {
             if (nwHandle == null) {
                 return -1L
@@ -1126,7 +1135,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             } else {
                 (ipv4Net.firstOrNull() ?: ipv6Net.firstOrNull())?.capabilities
             }
-            isActiveNetworkCellular = cap?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
+            isActiveNetworkCellular = isCellularOnly(cap)
         }
     }
 
@@ -1282,8 +1291,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             ) {
                 val primary = trackedIpv4Networks.firstOrNull() ?: trackedIpv6Networks.firstOrNull()
                 if (primary != null) {
-                    isActiveNetworkCellular =
-                        primary.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    isActiveNetworkCellular = isCellularOnly(primary.capabilities)
                     isCaptiveActive =
                         primary.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
                 }
@@ -1712,7 +1720,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             Logger.v(LOG_TAG_CONNECTION, "isNetworkCellular: netid: ${netId(network.networkHandle)}, hasCellular? $hasCellular, hasWifi? $hasWifi, hasEthernet? $hasEthernet, isVpn? $isVpn, metered? ${cm.safeIsActiveNetworkMetered()}")
             // when "use all available networks" is enabled, both cellular and wifi/ethernet can be active.
             // mark cellular networks as true only if wifi and ethernet are not active.
-            return hasCellular && !hasWifi && !hasEthernet
+            return isCellularOnly(cap)
         }
 
         /**
