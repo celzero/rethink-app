@@ -1422,6 +1422,40 @@ object WireguardManager : KoinComponent {
     }
 
     @VisibleForTesting
+    internal const val LEGACY_RESTORE_INSTALLED_IDS_FILE = "_wg_legacy_restore_installed_ids"
+
+    internal fun legacyRestoreInstalledIdsFile(): File {
+        return File(applicationContext.filesDir, LEGACY_RESTORE_INSTALLED_IDS_FILE)
+    }
+
+    internal fun writeLegacyRestoreInstalledIds(ids: Set<Int>) {
+        val marker = legacyRestoreInstalledIdsFile()
+        if (ids.isEmpty()) {
+            marker.delete()
+            return
+        }
+        val tmp = File(marker.parentFile, "${marker.name}.tmp")
+        tmp.writeText(ids.sorted().joinToString("\n"))
+        if (!tmp.renameTo(marker)) {
+            marker.writeText(ids.sorted().joinToString("\n"))
+            tmp.delete()
+        }
+    }
+
+    internal fun readLegacyRestoreInstalledIds(): Set<Int> {
+        val marker = legacyRestoreInstalledIdsFile()
+        if (!marker.exists()) return emptySet()
+        return try {
+            marker.readLines()
+                .mapNotNull { it.trim().toIntOrNull() }
+                .toSet()
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_PROXY, "readLegacyRestoreInstalledIds: failed to read marker: ${e.message}")
+            emptySet()
+        }
+    }
+
+    @VisibleForTesting
     internal suspend fun performRestore() {
         try {
             // during restore process, plain text wg configs are present in the temp dir
@@ -1445,27 +1479,28 @@ object WireguardManager : KoinComponent {
 
             if (tempFiles.isEmpty()) {
                 // Clean up an empty leftover temp dir (e.g. interrupted cleanup after a
-                // successful restore), then preserve every row whose supported config path
-                // (canonical wg<id>.conf or stored legacy path) already exists.
+                // successful restore), then preserve only rows that THIS restore proved it
+                // installed (never bind to a pre-existing same-ID live wg<id>.conf).
                 if (tempDir.exists()) {
                     val isResidueDeleted = Utilities.deleteRecursive(tempDir)
                     if (!isResidueDeleted) {
                         tempDir.deleteRecursively()
                     }
                 }
+                val provenInstalledIds = readLegacyRestoreInstalledIds()
                 val missingConfigs = dbconfs.filter { c ->
-                    !resolveConfigFile(c.id, c.configPath).exists()
+                    c.id !in provenInstalledIds || !resolveConfigFile(c.id, c.configPath).exists()
                 }
                 if (missingConfigs.isEmpty()) {
                     Logger.i(
                         LOG_TAG_PROXY,
-                        "performRestore: no temp .conf files and all ${dbconfs.size} supported configs exist; keeping restored configs enabled"
+                        "performRestore: no temp .conf files and all ${dbconfs.size} configs have restore proof and exist; keeping restored configs enabled"
                     )
                     return
                 }
                 Logger.w(
                     LOG_TAG_PROXY,
-                    "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingConfigs.size} unmatched configs"
+                    "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingConfigs.size} unmatched/unproven configs"
                 )
                 missingConfigs.forEach { c ->
                     db.disableConfig(c.id)
@@ -1564,6 +1599,10 @@ object WireguardManager : KoinComponent {
                     )
                 }
             }
+
+            // Persist durable proof of which IDs THIS restore actually installed before
+            // removing tempDir so an empty-temp replay never binds to unrelated pre-existing files.
+            writeLegacyRestoreInstalledIds(restoredIds)
 
             // identify files that were not matched to any db entry
             val unmatchedFiles = tempFiles.filter { it.name !in matchedFileNames }.map { it.name }

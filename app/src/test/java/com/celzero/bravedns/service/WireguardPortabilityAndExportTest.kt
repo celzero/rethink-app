@@ -497,10 +497,37 @@ class WireguardPortabilityAndExportTest : KoinTest {
     }
 
     @Test
-    fun `performRestore preserves restored configs when temp dir is empty and canonical files exist`() = runBlocking {
+    fun `performRestore disables pre-existing same-ID live file when temp dir is empty without restore proof`() = runBlocking {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val preExistingFile = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+
+        val restoredEntry = WgConfigFiles(
+            id = 3,
+            name = "UnprovenSameId",
+            configPath = preExistingFile.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = false,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(restoredEntry)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 1) { mockDb.disableConfig(3) }
+        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
+        coVerify(exactly = 0) { mockDb.deleteConfig(any()) }
+        assertTrue(preExistingFile.exists())
+    }
+
+    @Test
+    fun `performRestore preserves restored configs when temp dir is empty and restore proof exists`() = runBlocking {
         val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
         File(wgDir, "3.conf").delete()
         val canonicalFile = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+        WireguardManager.writeLegacyRestoreInstalledIds(setOf(3))
 
         val restoredEntry = WgConfigFiles(
             id = 3,
@@ -523,10 +550,11 @@ class WireguardPortabilityAndExportTest : KoinTest {
     }
 
     @Test
-    fun `performRestore preserves restored configs and removes temp dir when temp dir exists but is empty`() = runBlocking {
+    fun `performRestore preserves restored configs and removes temp dir when temp dir exists but is empty and proof exists`() = runBlocking {
         val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
         val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
         val canonicalFile = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+        WireguardManager.writeLegacyRestoreInstalledIds(setOf(3))
 
         val activeEntry = WgConfigFiles(
             id = 3,
@@ -550,9 +578,10 @@ class WireguardPortabilityAndExportTest : KoinTest {
     }
 
     @Test
-    fun `performRestore preserves active row pointing to existing legacy stored path`() = runBlocking {
+    fun `performRestore preserves active row pointing to existing legacy stored path when restore proof exists`() = runBlocking {
         val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
         val legacyFile = File(wgDir, "1.conf").apply { writeText(sampleWgConfig) }
+        WireguardManager.writeLegacyRestoreInstalledIds(setOf(1))
 
         val legacyActive = WgConfigFiles(
             id = 1,
