@@ -110,8 +110,9 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
+        _binding?.saveText(outState)
         outState.putBoolean(KEY_INCLUDE_WIREGUARD, includeWireGuard)
+        super.onSaveInstanceState(outState)
     }
 
     override fun getTheme(): Int =
@@ -132,11 +133,6 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { RethinkTheme { BackupRestoreSheetContent(b) } }
         }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        _binding?.saveText(outState)
-        super.onSaveInstanceState(outState)
     }
 
     override fun onViewStateRestored(savedInstanceState: Bundle?) {
