@@ -1561,7 +1561,7 @@ class WireguardBackupPolicyTest {
     }
 
     @Test
-    fun `RestoreAgent refuses new restore when db pending marker is present and auto-cleans orphan when absent`() = runBlocking {
+    fun `RestoreAgent blocks on pending marker cleans orphan`() = runBlocking {
         val preserveDir = BackupHelper.getWgPreserveDir(context).apply { mkdirs() }
         val manifestFile = File(preserveDir, BackupHelper.WG_RESTORE_MANIFEST_FILE).apply {
             writeText("PENDING_MANIFEST_CONTENT")
@@ -1698,7 +1698,7 @@ class WireguardBackupPolicyTest {
     }
 
     @Test
-    fun `RestoreAgent failed DB swap with failed rollback retains snapshot and blocks retry when marker error`() = runBlocking {
+    fun `RestoreAgent swap and rollback fail retains snapshot`() = runBlocking {
         val liveWgDir = File(context.filesDir, BackupHelper.BACKUP_WG_DIR).apply { mkdirs() }
         File(liveWgDir, "wg1.conf").writeText(confKeyA_PeerB)
         val localCfg = makeWgConfig(id = 1, name = "LocalTunnel", isActive = true)
@@ -1762,7 +1762,7 @@ class WireguardBackupPolicyTest {
     }
 
     @Test
-    fun `RestoreAgent failed DB swap with successful rollback cleans preserveDir without leaving manifest`() = runBlocking {
+    fun `RestoreAgent swap fail ok rollback cleans preserve`() = runBlocking {
         val liveWgDir = File(context.filesDir, BackupHelper.BACKUP_WG_DIR).apply { mkdirs() }
         File(liveWgDir, "wg1.conf").writeText(confKeyA_PeerB)
         val localCfg = makeWgConfig(id = 1, name = "LocalTunnel", isActive = true)
@@ -1813,7 +1813,7 @@ class WireguardBackupPolicyTest {
     }
 
     @Test
-    fun `RestoreAgent failed prefs commit stamps pending marker on swap retains on failed rollback and clears on succeeded rollback`() = runBlocking {
+    fun `RestoreAgent prefs fail pending marker rollback`() = runBlocking {
         val liveWgDir = File(context.filesDir, BackupHelper.BACKUP_WG_DIR).apply { mkdirs() }
         File(liveWgDir, "wg1.conf").writeText(confKeyA_PeerB)
         val localCfg = makeWgConfig(id = 1, name = "LocalTunnel", isActive = true)
@@ -2079,7 +2079,7 @@ class WireguardBackupPolicyTest {
     }
 
     @Test
-    fun `startRestore restarts VPN when cancelled before closing live DBs and still rethrows CancellationException`() = runBlocking {
+    fun `startRestore restarts VPN on pre-close cancel`() = runBlocking {
         val liveWgDir = File(context.filesDir, BackupHelper.BACKUP_WG_DIR).apply { mkdirs() }
         File(liveWgDir, "wg1.conf").writeText(confKeyA_PeerB)
         val localCfg = makeWgConfig(id = 1, name = "LocalTunnel", isActive = true)
