@@ -84,4 +84,7 @@ interface WgConfigFilesDAO {
     @Query("update WgConfigFiles set isActive = 0, oneWireGuard = 0 where id = :id")
     fun disableConfig(id: Int)
 
+    @Query("update WgConfigFiles set configPath = :configPath where id = :id")
+    fun updateConfigPath(id: Int, configPath: String)
+
 }

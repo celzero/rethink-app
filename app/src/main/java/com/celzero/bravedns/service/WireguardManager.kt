@@ -127,7 +127,9 @@ object WireguardManager : KoinComponent {
                 val rebased = it.copy(configPath = canonicalFile.absolutePath)
                 mappings.remove(it)
                 mappings.add(rebased)
-                db.update(WgConfigFiles.fromImmutable(rebased))
+                // Update only configPath so a concurrent disableConfig() is not overwritten
+                // by stale isActive/oneWireGuard flags from the initial snapshot.
+                db.updateConfigPath(rebased.id, canonicalFile.absolutePath)
                 current = rebased
                 canonicalFile.absolutePath
             } else {
@@ -962,7 +964,7 @@ object WireguardManager : KoinComponent {
         allIds.forEach { id ->
             deleteConfig(id)
         }
-        wgHopMapDb.deleteAll()
+        wgHopMapDb.deleteAllWgMappings()
         appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
     }
 
@@ -1442,46 +1444,34 @@ object WireguardManager : KoinComponent {
             }
 
             if (tempFiles.isEmpty()) {
-                if (!tempDir.exists()) {
-                    val missingCanonical = dbconfs.filter { c ->
-                        !File(getConfigFilePath(), getConfigFileName(c.id)).exists()
+                // Clean up an empty leftover temp dir (e.g. interrupted cleanup after a
+                // successful restore), then preserve every row whose supported config path
+                // (canonical wg<id>.conf or stored legacy path) already exists.
+                if (tempDir.exists()) {
+                    val isResidueDeleted = Utilities.deleteRecursive(tempDir)
+                    if (!isResidueDeleted) {
+                        tempDir.deleteRecursively()
                     }
-                    if (missingCanonical.isEmpty()) {
-                        Logger.i(
-                            LOG_TAG_PROXY,
-                            "performRestore: temp dir absent and all ${dbconfs.size} canonical configs exist; keeping restored configs enabled"
-                        )
-                        return
-                    }
-                    Logger.w(
+                }
+                val missingConfigs = dbconfs.filter { c ->
+                    !resolveConfigFile(c.id, c.configPath).exists()
+                }
+                if (missingConfigs.isEmpty()) {
+                    Logger.i(
                         LOG_TAG_PROXY,
-                        "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingCanonical.size} unmatched configs"
+                        "performRestore: no temp .conf files and all ${dbconfs.size} supported configs exist; keeping restored configs enabled"
                     )
-                    missingCanonical.forEach { c ->
-                        db.disableConfig(c.id)
-                        if (c.isActive) {
-                            VpnController.removeWireGuardProxy(c.id)
-                        }
-                    }
                     return
                 }
                 Logger.w(
                     LOG_TAG_PROXY,
-                    "performRestore: temp dir exists with no .conf files and db has ${dbconfs.size} entries; disabling all configs and removing temp dir"
+                    "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingConfigs.size} unmatched configs"
                 )
-                dbconfs.forEach { c ->
+                missingConfigs.forEach { c ->
                     db.disableConfig(c.id)
                     if (c.isActive) {
                         VpnController.removeWireGuardProxy(c.id)
                     }
-                    val staleCanonical = File(getConfigFilePath(), getConfigFileName(c.id))
-                    if (staleCanonical.exists()) {
-                        staleCanonical.delete()
-                    }
-                }
-                val isResidueDeleted = Utilities.deleteRecursive(tempDir)
-                if (!isResidueDeleted) {
-                    tempDir.deleteRecursively()
                 }
                 return
             }

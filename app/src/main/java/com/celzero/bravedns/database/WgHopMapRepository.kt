@@ -60,6 +60,10 @@ class WgHopMapRepository(private val dao: WgHopMapDao) {
         dao.deleteById(id)
     }
 
+    suspend fun deleteAllWgMappings() {
+        dao.deleteAllWgMappings()
+    }
+
     suspend fun deleteAll() {
         dao.deleteAll()
     }

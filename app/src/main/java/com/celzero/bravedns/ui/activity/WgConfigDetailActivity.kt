@@ -117,7 +117,7 @@ class WgConfigDetailActivity : BaseActivity() {
     private var statsJob: Job? = null
 
     private val exportConfLauncher =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             if (uri == null) return@registerForActivityResult
             io {
                 val cfg = WireguardManager.getConfigById(configId)

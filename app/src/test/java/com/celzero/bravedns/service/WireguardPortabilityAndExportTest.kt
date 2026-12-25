@@ -134,6 +134,7 @@ class WireguardPortabilityAndExportTest : KoinTest {
         coEvery { mockDb.getLastAddedConfigId() } returns 0
         coEvery { mockDb.getWgConfigs() } returns emptyList()
         coEvery { mockDb.update(any()) } just Runs
+        coEvery { mockDb.updateConfigPath(any(), any()) } just Runs
         coEvery { mockDb.deleteConfig(any()) } just Runs
         coEvery { mockDb.disableConfig(any()) } just Runs
         coEvery { mockWgHopMapDb.deleteBySrcOrHop(any()) } just Runs
@@ -275,8 +276,9 @@ class WireguardPortabilityAndExportTest : KoinTest {
 
         assertEquals(1, loadedCount)
         coVerify(exactly = 1) {
-            mockDb.update(match { it.id == 5 && it.configPath == canonicalFile.absolutePath })
+            mockDb.updateConfigPath(5, canonicalFile.absolutePath)
         }
+        coVerify(exactly = 0) { mockDb.update(any()) }
         val mapping = WireguardManager.getAllMappings().find { it.id == 5 }
         assertNotNull(mapping)
         assertEquals(canonicalFile.absolutePath, mapping!!.configPath)
@@ -300,7 +302,20 @@ class WireguardPortabilityAndExportTest : KoinTest {
         WireguardManager.deleteAllConfigs()
 
         coVerify(exactly = 1) { mockDb.deleteConfig(11) }
+        coVerify(exactly = 1) { mockWgHopMapDb.deleteAllWgMappings() }
+        coVerify(exactly = 0) { mockWgHopMapDb.deleteAll() }
         verify(exactly = 1) { mockAppConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD) }
+    }
+
+    @Test
+    fun `deleteAllConfigs deletes only wg hop mappings when no wg configs exist`() = runBlocking {
+        coEvery { mockDb.getWgConfigs() } returns emptyList()
+        coEvery { mockWgHopMapDb.deleteAllWgMappings() } just Runs
+
+        WireguardManager.deleteAllConfigs()
+
+        coVerify(exactly = 1) { mockWgHopMapDb.deleteAllWgMappings() }
+        coVerify(exactly = 0) { mockWgHopMapDb.deleteAll() }
     }
 
     @Test
@@ -508,15 +523,15 @@ class WireguardPortabilityAndExportTest : KoinTest {
     }
 
     @Test
-    fun `performRestore disables all configs and removes temp dir when temp dir exists but is empty`() = runBlocking {
+    fun `performRestore preserves restored configs and removes temp dir when temp dir exists but is empty`() = runBlocking {
         val tempWgDir = File(filesDir, BackupHelper.TEMP_WG_DIR).apply { mkdirs() }
         val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
-        val staleCanonical = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
+        val canonicalFile = File(wgDir, "wg3.conf").apply { writeText(sampleWgConfig) }
 
         val activeEntry = WgConfigFiles(
             id = 3,
-            name = "StaleCanonicalActive",
-            configPath = staleCanonical.absolutePath,
+            name = "RestoredCanonicalActive",
+            configPath = canonicalFile.absolutePath,
             serverResponse = "",
             isActive = true,
             isCatchAll = false,
@@ -528,9 +543,34 @@ class WireguardPortabilityAndExportTest : KoinTest {
 
         WireguardManager.performRestore()
 
-        coVerify(exactly = 1) { mockDb.disableConfig(3) }
-        coVerify(exactly = 1) { VpnController.removeWireGuardProxy(3) }
-        assertTrue(!staleCanonical.exists())
+        coVerify(exactly = 0) { mockDb.disableConfig(3) }
+        coVerify(exactly = 0) { VpnController.removeWireGuardProxy(3) }
+        assertTrue(canonicalFile.exists())
         assertTrue(!tempWgDir.exists())
+    }
+
+    @Test
+    fun `performRestore preserves active row pointing to existing legacy stored path`() = runBlocking {
+        val wgDir = File(filesDir, "wireguard").apply { mkdirs() }
+        val legacyFile = File(wgDir, "1.conf").apply { writeText(sampleWgConfig) }
+
+        val legacyActive = WgConfigFiles(
+            id = 1,
+            name = "LegacyActive",
+            configPath = legacyFile.absolutePath,
+            serverResponse = "",
+            isActive = true,
+            isCatchAll = false,
+            isLockdown = false,
+            oneWireGuard = true,
+            useOnlyOnMetered = false
+        )
+        coEvery { mockDb.getWgConfigs() } returns listOf(legacyActive)
+
+        WireguardManager.performRestore()
+
+        coVerify(exactly = 0) { mockDb.disableConfig(1) }
+        coVerify(exactly = 0) { VpnController.removeWireGuardProxy(1) }
+        assertTrue(legacyFile.exists())
     }
 }
