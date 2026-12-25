@@ -20,6 +20,7 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_DNS
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import android.content.Context
 import com.celzero.bravedns.R
+import com.celzero.bravedns.backup.BackupHelper
 import com.celzero.bravedns.data.FileTag
 import com.celzero.bravedns.data.FileTagDeserializer
 import com.celzero.bravedns.database.LocalBlocklistPacksMap
@@ -41,6 +42,7 @@ import com.google.common.collect.Multimap
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -165,34 +167,38 @@ object RethinkBlocklistManager : KoinComponent {
 
                 dbFileTagLocal.add(l)
             }
-            val selectedTags = localFileTagRepository.getSelectedTags()
-            // edge case: found a residual block list entry still available in the database
-            // during the insertion of new block list entries. This occurred when the number of
-            // block lists in the preceding list is greater than the current list. Always
-            // empty the data base entries before creating new entries.
-            localFileTagRepository.deleteAll()
-            localFileTagRepository.insertAll(dbFileTagLocal.toList())
-            localFileTagRepository.updateTags(selectedTags.toSet(), 1)
-            val restoredSelected = localFileTagRepository.getSelectedTags()
-            persistentState.numberOfLocalBlocklists = restoredSelected.size
-            if (restoredSelected.isNotEmpty()) {
-                val newStamp = getStamp(restoredSelected.toSet(), RethinkBlocklistType.LOCAL)
-                if (newStamp.isNotEmpty()) {
-                    persistentState.localBlocklistStamp = newStamp
-                }
+            if (BackupHelper.isRestoreDbSwapInProgress || BackupHelper.isRestoreRestartPending) {
+                Logger.w(LOG_TAG_DNS, "Skipping local blocklist DB write while restore is active or awaiting restart")
+                return false
             }
-            localBlocklistPacksMapRepository.deleteAll()
-            // insert the packs and level mapping in the database
-            localBlocklistPacksMapRepository.insertAll(
-                packsBlocklistMapping.keySet().map { key ->
-                    LocalBlocklistPacksMap(
-                        key.pack,
-                        key.level,
-                        packsBlocklistMapping.get(key).toList(),
-                        dbFileTagLocal.firstOrNull { it.pack?.contains(key.pack) == true }?.group ?: ""
-                    )
+            val written = BackupHelper.runWithBlocklistWriteExclusion {
+                localFileTagRepository.replaceAllPreservingSelections(dbFileTagLocal.toList())
+                val restoredSelected = localFileTagRepository.getSelectedTags()
+                persistentState.numberOfLocalBlocklists = restoredSelected.size
+                if (restoredSelected.isNotEmpty()) {
+                    val newStamp = getStamp(restoredSelected.toSet(), RethinkBlocklistType.LOCAL)
+                    if (newStamp.isNotEmpty()) {
+                        persistentState.localBlocklistStamp = newStamp
+                    }
                 }
-            )
+                localBlocklistPacksMapRepository.deleteAll()
+                // insert the packs and level mapping in the database
+                localBlocklistPacksMapRepository.insertAll(
+                    packsBlocklistMapping.keySet().map { key ->
+                        LocalBlocklistPacksMap(
+                            key.pack,
+                            key.level,
+                            packsBlocklistMapping.get(key).toList(),
+                            dbFileTagLocal.firstOrNull { it.pack?.contains(key.pack) == true }?.group ?: ""
+                        )
+                    }
+                )
+                true
+            }
+            if (written != true) {
+                Logger.w(LOG_TAG_DNS, "Aborted local blocklist DB write because restore started or completed")
+                return false
+            }
             Logger.i(LOG_TAG_DNS, "New Local blocklist files inserted into database")
             return true
         } catch (ioException: IOException) {
@@ -404,6 +410,145 @@ object RethinkBlocklistManager : KoinComponent {
         } catch (e: Exception) {
             Logger.e(LOG_TAG_VPN, "err tags2stamp for $stamp of type: ${type.name} ${e.message}, $e")
             setOf()
+        }
+    }
+
+    @Volatile
+    var pendingLocalBlocklistReconcile: Boolean = false
+        private set
+
+    /**
+     * Replays a deferred local blocklist reconciliation once GoVpnAdapter has loaded local RDNS.
+     * Passing [localRdns] avoids re-entering [VpnController.setRDNS] from inside setRDNSLocal().
+     */
+    suspend fun replayPendingLocalBlocklistReconciliation(
+        persistentState: PersistentState,
+        localRdns: RDNS? = null
+    ) {
+        if (!pendingLocalBlocklistReconcile) return
+        reconcileLocalBlocklistState(persistentState, reloadRdns = false, localRdns = localRdns)
+    }
+
+    /**
+     * Reloads local RDNS after blocklist files are installed and reconciles the persisted stamp,
+     * DB tag selections, and selected count. If local RDNS is unavailable, marks reconciliation
+     * deferred so [GoVpnAdapter.setRDNSLocal] can replay it once loaded.
+     */
+    suspend fun reconcileLocalBlocklistState(
+        persistentState: PersistentState,
+        reloadRdns: Boolean = true,
+        localRdns: RDNS? = null
+    ) {
+        if (reloadRdns) {
+            VpnController.setRDNS()
+        }
+        val rdns = localRdns ?: VpnController.getRDNS(RethinkBlocklistType.LOCAL)
+        if (rdns == null) {
+            pendingLocalBlocklistReconcile = true
+            Logger.w(LOG_TAG_DNS, "reconcileLocalBlocklistState: LOCAL RDNS unavailable; deferring")
+            return
+        }
+
+        var needsRdnsReload = false
+        var stampToApply: String? = null
+        val ran = BackupHelper.runWithBlocklistWriteExclusion {
+            val stamp = persistentState.localBlocklistStamp
+            if (stamp.isNotEmpty()) {
+                val tags =
+                    if (localRdns != null) {
+                        try {
+                            convertCsvToList(localRdns.stampToFlags(stamp))
+                        } catch (e: Exception) {
+                            Logger.e(
+                                LOG_TAG_VPN,
+                                "err tags2stamp for $stamp of type: LOCAL ${e.message}, $e"
+                            )
+                            emptySet()
+                        }
+                    } else {
+                        getTagsFromStamp(stamp, RethinkBlocklistType.LOCAL)
+                    }
+                if (tags.isNotEmpty()) {
+                    val dbTags = getSelectedFileTagsLocal().toSet()
+                    if (dbTags != tags) {
+                        clearTagsSelectionLocal()
+                        updateFiletagsLocal(tags, 1)
+                    }
+                    persistentState.numberOfLocalBlocklists = tags.size
+                }
+            } else {
+                val dbTags = getSelectedFileTagsLocal()
+                if (dbTags.isNotEmpty()) {
+                    val computedStamp =
+                        if (localRdns != null) {
+                            try {
+                                localRdns.flagsToStamp(convertListToCsv(dbTags.toSet()), Backend.EB32)
+                            } catch (e: Exception) {
+                                Logger.e(
+                                    LOG_TAG_VPN,
+                                    "err stamp2tags for $dbTags of type: LOCAL ${e.message}, $e"
+                                )
+                                ""
+                            }
+                        } else {
+                            getStamp(dbTags.toSet(), RethinkBlocklistType.LOCAL)
+                        }
+                    if (computedStamp.isNotEmpty()) {
+                        persistentState.localBlocklistStamp = computedStamp
+                        persistentState.numberOfLocalBlocklists = dbTags.size
+                        if (reloadRdns) {
+                            needsRdnsReload = true
+                        } else {
+                            stampToApply = computedStamp
+                        }
+                    }
+                }
+            }
+        }
+        if (ran == null) {
+            pendingLocalBlocklistReconcile = true
+            Logger.w(LOG_TAG_DNS, "reconcileLocalBlocklistState: deferred because restore is active or awaiting restart")
+            return
+        }
+
+        // Apply the computed stamp or reload RDNS strictly outside
+        // BackupHelper.runWithBlocklistWriteExclusion so GoVpnAdapter.setRDNSLocal() ->
+        // replayPendingLocalBlocklistReconciliation() cannot re-enter the non-reentrant
+        // blocklistDbMutex and deadlock. Clear pendingLocalBlocklistReconcile only after
+        // the apply succeeds; re-mark it pending if apply throws so the next reload retries.
+        val appliedStamp = stampToApply
+        if (needsRdnsReload) {
+            try {
+                VpnController.setRDNS()
+                pendingLocalBlocklistReconcile = false
+            } catch (e: CancellationException) {
+                pendingLocalBlocklistReconcile = true
+                throw e
+            } catch (e: Exception) {
+                pendingLocalBlocklistReconcile = true
+                Logger.e(
+                    LOG_TAG_DNS,
+                    "reconcileLocalBlocklistState: failed to reload RDNS after computing stamp: ${e.message}",
+                    e
+                )
+            }
+        } else if (appliedStamp != null) {
+            try {
+                rdns.stamp = appliedStamp
+                pendingLocalBlocklistReconcile = false
+            } catch (e: CancellationException) {
+                pendingLocalBlocklistReconcile = true
+                throw e
+            } catch (e: Exception) {
+                pendingLocalBlocklistReconcile = true
+                Logger.e(
+                    LOG_TAG_DNS,
+                    "reconcileLocalBlocklistState: failed to apply computed stamp to LOCAL RDNS: ${e.message}",
+                    e
+                )
+            }
+        } else {
+            pendingLocalBlocklistReconcile = false
         }
     }
 
