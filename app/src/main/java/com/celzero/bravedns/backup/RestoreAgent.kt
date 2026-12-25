@@ -56,6 +56,7 @@ import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.util.Constants.Companion.RPN_PROXY_FOLDER_NAME
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_BACKUP_RESTORE
@@ -870,6 +871,9 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
     }
 
     private fun restoreWireGuardFiles(dir: File): Boolean {
+        // clear stale restore proof from any earlier restore transaction before staging new files
+        WireguardManager.clearLegacyRestoreInstalledIds()
+
         // store the wireguard files in the temp_wireguard folder; copying them into
         // the live wireguard folder (and clearing stale database entries) is handled
         // by RefreshDatabase after the app restarts

@@ -413,6 +413,7 @@ class HomeScreenActivity : BaseActivity() {
             currentIntent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
             hasCheckedStasisAutoDownload = true
+            val appCtx = applicationContext
             val appDb = get<AppDatabase>()
             // Run on process-wide appScope so post-restore recovery completes even if
             // the activity closes before the queued IO coroutine starts.
@@ -423,14 +424,14 @@ class HomeScreenActivity : BaseActivity() {
                     // permanently poisons the previous process' RoomDatabase instances
                     if (
                         !Utilities.hasRemoteBlocklists(
-                            applicationContext,
+                            appCtx,
                             persistentState.remoteBlocklistTimestamp
                         )
                     ) {
-                        RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                        RemoteFileTagUtil.moveFileToLocalDir(appCtx, persistentState)
                     } else {
                         RethinkBlocklistManager.readJson(
-                            applicationContext,
+                            appCtx,
                             RethinkBlocklistManager.DownloadType.REMOTE,
                             persistentState.remoteBlocklistTimestamp
                         )
@@ -438,7 +439,7 @@ class HomeScreenActivity : BaseActivity() {
 
                     RestoreAgent.reconcileSubscriptionEntries(appDb)
                     rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
-                        PreferenceManager.getDefaultSharedPreferences(applicationContext)
+                        PreferenceManager.getDefaultSharedPreferences(appCtx)
                             .edit(commit = true) {
                                 putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
                             }
