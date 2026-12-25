@@ -78,8 +78,8 @@ import com.celzero.bravedns.R
                             Row(verticalAlignment = Alignment.CenterVertically) { WgText(b.hopLabel); if (b.hopBadge.isVisible) Badge() }
                         }
                         WgDetailAction(b.logsBtnX, R.drawable.ic_logs) { WgSourceText("Logs", "activity_wg_detail:anonymous_49") }
-                        WgDetailAction(b.exportConfBtnX, R.drawable.ic_backup) { WgSourceText(stringResource(R.string.wg_export_conf), "activity_wg_detail:export_conf_btn_x") }
-                        WgDetailAction(b.qrCodeBtnX, R.drawable.ic_qr_code_scanner) { WgSourceText(stringResource(R.string.lbl_qr_code), "activity_wg_detail:qr_code_btn_x") }
+                        WgDetailAction(b.exportConfBtnX, R.drawable.ic_backup) { WgSourceText(stringResource(R.string.wg_export_conf), "activity_wg_detail:anonymous_49") }
+                        WgDetailAction(b.qrCodeBtnX, R.drawable.ic_qr_code_scanner) { WgSourceText(stringResource(R.string.lbl_qr_code), "activity_wg_detail:anonymous_49") }
                     }
                 }
                 WgCard(b.otherSettingsCard, contentPadding = PaddingValues(bottom = 20.dp)) {

@@ -1895,7 +1895,7 @@ class WireguardBackupPolicyTest {
     }
 
     @Test
-    fun `RestoreAgent cancellation before DB swap cleans preserveDir and rethrows from startRestore`() = runBlocking {
+    fun `RestoreAgent cancel pre-swap cleans preserve`() = runBlocking {
         val liveWgDir = File(context.filesDir, BackupHelper.BACKUP_WG_DIR).apply { mkdirs() }
         File(liveWgDir, "wg1.conf").writeText(confKeyA_PeerB)
         val localCfg = makeWgConfig(id = 1, name = "LocalTunnel", isActive = true)
