@@ -431,7 +431,7 @@ class RestoreUidRemappingTest {
 
             WireguardManager.performRestore()
 
-            val restoredFile = File(context.filesDir, "${BackupHelper.BACKUP_WG_DIR}/1.conf")
+            val restoredFile = File(context.filesDir, "${BackupHelper.BACKUP_WG_DIR}/wg1.conf")
             assertTrue(restoredFile.exists())
             assertEquals(expectedConf, restoredFile.readText())
 

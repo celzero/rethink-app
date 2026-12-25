@@ -119,6 +119,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import com.celzero.bravedns.ui.compose.ActivityFragmentContainer
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -200,6 +201,7 @@ class HomeScreenActivity : BaseActivity() {
     private val rdb by inject<RefreshDatabase>()
     private val appConfig by inject<AppConfig>()
     private val smartDnsEndpointRepository by inject<SmartDnsEndpointRepository>()
+    private val appScope by inject<CoroutineScope>()
 
     // two launchers encode check interactivity at registration; the framework
     // redelivers flow results across recreation/process death
@@ -381,20 +383,23 @@ class HomeScreenActivity : BaseActivity() {
         if (isPostRestorePendingOrRestart(currentIntent)) {
             currentIntent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
-            io {
+            val appCtx = applicationContext
+            val appDb = get<AppDatabase>()
+            appScope.launch(Dispatchers.IO) {
                 // post-restore DB work must run here (fresh Room connections, post
                 // process restart): the restore worker's close()/reopen() cycle
-                // permanently poisons the previous process' RoomDatabase instances
+                // permanently poisons the previous process' RoomDatabase instances.
+                // Launch on process-wide appScope so Activity recreation cannot cancel it.
                 if (
                     !Utilities.hasRemoteBlocklists(
-                        applicationContext,
+                        appCtx,
                         persistentState.remoteBlocklistTimestamp
                     )
                 ) {
-                    RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                    RemoteFileTagUtil.moveFileToLocalDir(appCtx, persistentState)
                 } else {
                     RethinkBlocklistManager.readJson(
-                        applicationContext,
+                        appCtx,
                         RethinkBlocklistManager.DownloadType.REMOTE,
                         persistentState.remoteBlocklistTimestamp
                     )
@@ -403,7 +408,7 @@ class HomeScreenActivity : BaseActivity() {
                 if (
                     persistentState.localBlocklistTimestamp > Constants.INIT_TIME_MS &&
                         !Utilities.hasLocalBlocklists(
-                            applicationContext,
+                            appCtx,
                             persistentState.localBlocklistTimestamp
                         )
                 ) {
@@ -415,9 +420,9 @@ class HomeScreenActivity : BaseActivity() {
                     persistentState.blocklistEnabled = false
                 }
 
-                RestoreAgent.reconcileSubscriptionEntries(get<AppDatabase>())
+                RestoreAgent.reconcileSubscriptionEntries(appDb)
                 rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
-                    PreferenceManager.getDefaultSharedPreferences(applicationContext)
+                    PreferenceManager.getDefaultSharedPreferences(appCtx)
                         .edit(commit = true) {
                             putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
                         }
