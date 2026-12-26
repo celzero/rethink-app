@@ -358,9 +358,9 @@ class HomeScreenActivity : BaseActivity() {
     }
 
     private fun isPostRestorePendingOrRestart(targetIntent: Intent? = this.intent): Boolean {
-        if (targetIntent?.getBooleanExtra(INTENT_RESTART_APP, false) == true) return true
-        return PreferenceManager.getDefaultSharedPreferences(this)
-            .getBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
+        return targetIntent?.getBooleanExtra(INTENT_RESTART_APP, false) == true ||
+            PreferenceManager.getDefaultSharedPreferences(this)
+                .getBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
     }
 
     private fun isBackupFileUri(uri: Uri?): Boolean {
@@ -465,6 +465,11 @@ class HomeScreenActivity : BaseActivity() {
                     LOG_TAG_UI,
                     "post-restore recovery already in flight; skipping duplicate launch"
                 )
+            }
+        } else if (WireguardManager.hasPendingWgRestoreManifest(this)) {
+            Logger.i(LOG_TAG_UI, "Pending WireGuard restore manifest detected; running WG-only recovery check...")
+            appScope.launch(Dispatchers.IO) {
+                WireguardManager.reconcilePendingRestoreIfNeeded()
             }
         }
     }

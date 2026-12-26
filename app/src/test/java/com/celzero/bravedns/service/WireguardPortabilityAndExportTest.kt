@@ -843,10 +843,13 @@ class WireguardPortabilityAndExportTest : KoinTest {
 
         var cbInvoked = false
         refreshDb.process(
-            RefreshDatabase.Action(RefreshDatabase.ACTION_REFRESH_RESTORE) {
-                cbInvoked = true
-                prefs.edit().putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false).commit()
-            }
+            RefreshDatabase.Action(
+                action = RefreshDatabase.ACTION_REFRESH_RESTORE,
+                cb = {
+                    cbInvoked = true
+                    prefs.edit().putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false).commit()
+                }
+            )
         )
 
         assertFalse("Completion callback must not run when WireGuard restore fails", cbInvoked)

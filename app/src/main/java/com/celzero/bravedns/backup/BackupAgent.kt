@@ -35,6 +35,7 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.CREATED_TIME
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_INCLUDE_WG
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_ERROR_REASON
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_INCLUDE_LOGS
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_LOGS_SKIPPED
@@ -50,10 +51,12 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.PACKAGE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_ZIP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
+import com.celzero.bravedns.backup.BackupHelper.Companion.WG_EXCLUDED
 import com.celzero.bravedns.backup.BackupHelper.Companion.deleteResidue
 import com.celzero.bravedns.backup.BackupHelper.Companion.getFileNameFromPath
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
 import com.celzero.bravedns.backup.BackupHelper.Companion.isStorageFullError
+import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
@@ -103,6 +106,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         val backupFileUri = inputData.getString(DATA_BUILDER_BACKUP_URI)?.toUri()
         val backupFilePath = inputData.getString(DATA_BUILDER_BACKUP_PATH)
         val includeLogs = inputData.getBoolean(DATA_INCLUDE_LOGS, false)
+        val includeWireGuard = inputData.getBoolean(DATA_BUILDER_INCLUDE_WG, true)
         if (backupFileUri == null && backupFilePath == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "backup file uri and path are null, return failure")
             return@withContext Result.failure(workDataOf(DATA_ERROR_REASON to ERR_INVALID_INPUT))
@@ -110,9 +114,9 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
 
         Logger.d(
             LOG_TAG_BACKUP_RESTORE,
-            "begin backup process with file uri: $backupFileUri, path: $backupFilePath, includeLogs: $includeLogs"
+            "begin backup process with file uri: $backupFileUri, path: $backupFilePath, includeLogs: $includeLogs, includeWireGuard: $includeWireGuard"
         )
-        val isBackupSucceed = startBackupProcess(backupFileUri, backupFilePath, includeLogs)
+        val isBackupSucceed = startBackupProcess(backupFileUri, backupFilePath, includeLogs, includeWireGuard)
 
         Logger.i(
             LOG_TAG_BACKUP_RESTORE,
@@ -130,11 +134,28 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
     private suspend fun startBackupProcess(
         backupFileUri: Uri?,
         backupFilePath: String? = null,
-        includeLogs: Boolean = false
+        includeLogs: Boolean = false,
+        includeWireGuard: Boolean = true
     ): Boolean {
         var processCompleted: Boolean
         val tempDir = getTempDir(context)
         try {
+            val restorePhase =
+                runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()?.let { db ->
+                    WireguardManager.queryWgRestorePhase(db)
+                } ?: WireguardManager.WgRestorePhase.IDLE
+            if (includeWireGuard &&
+                (WireguardManager.hasPendingWgRestoreManifest(context) ||
+                    restorePhase != WireguardManager.WgRestorePhase.IDLE)
+            ) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "blocking WireGuard-inclusive backup while WG restore manifest or state is active (phase=$restorePhase)"
+                )
+                errorReason = ERR_BACKUP_WRITE_FAILED
+                return false
+            }
+
             // note: the vpn is NOT stopped and the Room instances are NOT closed for a
             // backup; snapshotDatabase() takes a consistent copy of the live databases.
             val prefsBackupFile = File(tempDir, SHARED_PREFS_BACKUP_FILE_NAME)
@@ -143,7 +164,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 LOG_TAG_BACKUP_RESTORE,
                 "backup process, temp file dir: ${tempDir.path}, prefs backup file: ${prefsBackupFile.path}"
             )
-            processCompleted = saveSharedPreferencesToFile(context, prefsBackupFile)
+            processCompleted = saveSharedPreferencesToFile(context, prefsBackupFile, includeWireGuard)
 
             if (processCompleted) {
                 Logger.d(LOG_TAG_BACKUP_RESTORE, "shared pref backup is added to the temp dir")
@@ -168,11 +189,21 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
                 return false
             }
 
-            // no need to check the return value, we can proceed even if the wireguard config backup
-            // fails
-            backupWireGuardConfig(tempDir)
+            if (!includeWireGuard) {
+                if (!stripWireGuardFromSnapshot(File(tempDir, AppDatabase.DATABASE_NAME))) {
+                    Logger.w(
+                        LOG_TAG_BACKUP_RESTORE,
+                        "failed to strip WireGuard data from database snapshot, return failure"
+                    )
+                    return false
+                }
+            } else {
+                // no need to check the return value, we can proceed even if the wireguard config backup
+                // fails
+                backupWireGuardConfig(tempDir)
+            }
 
-            processCompleted = createMetaData(tempDir)
+            processCompleted = createMetaData(tempDir, includeWireGuard)
 
             if (processCompleted) {
                 Logger.d(LOG_TAG_BACKUP_RESTORE, "metadata is added to the temp dir")
@@ -211,6 +242,20 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         // and add them to the zip list
 
         Logger.d(LOG_TAG_BACKUP_RESTORE, "init backup wireguard configs")
+        val restorePhase =
+            runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()?.let { db ->
+                WireguardManager.queryWgRestorePhase(db)
+            } ?: WireguardManager.WgRestorePhase.IDLE
+        if (WireguardManager.hasPendingWgRestoreManifest(context) ||
+            restorePhase != WireguardManager.WgRestorePhase.IDLE
+        ) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "backupWireGuardConfig: blocked while WG restore manifest or state is active (phase=$restorePhase)"
+            )
+            return false
+        }
+
         val dir = File(tempDir, BACKUP_WG_DIR)
         if (!dir.exists()) {
             Logger.d(LOG_TAG_BACKUP_RESTORE, "creating wireguard backup dir, ${dir.path}")
@@ -267,7 +312,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         return false
     }
 
-    private fun createMetaData(backupDir: File): Boolean {
+    private fun createMetaData(backupDir: File, includeWireGuard: Boolean = true): Boolean {
         Logger.d(LOG_TAG_BACKUP_RESTORE, "creating meta data file, path: ${backupDir.path}")
         // check if the file exists already, if yes, delete it
         val file = File(backupDir, METADATA_FILENAME)
@@ -276,7 +321,7 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
             file.delete()
             filesPathToZip.remove(file.absolutePath)
         }
-        val metadata = backupMetadata()
+        val metadata = backupMetadata(includeWireGuard)
         try {
             val metadataFile = File(backupDir, METADATA_FILENAME)
             metadataFile.writer().use {
@@ -296,9 +341,9 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun backupMetadata(): String {
+    private fun backupMetadata(includeWireGuard: Boolean = true): String {
         val version = persistentState.appVersion.takeIf { it > 0 } ?: BuildConfig.BASE_VERSION_CODE
-        return "$VERSION:$version|$PACKAGE_NAME:${context.packageName}|$CREATED_TIME:${SystemClock.elapsedRealtime()}"
+        return "$VERSION:$version|$PACKAGE_NAME:${context.packageName}|$CREATED_TIME:${SystemClock.elapsedRealtime()}|$WG_EXCLUDED:${!includeWireGuard}"
     }
 
     private fun zipAndCopyToDestination(tempDir: File, destUri: Uri?, destPath: String?): Boolean {
@@ -578,7 +623,165 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun saveSharedPreferencesToFile(context: Context, prefFile: File): Boolean {
+    @VisibleForTesting
+    internal fun stripWireGuardFromSnapshot(dbFile: File): Boolean {
+        if (!dbFile.exists()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "snapshot db file missing: ${dbFile.path}")
+            return false
+        }
+        var db: SQLiteDatabase? = null
+        return try {
+            val openedDb = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+            db = openedDb
+            openedDb.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
+            openedDb.beginTransaction()
+            try {
+                fun tableExists(name: String): Boolean {
+                    openedDb.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                        arrayOf(name)
+                    ).use { cursor ->
+                        return cursor.moveToFirst()
+                    }
+                }
+
+                if (tableExists("WgConfigFiles")) {
+                    db.execSQL("DELETE FROM WgConfigFiles")
+                }
+
+                if (tableExists("WgHopMap")) {
+                    val hopIdsToDelete = mutableListOf<Int>()
+                    db.rawQuery("SELECT id, src, hop FROM WgHopMap", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getInt(0)
+                            val src = cursor.getString(1) ?: ""
+                            val hop = cursor.getString(2) ?: ""
+                            if (WireguardManager.isWgProxyId(src) || WireguardManager.isWgProxyId(hop)) {
+                                hopIdsToDelete.add(id)
+                            }
+                        }
+                    }
+                    for (id in hopIdsToDelete) {
+                        db.execSQL("DELETE FROM WgHopMap WHERE id = ?", arrayOf(id))
+                    }
+                }
+
+                if (tableExists("ProxyApplicationMapping")) {
+                    val rows = mutableListOf<Triple<Int, String, String>>()
+                    db.rawQuery(
+                        "SELECT uid, packageName, proxyId FROM ProxyApplicationMapping WHERE proxyId LIKE 'wg%'",
+                        null
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val uid = cursor.getInt(0)
+                            val pkg = cursor.getString(1) ?: ""
+                            val proxyId = cursor.getString(2) ?: ""
+                            if (WireguardManager.isWgProxyId(proxyId)) {
+                                rows.add(Triple(uid, pkg, proxyId))
+                            }
+                        }
+                    }
+                    for ((uid, pkg, proxyId) in rows) {
+                        val otherCount = db.rawQuery(
+                            "SELECT COUNT(*) FROM ProxyApplicationMapping WHERE uid = ? AND packageName = ? AND proxyId != ?",
+                            arrayOf(uid.toString(), pkg, proxyId)
+                        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+                        if (otherCount > 0) {
+                            db.execSQL(
+                                "DELETE FROM ProxyApplicationMapping WHERE uid = ? AND packageName = ? AND proxyId = ?",
+                                arrayOf<Any>(uid, pkg, proxyId)
+                            )
+                        } else {
+                            db.execSQL(
+                                "UPDATE ProxyApplicationMapping SET proxyId = '', proxyName = '', isActive = 0 WHERE uid = ? AND packageName = ? AND proxyId = ?",
+                                arrayOf<Any>(uid, pkg, proxyId)
+                            )
+                        }
+                    }
+                }
+
+                if (tableExists("CustomDomain")) {
+                    val domainRows = mutableListOf<Pair<String, Int>>()
+                    db.rawQuery(
+                        "SELECT domain, uid, proxyId FROM CustomDomain WHERE proxyId LIKE 'wg%'",
+                        null
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val domain = cursor.getString(0) ?: ""
+                            val uid = cursor.getInt(1)
+                            val proxyId = cursor.getString(2) ?: ""
+                            if (WireguardManager.isWgProxyId(proxyId)) {
+                                domainRows.add(domain to uid)
+                            }
+                        }
+                    }
+                    for ((domain, uid) in domainRows) {
+                        db.execSQL(
+                            "UPDATE CustomDomain SET proxyId = '' WHERE domain = ? AND uid = ?",
+                            arrayOf<Any>(domain, uid)
+                        )
+                    }
+                }
+
+                if (tableExists("CustomIp")) {
+                    val ipRows = mutableListOf<Array<Any>>()
+                    db.rawQuery(
+                        "SELECT uid, ipAddress, port, protocol, proxyId FROM CustomIp WHERE proxyId LIKE 'wg%'",
+                        null
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val uid = cursor.getInt(0)
+                            val ipAddress = cursor.getString(1) ?: ""
+                            val port = cursor.getInt(2)
+                            val protocol = cursor.getString(3) ?: ""
+                            val proxyId = cursor.getString(4) ?: ""
+                            if (WireguardManager.isWgProxyId(proxyId)) {
+                                ipRows.add(arrayOf(uid, ipAddress, port, protocol))
+                            }
+                        }
+                    }
+                    for (key in ipRows) {
+                        db.execSQL(
+                            "UPDATE CustomIp SET proxyId = '' WHERE uid = ? AND ipAddress = ? AND port = ? AND protocol = ?",
+                            key
+                        )
+                    }
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+
+            db.execSQL("VACUUM")
+            db.close()
+            db = null
+
+            listOf("-journal", "-wal", "-shm").forEach { suffix ->
+                val sidecar = File(dbFile.path + suffix)
+                if (sidecar.exists()) {
+                    sidecar.delete()
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "err stripping WireGuard from snapshot: ${e.message}", e)
+            false
+        } finally {
+            try {
+                db?.close()
+            } catch (_: Exception) {
+                // no-op
+            }
+        }
+    }
+
+    private fun saveSharedPreferencesToFile(
+        context: Context,
+        prefFile: File,
+        includeWireGuard: Boolean = true
+    ): Boolean {
         var output: ObjectOutputStream? = null
 
         Logger.i(LOG_TAG_BACKUP_RESTORE, "begin shared pref copy, file path:${prefFile.path}")
@@ -587,9 +790,16 @@ class BackupAgent(val context: Context, workerParams: WorkerParameters) :
         try {
             output = ObjectOutputStream(FileOutputStream(prefFile))
             val exportablePrefs =
-                HashMap(
+                HashMap<String, Any?>(
                     sharedPrefs.all.filterKeys { key -> RestoreAgent.isBackupablePref(key) }
                 )
+            if (!includeWireGuard) {
+                exportablePrefs["proxy_wireguard_enabled"] = false
+                if (exportablePrefs["proxy_proxyprovider"] == AppConfig.ProxyProvider.WIREGUARD.name) {
+                    exportablePrefs["proxy_proxyprovider"] = AppConfig.ProxyProvider.NONE.name
+                    exportablePrefs["proxy_proxytype"] = AppConfig.ProxyType.NONE.name
+                }
+            }
             output.writeObject(exportablePrefs)
         } catch (e: Exception) {
             Logger.crash(LOG_TAG_BACKUP_RESTORE, "exception during shared pref backup, ${e.message}", e)

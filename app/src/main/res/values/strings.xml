@@ -1826,6 +1826,12 @@
     <string name="brbs_restore_pick_source_browse" translatable="true">Browse files</string>
     <string name="brbs_restore_pick_source_app_folder" translatable="true">From app folder</string>
     <string name="brbs_backup_restore_in_progress" translatable="true">Backup or restore already in progress</string>
+    <string name="brbs_include_wg_profiles" translatable="true">Include WireGuard profiles</string>
+    <string name="brbs_wg_restore_policy_title" translatable="true">Existing WireGuard profiles</string>
+    <string name="brbs_wg_restore_policy_replace" translatable="true">Replace with backup</string>
+    <string name="brbs_wg_restore_policy_keep" translatable="true">Keep current profiles</string>
+    <string name="brbs_wg_restore_policy_merge" translatable="true">Merge backup as inactive</string>
+    <string name="brbs_wg_restore_auto_preserved" translatable="true">Backup excludes WireGuard; keeping current profiles</string>
 
     <!-- Rethink simple view -->
     <string name="rsv_blocklist_count_text" description="This label will appear in rethink configure simple view screen which shows number of blocklists for each category" translatable="true">%1$s blocklists</string>

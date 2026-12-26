@@ -42,6 +42,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import com.celzero.bravedns.R
 import com.celzero.bravedns.backup.BackupAgent
+import com.celzero.bravedns.backup.BackupArchiveInspection
 import com.celzero.bravedns.backup.BackupHelper
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_FILE_EXTN
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_FILE_EXTN_ALPHA
@@ -49,8 +50,10 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_FILE_NAME_DATETIME
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_BACKUP_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_INCLUDE_WG
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_WG_RESTORE_POLICY
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_ERROR_REASON
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_INCLUDE_LOGS
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_LOGS_SKIPPED
@@ -60,18 +63,21 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.getBackupExportDir
 import com.celzero.bravedns.backup.BackupHelper.Companion.getBackupFileNameFromUri
 import com.celzero.bravedns.backup.BackupHelper.Companion.getFileNameFromPath
 import com.celzero.bravedns.backup.RestoreAgent
+import com.celzero.bravedns.backup.WgRestorePolicy
 import com.celzero.bravedns.ui.compose.networksheets.BackupRestoreSheetState
 import com.celzero.bravedns.ui.compose.networksheets.BackupRestoreSheetContent
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.celzero.bravedns.ui.compose.RethinkTheme
 import com.celzero.bravedns.service.PersistentState
+import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.util.Themes
 import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.delay
 import com.celzero.bravedns.ui.compose.wireguard.WgAlertDialogBuilder
 import org.koin.android.ext.android.inject
 import java.io.File
+import java.io.FileInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,6 +98,22 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
     private lateinit var backupActivityResult: ActivityResultLauncher<Intent>
     private lateinit var restoreActivityResult: ActivityResultLauncher<Intent>
     private var restoreRestartScheduled: Boolean = false
+    private var includeWireGuard: Boolean = true
+
+    companion object {
+        private const val KEY_INCLUDE_WIREGUARD = "include_wireguard"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        includeWireGuard = savedInstanceState?.getBoolean(KEY_INCLUDE_WIREGUARD, true) ?: true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        _binding?.saveText(outState)
+        outState.putBoolean(KEY_INCLUDE_WIREGUARD, includeWireGuard)
+        super.onSaveInstanceState(outState)
+    }
 
     override fun getTheme(): Int =
         Themes.getBottomSheetCurrentTheme(isDarkThemeOn(), persistentState.theme)
@@ -111,11 +133,6 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { RethinkTheme { BackupRestoreSheetContent(b) } }
         }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        _binding?.saveText(outState)
-        super.onSaveInstanceState(outState)
     }
 
     override fun onViewStateRestored(savedInstanceState: Bundle?) {
@@ -139,6 +156,10 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
 
     private fun init() {
         showVersion()
+        b.brbsIncludeWgCheckbox.isChecked = includeWireGuard
+        b.brbsIncludeWgCheckbox.setOnCheckedChangeListener { _, isChecked ->
+            includeWireGuard = isChecked
+        }
         b.brbsBackup.setOnClickListener { showBackupDialog() }
         b.brbsRestore.setOnClickListener { showRestoreDialog() }
         b.brbsIncludeLogsRow.setOnClickListener { b.brbsIncludeLogsSwitch.performClick() }
@@ -560,31 +581,108 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
             return
         }
 
-        Logger.i(LOG_TAG_BACKUP_RESTORE, "invoke worker to initiate the restore process")
-        val data = Data.Builder()
-        if (fileUri != null) {
-            data.putString(DATA_BUILDER_RESTORE_URI, fileUri.toString())
-        } else {
-            data.putString(DATA_BUILDER_RESTORE_PATH, filePath)
-        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = requireContext().applicationContext
+            val (inspection, localWgCount) = withContext(Dispatchers.IO) {
+                val archiveInspection = try {
+                    val stream = when {
+                        fileUri != null -> ctx.contentResolver.openInputStream(fileUri)
+                        !filePath.isNullOrEmpty() -> FileInputStream(filePath)
+                        else -> null
+                    }
+                    stream?.use { BackupHelper.inspectBackupArchive(it) }
+                        ?: BackupArchiveInspection(wgExcluded = false, hasWgConfEntries = false, metadataFound = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "err inspecting backup archive: ${e.message}")
+                    BackupArchiveInspection(wgExcluded = false, hasWgConfEntries = false, metadataFound = false)
+                }
+                val wgCount = try {
+                    WireguardManager.getAllMappingsFromDb().size
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    WireguardManager.getAllMappings().size
+                }
+                archiveInspection to wgCount
+            }
 
-        val importWorker =
-            OneTimeWorkRequestBuilder<RestoreAgent>()
-                .setInputData(data.build())
-                .setBackoffCriteria(
-                    BackoffPolicy.LINEAR,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS
-                )
-                .addTag(RestoreAgent.TAG)
-                .build()
-        if (!enqueueUniqueBackupRestoreWork(importWorker)) {
-            return
+            if (!isAdded) return@launch
+
+            if (inspection.wgExcluded) {
+                if (localWgCount > 0) {
+                    Utilities.showToastUiCentered(
+                        requireContext(),
+                        getString(R.string.brbs_wg_restore_auto_preserved),
+                        Toast.LENGTH_LONG
+                    )
+                }
+                enqueueRestoreWorker(fileUri, filePath, WgRestorePolicy.KEEP_CURRENT)
+            } else if (localWgCount == 0) {
+                enqueueRestoreWorker(fileUri, filePath, WgRestorePolicy.REPLACE)
+            } else {
+                showWgRestorePolicyDialog(fileUri, filePath)
+            }
         }
+    }
+
+    private fun showWgRestorePolicyDialog(fileUri: Uri?, filePath: String?) {
+        val options = arrayOf(
+            getString(R.string.brbs_wg_restore_policy_replace),
+            getString(R.string.brbs_wg_restore_policy_keep),
+            getString(R.string.brbs_wg_restore_policy_merge)
+        )
+        val policies = arrayOf(
+            WgRestorePolicy.REPLACE,
+            WgRestorePolicy.KEEP_CURRENT,
+            WgRestorePolicy.MERGE_INACTIVE
+        )
+        var selectedIndex = 2
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.brbs_wg_restore_policy_title)
+            .setSingleChoiceItems(options, selectedIndex) { _, which ->
+                selectedIndex = which
+            }
+            .setPositiveButton(R.string.brbs_restore_dialog_positive) { _, _ ->
+                enqueueRestoreWorker(fileUri, filePath, policies[selectedIndex])
+            }
+            .setNegativeButton(R.string.lbl_cancel) { dialog, _ ->
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun enqueueRestoreWorker(fileUri: Uri?, filePath: String?, policy: WgRestorePolicy) {
         if (!isAdded || _binding == null) return
-        isCancelable = false
-        setWorkInProgressUi(true, getString(R.string.brbs_restore_in_progress))
-        observeRestoreWorker(importWorker.id)
+        viewLifecycleOwner.lifecycleScope.launch {
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "invoke worker to initiate the restore process (policy=$policy)")
+            val data = Data.Builder()
+            if (fileUri != null) {
+                data.putString(DATA_BUILDER_RESTORE_URI, fileUri.toString())
+            } else {
+                data.putString(DATA_BUILDER_RESTORE_PATH, filePath)
+            }
+            data.putString(DATA_BUILDER_WG_RESTORE_POLICY, policy.name)
+
+            val importWorker =
+                OneTimeWorkRequestBuilder<RestoreAgent>()
+                    .setInputData(data.build())
+                    .setBackoffCriteria(
+                        BackoffPolicy.LINEAR,
+                        WorkRequest.MIN_BACKOFF_MILLIS,
+                        TimeUnit.MILLISECONDS
+                    )
+                    .addTag(RestoreAgent.TAG)
+                    .build()
+            if (!enqueueUniqueBackupRestoreWork(importWorker)) {
+                return@launch
+            }
+            if (!isAdded || _binding == null) return@launch
+            isCancelable = false
+            setWorkInProgressUi(true, getString(R.string.brbs_restore_in_progress))
+            observeRestoreWorker(importWorker.id)
+        }
     }
 
     // returns true only when the work request was actually enqueued; callers use this
@@ -624,6 +722,7 @@ class BackupRestoreBottomSheet : BaseBottomSheetDialogFragment() {
         } else {
             data.putString(DATA_BUILDER_BACKUP_PATH, backupPath)
         }
+        data.putBoolean(DATA_BUILDER_INCLUDE_WG, includeWireGuard)
         val downloadWatcher =
             OneTimeWorkRequestBuilder<BackupAgent>()
                 .setInputData(data.build())

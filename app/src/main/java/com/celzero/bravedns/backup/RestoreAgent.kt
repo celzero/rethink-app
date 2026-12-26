@@ -15,10 +15,12 @@
  */
 package com.celzero.bravedns.backup
 
+import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.room.RoomDatabase
@@ -29,6 +31,7 @@ import androidx.work.workDataOf
 import com.celzero.bravedns.backup.BackupHelper.Companion.BACKUP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_PATH
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_RESTORE_URI
+import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_BUILDER_WG_RESTORE_POLICY
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_ERROR_REASON
 import com.celzero.bravedns.backup.BackupHelper.Companion.DATA_LOGS_SKIPPED
 import com.celzero.bravedns.backup.BackupHelper.Companion.ERR_APP_DB_MIGRATION_FAILED
@@ -47,15 +50,22 @@ import com.celzero.bravedns.backup.BackupHelper.Companion.PREF_PENDING_POST_REST
 import com.celzero.bravedns.backup.BackupHelper.Companion.SHARED_PREFS_BACKUP_FILE_NAME
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.backup.BackupHelper.Companion.VERSION
+import com.celzero.bravedns.backup.BackupHelper.Companion.WG_RESTORE_MANIFEST_FILE
 import com.celzero.bravedns.backup.BackupHelper.Companion.getTempDir
+import com.celzero.bravedns.backup.BackupHelper.Companion.getWgPreserveDir
 import com.celzero.bravedns.backup.BackupHelper.Companion.isStorageFullError
+import com.celzero.bravedns.backup.BackupHelper.Companion.isWgExcludedMetadata
+import com.celzero.bravedns.backup.BackupHelper.Companion.serializeWgRestoreManifest
+import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.backup.BackupHelper.Companion.unzip
 import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.SubscriptionStateMachineV2
+import com.celzero.bravedns.service.EncryptedFileManager
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.service.WireguardConfigFileManager
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.util.Constants.Companion.RPN_PROXY_FOLDER_NAME
 import com.celzero.bravedns.util.Logger
@@ -68,6 +78,7 @@ import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.InvalidClassException
 import java.io.ObjectInputStream
@@ -242,6 +253,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         Logger.i(LOG_TAG_BACKUP_RESTORE, "restore worker started, workId? $id, isStopped? $isStopped")
         val restoreUri = inputData.getString(DATA_BUILDER_RESTORE_URI)?.toUri()
         val restorePath = inputData.getString(DATA_BUILDER_RESTORE_PATH)
+        val requestedPolicy =
+            WgRestorePolicy.fromName(inputData.getString(DATA_BUILDER_WG_RESTORE_POLICY))
         if (restoreUri == null && restorePath == null) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "restore uri and path are null, return failure")
             return@withContext Result.failure(workDataOf(DATA_ERROR_REASON to ERR_INVALID_INPUT))
@@ -249,9 +262,9 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
         Logger.d(
             LOG_TAG_BACKUP_RESTORE,
-            "begin restore process with file uri: $restoreUri, path: $restorePath"
+            "begin restore process with file uri: $restoreUri, path: $restorePath, policy: $requestedPolicy"
         )
-        val result = startRestore(restoreUri, restorePath)
+        val result = startRestore(restoreUri, restorePath, requestedPolicy)
 
         Logger.i(
             LOG_TAG_BACKUP_RESTORE,
@@ -264,15 +277,22 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private suspend fun startRestore(importUri: Uri?, importPath: String? = null): Boolean {
+    private suspend fun startRestore(
+        importUri: Uri?,
+        importPath: String? = null,
+        requestedPolicy: WgRestorePolicy = WgRestorePolicy.REPLACE
+    ): Boolean {
         lastErrorReason = ERR_UNKNOWN
         logsSkipped = false
         closedLiveDbsForRestore = false
         // a failed restore must not leave a previously-running tunnel down
         val vpnWasRunning = VpnController.hasTunnel()
         VpnController.stopAwait("bkup", context)
-        val restored = try {
-            doRestore(importUri, importPath)
+        var restored = false
+        try {
+            restored = doRestore(importUri, importPath, requestedPolicy)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (isStorageFullError(e)) {
                 lastErrorReason = ERR_STORAGE_FULL
@@ -282,20 +302,27 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                 "exception during restore process, reason? ${e.message}",
                 e
             )
-            false
-        }
-        if (!restored && vpnWasRunning && !closedLiveDbsForRestore) {
-            BackupHelper.startVpn(context)
-        } else if (!restored && closedLiveDbsForRestore) {
-            BackupHelper.isRestoreRestartPending = true
+        } finally {
+            if (!restored && vpnWasRunning && !closedLiveDbsForRestore) {
+                BackupHelper.startVpn(context)
+            } else if (!restored && closedLiveDbsForRestore) {
+                BackupHelper.isRestoreRestartPending = true
+            }
         }
         return restored
     }
 
-    private suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
+    @VisibleForTesting
+    internal suspend fun doRestore(
+        importUri: Uri?,
+        importPath: String?,
+        requestedPolicy: WgRestorePolicy = WgRestorePolicy.REPLACE
+    ): Boolean {
         lastProbeOneTimeCount = 0
         closedLiveDbsForRestore = false
         val tempDir = getTempDir(context)
+        var stagedPreserveDir = false
+        var dbSwapAttempted = false
         // clear leftovers of a previously failed restore so a partial unzip of
         // one backup cannot contaminate the next
         deleteRecursive(tempDir)
@@ -340,66 +367,444 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                 return false
             }
 
-            // 1. Validate database backup verdicts (and reconcile subscription rows on staged probe) before mutating on-disk state
-            val usableDatabases = validateDatabaseBackup(tempDir) ?: run {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "database backup validation failed; aborting restore")
-                return false
-            }
+            val metaFile = File(tempDir, METADATA_FILENAME)
+            val metaText = if (metaFile.exists()) metaFile.readText(Charsets.UTF_8) else null
+            val wgExcludedBackup = isWgExcludedMetadata(metaText)
+            val effectivePolicy =
+                if (wgExcludedBackup) WgRestorePolicy.KEEP_CURRENT else requestedPolicy
 
-            // 2. Serialize DB close/swap against local-blocklist DB writes so downloads cannot
-            //    touch AppDatabase while it is being closed, swapped, or awaiting restart.
-            val includeLogDb = usableDatabases.any { it.name == LogDatabase.LOGS_DATABASE_NAME }
-            return BackupHelper.runRestoreDbCriticalSection {
+            // Hold restoreMutex across Steps 0-4 to close the TOCTOU window against
+            // WireguardManager.load() and reconcilePendingRestoreIfNeeded().
+            // Lock order is strictly restoreMutex -> blocklistDbMutex (never reversed).
+            return WireguardManager.withRestoreLock {
+                // 0. Refuse a new restore while a previous post-swap restore manifest is active;
+                //    auto-clean provable pre-swap / post-rollback orphan manifests.
+                val preserveDir = getWgPreserveDir(context)
+                if (!clearOrRejectExistingManifest(preserveDir)) {
+                    lastErrorReason = ERR_DB_SWAP_FAILED
+                    return@withRestoreLock false
+                }
+
+                // 1. Validate database backup verdicts (and reconcile subscription rows on staged probe) before mutating on-disk state
+                val usableDatabases = validateDatabaseBackup(tempDir) ?: run {
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "database backup validation failed; aborting restore")
+                    return@withRestoreLock false
+                }
+
+                // 2. Snapshot local WireGuard state (including wg_restore_manifest.json written atomically)
+                //    while live Room database is still open. It remains inactive until swapDatabaseFile
+                //    atomically replaces AppDatabase with the _wg_restore_state PENDING-stamped backup DB.
+                //    Serialized under WireguardManager.restoreMutex against load()/reconcilePendingRestoreIfNeeded().
                 try {
-                    closedLiveDbsForRestore = true
-                    checkpointAndCloseLiveDatabases(includeLogDb = includeLogDb)
-                    val rollbacks = createDbRollbacks(usableDatabases)
-                    if (rollbacks.any { it.existedBefore && it.rollbackFile == null }) {
-                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create database rollback copies; aborting restore")
-                        cleanupDbRollbacks(rollbacks)
-                        lastErrorReason = ERR_DB_SWAP_FAILED
-                        return@runRestoreDbCriticalSection false
+                    stagedPreserveDir = true
+                    if (!snapshotLocalWireGuardState(effectivePolicy, wgExcludedBackup)) {
+                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to snapshot local WireGuard state")
+                        if (!File(preserveDir, WG_RESTORE_MANIFEST_FILE).exists()) {
+                            deletePreserveDir(preserveDir, "snapshot failure")
+                        }
+                        return@withRestoreLock false
                     }
 
-                    // 3. Atomically swap validated database files
-                    if (!applyValidatedDatabaseRestore(usableDatabases)) {
-                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases; rolling back")
-                        restoreDbRollbacks(rollbacks)
-                        lastErrorReason = ERR_DB_SWAP_FAILED
-                        return@runRestoreDbCriticalSection false
-                    }
+                    // 3. Serialize DB close/swap against local-blocklist DB writes so downloads cannot
+                    //    touch AppDatabase while it is being closed, swapped, or awaiting restart.
+                    val includeLogDb = usableDatabases.any { it.name == LogDatabase.LOGS_DATABASE_NAME }
+                    return@withRestoreLock BackupHelper.runRestoreDbCriticalSection {
+                        var rollbacks: List<DbRollbackEntry> = emptyList()
+                        var dbSwapSucceeded = false
+                        var commitCompleted = false
+                        try {
+                            closedLiveDbsForRestore = true
+                            checkpointAndCloseLiveDatabases(includeLogDb = includeLogDb)
+                            rollbacks = createDbRollbacks(usableDatabases)
+                            if (rollbacks.any { it.existedBefore && it.rollbackFile == null }) {
+                                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create database rollback copies; aborting restore")
+                                cleanupDbRollbacks(rollbacks)
+                                deletePreserveDir(preserveDir, "createDbRollbacks failure")
+                                lastErrorReason = ERR_DB_SWAP_FAILED
+                                return@runRestoreDbCriticalSection false
+                            }
 
-                    // 4. Commit shared preferences only after DB swap succeeds, preserving device-local keys
-                    //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
-                    //    runs any required version migrations after process restart.
-                    if (!applySharedPreferences(parsedPrefs)) {
-                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences; rolling back databases")
-                        restoreDbRollbacks(rollbacks)
-                        lastErrorReason = ERR_PREFS_FAILED
-                        return@runRestoreDbCriticalSection false
-                    }
+                            // Re-verify the staged manifest still exists immediately before mutating DBs.
+                            if (!File(preserveDir, WG_RESTORE_MANIFEST_FILE).exists()) {
+                                Logger.e(
+                                    LOG_TAG_BACKUP_RESTORE,
+                                    "staged WireGuard restore manifest missing before DB swap; aborting restore"
+                                )
+                                cleanupDbRollbacks(rollbacks)
+                                deletePreserveDir(preserveDir, "missing manifest before DB swap")
+                                lastErrorReason = ERR_DB_SWAP_FAILED
+                                return@runRestoreDbCriticalSection false
+                            }
 
-                    cleanupDbRollbacks(rollbacks)
-                    if (lastProbeOneTimeCount == 0) {
-                        clearStaleWinFiles(context)
-                    }
-                    if (!restoreWireGuardFiles(tempDir)) {
-                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; post-restore refresh will clean missing entries")
-                    }
+                            // Stage WireGuard config files before swapping databases so a restart
+                            // immediately after DB swap (e.g. MERGE_INACTIVE) always sees them.
+                            if (!restoreWireGuardFiles(tempDir, effectivePolicy)) {
+                                Logger.w(
+                                    LOG_TAG_BACKUP_RESTORE,
+                                    "failed to stage wireguard files before DB swap; aborting restore"
+                                )
+                                cleanupDbRollbacks(rollbacks)
+                                deletePreserveDir(preserveDir, "restoreWireGuardFiles failure")
+                                deleteRecursive(File(context.filesDir, TEMP_WG_DIR))
+                                lastErrorReason = ERR_DB_SWAP_FAILED
+                                return@runRestoreDbCriticalSection false
+                            }
 
-                    BackupHelper.isRestoreRestartScheduled = false
-                    BackupHelper.isRestoreRestartPending = true
-                    true
-                } finally {
-                    // Ensure queued blocklist writers stay blocked on any post-close failure or
-                    // exception before the mutex is released and isRestoreDbSwapInProgress clears.
-                    if (closedLiveDbsForRestore) {
-                        BackupHelper.isRestoreRestartPending = true
+                            // 4. Atomically swap validated database files (AppDatabase is stamped with
+                            //    _wg_restore_state PENDING on its staged copy prior to rename).
+                            dbSwapAttempted = true
+                            if (!applyValidatedDatabaseRestore(usableDatabases)) {
+                                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases; rolling back")
+                                return@runRestoreDbCriticalSection rollbackAfterFailure(
+                                    preserveDir,
+                                    rollbacks,
+                                    ERR_DB_SWAP_FAILED
+                                )
+                            }
+                            dbSwapSucceeded = true
+
+                            // 5. Commit shared preferences only after DB swap succeeds, preserving device-local keys
+                            //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
+                            //    runs any required version migrations after process restart.
+                            if (!applySharedPreferences(parsedPrefs)) {
+                                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences; rolling back databases")
+                                return@runRestoreDbCriticalSection rollbackAfterFailure(
+                                    preserveDir,
+                                    rollbacks,
+                                    ERR_PREFS_FAILED
+                                )
+                            }
+                            commitCompleted = true
+
+                            cleanupDbRollbacks(rollbacks)
+                            if (lastProbeOneTimeCount == 0) {
+                                clearStaleWinFiles(context)
+                            }
+
+                            BackupHelper.isRestoreRestartScheduled = false
+                            BackupHelper.isRestoreRestartPending = true
+                            true
+                        } catch (e: Throwable) {
+                            if (dbSwapAttempted && !commitCompleted) {
+                                val reason = if (dbSwapSucceeded) ERR_PREFS_FAILED else ERR_DB_SWAP_FAILED
+                                Logger.w(
+                                    LOG_TAG_BACKUP_RESTORE,
+                                    "exception after DB swap attempt (${e.javaClass.simpleName}: ${e.message}); rolling back"
+                                )
+                                // rollbackAfterFailure is non-suspend, so it completes synchronously
+                                // even when unwinding a CancellationException.
+                                runCatching {
+                                    rollbackAfterFailure(preserveDir, rollbacks, reason)
+                                }.onFailure { rbErr ->
+                                    Logger.e(
+                                        LOG_TAG_BACKUP_RESTORE,
+                                        "rollback threw while unwinding ${e.javaClass.simpleName}: ${rbErr.message}"
+                                    )
+                                }
+                            }
+                            throw e
+                        } finally {
+                            // Ensure queued blocklist writers stay blocked on any post-close failure or
+                            // exception before the mutex is released and isRestoreDbSwapInProgress clears.
+                            if (closedLiveDbsForRestore) {
+                                BackupHelper.isRestoreRestartPending = true
+                            }
+                        }
                     }
+                } catch (e: CancellationException) {
+                    if (stagedPreserveDir && !dbSwapAttempted) {
+                        deletePreserveDir(preserveDir, "cancellation before DB swap")
+                    }
+                    throw e
                 }
             }
         } finally {
             deleteRecursive(tempDir)
+        }
+    }
+
+    @VisibleForTesting
+    internal fun clearOrRejectExistingManifest(preserveDir: File): Boolean {
+        val pendingManifest = File(preserveDir, WG_RESTORE_MANIFEST_FILE)
+        val appDb = runCatching { GlobalContext.getOrNull()?.getOrNull<AppDatabase>() }.getOrNull()
+        if (!pendingManifest.exists()) {
+            if (!WireguardManager.clearWgRestoreState(appDb)) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "failed to clear stale ${WireguardManager.WG_RESTORE_STATE_TABLE} state before staging; aborting restore"
+                )
+                return false
+            }
+            return true
+        }
+        return when (WireguardManager.queryWgRestorePhase(appDb)) {
+            WireguardManager.WgRestorePhase.IDLE -> {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "found orphan WireGuard restore manifest with ${WireguardManager.WG_RESTORE_STATE_TABLE} phase IDLE; clearing preserve dir"
+                )
+                deletePreserveDir(preserveDir, "orphan manifest cleanup")
+            }
+            WireguardManager.WgRestorePhase.PENDING,
+            WireguardManager.WgRestorePhase.COMMITTED,
+            WireguardManager.WgRestorePhase.ERROR -> {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "pending WireGuard restore state active; aborting new restore to preserve local profiles"
+                )
+                false
+            }
+        }
+    }
+
+    private fun rollbackAfterFailure(
+        preserveDir: File,
+        rollbacks: List<DbRollbackEntry>,
+        errorReason: String
+    ): Boolean {
+        lastErrorReason = errorReason
+        val rolledBack = restoreDbRollbacks(rollbacks)
+        if (rolledBack) {
+            deleteRecursive(File(context.filesDir, TEMP_WG_DIR))
+            if (!deletePreserveDir(preserveDir, "rollback after $errorReason")) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "rollback succeeded after $errorReason; orphan snapshot at ${preserveDir.path} will be ignored and cleaned on next launch"
+                )
+            }
+        } else {
+            Logger.e(
+                LOG_TAG_BACKUP_RESTORE,
+                "database rollback failed after $errorReason; retaining preserved WireGuard snapshot at ${preserveDir.path} and staged $TEMP_WG_DIR"
+            )
+        }
+        return false
+    }
+
+    @VisibleForTesting
+    internal suspend fun snapshotLocalWireGuardState(
+        policy: WgRestorePolicy,
+        wgExcludedBackup: Boolean
+    ): Boolean {
+        val preserveDir = getWgPreserveDir(context)
+        if (!clearOrRejectExistingManifest(preserveDir)) {
+            return false
+        }
+        preserveDir.deleteRecursively()
+        if (preserveDir.exists()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to clear preserve dir: ${preserveDir.path}")
+            return false
+        }
+        if (!preserveDir.mkdirs()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create preserve dir: ${preserveDir.path}")
+            return false
+        }
+
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val localProxyProvider =
+            prefs.getString("proxy_proxyprovider", AppConfig.ProxyProvider.NONE.name)
+                ?: AppConfig.ProxyProvider.NONE.name
+        val localProxyType =
+            prefs.getString("proxy_proxytype", AppConfig.ProxyType.NONE.name)
+                ?: AppConfig.ProxyType.NONE.name
+
+        val preservedConfigs = mutableListOf<PreservedWgConfig>()
+        val preservedHops = mutableListOf<PreservedWgHop>()
+        val preservedAppMappings = mutableListOf<PreservedProxyAppMapping>()
+
+        if (policy == WgRestorePolicy.KEEP_CURRENT || policy == WgRestorePolicy.MERGE_INACTIVE) {
+            try {
+                val appDatabase = GlobalContext.getOrNull()?.getOrNull<AppDatabase>()
+                    ?: run {
+                        Logger.w(LOG_TAG_BACKUP_RESTORE, "appDatabase unavailable while snapshotting local WireGuard state")
+                        return false
+                    }
+                val localConfigs = appDatabase.wgConfigFilesDAO().getWgConfigs()
+                val localHops =
+                    appDatabase.wgHopMapDao().getAll().filter {
+                        WireguardManager.isWgProxyId(it.src) || WireguardManager.isWgProxyId(it.hop)
+                    }
+                val localAppMappings =
+                    appDatabase.wgApplicationMappingDao().getWgAppMapping().filter {
+                        WireguardManager.isWgProxyId(it.proxyId)
+                    }
+
+                val liveWgDir = File(context.filesDir, BACKUP_WG_DIR)
+                for (cfg in localConfigs) {
+                    val primaryFile = File(cfg.configPath)
+                    val fallbackFile = File(liveWgDir, "wg${cfg.id}.conf")
+                    val srcFile =
+                        when {
+                            cfg.configPath.isNotEmpty() &&
+                                primaryFile.isFile &&
+                                primaryFile.length() > 0 -> primaryFile
+                            fallbackFile.isFile && fallbackFile.length() > 0 -> fallbackFile
+                            else -> null
+                        }
+                    val targetName = "wg${cfg.id}.conf"
+                    var copied = false
+                    if (srcFile != null && srcFile.canRead()) {
+                        val destFile = File(preserveDir, targetName)
+                        copied =
+                            if (WireguardConfigFileManager.isPlaintextConfig(srcFile)) {
+                                Utilities.copy(srcFile.path, destFile.path)
+                            } else {
+                                // Decrypt legacy encrypted configs before staging so replay
+                                // receives plaintext WireGuard syntax instead of raw ciphertext.
+                                try {
+                                    val decrypted = EncryptedFileManager.readByteArray(context, srcFile)
+                                    if (decrypted.isEmpty()) {
+                                        false
+                                    } else {
+                                        destFile.writeBytes(decrypted)
+                                        true
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Logger.w(
+                                        LOG_TAG_BACKUP_RESTORE,
+                                        "cannot decrypt WireGuard config ${srcFile.path} for preservation: ${e.message}"
+                                    )
+                                    false
+                                }
+                            }
+                        if (!copied) {
+                            Logger.w(
+                                LOG_TAG_BACKUP_RESTORE,
+                                "failed copying WireGuard config ${srcFile.path} to preserve dir; aborting preservation"
+                            )
+                            return false
+                        }
+                    }
+                    preservedConfigs.add(
+                        PreservedWgConfig(
+                            id = cfg.id,
+                            name = cfg.name,
+                            configPath = cfg.configPath,
+                            serverResponse = cfg.serverResponse,
+                            isActive = cfg.isActive,
+                            isCatchAll = cfg.isCatchAll,
+                            isLockdown = cfg.isLockdown,
+                            oneWireGuard = cfg.oneWireGuard,
+                            useOnlyOnMetered = cfg.useOnlyOnMetered,
+                            isDeletable = cfg.isDeletable,
+                            ssidEnabled = cfg.ssidEnabled,
+                            ssids = cfg.ssids,
+                            modifiedTs = cfg.modifiedTs,
+                            confFileName = if (copied) targetName else ""
+                        )
+                    )
+                }
+
+                for (hop in localHops) {
+                    preservedHops.add(
+                        PreservedWgHop(
+                            src = hop.src,
+                            hop = hop.hop,
+                            isActive = hop.isActive,
+                            status = hop.status
+                        )
+                    )
+                }
+
+                for (mapping in localAppMappings) {
+                    preservedAppMappings.add(
+                        PreservedProxyAppMapping(
+                            uid = mapping.uid,
+                            packageName = mapping.packageName,
+                            proxyId = mapping.proxyId,
+                            appName = mapping.appName,
+                            proxyName = mapping.proxyName,
+                            isActive = mapping.isActive
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w(
+                    LOG_TAG_BACKUP_RESTORE,
+                    "err snapshotting local WireGuard state: ${e.message}",
+                    e
+                )
+                return false
+            }
+        }
+
+        return try {
+            val manifest = WgRestoreManifest(
+                policy = policy,
+                wgExcludedBackup = wgExcludedBackup,
+                localProxyProvider = localProxyProvider,
+                localProxyType = localProxyType,
+                configs = preservedConfigs,
+                hops = preservedHops,
+                appMappings = preservedAppMappings
+            )
+            val manifestFile = File(preserveDir, WG_RESTORE_MANIFEST_FILE)
+            writeFileAtomically(manifestFile, serializeWgRestoreManifest(manifest))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "err writing WireGuard restore manifest: ${e.message}",
+                e
+            )
+            false
+        }
+    }
+
+    private fun deletePreserveDir(preserveDir: File, reason: String): Boolean {
+        if (!preserveDir.exists()) return true
+        val deleted = preserveDir.deleteRecursively()
+        if (!deleted || preserveDir.exists()) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "failed deleting preserve dir (${preserveDir.path}) after $reason"
+            )
+            return false
+        }
+        return true
+    }
+
+    private fun writeFileAtomically(target: File, content: String): Boolean {
+        val parent = target.parentFile ?: return false
+        if (!parent.exists() && !parent.mkdirs()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed creating parent dir for ${target.path}")
+            return false
+        }
+        val tmp = File(parent, "${target.name}.tmp")
+        return try {
+            FileOutputStream(tmp).use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (tmp.renameTo(target)) {
+                true
+            } else {
+                // Fallback for filesystems where renameTo refuses to overwrite an existing file.
+                if (target.exists() && !target.delete()) {
+                    Logger.w(LOG_TAG_BACKUP_RESTORE, "failed replacing existing file ${target.path}")
+                    tmp.delete()
+                    return false
+                }
+                if (tmp.renameTo(target)) {
+                    true
+                } else {
+                    val copied = Utilities.copy(tmp.path, target.path)
+                    tmp.delete()
+                    copied
+                }
+            }
+        } catch (e: CancellationException) {
+            tmp.delete()
+            throw e
+        } catch (e: Exception) {
+            tmp.delete()
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed atomic write to ${target.path}: ${e.message}", e)
+            false
         }
     }
 
@@ -601,7 +1006,8 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         return usable
     }
 
-    private data class DbRollbackEntry(
+    @VisibleForTesting
+    internal data class DbRollbackEntry(
         val dbName: String,
         val liveDest: File,
         val rollbackFile: File?,
@@ -652,24 +1058,50 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun restoreDbRollbacks(entries: List<DbRollbackEntry>) {
+    @VisibleForTesting
+    internal fun restoreDbRollbacks(entries: List<DbRollbackEntry>): Boolean {
         deleteDatabaseSidecarFiles(entries.map { it.dbName })
+        var allRestored = true
         entries.forEach { entry ->
             try {
                 if (!entry.existedBefore) {
-                    entry.liveDest.delete()
+                    if (entry.liveDest.exists() && !entry.liveDest.delete()) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "failed deleting newly created ${entry.dbName} during rollback: ${entry.liveDest.path}"
+                        )
+                        allRestored = false
+                    }
                 } else {
                     val rb = entry.rollbackFile
-                    if (rb != null && rb.exists()) {
-                        Utilities.copy(rb.path, entry.liveDest.path)
-                        rb.delete()
+                    if (rb == null || !rb.exists()) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "missing rollback file for ${entry.dbName}; cannot restore live database"
+                        )
+                        allRestored = false
+                    } else if (Utilities.copy(rb.path, entry.liveDest.path)) {
+                        if (!rb.delete()) {
+                            Logger.w(
+                                LOG_TAG_BACKUP_RESTORE,
+                                "rolled back ${entry.dbName} but failed to delete rollback file: ${rb.path}"
+                            )
+                        }
+                    } else {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "failed copying rollback for ${entry.dbName} from ${rb.path} to ${entry.liveDest.path}; retaining rollback file"
+                        )
+                        allRestored = false
                     }
                 }
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed rolling back ${entry.dbName}: ${e.message}")
+                allRestored = false
             }
         }
         deleteDatabaseSidecarFiles(entries.map { it.dbName })
+        return allRestored
     }
 
     private fun cleanupDbRollbacks(entries: List<DbRollbackEntry>) {
@@ -835,17 +1267,102 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    // Stage the backup file next to its destination and rename it into place
+    private fun deleteStagedDbFiles(staged: File) {
+        (listOf("") + DB_SIDECAR_SUFFIXES).forEach { suffix ->
+            val file = File(staged.path + suffix)
+            if (file.exists() && !file.delete()) {
+                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed deleting staged database file: ${file.path}")
+            }
+        }
+    }
+
+    @VisibleForTesting
+    internal fun stampWgRestoreStatePending(dbFile: File): Boolean {
+        return try {
+            SQLiteDatabase.openDatabase(
+                dbFile.path,
+                null,
+                SQLiteDatabase.OPEN_READWRITE
+            ).use { db ->
+                db.execSQL(WireguardManager.SQL_CREATE_WG_RESTORE_STATE)
+                db.execSQL(WireguardManager.SQL_UPSERT_WG_RESTORE_PENDING)
+                // Scrub any legacy marker tables carried over from older archive DBs.
+                db.execSQL("DROP TABLE IF EXISTS _wg_restore_pending")
+                db.execSQL("DROP TABLE IF EXISTS _wg_restore_commit_marker")
+                val journalMode = db.rawQuery("PRAGMA journal_mode", null).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else ""
+                }
+                if (journalMode.equals("wal", ignoreCase = true)) {
+                    val checkpointOk = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                        cursor.moveToFirst() && cursor.getInt(0) == 0
+                    }
+                    if (!checkpointOk) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "WAL checkpoint did not complete cleanly (busy) after stamping PENDING state: ${dbFile.path}"
+                        )
+                        return false
+                    }
+                }
+            }
+            DB_SIDECAR_SUFFIXES.forEach { suffix ->
+                val sidecar = File(dbFile.path + suffix)
+                if (sidecar.exists()) {
+                    // In PERSIST rollback-journal mode SQLite intentionally leaves a zeroed-header
+                    // non-empty -journal file after commit+close; only non-empty -wal indicates
+                    // uncheckpointed pages that would be lost if sidecars are removed.
+                    if (suffix == "-wal" && sidecar.length() > 0L) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "non-empty WAL sidecar remained after stamping PENDING state: ${sidecar.path}"
+                        )
+                        return false
+                    }
+                    if (!sidecar.delete()) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "failed deleting sidecar after stamping PENDING state: ${sidecar.path}"
+                        )
+                        return false
+                    }
+                }
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "failed stamping ${WireguardManager.WG_RESTORE_STATE_TABLE} PENDING in ${dbFile.path}: ${e.message}",
+                e
+            )
+            false
+        }
+    }
+
+    // Stage the backup file next to its destination and rename it into place.
+    // For AppDatabase, stamp _wg_restore_state=PENDING onto the staged file before rename so the
+    // single rename atomically activates the pending state alongside the pre-written manifest.
     private fun swapDatabaseFile(backupFile: File): Boolean {
         val dest = context.getDatabasePath(backupFile.name)
         val staged = File(dest.path + ".restore_staged")
+        deleteStagedDbFiles(staged)
 
         if (!Utilities.copy(backupFile.path, staged.path)) {
             Logger.w(
                 LOG_TAG_BACKUP_RESTORE,
                 "failed staging database file: ${backupFile.path} to ${staged.path}"
             )
-            staged.delete()
+            deleteStagedDbFiles(staged)
+            return false
+        }
+
+        if (backupFile.name == AppDatabase.DATABASE_NAME && !stampWgRestoreStatePending(staged)) {
+            Logger.w(
+                LOG_TAG_BACKUP_RESTORE,
+                "failed stamping WireGuard restore PENDING state on ${staged.path}; aborting swap"
+            )
+            deleteStagedDbFiles(staged)
             return false
         }
 
@@ -856,32 +1373,42 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
 
         // rename can fail if a stale file exists at the destination or the file
         // system refuses the swap; retry once without the old file, then fall
-        // back to an in-place copy
+        // back to copying the staged file (preserving any stamped marker)
         dest.delete()
         if (staged.renameTo(dest)) {
             Logger.i(LOG_TAG_BACKUP_RESTORE, "database file: ${backupFile.name} restored to ${dest.path}")
             return true
         }
-        val copied = Utilities.copy(backupFile.path, dest.path)
-        staged.delete()
+        val copied = Utilities.copy(staged.path, dest.path)
+        deleteStagedDbFiles(staged)
         if (!copied) {
-            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed copying database file: ${backupFile.path} to ${dest.path}")
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed copying database file: ${staged.path} to ${dest.path}")
         }
         return copied
     }
 
-    private fun restoreWireGuardFiles(dir: File): Boolean {
+    private fun restoreWireGuardFiles(
+        dir: File,
+        effectivePolicy: WgRestorePolicy = WgRestorePolicy.REPLACE
+    ): Boolean {
         // clear stale restore proof from any earlier restore transaction before staging new files
         WireguardManager.clearLegacyRestoreInstalledIds()
-
         // store the wireguard files in the temp_wireguard folder; copying them into
         // the live wireguard folder (and clearing stale database entries) is handled
         // by RefreshDatabase after the app restarts
         val tempWgDir = File(context.filesDir, TEMP_WG_DIR)
-        tempWgDir.deleteRecursively()
+        if (tempWgDir.exists() && !tempWgDir.deleteRecursively()) {
+            Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to clear existing $TEMP_WG_DIR folder: ${tempWgDir.path}")
+            return false
+        }
         if (!tempWgDir.mkdirs()) {
             Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create $TEMP_WG_DIR folder")
             return false
+        }
+
+        if (effectivePolicy == WgRestorePolicy.KEEP_CURRENT) {
+            Logger.i(LOG_TAG_BACKUP_RESTORE, "skipping backup WireGuard files copy for policy $effectivePolicy")
+            return true
         }
 
         // .conf files may sit at the root of old backups or in the wireguard/
@@ -893,14 +1420,15 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             .toList()
 
         Logger.i(LOG_TAG_BACKUP_RESTORE, "found ${confFiles.size} wireguard config files to restore")
+        var allCopied = true
         confFiles.forEach { file ->
             val target = File(tempWgDir, file.name)
             if (!Utilities.copy(file.path, target.path)) {
-                // keep going; RefreshDatabase drops config rows whose file is missing
+                allCopied = false
                 Logger.w(LOG_TAG_BACKUP_RESTORE, "failed copying wireguard file: ${file.path}")
             }
         }
-        return true
+        return allCopied
     }
 
     // endregion
