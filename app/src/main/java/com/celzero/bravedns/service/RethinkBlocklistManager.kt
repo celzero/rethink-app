@@ -20,6 +20,7 @@ import com.celzero.bravedns.util.Logger.LOG_TAG_DNS
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import android.content.Context
 import com.celzero.bravedns.R
+import com.celzero.bravedns.backup.BackupHelper
 import com.celzero.bravedns.data.FileTag
 import com.celzero.bravedns.data.FileTagDeserializer
 import com.celzero.bravedns.database.LocalBlocklistPacksMap
@@ -41,6 +42,7 @@ import com.google.common.collect.Multimap
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -111,16 +113,25 @@ object RethinkBlocklistManager : KoinComponent {
 
     // read and parse the json file, either remote or local blocklist
     // returns the parsed FileTag list, on error return empty array list
-    suspend fun readJson(context: Context, type: DownloadType, timestamp: Long): Boolean {
+    suspend fun readJson(
+        context: Context,
+        type: DownloadType,
+        timestamp: Long,
+        onSuccessLocked: (() -> Unit)? = null
+    ): Boolean {
         // TODO: merge both the remote and local json parsing into one
         return if (type.isRemote()) {
             readRemoteJson(context, timestamp)
         } else {
-            readLocalJson(context, timestamp)
+            readLocalJson(context, timestamp, onSuccessLocked)
         }
     }
 
-    private suspend fun readLocalJson(context: Context, timestamp: Long): Boolean {
+    private suspend fun readLocalJson(
+        context: Context,
+        timestamp: Long,
+        onSuccessLocked: (() -> Unit)? = null
+    ): Boolean {
         val packsBlocklistMapping: Multimap<PacksMappingKey, Int> = HashMultimap.create()
         try {
             val dbFileTagLocal: MutableList<RethinkLocalFileTag> = mutableListOf()
@@ -165,34 +176,48 @@ object RethinkBlocklistManager : KoinComponent {
 
                 dbFileTagLocal.add(l)
             }
-            val selectedTags = localFileTagRepository.getSelectedTags()
-            // edge case: found a residual block list entry still available in the database
-            // during the insertion of new block list entries. This occurred when the number of
-            // block lists in the preceding list is greater than the current list. Always
-            // empty the data base entries before creating new entries.
-            localFileTagRepository.deleteAll()
-            localFileTagRepository.insertAll(dbFileTagLocal.toList())
-            localFileTagRepository.updateTags(selectedTags.toSet(), 1)
-            val restoredSelected = localFileTagRepository.getSelectedTags()
-            persistentState.numberOfLocalBlocklists = restoredSelected.size
-            if (restoredSelected.isNotEmpty()) {
-                val newStamp = getStamp(restoredSelected.toSet(), RethinkBlocklistType.LOCAL)
-                if (newStamp.isNotEmpty()) {
-                    persistentState.localBlocklistStamp = newStamp
-                }
+            if (BackupHelper.isRestoreDbSwapInProgress || BackupHelper.isRestoreRestartPending) {
+                Logger.w(LOG_TAG_DNS, "Skipping local blocklist DB write while restore is active or awaiting restart")
+                return false
             }
-            localBlocklistPacksMapRepository.deleteAll()
-            // insert the packs and level mapping in the database
-            localBlocklistPacksMapRepository.insertAll(
-                packsBlocklistMapping.keySet().map { key ->
-                    LocalBlocklistPacksMap(
-                        key.pack,
-                        key.level,
-                        packsBlocklistMapping.get(key).toList(),
-                        dbFileTagLocal.firstOrNull { it.pack?.contains(key.pack) == true }?.group ?: ""
-                    )
+            val written = BackupHelper.runWithBlocklistWriteExclusion {
+                localFileTagRepository.replaceAllPreservingSelections(dbFileTagLocal.toList())
+                val restoredSelected = localFileTagRepository.getSelectedTags()
+                persistentState.numberOfLocalBlocklists = restoredSelected.size
+                if (restoredSelected.isNotEmpty()) {
+                    val newStamp = getStamp(restoredSelected.toSet(), RethinkBlocklistType.LOCAL)
+                    if (newStamp.isNotEmpty()) {
+                        persistentState.localBlocklistStamp = newStamp
+                    }
                 }
-            )
+                localBlocklistPacksMapRepository.deleteAll()
+                // insert the packs and level mapping in the database
+                localBlocklistPacksMapRepository.insertAll(
+                    packsBlocklistMapping.keySet().map { key ->
+                        LocalBlocklistPacksMap(
+                            key.pack,
+                            key.level,
+                            packsBlocklistMapping.get(key).toList(),
+                            dbFileTagLocal.firstOrNull { it.pack?.contains(key.pack) == true }?.group ?: ""
+                        )
+                    }
+                )
+                if (onSuccessLocked != null) {
+                    if (BackupHelper.isRestoreDbSwapInProgress || BackupHelper.isRestoreRestartPending) {
+                        Logger.w(
+                            LOG_TAG_DNS,
+                            "Skipping local blocklist persistence commit because restore became active"
+                        )
+                        return@runWithBlocklistWriteExclusion false
+                    }
+                    onSuccessLocked.invoke()
+                }
+                true
+            }
+            if (written != true) {
+                Logger.w(LOG_TAG_DNS, "Aborted local blocklist DB write because restore started or completed")
+                return false
+            }
             Logger.i(LOG_TAG_DNS, "New Local blocklist files inserted into database")
             return true
         } catch (ioException: IOException) {
@@ -405,6 +430,128 @@ object RethinkBlocklistManager : KoinComponent {
             Logger.e(LOG_TAG_VPN, "err tags2stamp for $stamp of type: ${type.name} ${e.message}, $e")
             setOf()
         }
+    }
+
+    /**
+     * Reconciles durable local blocklist state ([PersistentState.localBlocklistStamp], DB tag
+     * selections, and [PersistentState.numberOfLocalBlocklists]) with the attached local [RDNS]
+     * instance.
+     *
+     * Truth is derived purely from durable state with no in-memory pending flag:
+     * - Non-empty saved stamp: decode tags into DB when [RDNS] is available and align
+     *   `rdns.stamp` to the saved stamp. Returns `false` if [RDNS] is unavailable or applying the
+     *   stamp fails.
+     * - Empty saved stamp with non-empty DB tags: if [RDNS] is unavailable, returns `false`
+     *   (durable DB tags + empty stamp persist across process death automatically). If [RDNS] is
+     *   available, encodes `flagsToStamp(dbTags)`, persists the stamp, and applies `rdns.stamp`;
+     *   if encoding throws/returns empty or applying fails, returns `false`.
+     * - Empty saved stamp with empty DB tags: converged, returns `true`.
+     *
+     * [localRdns] is passed directly by [GoVpnAdapter.setRDNSLocal] to avoid re-entering
+     * [VpnController.setRDNS] from inside adapter attach.
+     */
+    suspend fun reconcileLocalBlocklistState(
+        persistentState: PersistentState,
+        localRdns: RDNS? = null
+    ): Boolean {
+        val rdns = localRdns ?: VpnController.getRDNS(RethinkBlocklistType.LOCAL)
+        var stampToApply: String? = null
+        var deferred = false
+        var encodeFailed = false
+
+        val ran = BackupHelper.runWithBlocklistWriteExclusion {
+            val savedStamp = persistentState.localBlocklistStamp
+            if (savedStamp.isNotEmpty()) {
+                if (rdns == null) {
+                    deferred = true
+                    return@runWithBlocklistWriteExclusion
+                }
+                val tags =
+                    try {
+                        convertCsvToList(rdns.stampToFlags(savedStamp))
+                    } catch (e: Exception) {
+                        Logger.e(
+                            LOG_TAG_VPN,
+                            "err tags2stamp for $savedStamp of type: LOCAL ${e.message}, $e"
+                        )
+                        emptySet()
+                    }
+                if (tags.isNotEmpty()) {
+                    val dbTags = getSelectedFileTagsLocal().toSet()
+                    if (dbTags != tags) {
+                        clearTagsSelectionLocal()
+                        updateFiletagsLocal(tags, 1)
+                    }
+                    persistentState.numberOfLocalBlocklists = tags.size
+                }
+                stampToApply = savedStamp
+            } else {
+                val dbTags = getSelectedFileTagsLocal()
+                if (dbTags.isNotEmpty()) {
+                    if (rdns == null) {
+                        deferred = true
+                        return@runWithBlocklistWriteExclusion
+                    }
+                    val computedStamp =
+                        try {
+                            rdns.flagsToStamp(convertListToCsv(dbTags.toSet()), Backend.EB32)
+                        } catch (e: Exception) {
+                            Logger.e(
+                                LOG_TAG_VPN,
+                                "err stamp2tags for $dbTags of type: LOCAL ${e.message}, $e"
+                            )
+                            ""
+                        }
+                    if (computedStamp.isNotEmpty()) {
+                        persistentState.localBlocklistStamp = computedStamp
+                        persistentState.numberOfLocalBlocklists = dbTags.size
+                        stampToApply = computedStamp
+                    } else {
+                        encodeFailed = true
+                    }
+                }
+            }
+        }
+        if (ran == null) {
+            Logger.w(
+                LOG_TAG_DNS,
+                "reconcileLocalBlocklistState: deferred because restore is active or awaiting restart"
+            )
+            return false
+        }
+        if (deferred) {
+            Logger.w(LOG_TAG_DNS, "reconcileLocalBlocklistState: LOCAL RDNS unavailable; deferring")
+            return false
+        }
+        if (encodeFailed) {
+            Logger.w(
+                LOG_TAG_DNS,
+                "reconcileLocalBlocklistState: failed to encode stamp for selected tags; leaving stamp empty"
+            )
+            return false
+        }
+
+        // Apply the stamp strictly outside BackupHelper.runWithBlocklistWriteExclusion so any
+        // downstream adapter callback cannot re-enter the non-reentrant blocklistDbMutex.
+        val appliedStamp = stampToApply
+        if (appliedStamp != null && rdns != null) {
+            return try {
+                if (rdns.stamp != appliedStamp) {
+                    rdns.stamp = appliedStamp
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(
+                    LOG_TAG_DNS,
+                    "reconcileLocalBlocklistState: failed to apply stamp to LOCAL RDNS: ${e.message}",
+                    e
+                )
+                false
+            }
+        }
+        return true
     }
 
     private fun convertCsvToList(csv: String?): Set<Int> {
