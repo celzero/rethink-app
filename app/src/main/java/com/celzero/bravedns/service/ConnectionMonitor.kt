@@ -42,7 +42,6 @@ import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.data.SsidItem
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.VpnBuilderPolicy.Companion.getNetworkBehaviourDuration
-import com.celzero.bravedns.service.WireguardManager.NOTIF_CHANNEL_ID_WIREGUARD_ALERTS
 import com.celzero.bravedns.ui.NotificationHandlerActivity
 import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.Constants.Companion.ACTIVE_NETWORK_CHECK_THRESHOLD_MS
@@ -551,12 +550,12 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             val name: CharSequence = context.getString(R.string.notif_channel_firewall_alerts)
             val description = context.resources.getString(R.string.notif_channel_desc_firewall_alerts)
             val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(NOTIF_CHANNEL_ID_WIREGUARD_ALERTS, name, importance)
+            val channel = NotificationChannel(NOTIF_CHANNEL_ID_FIREWALL_ALERTS, name, importance)
             channel.description = description
             notificationManager.createNotificationChannel(channel)
-            builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID_WIREGUARD_ALERTS)
+            builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
         } else {
-            builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID_WIREGUARD_ALERTS)
+            builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID_FIREWALL_ALERTS)
         }
 
         val contentTitle: String = context.resources.getString(R.string.lbl_action_required)
@@ -665,6 +664,15 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             return a
         }
 
+
+        internal fun isCellularOnly(cap: NetworkCapabilities?): Boolean {
+            if (cap == null) return false
+            // when "use all available networks" is enabled, both cellular and wifi/ethernet can be active.
+            // mark cellular networks as true only if wifi and ethernet are not active.
+            return cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }
 
         fun netId(nwHandle: Long?): Long {
             if (nwHandle == null) {
@@ -1015,7 +1023,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         val dualStack =
             InternetProtocol.getInternetProtocol(persistentState.internetProtocolType).isIPv46()
         val testReachability = dualStack && persistentState.connectivityChecks
-        val failOpenOnNoNetwork = !persistentState.stallOnNoNetwork
+        val stallOnNoNetwork = persistentState.stallOnNoNetwork
         val useAutoConnectivityChecks = persistentState.performAutoNetworkConnectivityChecks
         val ipsAndUrl = IpsAndUrlToProbe(
             persistentState.pingv4Ips.split(",").map { it.trim() }
@@ -1032,7 +1040,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 if (persistentState.useMultipleNetworks) MSG_ADD_ALL_NETWORKS
                 else MSG_ADD_ACTIVE_NETWORK,
                 testReachability,
-                failOpenOnNoNetwork,
+                stallOnNoNetwork,
                 useAutoConnectivityChecks,
                 ipsAndUrl
             )
@@ -1061,7 +1069,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
     private fun constructNetworkMessage(
         what: Int,
         testReachability: Boolean,
-        failOpenOnNoNetwork: Boolean,
+        stallOnNoNetwork: Boolean,
         useAutoConnectivityChecks: Boolean,
         ipsAndUrl: IpsAndUrlToProbe
     ): OpPrefs {
@@ -1069,7 +1077,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             what,
             networkSet.toSet(),
             testReachability,
-            failOpenOnNoNetwork,
+            stallOnNoNetwork,
             useAutoConnectivityChecks,
             ipsAndUrl
         )
@@ -1101,7 +1109,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         val dnsServers: Map<InetAddress, Network>,
         @Volatile var vpnLockdown: Boolean = false, // updated by client listener
         val isActiveNetworkCaptive: Boolean = false, // updated when active network is behind a captive portal
-        @Volatile var lastActiveCheckMs: Long = 0L // updated by client listener in elapsedRealtime() ms
+        @Volatile var lastActiveCheckMs: Long = 0L, // updated by client listener in elapsedRealtime() ms
+        val linkAddressChanged: Boolean = false,
+        val nat64Changed: Boolean = false
     ) {
         fun refreshActiveFlagsIfStale(
             connectivityManager: ConnectivityManager,
@@ -1125,7 +1135,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             } else {
                 (ipv4Net.firstOrNull() ?: ipv6Net.firstOrNull())?.capabilities
             }
-            isActiveNetworkCellular = cap?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
+            isActiveNetworkCellular = isCellularOnly(cap)
         }
     }
 
@@ -1221,9 +1231,27 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         }
 
         private suspend fun hasLinkAddrChanged(currNws: Set<NetworkProperties>, newNws: Set<NetworkProperties>): Boolean {
-            val currLinkAddresses = currNws.mapNotNull { it.linkProperties?.linkAddresses }.flatten().map { it.address }.toSet()
-            val newLinkAddresses = newNws.mapNotNull { it.linkProperties?.linkAddresses }.flatten().map { it.address }.toSet()
+            val currLinkAddresses = currNws.mapNotNull { np ->
+                val addrs = np.linkProperties?.linkAddresses.orEmpty().map { it.address.address.toList() }.toSet()
+                if (addrs.isEmpty()) null else np.network.networkHandle to addrs
+            }.toMap()
+            val newLinkAddresses = newNws.mapNotNull { np ->
+                val addrs = np.linkProperties?.linkAddresses.orEmpty().map { it.address.address.toList() }.toSet()
+                if (addrs.isEmpty()) null else np.network.networkHandle to addrs
+            }.toMap()
             return newLinkAddresses != currLinkAddresses
+        }
+
+        private fun hasNat64Changed(currNws: Set<NetworkProperties>, newNws: Set<NetworkProperties>): Boolean {
+            // LinkProperties.nat64Prefix was added in Android 11 (API 30)
+            if (!isAtleastR()) return false
+            val currNat64 = currNws.mapNotNull { np ->
+                np.linkProperties?.nat64Prefix?.let { np.network.networkHandle to it }
+            }.toMap()
+            val newNat64 = newNws.mapNotNull { np ->
+                np.linkProperties?.nat64Prefix?.let { np.network.networkHandle to it }
+            }.toMap()
+            return newNat64 != currNat64
         }
 
         /** Adds all the available network to the underlying network. */
@@ -1240,11 +1268,17 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             // set active network's connection status
             val isActiveNetworkMetered = isActiveConnectionMetered()
             var isActiveNetworkCellular = isNetworkCellular(newActiveNetwork, newActiveNetworkCap)
-            val newNetworks = createNetworksSet(newActiveNetwork, opPrefs.networkSet, cachedByHandle)
+            val newNetworks = createNetworksSet(
+                newActiveNetwork,
+                opPrefs.networkSet,
+                cachedByHandle,
+                requireAllNetworks = !useActive
+            )
             val isNewNetwork = hasDifference(currentNetworks, newNetworks)
             val vpnRoutes = determineVpnProtos(opPrefs.networkSet)
             val isDnsChanged = hasNwDnsChanged(currentNetworks, newNetworks)
             val isLinkAddressChanged = hasLinkAddrChanged(currentNetworks, newNetworks)
+            val isNat64Changed = hasNat64Changed(currentNetworks, newNetworks)
             currentNetworks = newNetworks
             repopulateTrackedNetworks(opPrefs, currentNetworks, cachedByHandle)
 
@@ -1257,8 +1291,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             ) {
                 val primary = trackedIpv4Networks.firstOrNull() ?: trackedIpv6Networks.firstOrNull()
                 if (primary != null) {
-                    isActiveNetworkCellular =
-                        primary.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    isActiveNetworkCellular = isCellularOnly(primary.capabilities)
                     isCaptiveActive =
                         primary.capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
                 }
@@ -1271,7 +1304,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 "Connected network: ${newActiveNetwork?.networkHandle} ${
                     networkType(newActiveNetworkCap)
                 }, netid: ${netId(newActiveNetwork?.networkHandle)}, useActive? $useActive, new? $isNewNetwork, test? ${opPrefs.testReachability}," +
-                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-address-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive"
+                    " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-address-changed? $isLinkAddressChanged, nat64-changed? $isNat64Changed, activeSsid: $activeSsid, captive? $isCaptiveActive"
             )
 
             // client code must call setUnderlyingNetworks() to invoke linkCapabilities for other uids
@@ -1282,7 +1315,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 activeSsid,
                 vpnRoutes,
                 isCaptiveActive,
-                cachedByHandle
+                cachedByHandle,
+                isLinkAddressChanged,
+                isNat64Changed
             )
         }
 
@@ -1406,21 +1441,21 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             } */
 
             if (!has4 && !has6) {
-                lp?.routes?.forEach rloop@{
+                for (route in lp?.routes.orEmpty()) {
                     // ref: androidxref.com/9.0.0_r3/xref/frameworks/base/core/java/android/net/RouteInfo.java#328
                     val hasDefaultRoute4 =
-                        (it.isDefaultRoute && it.destination.address is Inet4Address)
+                        (route.isDefaultRoute && route.destination.address is Inet4Address)
                     val hasDefaultRoute6 =
-                        (it.isDefaultRoute && it.destination.address is Inet6Address)
+                        (route.isDefaultRoute && route.destination.address is Inet6Address)
 
                     has4 = has4 || hasDefaultRoute4
                     has6 = has6 || hasDefaultRoute6
 
                     /*Logger.v(
                         LOG_TAG_CONNECTION,
-                        "determineVpnProtos; for $it, has4? $has4, has6? $has6, ${it.destination}, ${it.gateway}, ${it.isDefaultRoute}, ${it.`interface`}"
+                        "determineVpnProtos; for $route, has4? $has4, has6? $has6, ${route.destination}, ${route.gateway}, ${route.isDefaultRoute}, ${route.`interface`}"
                     )*/
-                    if (has4 && has6) return@rloop
+                    if (has4 && has6) break
                 }
             }
 
@@ -1453,7 +1488,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
             activeSsid: String?,
             vpnRoutes: Pair<Boolean, Boolean>?,
             isCaptiveActive: Boolean = false,
-            cachedByHandle: Map<Long, NetworkAndSsid> = emptyMap()
+            cachedByHandle: Map<Long, NetworkAndSsid> = emptyMap(),
+            isLinkAddressChanged: Boolean = false,
+            isNat64Changed: Boolean = false
         ) {
             // TODO: use currentNetworks instead of trackedIpv4Networks and trackedIpv6Networks
             // to determine whether to call onNetworkConnected or onNetworkDisconnected
@@ -1488,7 +1525,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                         activeSsid,
                         SystemClock.elapsedRealtimeNanos(),
                         Collections.unmodifiableMap(dnsServers),
-                        isActiveNetworkCaptive = isCaptiveActive
+                        isActiveNetworkCaptive = isCaptiveActive,
+                        linkAddressChanged = isLinkAddressChanged,
+                        nat64Changed = isNat64Changed
                     )
                 listener.onNetworkChange(underlyingNetworks)
             } else {
@@ -1582,21 +1621,21 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     cm.safeActiveNetwork()?.takeIf {
                         isVPN(it, cachedByHandle[it.networkHandle]?.capabilities) != true
                     }
-                activeNonVpn?.let {
-                    val lp = cm.safeGetLinkProperties(it, cachedByHandle[it.networkHandle]?.linkProperties)
+                if (activeNonVpn != null) {
+                    val lp = cm.safeGetLinkProperties(activeNonVpn, cachedByHandle[activeNonVpn.networkHandle]?.linkProperties)
                     minMtu4 = minNonZeroMtu(lp?.mtu, minMtu4)
                     minMtu6 = minNonZeroMtu(lp?.mtu, minMtu6)
                     Logger.v(LOG_TAG_CONNECTION, "active network mtu: ${lp?.mtu}, minMtu4: $minMtu4, minMtu6: $minMtu6")
                 }
-                    ?: run {
-                        // consider first network in underlying network as active network,
-                        //  in case active network is null
-                        val lp4 = trackedIpv4Networks.firstOrNull()?.linkProperties
-                        val lp6 = trackedIpv6Networks.firstOrNull()?.linkProperties
-                        Logger.v(LOG_TAG_CONNECTION, "tracked network mtu: ${lp4?.mtu}, ${lp6?.mtu}")
-                        minMtu4 = minNonZeroMtu(lp4?.mtu, minMtu4)
-                        minMtu6 = minNonZeroMtu(lp6?.mtu, minMtu6)
-                    }
+                if (minMtu4 <= 0 && minMtu6 <= 0) {
+                    // consider first tracked network as fallback when active network is null,
+                    // is a VPN, or has null/non-positive MTU
+                    val lp4 = trackedIpv4Networks.firstOrNull()?.linkProperties
+                    val lp6 = trackedIpv6Networks.firstOrNull()?.linkProperties
+                    Logger.v(LOG_TAG_CONNECTION, "tracked network mtu: ${lp4?.mtu}, ${lp6?.mtu}")
+                    minMtu4 = minNonZeroMtu(lp4?.mtu, minMtu4)
+                    minMtu6 = minNonZeroMtu(lp6?.mtu, minMtu6)
+                }
             } else {
                 // parse through all the networks and get the minimum mtu
                 trackedIpv4Networks.forEach {
@@ -1610,13 +1649,15 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     Logger.v(LOG_TAG_CONNECTION, "tracked network6 mtu: ${c?.mtu}, using $minMtu6")
                 }
             }
-            // If both are -1, return MIN_MTU explicitly
+            // If both are invalid (<= 0), return DEFAULT_MTU explicitly
             if (minMtu4 <= 0 && minMtu6 <= 0) {
-                Logger.i(LOG_TAG_CONNECTION, "Both MTUs are invalid, using MIN_MTU: $DEFAULT_MTU")
+                Logger.i(LOG_TAG_CONNECTION, "Both MTUs are invalid, using DEFAULT_MTU: $DEFAULT_MTU")
                 return DEFAULT_MTU
             }
             // set mtu to MIN_MTU (1280) if mtu4/mtu6 are less than MIN_MTU
-            val mtu = max(min(minMtu4.takeIf { it > 0 } ?: DEFAULT_MTU, minMtu6.takeIf { it > 0 } ?: DEFAULT_MTU), MIN_MTU)
+            val v4 = minMtu4.takeIf { it > 0 } ?: Int.MAX_VALUE
+            val v6 = minMtu6.takeIf { it > 0 } ?: Int.MAX_VALUE
+            val mtu = max(min(v4, v6), MIN_MTU)
             Logger.i(LOG_TAG_CONNECTION, "mtu4: $minMtu4, mtu6: $minMtu6; final mtu: $mtu")
             return mtu
         }
@@ -1627,32 +1668,21 @@ class ConnectionMonitor(private val context: Context, private val networkListene
          * This function is used to determine the smallest valid MTU when comparing two potential
          * MTU values. An MTU can be null if the LinkProperties object is null, or it can be 0 if
          * the value is not set (see LinkProperties#getMtu()). This function handles these cases
-         * by preferring a non-null, positive MTU.
+         * by preferring a non-null, positive MTU while preserving invalid/non-positive sentinels.
          *
-         * @param m1 The first MTU value. Can be null or 0.
+         * @param m1 The first MTU value. Can be null or <= 0.
          * @param m2 The second MTU value.
          * @return The minimum of the two MTUs, considering only positive values. If `m1` is valid
          *         (not null and > 0) and `m2` is not positive, `m1` is returned. If `m1` is not
          *         valid, `m2` is returned. Otherwise, the minimum of `m1` and `m2` is returned.
          */
         private suspend fun minNonZeroMtu(m1: Int?, m2: Int): Int {
-            // treat 0 mtu as 1500 as default mtu is 1500 (android-def) and android will send 0 in
-            // case of default
-            // developer.android.com/reference/android/net/LinkProperties#getMtu()
-            val mtu1 = if (m1 == 0) 1500 else m1
-            val mtu2 = if (m2 == 0) 1500 else m2
-            return if (mtu1 != null && mtu1 > 0) {
-                // mtu can be null when lp is null
-                // mtu can be 0 when the value is not set, see:LinkProperties#getMtu()
-                if (mtu2 <= 0) mtu1 else min(mtu1, mtu2)
+            // mtu can be null when lp is null
+            // mtu can be 0 when the value is not set, see: LinkProperties#getMtu()
+            return if (m1 != null && m1 > 0) {
+                if (m2 <= 0) m1 else min(m1, m2)
             } else {
-                if (mtu2 <= 0) {
-                    // both m1 and m2 are invalid, return DEFAULT_MTU
-                    DEFAULT_MTU
-                } else {
-                    // m1 is invalid, return m2
-                    mtu2
-                }
+                m2
             }
         }
 
@@ -1682,17 +1712,15 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                 return false
             }
 
-            val cap = cachedCap ?: cm.safeGetNetworkCapabilities(network)
-            val hasCellular = cap?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
-            val hasWifi = cap?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ?: false
-            val isVpn = cap?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ?: false
-            Logger.v(LOG_TAG_CONNECTION, "isNetworkCellular: netid: ${netId(network.networkHandle)}, hasCellular? $hasCellular, hasWifi? $hasWifi, isVpn? $isVpn, metered? ${cm.safeIsActiveNetworkMetered()}")
-            // when "use all available networks" is enabled, cm.activeNetwork may be the VPN with
-            // both cellular and wifi transports; treat it as cellular only if wifi is not active.
-            if (isVpn) {
-                return hasCellular && !hasWifi
-            }
-            return hasCellular
+            val cap = cachedCap ?: cm.safeGetNetworkCapabilities(network) ?: return false
+            val hasCellular = cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            val hasWifi = cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            val hasEthernet = cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            val isVpn = cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            Logger.v(LOG_TAG_CONNECTION, "isNetworkCellular: netid: ${netId(network.networkHandle)}, hasCellular? $hasCellular, hasWifi? $hasWifi, hasEthernet? $hasEthernet, isVpn? $isVpn, metered? ${cm.safeIsActiveNetworkMetered()}")
+            // when "use all available networks" is enabled, both cellular and wifi/ethernet can be active.
+            // mark cellular networks as true only if wifi and ethernet are not active.
+            return isCellularOnly(cap)
         }
 
         /**
@@ -1714,7 +1742,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
          *    routes for IPv4 and/or IPv6. This check is performed if the network has internet
          *    capability and either:
          *    - It's a captive portal and active (or active network is null).
-         *    - `opPrefs.failOpenOnNoNetwork` is true.
+         *    - `!opPrefs.stallOnNoNetwork` is true.
          *    - The network is validated.
          *    Networks with default IPv4 routes are added to `trackedIpv4Networks`, and those
          *    with default IPv6 routes are added to `trackedIpv6Networks`.
@@ -1782,20 +1810,17 @@ class ConnectionMonitor(private val context: Context, private val networkListene
 
                 val nwHas4 = trackedIpv4Networks.any { it.network == network }
                 val nwHas6 = trackedIpv6Networks.any { it.network == network }
-                // if either of the trackedIpv4Networks or trackedIpv6Networks has the network,
-                // no need to check reachability again with ip4probes or ip6probes
-                if (testReachability && !isCaptivePortal && (!nwHas4 && !nwHas6)) {
-                    // both the ipv4 and ipv6 networks are not reachable, so try to check
-                    // for ip reachability
+                // if either protocol family is missing, probe IP reachability only for the missing family(ies)
+                if (testReachability && !isCaptivePortal && (!nwHas4 || !nwHas6)) {
                     val (has4, has6) = coroutineScope {
-                        val d4 = async { probeConnectivity(opPrefs, network, SCHEME_IP, PROTOCOL_V4) }
-                        val d6 = async { probeConnectivity(opPrefs, network, SCHEME_IP, PROTOCOL_V6) }
-                        Pair(d4.await(), d6.await())
+                        val d4 = if (!nwHas4) async { probeConnectivity(opPrefs, network, SCHEME_IP, PROTOCOL_V4) } else null
+                        val d6 = if (!nwHas6) async { probeConnectivity(opPrefs, network, SCHEME_IP, PROTOCOL_V6) } else null
+                        Pair(d4?.await() ?: false, d6?.await() ?: false)
                     }
                     if (has4) trackedIpv4Networks.add(prop)
                     if (has6) trackedIpv6Networks.add(prop)
                     Logger.i(LOG_TAG_CONNECTION, "ip probe, nw(${network.networkHandle}, netid: ${netId(network.networkHandle)}): has4? $has4, has6? $has6, $prop")
-                    if (has4 && has6) {
+                    if ((nwHas4 || has4) && (nwHas6 || has6)) {
                         return@outer
                     }
                 }
@@ -1821,17 +1846,17 @@ class ConnectionMonitor(private val context: Context, private val networkListene
 
                     // TODO: handle transport types like bluetooth, ethernet which may not have
                     // default routes, but can still have internet access
-                    lp.routes.forEach rloop@{
+                    for (route in lp.routes) {
                         // ref:
                         // androidxref.com/9.0.0_r3/xref/frameworks/base/core/java/android/net/RouteInfo.java#328
                         hasDefaultRoute4 =
                             hasDefaultRoute4 ||
-                                    (it.isDefaultRoute && it.destination.address is Inet4Address)
+                                    (route.isDefaultRoute && route.destination.address is Inet4Address)
                         hasDefaultRoute6 =
                             hasDefaultRoute6 ||
-                                    (it.isDefaultRoute && it.destination.address is Inet6Address)
+                                    (route.isDefaultRoute && route.destination.address is Inet6Address)
 
-                        if (hasDefaultRoute4 && hasDefaultRoute6) return@rloop
+                        if (hasDefaultRoute4 && hasDefaultRoute6) break
                     }
 
                     if (hasDefaultRoute6) {
@@ -1846,7 +1871,7 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                         "nwValidation, nw(${network.networkHandle}, netid: ${netId(network.networkHandle)}) default4? $hasDefaultRoute4, default6? $hasDefaultRoute6 for $prop"
                     )
                 } else {
-                    Logger.i(LOG_TAG_CONNECTION, "skip: ${network.networkHandle}, netid: ${netId(network.networkHandle)}, cap: ${prop.capabilities}; no internet capability")
+                    Logger.i(LOG_TAG_CONNECTION, "skip: ${network.networkHandle}, netid: ${netId(network.networkHandle)}, cap: ${prop.capabilities}; hasInternet? $hasInternet, validated? $isValidated, testReachability? $testReachability, captive? $maybeCaptiveActive")
                 }
             }
 
@@ -1876,17 +1901,17 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     }
                     var hasDefaultRoute4 = false
                     var hasDefaultRoute6 = false
-                    lp.routes.forEach rloop@{
+                    for (route in lp.routes) {
                         // ref:
                         // androidxref.com/9.0.0_r3/xref/frameworks/base/core/java/android/net/RouteInfo.java#328
                         hasDefaultRoute4 =
                             hasDefaultRoute4 ||
-                                    (it.isDefaultRoute && it.destination.address is Inet4Address)
+                                    (route.isDefaultRoute && route.destination.address is Inet4Address)
                         hasDefaultRoute6 =
                             hasDefaultRoute6 ||
-                                    (it.isDefaultRoute && it.destination.address is Inet6Address)
+                                    (route.isDefaultRoute && route.destination.address is Inet6Address)
 
-                        if (hasDefaultRoute4 && hasDefaultRoute6) return@rloop
+                        if (hasDefaultRoute4 && hasDefaultRoute6) break
                     }
 
                     if (hasDefaultRoute6) {
@@ -2030,7 +2055,8 @@ class ConnectionMonitor(private val context: Context, private val networkListene
         private suspend fun createNetworksSet(
             activeNetwork: Network?,
             networkSet: Set<NetworkAndSsid>,
-            cachedByHandle: Map<Long, NetworkAndSsid>
+            cachedByHandle: Map<Long, NetworkAndSsid>,
+            requireAllNetworks: Boolean = true
         ): LinkedHashSet<NetworkProperties> {
             val newNetworks: LinkedHashSet<NetworkProperties> = linkedSetOf()
             activeNetwork?.let {
@@ -2050,6 +2076,9 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     }
                 // test for internet capability iff opPrefs.testReachability is false
                 if (/*hasInternet(it) == true &&*/ activeProp != null && !activeProp.capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    if (!requireAllNetworks) {
+                        return linkedSetOf(activeProp)
+                    }
                     newNetworks.add(activeProp)
                 }
             }

@@ -34,6 +34,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkAll
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -359,6 +360,20 @@ class ConnectionMonitorTest {
         assertEquals("WiFi", ConnectionMonitor.networkType(wifi))
         assertEquals("Cellular", ConnectionMonitor.networkType(cell))
         assertEquals("Unknown", ConnectionMonitor.networkType(null))
+    }
+
+    @Test
+    fun `isCellularOnly returns true only for cellular without wifi or ethernet`() {
+        val cellularOnly = mockNetworkCapabilities(hasCellular = true)
+        val cellularAndWifi = mockNetworkCapabilities(hasCellular = true, hasWifi = true)
+        val cellularAndEthernet = mockNetworkCapabilities(hasCellular = true, hasEthernet = true)
+        val wifiOnly = mockNetworkCapabilities(hasWifi = true)
+
+        assertFalse(ConnectionMonitor.isCellularOnly(null))
+        assertTrue(ConnectionMonitor.isCellularOnly(cellularOnly))
+        assertFalse(ConnectionMonitor.isCellularOnly(cellularAndWifi))
+        assertFalse(ConnectionMonitor.isCellularOnly(cellularAndEthernet))
+        assertFalse(ConnectionMonitor.isCellularOnly(wifiOnly))
     }
 
     private fun newMonitor(): ConnectionMonitor {
@@ -1412,4 +1427,318 @@ class ConnectionMonitorTest {
         assertTrue(m.invoke(monitor, wifiNw, wifiCleanCap) as Boolean)
         assertFalse(m.invoke(monitor, wifiNw, wifiCleanCap) as Boolean)
     }
+
+    @Test
+    fun `8A stallOnNoNetwork true stalls and false fails open on unvalidated network`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns false
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+        val testNetwork = mockNetwork(8101L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = false)
+        val route4 = mockk<RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns InetAddress.getByName("0.0.0.0")
+            }
+        }
+        val lp = mockk<LinkProperties>(relaxed = true) {
+            every { routes } returns listOf(route4)
+        }
+        every { cm.activeNetwork } returns testNetwork
+        every { cm.getNetworkCapabilities(testNetwork) } returns cap
+        every { cm.getLinkProperties(testNetwork) } returns lp
+
+        // Case 1: stallOnNoNetwork = true -> stalls (empty ipv4Net and ipv6Net)
+        every { persistentState.stallOnNoNetwork } returns true
+        val callbackSlot1 = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot1))
+        } just Runs
+        val captured1 = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured1)) } just Runs
+
+        val monitor1 = newMonitor()
+        assertTrue(monitor1.onVpnStart(context))
+        callbackSlot1.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+        monitor1.onVpnStop()
+        advanceUntilIdle()
+
+        assertTrue(captured1.isNotEmpty())
+        assertTrue(captured1.last().ipv4Net.isEmpty())
+        assertTrue(captured1.last().ipv6Net.isEmpty())
+
+        // Case 2: stallOnNoNetwork = false -> fails open (network added to ipv4Net)
+        every { persistentState.stallOnNoNetwork } returns false
+        val callbackSlot2 = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot2))
+        } just Runs
+        val captured2 = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured2)) } just Runs
+
+        val monitor2 = newMonitor()
+        assertTrue(monitor2.onVpnStart(context))
+        callbackSlot2.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+        monitor2.onVpnStop()
+        advanceUntilIdle()
+
+        assertTrue(captured2.isNotEmpty())
+        assertTrue(captured2.last().ipv4Net.any { it.network == testNetwork })
+        assertTrue(captured2.last().ipv6Net.isEmpty())
+    }
+
+    @Test
+    fun `8C partial URL to IP probe fallback probes only missing protocol family`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns true
+        every { persistentState.performAutoNetworkConnectivityChecks } returns true
+
+        mockkObject(ConnectivityCheckHelper)
+        try {
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_HTTPS), eq(ConnectionMonitor.PROTOCOL_V4), any(), any()
+                )
+            } returns true
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_HTTPS), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            } returns false
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            } returns true
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val testNetwork = mockNetwork(8302L)
+            val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+            every { cm.activeNetwork } returns testNetwork
+            every { cm.getNetworkCapabilities(testNetwork) } returns cap
+            every { cm.getLinkProperties(testNetwork) } returns LinkProperties()
+
+            val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+            callbackSlot.captured.onAvailable(testNetwork)
+            advanceUntilIdle()
+            monitor.onVpnStop()
+            advanceUntilIdle()
+
+            // SCHEME_IP must NOT be called for V4 since HTTPS succeeded, and MUST be called for V6
+            coVerify(exactly = 0) {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V4), any(), any()
+                )
+            }
+            coVerify(atLeast = 1) {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            }
+
+            assertTrue(captured.isNotEmpty())
+            val result = captured.last()
+            assertTrue(result.ipv4Net.any { it.network == testNetwork })
+            assertTrue(result.ipv6Net.any { it.network == testNetwork })
+        } finally {
+            unmockkObject(ConnectivityCheckHelper)
+        }
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun `hasLinkAddrChanged and hasNat64Changed compare per network handle`() = runTest(scheduler) {
+        val handlerClass = Class.forName(
+            "com.celzero.bravedns.service.ConnectionMonitor\$NetworkRequestHandler"
+        )
+        val ctor = handlerClass.declaredConstructors.first()
+        ctor.isAccessible = true
+        val handler = ctor.newInstance(cm, networkListener, { _: Long -> }, { })
+
+        val hasLinkAddrChanged = handlerClass.getDeclaredMethod(
+            "hasLinkAddrChanged",
+            Set::class.java,
+            Set::class.java,
+            kotlin.coroutines.Continuation::class.java
+        )
+        hasLinkAddrChanged.isAccessible = true
+
+        val hasNat64Changed = handlerClass.getDeclaredMethod(
+            "hasNat64Changed",
+            Set::class.java,
+            Set::class.java
+        )
+        hasNat64Changed.isAccessible = true
+
+        val nwA = mockNetwork(9201L)
+        val nwB = mockNetwork(9202L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasCellular = true)
+        val addr1 = mockk<android.net.LinkAddress> {
+            every { address } returns InetAddress.getByName("2001:db8:a::1")
+        }
+        val addr2 = mockk<android.net.LinkAddress> {
+            every { address } returns InetAddress.getByName("2001:db8:b::1")
+        }
+        val nat64A = mockk<IpPrefix>()
+        val nat64B = mockk<IpPrefix>()
+
+        fun makeNp(nw: Network, addr: android.net.LinkAddress, prefix: IpPrefix?): ConnectionMonitor.NetworkProperties {
+            val lp = mockk<LinkProperties>(relaxed = true) {
+                every { linkAddresses } returns listOf(addr)
+                every { nat64Prefix } returns prefix
+            }
+            return ConnectionMonitor.NetworkProperties(nw, cap, lp, "CELL", null)
+        }
+
+        val s1 = setOf(makeNp(nwA, addr1, nat64A), makeNp(nwB, addr2, nat64B))
+        val sSwappedAddr = setOf(makeNp(nwA, addr2, nat64A), makeNp(nwB, addr1, nat64B))
+        val sSwappedNat64 = setOf(makeNp(nwA, addr1, nat64B), makeNp(nwB, addr2, nat64A))
+        val sDroppedNat64 = setOf(makeNp(nwA, addr1, null), makeNp(nwB, addr2, nat64A))
+        val sBothNat64A = setOf(makeNp(nwA, addr1, nat64A), makeNp(nwB, addr2, nat64A))
+
+        val cont = kotlin.coroutines.Continuation<Boolean>(kotlin.coroutines.EmptyCoroutineContext) {}
+        assertFalse(hasLinkAddrChanged.invoke(handler, s1, s1, cont) as Boolean)
+        assertTrue(hasLinkAddrChanged.invoke(handler, s1, sSwappedAddr, cont) as Boolean)
+        assertFalse(hasLinkAddrChanged.invoke(handler, s1, sSwappedNat64, cont) as Boolean)
+
+        assertFalse(hasNat64Changed.invoke(handler, s1, s1) as Boolean)
+        assertFalse(hasNat64Changed.invoke(handler, s1, sSwappedAddr) as Boolean)
+        assertTrue(hasNat64Changed.invoke(handler, s1, sSwappedNat64) as Boolean)
+        assertTrue(hasNat64Changed.invoke(handler, sBothNat64A, sDroppedNat64) as Boolean)
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun `onLinkPropertiesChanged propagates linkAddressChanged and nat64Changed`() = runTest(scheduler) {
+        every { persistentState.connectivityChecks } returns false
+        every { persistentState.useMultipleNetworks } returns false
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+        val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+        } just Runs
+
+        val nw = mockNetwork(9301L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true, hasCellular = true)
+        val defaultV6 = mockk<RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns InetAddress.getByName("::")
+            }
+        }
+        val addr1 = mockk<android.net.LinkAddress> {
+            every { address } returns InetAddress.getByName("2001:db8::1")
+        }
+        val addr2 = mockk<android.net.LinkAddress> {
+            every { address } returns InetAddress.getByName("2001:db8::2")
+        }
+        val nat64A = mockk<IpPrefix>()
+        val nat64B = mockk<IpPrefix>()
+
+        fun makeLp(addr: android.net.LinkAddress, prefix: IpPrefix?): LinkProperties =
+            mockk(relaxed = true) {
+                every { routes } returns listOf(defaultV6)
+                every { linkAddresses } returns listOf(addr)
+                every { nat64Prefix } returns prefix
+                every { mtu } returns 1420
+            }
+
+        val lp1 = makeLp(addr1, nat64A)
+        every { cm.activeNetwork } returns null
+        every { cm.getNetworkCapabilities(nw) } returns cap
+        every { cm.getLinkProperties(nw) } returns lp1
+
+        val emitted = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(emitted)) } just Runs
+
+        val monitor = newMonitor()
+        assertTrue(monitor.onVpnStart(context))
+        advanceUntilIdle()
+        val cb = callbackSlot.captured
+
+        every { cm.activeNetwork } returns nw
+        cb.onLinkPropertiesChanged(nw, lp1)
+        advanceUntilIdle()
+        assertTrue(emitted.last().linkAddressChanged)
+        assertTrue(emitted.last().nat64Changed)
+
+        // Same-handle link address change only
+        val lp2 = makeLp(addr2, nat64A)
+        every { cm.getLinkProperties(nw) } returns lp2
+        cb.onLinkPropertiesChanged(nw, lp2)
+        advanceUntilIdle()
+        assertTrue(emitted.last().linkAddressChanged)
+        assertFalse(emitted.last().nat64Changed)
+
+        // Same-handle NAT64 prefix change only
+        val lp3 = makeLp(addr2, nat64B)
+        every { cm.getLinkProperties(nw) } returns lp3
+        cb.onLinkPropertiesChanged(nw, lp3)
+        advanceUntilIdle()
+        assertFalse(emitted.last().linkAddressChanged)
+        assertTrue(emitted.last().nat64Changed)
+
+        monitor.onVpnStop()
+        advanceUntilIdle()
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun `isNetworkCellular returns false when wifi or ethernet transport is present and minNonZeroMtu preserves invalid sentinels`() =
+        runTest(scheduler) {
+            val handlerClass = Class.forName(
+                "com.celzero.bravedns.service.ConnectionMonitor\$NetworkRequestHandler"
+            )
+            val ctor = handlerClass.declaredConstructors.first()
+            ctor.isAccessible = true
+            val handler = ctor.newInstance(cm, networkListener, { _: Long -> }, { })
+
+            val isNetworkCellular = handlerClass.getDeclaredMethod(
+                "isNetworkCellular",
+                Network::class.java,
+                NetworkCapabilities::class.java,
+                kotlin.coroutines.Continuation::class.java
+            )
+            isNetworkCellular.isAccessible = true
+            val minNonZeroMtu = handlerClass.getDeclaredMethod(
+                "minNonZeroMtu",
+                java.lang.Integer::class.java,
+                Int::class.javaPrimitiveType,
+                kotlin.coroutines.Continuation::class.java
+            )
+            minNonZeroMtu.isAccessible = true
+
+            val contBool = kotlin.coroutines.Continuation<Boolean>(kotlin.coroutines.EmptyCoroutineContext) {}
+            val contInt = kotlin.coroutines.Continuation<Int>(kotlin.coroutines.EmptyCoroutineContext) {}
+            val nw = mockNetwork(9401L)
+
+            val cellOnlyCap = mockNetworkCapabilities(hasInternet = true, hasCellular = true)
+            val cellWifiCap = mockNetworkCapabilities(hasInternet = true, hasCellular = true, hasWifi = true)
+            val cellEthCap = mockk<NetworkCapabilities>(relaxed = true) {
+                every { hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) } returns true
+                every { hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns false
+                every { hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } returns true
+            }
+
+            assertTrue(isNetworkCellular.invoke(handler, nw, cellOnlyCap, contBool) as Boolean)
+            assertFalse(isNetworkCellular.invoke(handler, nw, cellWifiCap, contBool) as Boolean)
+            assertFalse(isNetworkCellular.invoke(handler, nw, cellEthCap, contBool) as Boolean)
+
+            assertEquals(-1, minNonZeroMtu.invoke(handler, 0, -1, contInt) as Int)
+            assertEquals(-1, minNonZeroMtu.invoke(handler, null, -1, contInt) as Int)
+            assertEquals(1400, minNonZeroMtu.invoke(handler, 0, 1400, contInt) as Int)
+            assertEquals(1380, minNonZeroMtu.invoke(handler, 1380, 1400, contInt) as Int)
+        }
 }
