@@ -396,7 +396,7 @@ kotlin {
         )
         freeCompilerArgs.addAll(
             "-Xwarning-level=SENSELESS_COMPARISON:disabled",
-            // centralized M3 opt-ins for Compose UI
+            // centralized M3 opt-in for the TV Compose UI
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
         )
@@ -649,14 +649,14 @@ dependencies {
     implementation(libs.androidxComposeUiUiToolingPreview)
     implementation(libs.androidxComposeFoundationFoundation)
     implementation(libs.androidxComposeRuntimeRuntimeLivedata)
-    implementation(libs.androidxComposeMaterial3Material3Expressive)
+    implementation(libs.androidxComposeMaterial3Material3)
     "tvImplementation"(platform(libs.androidxComposeComposeBomTv))
     "tvImplementation"(libs.androidxTvTvMaterial)
     implementation(libs.androidxActivityActivityCompose)
     implementation(libs.androidxLifecycleLifecycleRuntimeCompose)
     implementation(libs.androidxLifecycleLifecycleViewmodelCompose)
-    implementation(libs.insertKoinKoinAndroidxCompose)
-    implementation(libs.androidxNavigationNavigationCompose)
+    "tvImplementation"(libs.insertKoinKoinAndroidxCompose)
+    "tvImplementation"(libs.androidxNavigationNavigationCompose)
     implementation(libs.androidxComposeMaterialMaterialIconsExtended)
     implementation(libs.androidxPagingPagingCompose)
 
