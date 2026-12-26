@@ -3301,11 +3301,16 @@
     <string name="tv_rpn_stats_empty_fmt" translatable="true">No RPN traffic recorded in the last %1$dh.</string>
     <string name="tv_rpn_stats_logs_subtitle" translatable="true">View individual RPN connections.</string>
     <string name="tv_rpn_stats_window_fmt" translatable="true">%1$dh</string>
-
     <string name="welcome_grant_and_start" translatable="true">Grant &amp; Start</string>
     <string name="welcome_perm_local_net_desc" translatable="true">Needed to route local network traffic and reach LAN devices</string>
     <string name="notif_dns_mode_lockdown_error" translatable="true">Cannot switch to DNS-only mode while VPN lockdown is enabled.</string>
     <string name="notif_dns_mode_proxy_error" translatable="true">Cannot switch to DNS-only mode while a proxy is active.</string>
     <string name="import_rules_fab_desc" translatable="false">Import rules from file</string>
     <string name="device_auth_error_btn_email" translatable="false">Contact Customer Support</string>
+    <string name="wg_export_conf">Export .conf</string>
+    <string name="wg_export_success_toast">WireGuard config exported</string>
+    <string name="wg_export_error_toast">Failed to export WireGuard config</string>
+    <string name="wg_qr_dialog_title">WireGuard QR Code</string>
+    <string name="wg_qr_private_key_warning">Contains your private key. Keep this QR code private.</string>
+    <string name="wg_qr_too_large_error">Config is too large to encode as a QR code. Use Export .conf instead.</string>
 </resources>
