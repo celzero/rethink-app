@@ -3306,4 +3306,15 @@
     <string name="notif_dns_mode_proxy_error" translatable="true">Cannot switch to DNS-only mode while a proxy is active.</string>
     <string name="import_rules_fab_desc" translatable="false">Import rules from file</string>
     <string name="device_auth_error_btn_email" translatable="false">Contact Customer Support</string>
+    <string name="dns_settings_refresh_action" translatable="true">Refresh DNS</string>
+    <string name="dns_settings_system_info_action" translatable="true">Network DNS information</string>
+    <string name="compose_rule_edit" translatable="true">Edit rule</string>
+    <string name="compose_rule_details" translatable="true">Rule details</string>
+    <string name="compose_rule_select" translatable="true">Select %1$s</string>
+    <string name="wg_compose_generate_key" translatable="true">Generate key pair</string>
+    <string name="wg_compose_refresh" translatable="true">Refresh</string>
+    <string name="wg_compose_choose_country" translatable="true">Choose country</string>
+    <string name="compose_field_invalid_input" translatable="true">Invalid input</string>
+    <string name="statistics_expanded" translatable="true">Expanded</string>
+    <string name="statistics_collapsed" translatable="true">Collapsed</string>
 </resources>
