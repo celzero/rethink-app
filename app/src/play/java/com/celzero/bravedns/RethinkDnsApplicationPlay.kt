@@ -22,9 +22,11 @@ import com.celzero.bravedns.scheduler.ScheduleManager
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.AppUpdater
 import com.celzero.bravedns.service.InAppMessageProvider
+import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.PlayInAppMessageProvider
 import com.celzero.bravedns.service.QuickSettingsTileHelper
 import com.celzero.bravedns.util.FirebaseErrorReporting
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.GoReportingHandler
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_APP
@@ -74,6 +76,13 @@ class RethinkDnsApplicationPlay : Application(), Configuration.Provider {
 
         RethinkDnsApplication.maybeForceTvDebugTestMode(this)
         QuickSettingsTileHelper.requestTileUpdate(this)
+
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            FlightRecorder.init(applicationContext)
+            runCatching {
+                FlightRecorder.setAutoCaptureEnabled(get<PersistentState>().flightRecorderEnabled)
+            }
+        }
 
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

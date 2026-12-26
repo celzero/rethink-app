@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Debug-only (releaseDebug build type): allow FlightRecorder to capture cross-process
+         system/crash logcat buffers when granted via `adb shell pm grant`.
+         Never declare READ_LOGS in src/main or src/full manifests. -->
+    <uses-permission
+        android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
+</manifest>

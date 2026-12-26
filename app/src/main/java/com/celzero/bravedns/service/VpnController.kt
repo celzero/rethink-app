@@ -22,6 +22,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Network
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -33,6 +34,7 @@ import com.celzero.bravedns.net.go.RemoteServiceConfig
 import com.celzero.bravedns.net.go.RemoteServiceStartResult
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Utilities
 import com.celzero.firestack.backend.Client
@@ -52,7 +54,15 @@ object VpnController : KoinComponent {
 
     @Volatile private var rvpn: BraveVPNService? = null
     private var vpnState: BraveVPNService.State? = null
-    private val persistentState by inject<PersistentState>()
+    @Volatile private var persistentStateOverride: PersistentState? = null
+    private val koinPersistentState by inject<PersistentState>()
+    private val persistentState: PersistentState
+        get() = persistentStateOverride ?: koinPersistentState
+
+    @VisibleForTesting
+    internal fun setPersistentStateForTest(state: PersistentState?) {
+        persistentStateOverride = state
+    }
     @Volatile private var states: BraveVPNService.State? = null
     @Volatile private var protocol: Pair<Boolean, Boolean> = Pair(false, false)
     private const val URL4 = "IPv4"
@@ -128,7 +138,7 @@ object VpnController : KoinComponent {
         }
     }
 
-    fun start(context: Context, autoAttempt: Boolean = false) {
+    fun start(context: Context, autoAttempt: Boolean = false): Boolean {
         val b = rvpn
         // if the tunnel has the go-adapter then there's nothing to do
         if (b?.hasTunnel() == true) {
@@ -138,34 +148,67 @@ object VpnController : KoinComponent {
             // tile and the home screen keep showing the VPN as off even though
             // the tunnel is up.
             persistentState.setVpnEnabled(true)
-            return
+            VpnAutoRestartManager.cancel(context, persistentState, "vpn_start")
+            return true
         }
         // Avoid duplicate auto-start intents while the service is already processing one.
         // A live service without a tunnel must still receive a start intent so it can recover.
         if (b != null && autoAttempt && b.isStartCommandInProgress()) {
             Logger.i(LOG_TAG_VPN, "vpn service start already in progress, skipping duplicate auto-start")
-            return
+            VpnAutoRestartManager.cancel(context, persistentState, "vpn_start")
+            return true
         }
-        try {
+        return try {
             // else: resend/send the start-command to the vpn service which handles both false-start
             // and actual-start scenarios just fine; ref: isNewVpn bool in vpnService.onStartCommand
             val startServiceIntent = Intent(context, BraveVPNService::class.java)
+            val expectedGen = VpnAutoRestartManager.activeScheduledGeneration(persistentState)
+            if (expectedGen > 0L) {
+                startServiceIntent.putExtra(
+                    BraveVPNService.EXTRA_SERVICE_START_EXPECTED_GEN,
+                    expectedGen
+                )
+            }
+            if (autoAttempt) {
+                val claimGen = VpnAutoRestartManager.currentGeneration(persistentState)
+                if (claimGen > 0L) {
+                    startServiceIntent.putExtra(
+                        BraveVPNService.EXTRA_AUTO_START_GENERATION,
+                        claimGen
+                    )
+                }
+            }
 
             // ContextCompat will take care of calling the proper service based on the API version.
             // before Android O, context.startService(intent) should be invoked.
             // on or after Android O, context.startForegroundService(intent) should be invoked.
             ContextCompat.startForegroundService(context, startServiceIntent)
 
+            if (!autoAttempt) {
+                VpnAutoRestartManager.cancel(
+                    context,
+                    persistentState,
+                    "vpn_start",
+                    expectedGeneration = expectedGen
+                )
+            }
             onConnectionStateChanged(vpnState)
             Logger.i(LOG_TAG_VPN, "VPNController; Start(sync) executed")
+            true
         } catch (e: Exception) {
             Logger.w(LOG_TAG_VPN, "VPNController; Start(sync) failed, ${e.message}")
+            false
         }
     }
 
-    private fun prepareStop(context: Context): BraveVPNService? {
+    private fun prepareStop(
+        context: Context,
+        reason: String,
+        userInitiated: Boolean
+    ): BraveVPNService? {
         val prevState = vpnState
         onConnectionStateChanged(null)
+        VpnAutoRestartManager.scheduleOnUserStop(context, persistentState, reason, userInitiated)
         val b = rvpn
         if (prevState == null || b == null || serviceAppContext() == null) {
             QuickSettingsTileHelper.requestTileUpdate(context.applicationContext ?: context)
@@ -179,13 +222,13 @@ object VpnController : KoinComponent {
 
     fun stop(reason: String, context: Context, userInitiated: Boolean = true) {
         Logger.i(LOG_TAG_VPN, "VPN Controller stop with context: $context")
-        prepareStop(context)?.signalStopService(reason, userInitiated)
+        prepareStop(context, reason, userInitiated)?.signalStopService(reason, userInitiated)
     }
 
     // stop that suspends until the vpn adapter teardown completes
     suspend fun stopAwait(reason: String, context: Context, userInitiated: Boolean = true) {
         Logger.i(LOG_TAG_VPN, "VPN Controller stop-await with context: $context")
-        prepareStop(context)?.signalStopServiceAwait(reason, userInitiated)
+        prepareStop(context, reason, userInitiated)?.signalStopServiceAwait(reason, userInitiated)
     }
 
     @Suppress("DEPRECATION")
@@ -212,6 +255,10 @@ object VpnController : KoinComponent {
 
     fun hasTunnel(): Boolean {
         return rvpn?.hasTunnel() == true
+    }
+
+    fun isStartCommandInProgress(): Boolean {
+        return rvpn?.isStartCommandInProgress() == true
     }
 
     fun isAppPaused(): Boolean {

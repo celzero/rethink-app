@@ -43,6 +43,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -50,6 +51,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.database.AppDatabase
@@ -77,6 +79,7 @@ import com.celzero.bravedns.util.Constants.Companion.INIT_TIME_MS
 import com.celzero.bravedns.util.Constants.Companion.TIME_FORMAT_4
 import com.celzero.bravedns.util.FirebaseErrorReporting
 import com.celzero.bravedns.util.FirebaseErrorReporting.TOKEN_LENGTH
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.GoMemoryProfiler
 import com.celzero.bravedns.util.KernelProc
 import com.celzero.bravedns.util.Logger
@@ -102,6 +105,7 @@ import com.celzero.bravedns.util.disableFrostTemporarily
 import com.celzero.bravedns.util.notifySafely
 import com.celzero.bravedns.util.restoreFrost
 import com.celzero.firestack.intra.Intra
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -277,6 +281,10 @@ class AboutFragment : Fragment(), KoinComponent {
         b.aboutAppNotification.setOnClickListener(::onClick)
         b.aboutVpnProfile.setOnClickListener(::onClick)
         b.aboutCrashLog.setOnClickListener(::onClick)
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            b.aboutSaveLogsContainer.visibility = View.VISIBLE
+            b.aboutSaveLogs.setOnClickListener(::onClick)
+        }
         b.aboutAppVersion.setOnClickListener(::onClick)
         b.aboutAppContributors.setOnClickListener(::onClick)
         b.aboutAppTranslate.setOnClickListener(::onClick)
@@ -456,6 +464,11 @@ class AboutFragment : Fragment(), KoinComponent {
                     } else {
                         showNoLogDialog()
                     }
+                }
+            }
+            b.aboutSaveLogs -> {
+                if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                    handleSaveFlightRecorderLogs()
                 }
             }
             b.aboutMail -> {
@@ -1514,6 +1527,76 @@ class AboutFragment : Fragment(), KoinComponent {
         // show btmsht with file list
         val bottomSheet = BugReportFilesBottomSheet()
         bottomSheet.show(parentFragmentManager, "BugReportFilesBottomSheet")
+    }
+
+    /**
+     * Triggers an immediate debug-only flight recorder capture on `Dispatchers.IO`, displays a
+     * status toast, and launches a `FileProvider`-backed share chooser for the resulting zip.
+     */
+    private fun handleSaveFlightRecorderLogs() {
+        val ctx = context ?: return
+        b.aboutSaveLogs.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val zipFile =
+                    withContext(Dispatchers.IO) {
+                        FlightRecorder.snapshotNow(
+                            FlightRecorder.TriggerReason.MANUAL,
+                            detail = "about_button"
+                        )
+                    }
+                if (!isAdded || view == null) return@launch
+                val activeCtx = context ?: return@launch
+                if (zipFile == null || !zipFile.exists()) {
+                    showToastUiCentered(
+                        activeCtx,
+                        getString(R.string.about_save_logs_failed),
+                        Toast.LENGTH_SHORT
+                    )
+                    return@launch
+                }
+                showToastUiCentered(
+                    activeCtx,
+                    getString(R.string.about_save_logs_success, zipFile.name),
+                    Toast.LENGTH_SHORT
+                )
+                try {
+                    val uri =
+                        withContext(Dispatchers.IO) {
+                            FlightRecorder.resolveShareableUri(activeCtx, zipFile)
+                        }
+                    if (!isAdded || view == null) return@launch
+                    val shareCtx = context ?: return@launch
+                    val sendIntent =
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    val chooser =
+                        Intent.createChooser(
+                            sendIntent,
+                            shareCtx.getString(R.string.about_save_logs_share_title)
+                        )
+                    startActivity(chooser)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (err: Exception) {
+                    Logger.w(LOG_TAG_UI, "err sharing flight recorder zip: ${err.message}", err)
+                    if (!isAdded || view == null) return@launch
+                    val errCtx = context ?: return@launch
+                    showToastUiCentered(
+                        errCtx,
+                        errCtx.getString(R.string.about_save_logs_failed),
+                        Toast.LENGTH_SHORT
+                    )
+                }
+            } finally {
+                if (view != null) {
+                    b.aboutSaveLogs.isEnabled = true
+                }
+            }
+        }
     }
 
     private fun handleShowAppExitInfo() {

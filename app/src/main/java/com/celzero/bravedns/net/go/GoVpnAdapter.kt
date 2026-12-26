@@ -26,6 +26,7 @@ import android.os.SystemClock.elapsedRealtime
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.data.AppConfig
@@ -69,6 +70,7 @@ import com.celzero.bravedns.util.Constants.Companion.RETHINK_BASE_URL_SKY
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV4
 import com.celzero.bravedns.util.Constants.Companion.UNSPECIFIED_IP_IPV6
 import com.celzero.bravedns.util.CustomProxyHelper
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
@@ -1497,12 +1499,18 @@ class GoVpnAdapter : KoinComponent {
                 Logger.d(LOG_TAG_VPN, "$TAG rpn-win status($id): $status")
                 status
             } else {
-                val status = getProxies()?.getProxy(id)?.status()
+                if (!tunnel.isConnected) {
+                    return Pair(null, "")
+                }
+                val status = tunnel.proxies?.getProxy(id)?.status()
                 Logger.vv(LOG_TAG_VPN, "$TAG proxy status($id): $status")
                 Pair(status, "")
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
             Logger.i(LOG_TAG_VPN, "$TAG err getProxy($id), reason: ${ex.message}")
+            recordProxyStatusBurstError(id)
             Pair(null, ex.message.orEmpty())
         }
     }
@@ -1522,13 +1530,37 @@ class GoVpnAdapter : KoinComponent {
 
     private suspend fun getRpnStatusById(id: String): Pair<Int?, String> {
         return try {
-            val win = getWinByKey(id)
+            if (!tunnel.isConnected) {
+                return Pair(null, "")
+            }
+            val win =
+                if (id.isEmpty() || id.equals(AUTO_SERVER_ID, true) || id == Backend.RpnWin) {
+                    tunnel.proxies?.rpn()?.win()
+                } else {
+                    tunnel.proxies?.rpn()?.win()?.get(id)
+                }
             val status = win?.status()
             Logger.d(LOG_TAG_VPN, "$TAG rpn-win status: $status")
             return Pair(status, "")
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Logger.i(LOG_TAG_VPN, "$TAG err getRpn($id), reason: ${e.message}")
+            recordProxyStatusBurstError(id)
             Pair(null, e.message.orEmpty())
+        }
+    }
+
+    // shared burst-error hook so both direct proxy and delegated RPN status failures count
+    private fun recordProxyStatusBurstError(id: String) {
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            FlightRecorder.recordBurst(
+                reason = FlightRecorder.TriggerReason.PROXY_ERR,
+                threshold = 3,
+                windowMs = 60_000L,
+                delayMs = 5_000L,
+                detail = "status_err:$id"
+            )
         }
     }
 

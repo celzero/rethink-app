@@ -120,6 +120,10 @@ class MiscSettingsActivityRobolectricTest {
         every { persistent.biometricAuthType = any() } answers { biometricType = firstArg() }
         every { persistent.biometricAuthTime = any() } answers { biometricTime = firstArg() }
         every { persistent.firewallBubbleEnabled } returns false
+        every { persistent.flightRecorderEnabled } returns false
+        every { persistent.flightRecorderEnabled = any() } just Runs
+        every { persistent.vpnAutoRestartMinutes } returns 0
+        every { persistent.vpnAutoRestartMinutes = any() } just Runs
         every { persistent.firebaseErrorReportingEnabled } returns false
         every { persistent.checkForAppUpdate } returns false
         every { persistent.goLoggerLevel } returns 4L

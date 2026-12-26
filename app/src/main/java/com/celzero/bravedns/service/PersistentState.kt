@@ -16,6 +16,7 @@
 package com.celzero.bravedns.service
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Looper
 import androidx.lifecycle.MutableLiveData
 import com.celzero.bravedns.R
@@ -34,6 +35,7 @@ import com.celzero.bravedns.util.Constants.Companion.INVALID_PORT
 import com.celzero.bravedns.util.FirebaseErrorReporting
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.LogLifespan
+import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.PcapMode
 import com.celzero.bravedns.util.ResourceRecordTypes
 import com.celzero.bravedns.util.Utilities
@@ -158,6 +160,16 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         // SAF tree URI (content://...) of the directory chosen by the user to store
         // memory-profile heap dumps. Empty when the user hasn't picked a location yet.
         const val MEMORY_PROFILE_DIR_URI = "memory_profile_dir_uri"
+
+        // Debug-only flight recorder auto-capture preference
+        const val FLIGHT_RECORDER_ENABLED = "flight_recorder_enabled"
+
+        // VPN auto-restart preferences
+        const val VPN_AUTO_RESTART_MINUTES = "vpn_auto_restart_minutes"
+        const val VPN_AUTO_RESTART_SCHEDULED_AT_MS = "vpn_auto_restart_scheduled_at_ms"
+        const val VPN_AUTO_RESTART_GENERATION = "vpn_auto_restart_generation"
+        const val VPN_AUTO_RESTART_STATE_PREFS = "vpn_auto_restart_state"
+        const val DEFAULT_VPN_AUTO_RESTART_MINUTES = 0
 
         // Default custom LAN IPs for the VPN tunnel (used with the withDefault{} values
         // above and by restoreTunnelSettingsDefaults())
@@ -369,6 +381,31 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // whether the app must attempt to startup on reboot if it was running before shutdown
     var prefAutoStartBootUp by booleanPref("auto_start_on_boot").withDefault<Boolean>(true)
 
+    // duration in minutes after which the VPN should auto-restart when stopped by the user (0 = off)
+    var vpnAutoRestartMinutes by
+        intPref(VPN_AUTO_RESTART_MINUTES).withDefault<Int>(DEFAULT_VPN_AUTO_RESTART_MINUTES)
+
+    /** Device-local persisted snapshot of the auto-restart generation and display deadline. */
+    internal data class AutoRestartState(val generation: Long, val scheduledAtMs: Long)
+
+    // Dedicated device-local SharedPreferences so generation and deadline commit atomically via
+    // checked commit() and stay isolated from backup/restore archives.
+    private val autoRestartPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences(VPN_AUTO_RESTART_STATE_PREFS, Context.MODE_PRIVATE)
+    }
+
+    // monotonic generation ID persisted across process death for auto-restart identity
+    var vpnAutoRestartGeneration: Long
+        get() = autoRestartPrefs.getLong(VPN_AUTO_RESTART_GENERATION, 0L)
+        set(value) {
+            if (!autoRestartPrefs.edit().putLong(VPN_AUTO_RESTART_GENERATION, value).commit()) {
+                Logger.w(
+                    Logger.LOG_TAG_VPN,
+                    "PersistentState: failed to commit auto-restart generation ($value)"
+                )
+            }
+        }
+
     // user set preference whether firewall should block all connections when device is locked
     private var _blockWhenDeviceLocked by booleanPref("screen_state").withDefault<Boolean>(false)
 
@@ -559,6 +596,10 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     // log lifespan, default 7 days
     var logLifespan by longPref("log_lifespan").withDefault<Long>(LogLifespan.SEVEN_DAYS.id)
 
+    // debug-only flight recorder automatic capture toggle, default enabled
+    var flightRecorderEnabled by
+        booleanPref(FLIGHT_RECORDER_ENABLED).withDefault<Boolean>(true)
+
     // firewall bubble feature toggle
     var firewallBubbleEnabled by booleanPref("pref_firewall_bubble_enabled").withDefault<Boolean>(false)
 
@@ -720,6 +761,7 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     var orbotConnectionStatus: MutableLiveData<Boolean> = MutableLiveData()
     var vpnEnabledLiveData: MutableLiveData<Boolean> = MutableLiveData()
+    val vpnAutoRestartScheduledAtLiveData: MutableLiveData<Long> = MutableLiveData()
     var universalRulesCount: MutableLiveData<Int> = MutableLiveData()
     private val proxyStatus: MutableLiveData<Int> = MutableLiveData()
 
@@ -743,6 +785,49 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     fun getVpnEnabled(): Boolean {
         return _vpnEnabled
     }
+
+    internal fun getVpnAutoRestartState(): AutoRestartState =
+        AutoRestartState(
+            generation = autoRestartPrefs.getLong(VPN_AUTO_RESTART_GENERATION, 0L),
+            scheduledAtMs = autoRestartPrefs.getLong(VPN_AUTO_RESTART_SCHEDULED_AT_MS, 0L)
+        )
+
+    internal fun commitVpnAutoRestartState(generation: Long, scheduledAtMs: Long): Boolean {
+        val committed =
+            autoRestartPrefs
+                .edit()
+                .putLong(VPN_AUTO_RESTART_GENERATION, generation)
+                .putLong(VPN_AUTO_RESTART_SCHEDULED_AT_MS, scheduledAtMs)
+                .commit()
+        if (committed) {
+            vpnAutoRestartScheduledAtLiveData.postValue(scheduledAtMs)
+        } else {
+            Logger.w(
+                Logger.LOG_TAG_VPN,
+                "PersistentState: failed to commit auto-restart state (gen=$generation, at=$scheduledAtMs)"
+            )
+        }
+        return committed
+    }
+
+    fun setVpnAutoRestartScheduledAtMs(scheduledAtMs: Long) {
+        val committed =
+            autoRestartPrefs
+                .edit()
+                .putLong(VPN_AUTO_RESTART_SCHEDULED_AT_MS, scheduledAtMs)
+                .commit()
+        if (committed) {
+            vpnAutoRestartScheduledAtLiveData.postValue(scheduledAtMs)
+        } else {
+            Logger.w(
+                Logger.LOG_TAG_VPN,
+                "PersistentState: failed to commit auto-restart deadline ($scheduledAtMs)"
+            )
+        }
+    }
+
+    fun getVpnAutoRestartScheduledAtMs(): Long =
+        autoRestartPrefs.getLong(VPN_AUTO_RESTART_SCHEDULED_AT_MS, 0L)
 
     fun setRemoteBlocklistCount(c: Int) {
         numberOfRemoteBlocklists = c
