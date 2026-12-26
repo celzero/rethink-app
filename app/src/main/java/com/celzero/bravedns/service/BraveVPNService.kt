@@ -89,6 +89,7 @@ import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.RpnType
 import com.celzero.bravedns.rpnproxy.RpnProxyManager.WinUpdateResult
 import com.celzero.bravedns.scheduler.RpnProxyUpdateWorker
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.scheduler.WgProxyPingController
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
@@ -271,8 +272,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         const val PROXY_FAILURE_NOTIFICATION_ID = 29006
         const val BOOTSTRAP_DNS_UNREACHABLE_NOTIFICATION_ID = 29007
 
-        private const val MAIN_CHANNEL_ID = "vpn"
+        internal const val MAIN_CHANNEL_ID = "vpn"
         private const val WARNING_CHANNEL_ID = "warning"
+        internal const val EXTRA_AUTO_START_GENERATION = "extra_auto_start_generation"
+        internal const val EXTRA_SERVICE_START_EXPECTED_GEN = "extra_service_start_expected_gen"
 
         // notification request codes
         private const val NOTIF_ACTION_MODE_RESUME = 98
@@ -2253,13 +2256,60 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         val pid = Process.myPid()
 
         Logger.i(
             LOG_TAG_VPN,
             "onStartCommand, us: ${Process.myUid()} / pid: $pid, startId: $startId, primary? ${isPrimaryUser()}"
         )
+
+        // Drop queued auto-start intents invalidated by a subsequent blocking stop (e.g. "bkup",
+        // "revoked", or "local-network-permission-denied") before touching persistentState or
+        // awaiting a database refresh.
+        if (
+            intent?.hasExtra(EXTRA_AUTO_START_GENERATION) == true &&
+                !VpnAutoRestartManager.isAutoStartClaimValid(
+                    persistentState,
+                    intent.getLongExtra(EXTRA_AUTO_START_GENERATION, 0L)
+                )
+        ) {
+            Logger.i(
+                LOG_TAG_VPN,
+                "onStartCommand: dropping stale auto-start claim (startId=$startId)"
+            )
+            if (!hasTunnel() && !isStartCommandInProgress()) {
+                // On API O+, satisfy the startForegroundService() contract before stopSelf(startId)
+                // to avoid ForegroundServiceDidNotStartInTimeException.
+                if (isAtleastO() && !isForegroundPromoted.get()) {
+                    val startupNotif = buildStartupNotification()
+                    val err =
+                        if (isAtleastU()) {
+                            val err1 =
+                                startForegroundService(
+                                    FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
+                                    startupNotif
+                                )
+                            if (err1 != null) {
+                                startForegroundService(
+                                    FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                                    startupNotif
+                                )
+                            } else {
+                                null
+                            }
+                        } else {
+                            startForegroundService(startupNotif)
+                        }
+                    if (err == null) {
+                        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    }
+                }
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+
+        latestStartId = startId
 
         // Initialize the value whenever the vpn is started.
         accessibilityHearbeatTimestamp = INIT_TIME_MS
@@ -2311,8 +2361,10 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // A fresh onStartCommand cancels any pending stop state on a reused Service instance.
         val gen = startGeneration.incrementAndGet()
         val hadPendingStop = vpnStopRequested.getAndSet(false)
+        val expectedAutoRestartGen =
+            intent?.getLongExtra(EXTRA_SERVICE_START_EXPECTED_GEN, 0L) ?: 0L
 
-        runStartCommand(startId, gen, hadPendingStop)
+        runStartCommand(startId, gen, hadPendingStop, expectedAutoRestartGen)
         return START_STICKY
     }
 
@@ -2376,7 +2428,12 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         refreshed.await()
     }
 
-    private fun runStartCommand(startId: Int, gen: Long, hadPendingStop: Boolean) {
+    private fun runStartCommand(
+        startId: Int,
+        gen: Long,
+        hadPendingStop: Boolean,
+        expectedAutoRestartGen: Long = 0L
+    ) {
         if (activeStartJob.get()?.isActive == true) {
             Logger.i(LOG_TAG_VPN, "start command already in progress, coalescing duplicate start")
             eventLogger.logLow(
@@ -2407,6 +2464,14 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                     // this should always be set before ConnectionMonitor is init-d
                     // see restartVpn and updateTun which expect this to be the case
                     persistentState.setVpnEnabled(true)
+                    if (expectedAutoRestartGen > 0L) {
+                        VpnAutoRestartManager.cancel(
+                            this@BraveVPNService,
+                            persistentState,
+                            "service_start",
+                            expectedGeneration = expectedAutoRestartGen
+                        )
+                    }
 
                     // periodic health-check that re-adds proxies missing from the tunnel
                     GlobalProxyHandler.start(vpnScope)
@@ -6559,6 +6624,7 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         // package-replace because activationRequested is still true.
         val alwaysOn = runCatching { Utilities.isAlwaysOnEnabled(this, this) }.getOrNull()
         Logger.i(LOG_TAG_VPN, "onRevoke, treating as user-initiated stop (alwaysOn=$alwaysOn)")
+        VpnAutoRestartManager.cancel(this, persistentState, "revoked")
         signalStopService(
             "revoked: onRevoke callback (alwaysOn=$alwaysOn, lockdown=${isLockdown()})",
             userInitiated = true
