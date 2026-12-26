@@ -163,7 +163,9 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
             "remote_svc_socks5_user",
             "remote_svc_socks5_password",
             "remote_svc_http_user",
-            "remote_svc_http_password"
+            "remote_svc_http_password",
+            "vpn_auto_restart_generation",
+            "vpn_auto_restart_scheduled_at_ms"
         )
 
         /**
