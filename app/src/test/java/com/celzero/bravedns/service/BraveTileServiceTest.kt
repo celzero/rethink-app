@@ -85,7 +85,7 @@ class BraveTileServiceTest {
         every { VpnController.connectionStatus } returns connectionStatusLiveData
         every { VpnController.state() } answers { currentVpnState }
         every { VpnController.isAlwaysOn(any()) } returns false
-        every { VpnController.start(any(), any()) } just Runs
+        every { VpnController.start(any(), any()) } returns true
         every { VpnController.stop(any(), any(), any()) } just Runs
 
         val uiModeManager =
