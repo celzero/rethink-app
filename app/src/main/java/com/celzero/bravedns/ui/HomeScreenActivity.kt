@@ -62,6 +62,7 @@ import com.celzero.bravedns.database.SmartDnsEndpoint
 import com.celzero.bravedns.database.SmartDnsEndpointRepository
 import com.celzero.bravedns.iab.InAppBillingHandler
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.scheduler.VpnAutoRestartWorker
 import com.celzero.bravedns.service.AppUpdater
 import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.FirewallManager
@@ -72,6 +73,7 @@ import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.service.WireguardManager
 import com.celzero.bravedns.ui.activity.PauseActivity
 import com.celzero.bravedns.ui.activity.WelcomeActivity
+import com.celzero.bravedns.ui.fragment.HomeScreenFragment
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.ALPHA_UPDATE_CHECK_URL
@@ -152,6 +154,9 @@ class HomeScreenActivity : BaseActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("compose_bottom_navigation_selection", selectedNavigationItem)
+        pendingRestartNowToken?.let {
+            outState.putLong(STATE_PENDING_RESTART_NOW_TOKEN, it)
+        }
     }
 
     private fun installComposeChrome(savedInstanceState: Bundle?) {
@@ -183,6 +188,7 @@ class HomeScreenActivity : BaseActivity() {
                             onFragmentReady = { fragment ->
                                 navigationHost = fragment as NavHostFragment
                                 if (navigationSetupRequested) setupNavigationItemSelectedListener()
+                                if (pendingRestartNowToken != null) dispatchPendingAutoRestartNow()
                             },
                         )
                     }
@@ -227,6 +233,9 @@ class HomeScreenActivity : BaseActivity() {
     private var appInBackground = false
     private var restoreRestartScheduled: Boolean = false
 
+    // Token from an auto-restart notification "Restart now" tap awaiting HomeScreenFragment handling
+    private var pendingRestartNowToken: Long? = null
+
     // TODO - #324 - Usage of isDarkTheme() in all activities.
     private fun Context.isDarkThemeOn(): Boolean {
         return resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -265,8 +274,16 @@ class HomeScreenActivity : BaseActivity() {
 
         val isBackupRestore = isBackupOrRestoreIntent()
 
+        // Restore an unconsumed auto-restart "Restart now" token across activity recreation.
+        if (savedInstanceState?.containsKey(STATE_PENDING_RESTART_NOW_TOKEN) == true) {
+            pendingRestartNowToken = savedInstanceState.getLong(STATE_PENDING_RESTART_NOW_TOKEN)
+        }
+
         // handle intent receiver for backup/restore
         handleIntent()
+        if (pendingRestartNowToken != null) {
+            dispatchPendingAutoRestartNow()
+        }
 
         if (autoStartFromOnboarding && !isBackupRestore) {
             maybeAutoStartVpnAfterOnboarding(freshInstallSetupJob)
@@ -423,6 +440,44 @@ class HomeScreenActivity : BaseActivity() {
                         }
                 }
             }
+        } else if (
+            intent.getStringExtra(Constants.NOTIFICATION_ACTION) ==
+                Constants.NOTIF_ACTION_RESTART_VPN_NOW
+        ) {
+            val token =
+                if (intent.hasExtra(VpnAutoRestartWorker.INPUT_SCHEDULE_GENERATION)) {
+                    intent.getLongExtra(VpnAutoRestartWorker.INPUT_SCHEDULE_GENERATION, 0L)
+                } else {
+                    intent.getLongExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS, 0L)
+                }
+            intent.removeExtra(Constants.NOTIFICATION_ACTION)
+            intent.removeExtra(VpnAutoRestartWorker.INPUT_SCHEDULE_GENERATION)
+            intent.removeExtra(VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS)
+            Logger.i(LOG_TAG_UI, "handleIntent: restart vpn now (token=$token)")
+            pendingRestartNowToken = token
+            dispatchPendingAutoRestartNow()
+        }
+    }
+
+    internal fun consumePendingAutoRestartNow(): Long? {
+        val token = pendingRestartNowToken
+        pendingRestartNowToken = null
+        return token
+    }
+
+    private fun dispatchPendingAutoRestartNow() {
+        val navHost =
+            navigationHost
+                ?: supportFragmentManager.findFragmentById(R.id.fragment_container) as? NavHostFragment
+        val currentId = navHost?.navController?.currentDestination?.id
+        if (currentId != R.id.homeScreenFragment) {
+            selectBottomNavigationItem(R.id.homeScreenFragment)
+            return
+        }
+        val homeFragment =
+            navHost?.childFragmentManager?.primaryNavigationFragment as? HomeScreenFragment
+        if (homeFragment != null && homeFragment.isResumed) {
+            homeFragment.handlePendingAutoRestartNow()
         }
     }
 
@@ -1240,5 +1295,6 @@ class HomeScreenActivity : BaseActivity() {
 
     companion object {
         const val EXTRA_AUTO_START_VPN = "extra_auto_start_vpn"
+        private const val STATE_PENDING_RESTART_NOW_TOKEN = "pending_restart_now_token"
     }
 }

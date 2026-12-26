@@ -16,14 +16,21 @@
 package com.celzero.bravedns.scheduler
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
+import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -31,11 +38,20 @@ import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.google.common.util.concurrent.ListenableFuture
+import com.celzero.bravedns.R
+import com.celzero.bravedns.receiver.NotificationActionReceiver
+import com.celzero.bravedns.service.BraveVPNService
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.VpnController
+import com.celzero.bravedns.ui.activity.AppLockActivity
+import com.celzero.bravedns.ui.activity.MiscSettingsActivity
+import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
 import com.celzero.bravedns.util.Utilities
+import org.koin.core.context.GlobalContext
+import java.security.SecureRandom
+import java.util.Date
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -54,6 +70,11 @@ object VpnAutoRestartManager {
 
     /** Minimum interval between consecutive auto-restart attempts to prevent rapid restart loops. */
     const val MIN_COOLDOWN_MS = 60_000L
+
+    /** Device-local preferences holding the one-time fallback notification restart token. */
+    private const val FALLBACK_TOKEN_PREFS = "vpn_auto_restart_fallback"
+    private const val KEY_FALLBACK_TOKEN = "fallback_restart_token"
+    private val secureRandom = SecureRandom()
 
     /**
      * Stop reasons that must NOT schedule an auto-restart even when [userInitiated] is true:
@@ -131,7 +152,7 @@ object VpnAutoRestartManager {
     internal var hasLocalNetworkPermission: (Context) -> Boolean = defaultHasLocalNetworkPermission()
     internal var startVpn: (Context) -> Boolean = defaultStartVpn()
     internal var hasTunnel: () -> Boolean = defaultHasTunnel()
-    internal var isActivationRequested: () -> Boolean = defaultIsActivationRequested()
+    internal var isStartInProgress: () -> Boolean = defaultIsStartInProgress()
     /**
      * Hook invoked when a WorkManager enqueue fails asynchronously after [schedule] returned on the
      * Main thread, allowing the stale persisted timestamp and notification to be rolled back.
@@ -155,7 +176,7 @@ object VpnAutoRestartManager {
         hasLocalNetworkPermission = defaultHasLocalNetworkPermission()
         startVpn = defaultStartVpn()
         hasTunnel = defaultHasTunnel()
-        isActivationRequested = defaultIsActivationRequested()
+        isStartInProgress = defaultIsStartInProgress()
         enqueueUniqueWorkAsync = defaultEnqueueUniqueWorkAsync()
         enqueueUniqueWork = defaultEnqueueUniqueWork()
         cancelUniqueWork = defaultCancelUniqueWork()
@@ -222,6 +243,7 @@ object VpnAutoRestartManager {
                 val durationMinutes = persistentState.vpnAutoRestartMinutes
                 if (!shouldScheduleOnStop(reason, userInitiated, durationMinutes)) {
                     if (
+                        normalizedReason == "bkup" ||
                         normalizedReason == "revoked" ||
                         normalizedReason == "local-network-permission-denied" ||
                         durationMinutes <= 0
@@ -403,6 +425,7 @@ object VpnAutoRestartManager {
                 )
                 return 0L
             }
+            clearFallbackToken(appContext)
             showScheduledNotif(context, scheduledAtMs)
             Logger.i(
                 LOG_TAG_VPN,
@@ -477,6 +500,7 @@ object VpnAutoRestartManager {
         }
         val wasScheduled = state.scheduledAtMs > 0L
         persistentState.commitVpnAutoRestartState(state.generation + 1L, 0L)
+        clearFallbackToken(context)
         cancelUniqueWork(context)
         cancelNotif(context)
         if (wasScheduled) {
@@ -570,8 +594,8 @@ object VpnAutoRestartManager {
                 return RestartOutcome.SKIPPED_DISABLED
             }
 
-            // 5. Avoid restarting if the VPN is already running or requested
-            if (hasTunnel() || isActivationRequested()) {
+            // 5. Avoid restarting if the VPN is already running or a start command is in progress
+            if (hasTunnel() || isStartInProgress()) {
                 return RestartOutcome.SKIPPED_ALREADY_ACTIVE
             }
 
@@ -651,14 +675,14 @@ object VpnAutoRestartManager {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Wired to VpnController.start(it, autoAttempt = true) in the follow-up integration PR once
-    // VpnController.start returns Boolean instead of Unit.
-    private fun defaultStartVpn(): (Context) -> Boolean = { false }
+    private fun defaultStartVpn(): (Context) -> Boolean = {
+        VpnController.start(it, autoAttempt = true)
+    }
 
     private fun defaultHasTunnel(): () -> Boolean = { VpnController.hasTunnel() }
 
-    private fun defaultIsActivationRequested(): () -> Boolean = {
-        VpnController.state().activationRequested
+    private fun defaultIsStartInProgress(): () -> Boolean = {
+        VpnController.isStartCommandInProgress()
     }
 
     private fun defaultEnqueueUniqueWork(): (Context, Int, Long) -> Boolean = defaultEnqueueUniqueWorkRef
@@ -762,9 +786,252 @@ object VpnAutoRestartManager {
         }
     }
 
-    // Notification defaults require UI/resource constants, NotificationActionReceiver, and
-    // AppLockActivity introduced in the follow-up UI PR.
-    private fun defaultShowScheduledNotif(): (Context, Long) -> Unit = { _, _ -> }
-    private fun defaultShowFallbackNotif(): (Context) -> Unit = {}
-    private fun defaultCancelNotif(): (Context) -> Unit = {}
+    /**
+     * Matches `BraveVPNService.isAppLockEnabled()`: disabled on TV devices, otherwise enabled when
+     * biometric app lock is configured.
+     */
+    internal fun isAppLockEnabled(context: Context, persistentState: PersistentState): Boolean {
+        val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        if (uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return false
+        }
+        return MiscSettingsActivity.BioMetricType.fromValue(persistentState.biometricAuthType)
+            .enabled()
+    }
+
+    private fun isAppLockEnabled(context: Context): Boolean {
+        val ps = GlobalContext.getOrNull()?.getOrNull<PersistentState>() ?: return true
+        return isAppLockEnabled(context, ps)
+    }
+
+    private fun defaultShowScheduledNotif(): (Context, Long) -> Unit = { ctx, scheduledAtMs ->
+        try {
+            val scheduleGen =
+                synchronized(scheduleLock) {
+                    val ps = GlobalContext.getOrNull()?.getOrNull<PersistentState>()
+                    if (ps != null) {
+                        val state = ps.getVpnAutoRestartState()
+                        if (state.scheduledAtMs > 0L) state.generation else 0L
+                    } else {
+                        val prefs =
+                            ctx.applicationContext.getSharedPreferences(
+                                PersistentState.VPN_AUTO_RESTART_STATE_PREFS,
+                                Context.MODE_PRIVATE
+                            )
+                        val scheduled =
+                            prefs.getLong(PersistentState.VPN_AUTO_RESTART_SCHEDULED_AT_MS, 0L)
+                        if (scheduled > 0L) {
+                            prefs.getLong(PersistentState.VPN_AUTO_RESTART_GENERATION, 0L)
+                        } else {
+                            0L
+                        }
+                    }
+                }
+            if (scheduleGen <= 0L) {
+                Logger.w(
+                    LOG_TAG_VPN,
+                    "VpnAutoRestartManager: skipping scheduled notif with no active generation"
+                )
+            } else {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm != null) {
+                    ensureMainChannel(ctx, nm)
+                    val scheduledTimeText = DateFormat.getTimeFormat(ctx).format(Date(scheduledAtMs))
+                    val openIntent =
+                        PendingIntent.getActivity(
+                            ctx,
+                            Constants.NOTIF_ID_VPN_AUTO_RESTART,
+                            Intent(ctx, AppLockActivity::class.java),
+                            immutablePendingIntentFlags()
+                        )
+                    val restartNowIntent =
+                        PendingIntent.getActivity(
+                            ctx,
+                            Constants.NOTIF_ID_VPN_AUTO_RESTART + 1,
+                            Intent(ctx, AppLockActivity::class.java).apply {
+                                putExtra(
+                                    Constants.NOTIFICATION_ACTION,
+                                    Constants.NOTIF_ACTION_RESTART_VPN_NOW
+                                )
+                                putExtra(
+                                    VpnAutoRestartWorker.INPUT_SCHEDULE_GENERATION,
+                                    scheduleGen
+                                )
+                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            },
+                            immutablePendingIntentFlags()
+                        )
+                    val builder =
+                        NotificationCompat.Builder(ctx, BraveVPNService.MAIN_CHANNEL_ID)
+                            .setSmallIcon(R.drawable.ic_notification_icon)
+                            .setContentTitle(ctx.getString(R.string.notif_auto_restart_title))
+                            .setContentText(
+                                ctx.getString(R.string.notif_auto_restart_text, scheduledTimeText)
+                            )
+                            .setWhen(scheduledAtMs)
+                            .setShowWhen(true)
+                            .setPriority(NotificationCompat.PRIORITY_LOW)
+                            .setOngoing(true)
+                            .setSilent(true)
+                            .setOnlyAlertOnce(true)
+                            .setContentIntent(openIntent)
+                            .addAction(
+                                0,
+                                ctx.getString(R.string.notif_auto_restart_action_now),
+                                restartNowIntent
+                            )
+                    // Mirror BraveVPNService's app-lock rule: omit direct broadcast actions while
+                    // app lock is enabled (Restart Now still routes through AppLockActivity).
+                    if (!isAppLockEnabled(ctx)) {
+                        val cancelIntent =
+                            PendingIntent.getBroadcast(
+                                ctx,
+                                Constants.NOTIF_ID_VPN_AUTO_RESTART + 2,
+                                Intent(ctx, NotificationActionReceiver::class.java).apply {
+                                    putExtra(
+                                        Constants.NOTIFICATION_ACTION,
+                                        Constants.NOTIF_ACTION_CANCEL_AUTO_RESTART
+                                    )
+                                    putExtra(
+                                        VpnAutoRestartWorker.INPUT_SCHEDULE_GENERATION,
+                                        scheduleGen
+                                    )
+                                },
+                                immutablePendingIntentFlags()
+                            )
+                        builder.addAction(
+                            0,
+                            ctx.getString(R.string.notif_auto_restart_action_cancel),
+                            cancelIntent
+                        )
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        builder.setUsesChronometer(true).setChronometerCountDown(true)
+                    }
+                    val notif = builder.build()
+                    nm.notify(Constants.NOTIF_ID_VPN_AUTO_RESTART, notif)
+                }
+            }
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: showScheduledNotif failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Generates and persists a one-time cryptographically random negative token (`<= -2L`) for
+     * the fallback notification's restart intent so exported `AppLockActivity` cannot be spoofed
+     * with a well-known constant.
+     */
+    internal fun issueFallbackToken(context: Context): Long {
+        val magnitude = secureRandom.nextLong() and 0x3FFF_FFFF_FFFF_FFFFL
+        val token = -(magnitude + 2L)
+        synchronized(scheduleLock) {
+            context.applicationContext
+                .getSharedPreferences(FALLBACK_TOKEN_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_FALLBACK_TOKEN, token)
+                .commit()
+        }
+        return token
+    }
+
+    /**
+     * Validates and atomically consumes a one-time fallback notification restart token.
+     *
+     * @return `true` iff [token] matches the persisted unconsumed fallback token.
+     */
+    internal fun consumeFallbackToken(context: Context, token: Long): Boolean {
+        if (token >= -1L) return false
+        synchronized(scheduleLock) {
+            val prefs =
+                context.applicationContext.getSharedPreferences(
+                    FALLBACK_TOKEN_PREFS,
+                    Context.MODE_PRIVATE
+                )
+            val stored = prefs.getLong(KEY_FALLBACK_TOKEN, 0L)
+            if (stored != token) return false
+            prefs.edit().remove(KEY_FALLBACK_TOKEN).commit()
+            return true
+        }
+    }
+
+    private fun clearFallbackToken(context: Context) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(FALLBACK_TOKEN_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_FALLBACK_TOKEN)
+                .commit()
+        }
+    }
+
+    private fun defaultShowFallbackNotif(): (Context) -> Unit = { ctx ->
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null) {
+                ensureMainChannel(ctx, nm)
+                val fallbackToken = issueFallbackToken(ctx)
+                val openIntent =
+                    PendingIntent.getActivity(
+                        ctx,
+                        Constants.NOTIF_ID_VPN_AUTO_RESTART + 3,
+                        Intent(ctx, AppLockActivity::class.java).apply {
+                            putExtra(
+                                Constants.NOTIFICATION_ACTION,
+                                Constants.NOTIF_ACTION_RESTART_VPN_NOW
+                            )
+                            putExtra(
+                                VpnAutoRestartWorker.KEY_SCHEDULED_AT_MS,
+                                fallbackToken
+                            )
+                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        },
+                        immutablePendingIntentFlags()
+                    )
+                val notif =
+                    NotificationCompat.Builder(ctx, BraveVPNService.MAIN_CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_notification_icon)
+                        .setContentTitle(ctx.getString(R.string.notif_auto_restart_fallback_title))
+                        .setContentText(ctx.getString(R.string.notif_auto_restart_fallback_text))
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .setAutoCancel(true)
+                        .setContentIntent(openIntent)
+                        .build()
+                nm.notify(Constants.NOTIF_ID_VPN_AUTO_RESTART, notif)
+            }
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: showFallbackNotif failed: ${e.message}")
+        }
+    }
+
+    private fun defaultCancelNotif(): (Context) -> Unit = { ctx ->
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(Constants.NOTIF_ID_VPN_AUTO_RESTART)
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_VPN, "VpnAutoRestartManager: cancelNotif failed: ${e.message}")
+        }
+    }
+
+    private fun ensureMainChannel(ctx: Context, nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (nm.getNotificationChannel(BraveVPNService.MAIN_CHANNEL_ID) != null) return
+        val name: CharSequence = ctx.getString(R.string.notif_channel_vpn_notification)
+        val channel =
+            NotificationChannel(
+                BraveVPNService.MAIN_CHANNEL_ID,
+                name,
+                NotificationManager.IMPORTANCE_LOW
+            )
+        channel.description = ctx.getString(R.string.notif_channel_desc_vpn_notification)
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun immutablePendingIntentFlags(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+    }
 }

@@ -132,6 +132,12 @@ class AppLockActivity : BaseActivity() {
         showBiometricPrompt()
     }
 
+    // API <= 34 invokes the 1-arg overload; keep both so new intents always update intent extras.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun onNewIntent(intent: Intent, caller: ComponentCaller) {
         super.onNewIntent(intent, caller)
         setIntent(intent)
