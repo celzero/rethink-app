@@ -104,7 +104,12 @@ internal constructor(
 
     val isPackageQueryRestricted = MutableStateFlow(false)
 
-    data class Action(val action: Int, val uid: Int = NOBODY, val cb: suspend () -> Unit = {})
+    data class Action(
+        val action: Int,
+        val uid: Int = NOBODY,
+        val cb: suspend () -> Unit = {},
+        val resultCb: (suspend (Boolean) -> Unit)? = null
+    )
 
     private var latestRefreshTime: Long = 0L
 
@@ -130,12 +135,17 @@ internal constructor(
         actions.send(Action(action, NOBODY, cb))
     }
 
+    suspend fun refreshWithResult(action: Int, cb: suspend (Boolean) -> Unit = {}) {
+        actions.send(Action(action, NOBODY, resultCb = cb))
+    }
+
     suspend fun addNewApp(uid: Int) {
         actions.send(Action(ACTION_INSERT_NEW_APP, uid))
     }
 
     suspend fun process(a: Action) {
         var succeeded = false
+        var wgRestoreOk = true
         try {
             val action = a.action
             val uid = a.uid // may be -1
@@ -165,17 +175,14 @@ internal constructor(
             // during restore action, move plain wg config files from temp_wireguard/ into
             // the wireguard directory before loading managers so WireguardManager.load()
             // finds the plaintext files.
-            val wgRestoreOk =
-                if (action == ACTION_REFRESH_RESTORE) {
-                    WireguardManager.restoreProcessRetrieveWireGuardConfigs()
-                } else {
-                    true
+            if (action == ACTION_REFRESH_RESTORE) {
+                wgRestoreOk = WireguardManager.restoreProcessRetrieveWireGuardConfigs()
+                if (!wgRestoreOk) {
+                    Logger.e(
+                        LOG_TAG_APP_DB,
+                        "ACTION_REFRESH_RESTORE: WireGuard config restore failed; retaining pending post-restore flag"
+                    )
                 }
-            if (!wgRestoreOk) {
-                Logger.e(
-                    LOG_TAG_APP_DB,
-                    "ACTION_REFRESH_RESTORE: WireGuard config restore failed; retaining pending post-restore flag"
-                )
             }
 
             // make sure to maintain the order of the below calls
@@ -302,7 +309,9 @@ internal constructor(
             throw e
         } finally {
             notifyEmptyFirewallRulesIfNeeded()
-            if (a.action != ACTION_REFRESH_RESTORE || succeeded) {
+            if (a.resultCb != null) {
+                a.resultCb.invoke(succeeded)
+            } else if (a.action != ACTION_REFRESH_RESTORE || succeeded) {
                 a.cb()
             } else {
                 Logger.w(

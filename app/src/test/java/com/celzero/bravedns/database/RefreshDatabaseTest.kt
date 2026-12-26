@@ -310,6 +310,72 @@ class RefreshDatabaseTest {
         coVerify(exactly = 1) { FirewallManager.tombstoneApp(uninstalledUid, uninstalledPkg, any()) }
     }
 
+    @Test
+    fun `process ACTION_REFRESH_RESTORE passes false to resultCb when WireGuard restore fails`() = runTest {
+        mockOemPermission(granted = true)
+        every { persistentState.tombstoneApps } returns false
+        coEvery { FirewallManager.getAllApps() } returns
+            setOf(FirewallManager.AppInfoTuple(10123, "com.example.app"))
+        val appInfoMock = mockk<AppInfo>(relaxed = true) {
+            every { uid } returns 10123
+            every { packageName } returns "com.example.app"
+            every { tombstoneTs } returns 0L
+        }
+        coEvery { FirewallManager.getAppInfoByPackage("com.example.app") } returns appInfoMock
+        val pkg = PackageInfo().apply {
+            packageName = "com.example.app"
+            applicationInfo = ApplicationInfo().apply {
+                uid = 10123
+                packageName = "com.example.app"
+            }
+        }
+        stubInstalledPackages(listOf(pkg))
+        coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } returns false
+
+        var callbackResult: Boolean? = null
+        refreshDatabase.process(
+            RefreshDatabase.Action(
+                action = RefreshDatabase.ACTION_REFRESH_RESTORE,
+                resultCb = { callbackResult = it }
+            )
+        )
+
+        assertFalse(callbackResult ?: true)
+    }
+
+    @Test
+    fun `process ACTION_REFRESH_RESTORE passes true to resultCb when WireGuard restore succeeds`() = runTest {
+        mockOemPermission(granted = true)
+        every { persistentState.tombstoneApps } returns false
+        coEvery { FirewallManager.getAllApps() } returns
+            setOf(FirewallManager.AppInfoTuple(10123, "com.example.app"))
+        val appInfoMock = mockk<AppInfo>(relaxed = true) {
+            every { uid } returns 10123
+            every { packageName } returns "com.example.app"
+            every { tombstoneTs } returns 0L
+        }
+        coEvery { FirewallManager.getAppInfoByPackage("com.example.app") } returns appInfoMock
+        val pkg = PackageInfo().apply {
+            packageName = "com.example.app"
+            applicationInfo = ApplicationInfo().apply {
+                uid = 10123
+                packageName = "com.example.app"
+            }
+        }
+        stubInstalledPackages(listOf(pkg))
+        coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } returns true
+
+        var callbackResult: Boolean? = null
+        refreshDatabase.process(
+            RefreshDatabase.Action(
+                action = RefreshDatabase.ACTION_REFRESH_RESTORE,
+                resultCb = { callbackResult = it }
+            )
+        )
+
+        assertTrue(callbackResult ?: false)
+    }
+
     private fun mockOemPermission(granted: Boolean) {
         val info = PermissionInfo().apply {
             name = InstalledAppsPermission.PERMISSION_GET_INSTALLED_APPS
