@@ -2,10 +2,12 @@ package com.celzero.bravedns.tunnel
 
 import android.app.KeyguardManager
 import android.net.ConnectivityManager
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.ConnTrackerMetaData
 import com.celzero.bravedns.database.ConnectionTracker
+import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.ConnectionMonitor
 import com.celzero.bravedns.service.DomainRulesManager
@@ -29,6 +31,7 @@ import com.celzero.bravedns.ui.bottomsheet.BlockFreeDnsModeBottomSheet
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Constants.Companion.UID_EVERYBODY
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.KnownPorts
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_VPN
@@ -47,6 +50,9 @@ import java.time.Duration
 
 object TunDnsManager: KoinComponent {
     private const val TAG = "TunDnsManager"
+    internal const val DNS_ERR_BURST_GRACE_MS = 15_000L
+    internal const val DNS_ERR_BURST_THRESHOLD = 10
+    internal const val DNS_ERR_BURST_WINDOW_MS = 30_000L
 
     // branch labels attached to [DnsDecision]; surfaced by the connection simulator ui
     internal const val BRANCH_CAPTIVE_PORTAL = "captive-portal"
@@ -1023,9 +1029,55 @@ object TunDnsManager: KoinComponent {
                 return
             }
         }
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            maybeRecordDnsErrorBurst(summary)
+        }
         aggregateDnsActivity(summary)
         netLogTracker.processDnsLog(summary)
         onRegionUpdate(summary.region)
+    }
+
+    /** Returns true only for real DNS transport/resolution failures that should feed [FlightRecorder.TriggerReason.DNS_ERR_BURST]. */
+    internal fun isDnsErrorBurstStatus(status: Transaction.Status): Boolean {
+        return when (status) {
+            Transaction.Status.SEND_FAIL,
+            Transaction.Status.TRANSPORT_ERROR,
+            Transaction.Status.NO_RESPONSE,
+            Transaction.Status.BAD_RESPONSE,
+            Transaction.Status.INTERNAL_ERROR -> true
+            else -> false
+        }
+    }
+
+    /**
+     * Records a [FlightRecorder.TriggerReason.DNS_ERR_BURST] event for real DNS failures
+     * once the VPN startup/restart grace window ([DNS_ERR_BURST_GRACE_MS]) has elapsed.
+     */
+    internal fun maybeRecordDnsErrorBurst(
+        summary: DNSSummary,
+        msSinceStartOrRestart: Long = VpnController.msSinceStartOrRestart(),
+        onBurst: (FlightRecorder.TriggerReason, Int, Long, Long, String) -> Unit =
+            { reason, threshold, windowMs, delayMs, detail ->
+                FlightRecorder.recordBurst(
+                    reason = reason,
+                    threshold = threshold,
+                    windowMs = windowMs,
+                    delayMs = delayMs,
+                    detail = detail
+                )
+            }
+    ) {
+        if (summary.id == Backend.BlockAll || summary.id == Backend.Block) return
+        if (msSinceStartOrRestart < DNS_ERR_BURST_GRACE_MS) return
+        val status = Transaction.Status.fromId(summary.status)
+        if (!isDnsErrorBurstStatus(status)) return
+        onBurst(
+            FlightRecorder.TriggerReason.DNS_ERR_BURST,
+            DNS_ERR_BURST_THRESHOLD,
+            DNS_ERR_BURST_WINDOW_MS,
+            0L,
+            "dns_err:${status.name}"
+        )
     }
 
     /**

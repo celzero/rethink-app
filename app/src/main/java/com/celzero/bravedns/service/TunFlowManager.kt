@@ -28,6 +28,7 @@ import android.os.SystemClock.elapsedRealtime
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.customdownloader.IpInfoDownloader
@@ -45,6 +46,7 @@ import com.celzero.bravedns.service.ProxyManager.isNotLocalAndRpnProxy
 import com.celzero.bravedns.util.AndroidUidConfig
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.KnownPorts
 import com.celzero.bravedns.util.Logger
@@ -604,6 +606,15 @@ object TunFlowManager : KoinComponent {
         val mark = m
         if (mark == null) {
             Logger.e(LOG_TAG_VPN, "postFlow: received null mark")
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                FlightRecorder.recordBurst(
+                    reason = FlightRecorder.TriggerReason.FLOW_ERR,
+                    threshold = 5,
+                    windowMs = 30_000L,
+                    delayMs = 0L,
+                    detail = "null_mark"
+                )
+            }
             return
         }
         val cm = getConnTrackerMetaData(m.cid)
