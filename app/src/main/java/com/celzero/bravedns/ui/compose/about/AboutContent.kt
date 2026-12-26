@@ -50,6 +50,9 @@ fun AboutContent(b: AboutState) {
             item { AboutHeader(b) }
             item { AboutIntroduction(b) }
             item { AboutQuickActions(b) }
+            if (b.aboutSaveLogsContainer.isVisible) {
+                item { AboutFlightRecorderAction(b) }
+            }
             item { AboutSection(R.string.about_app, groupTop = 10.dp) }
             item { AboutRow(b.aboutAppUpdate) }
             item { AboutRow(b.aboutAppContributors) }
@@ -150,6 +153,14 @@ internal fun AboutQuickActions(b: AboutState) {
             AboutFramedAction(b.aboutCrashLog, "about.report")
             AboutActionSubtitle(R.string.about_bug_report_desc, "about.report-subtitle")
         }
+    }
+}
+
+@Composable
+internal fun AboutFlightRecorderAction(b: AboutState) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp).testTag("about.flight-recorder")) {
+        AboutFramedAction(b.aboutSaveLogs, "about.save-logs")
+        AboutActionSubtitle(R.string.about_save_logs_desc, "about.save-logs-subtitle")
     }
 }
 
