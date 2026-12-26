@@ -30,6 +30,8 @@ import com.celzero.bravedns.database.AppDatabase
 import com.celzero.bravedns.database.LogDatabase
 import com.celzero.bravedns.service.VpnController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
@@ -137,6 +139,34 @@ class BackupHelper {
         // so two restart paths never race or prematurely exit(0) before post-restore toast/cleanup.
         @Volatile
         var isRestoreRestartScheduled: Boolean = false
+
+        // Mutual exclusion between restore DB close/swap and local-blocklist DB writes so
+        // an in-flight blocklist download cannot write to a closing or replaced database.
+        private val blocklistDbMutex = Mutex()
+
+        @Volatile
+        var isRestoreDbSwapInProgress: Boolean = false
+
+        suspend fun <T> runWithBlocklistWriteExclusion(block: suspend () -> T): T? {
+            return blocklistDbMutex.withLock {
+                if (isRestoreDbSwapInProgress || isRestoreRestartPending) {
+                    return@withLock null
+                }
+                block()
+            }
+        }
+
+        suspend fun <T> runRestoreDbCriticalSection(block: suspend () -> T): T {
+            isRestoreDbSwapInProgress = true
+            return try {
+                // Wait for any in-progress local-blocklist DB write to finish before DB close/swap.
+                blocklistDbMutex.withLock {
+                    block()
+                }
+            } finally {
+                isRestoreDbSwapInProgress = false
+            }
+        }
 
         // Do a force restart of app: sometimes a restored database throws SQLITE_READONLY_DBMOVED
         // (error code 1032) if modified on an already-open connection; restarting gives Room fresh
@@ -338,7 +368,7 @@ class BackupHelper {
         }
 
         fun getFileNameFromPath(file: String): String {
-            return file.substring(file.lastIndexOf("/") + 1)
+            return File(file).name
         }
 
         fun resolveBackupErrorMessageRes(reason: String?): Int {

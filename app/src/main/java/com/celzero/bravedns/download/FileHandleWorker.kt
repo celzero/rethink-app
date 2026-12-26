@@ -26,6 +26,7 @@ import com.celzero.bravedns.download.BlocklistDownloadHelper.Companion.deleteBlo
 import com.celzero.bravedns.download.BlocklistDownloadHelper.Companion.deleteOldFiles
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.RethinkBlocklistManager
+import com.celzero.bravedns.service.VpnController
 import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.Constants.Companion.INIT_TIME_MS
 import com.celzero.bravedns.util.Constants.Companion.LOCAL_BLOCKLIST_DOWNLOAD_FOLDER_NAME
@@ -153,7 +154,10 @@ class FileHandleWorker(val context: Context, workerParameters: WorkerParameters)
                 return false
             }
 
-            updatePersistenceOnCopySuccess(timestamp)
+            // Persistence was already committed atomically inside readJson()'s
+            // blocklist write-exclusion lock before releasing the mutex.
+            VpnController.setRDNS()
+            RethinkBlocklistManager.reconcileLocalBlocklistState(persistentState)
             // delete the old files in the external directory (downloaded by the download manager)
             deleteOldFiles(context, timestamp, RethinkBlocklistManager.DownloadType.LOCAL)
             // delete the residue files in the app data directory (local_blocklist)
@@ -177,17 +181,21 @@ class FileHandleWorker(val context: Context, workerParameters: WorkerParameters)
             context,
             RethinkBlocklistManager.DownloadType.LOCAL,
             timestamp
-        )
+        ) {
+            updatePersistenceOnCopySuccess(timestamp)
+        }
     }
 
-    // Must write synchronously: copyFiles() deletes blocklist residue keyed on
-    // localBlocklistTimestamp right after this call. An async write would let the
-    // residue-sweep read the *old* timestamp and delete the freshly downloaded
-    // <timestamp> directory as "residue".
+    // Must write synchronously inside readJson()'s write-exclusion lock: copyFiles()
+    // deletes blocklist residue keyed on localBlocklistTimestamp right after this call,
+    // and restore must not interleave between tag writes and preference updates.
     private fun updatePersistenceOnCopySuccess(timestamp: Long) {
         persistentState.localBlocklistTimestamp = timestamp
         persistentState.newestLocalBlocklistTimestamp = INIT_TIME_MS
         persistentState.blocklistEnabled = true
+        if (persistentState.pendingEnableLocalBlocklistOnDownload) {
+            persistentState.pendingEnableLocalBlocklistOnDownload = false
+        }
     }
 
     /**

@@ -24,6 +24,7 @@ import android.content.res.Resources
 import android.net.VpnService.NOTIFICATION_SERVICE
 import android.os.SystemClock.elapsedRealtime
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.celzero.bravedns.R
@@ -2878,9 +2879,11 @@ class GoVpnAdapter : KoinComponent {
         }
     }
 
-    private suspend fun setRDNSLocal() {
+    @VisibleForTesting
+    internal suspend fun setRDNSLocal() {
+        val ts = persistentState.localBlocklistTimestamp
+        val stamp: String = persistentState.localBlocklistStamp
         try {
-            val stamp: String = persistentState.localBlocklistStamp
             val rdns = getResolver()
             Logger.i(LOG_TAG_VPN, "$TAG local blocklist stamp: $stamp, rdns? ${rdns != null}")
 
@@ -2888,7 +2891,7 @@ class GoVpnAdapter : KoinComponent {
                 Utilities.blocklistDownloadBasePath(
                     context,
                     Constants.LOCAL_BLOCKLIST_DOWNLOAD_FOLDER_NAME,
-                    persistentState.localBlocklistTimestamp
+                    ts
                 )
             rdns?.setRdnsLocal(
                 path + Constants.ONDEVICE_BLOCKLIST_FILE_TD,
@@ -2896,29 +2899,44 @@ class GoVpnAdapter : KoinComponent {
                 path + Constants.ONDEVICE_BLOCKLIST_FILE_BASIC_CONFIG,
                 path + ONDEVICE_BLOCKLIST_FILE_TAG
             )
-            rdns?.rdnsLocal?.stamp = stamp
-            Logger.i(LOG_TAG_VPN, "$TAG local blocklist dns object is set with stamp: $stamp")
+        } catch (e: CancellationException) {
+            throw e
         } catch (ex: Exception) {
-            // set the local blocklist to disabled only when there is no file in the local blocklist
-            // folder
             var filesExist = false
             try {
-                filesExist = Utilities.hasLocalBlocklists(
-                    context,
-                    persistentState.localBlocklistTimestamp
-                )
+                filesExist = Utilities.hasLocalBlocklists(context, ts)
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_VPN, "$TAG could not verify local blocklist files: ${e.message}", e)
             }
             if (!filesExist) {
-                persistentState.blocklistEnabled = false
-                Logger.i(
+                // Keep blocklistEnabled=true in stasis until the missing files are re-downloaded.
+                Logger.w(
                     LOG_TAG_VPN,
-                    "$TAG local blocklist files missing for ts ${persistentState.localBlocklistTimestamp}; disabling"
+                    "$TAG Local blocklist files missing for ts=$ts; keeping blocklistEnabled=true in stasis until download completes"
                 )
             }
             Logger.e(LOG_TAG_VPN, "$TAG could not set local-blocklist: ${ex.message}", ex)
             logEvent(Severity.HIGH, "set local-blocklist failed", "Error: ${ex.message}, enabled: ${persistentState.blocklistEnabled}")
+            return
+        }
+        try {
+            val rdns = getResolver()
+            val localRdns = rdns?.rdnsLocal
+            if (localRdns != null) {
+                val reconciled =
+                    RethinkBlocklistManager.reconcileLocalBlocklistState(
+                        persistentState,
+                        localRdns
+                    )
+                Logger.i(
+                    LOG_TAG_VPN,
+                    "$TAG local blocklist dns object attached (stamp len=${persistentState.localBlocklistStamp.length}, reconciled=$reconciled)"
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (ex: Exception) {
+            Logger.e(LOG_TAG_VPN, "$TAG could not set local-blocklist stamp: ${ex.message}", ex)
         }
     }
 

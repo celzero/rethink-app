@@ -291,7 +291,7 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
         return restored
     }
 
-    private fun doRestore(importUri: Uri?, importPath: String?): Boolean {
+    private suspend fun doRestore(importUri: Uri?, importPath: String?): Boolean {
         lastProbeOneTimeCount = 0
         closedLiveDbsForRestore = false
         val tempDir = getTempDir(context)
@@ -345,47 +345,58 @@ class RestoreAgent(val context: Context, workerParams: WorkerParameters) :
                 return false
             }
 
-            // 2. Checkpoint & close live Room singletons before capturing rollback copies so WAL frames are flushed
+            // 2. Serialize DB close/swap against local-blocklist DB writes so downloads cannot
+            //    touch AppDatabase while it is being closed, swapped, or awaiting restart.
             val includeLogDb = usableDatabases.any { it.name == LogDatabase.LOGS_DATABASE_NAME }
-            closedLiveDbsForRestore = true
-            checkpointAndCloseLiveDatabases(includeLogDb = includeLogDb)
-            val rollbacks = createDbRollbacks(usableDatabases)
-            if (rollbacks.any { it.existedBefore && it.rollbackFile == null }) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create database rollback copies; aborting restore")
-                cleanupDbRollbacks(rollbacks)
-                lastErrorReason = ERR_DB_SWAP_FAILED
-                return false
-            }
+            return BackupHelper.runRestoreDbCriticalSection {
+                try {
+                    closedLiveDbsForRestore = true
+                    checkpointAndCloseLiveDatabases(includeLogDb = includeLogDb)
+                    val rollbacks = createDbRollbacks(usableDatabases)
+                    if (rollbacks.any { it.existedBefore && it.rollbackFile == null }) {
+                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to create database rollback copies; aborting restore")
+                        cleanupDbRollbacks(rollbacks)
+                        lastErrorReason = ERR_DB_SWAP_FAILED
+                        return@runRestoreDbCriticalSection false
+                    }
 
-            // 3. Atomically swap validated database files
-            if (!applyValidatedDatabaseRestore(usableDatabases)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases; rolling back")
-                restoreDbRollbacks(rollbacks)
-                lastErrorReason = ERR_DB_SWAP_FAILED
-                return false
-            }
+                    // 3. Atomically swap validated database files
+                    if (!applyValidatedDatabaseRestore(usableDatabases)) {
+                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore databases; rolling back")
+                        restoreDbRollbacks(rollbacks)
+                        lastErrorReason = ERR_DB_SWAP_FAILED
+                        return@runRestoreDbCriticalSection false
+                    }
 
-            // 4. Commit shared preferences only after DB swap succeeds, preserving device-local keys
-            //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
-            //    runs any required version migrations after process restart.
-            if (!applySharedPreferences(parsedPrefs)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences; rolling back databases")
-                restoreDbRollbacks(rollbacks)
-                lastErrorReason = ERR_PREFS_FAILED
-                return false
-            }
+                    // 4. Commit shared preferences only after DB swap succeeds, preserving device-local keys
+                    //    and leaving restored app_version intact so HomeScreenActivity.updateNewVersion()
+                    //    runs any required version migrations after process restart.
+                    if (!applySharedPreferences(parsedPrefs)) {
+                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore shared preferences; rolling back databases")
+                        restoreDbRollbacks(rollbacks)
+                        lastErrorReason = ERR_PREFS_FAILED
+                        return@runRestoreDbCriticalSection false
+                    }
 
-            cleanupDbRollbacks(rollbacks)
-            if (lastProbeOneTimeCount == 0) {
-                clearStaleWinFiles(context)
-            }
-            if (!restoreWireGuardFiles(tempDir)) {
-                Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; post-restore refresh will clean missing entries")
-            }
+                    cleanupDbRollbacks(rollbacks)
+                    if (lastProbeOneTimeCount == 0) {
+                        clearStaleWinFiles(context)
+                    }
+                    if (!restoreWireGuardFiles(tempDir)) {
+                        Logger.w(LOG_TAG_BACKUP_RESTORE, "failed to restore wireguard files; post-restore refresh will clean missing entries")
+                    }
 
-            BackupHelper.isRestoreRestartScheduled = false
-            BackupHelper.isRestoreRestartPending = true
-            return true
+                    BackupHelper.isRestoreRestartScheduled = false
+                    BackupHelper.isRestoreRestartPending = true
+                    true
+                } finally {
+                    // Ensure queued blocklist writers stay blocked on any post-close failure or
+                    // exception before the mutex is released and isRestoreDbSwapInProgress clears.
+                    if (closedLiveDbsForRestore) {
+                        BackupHelper.isRestoreRestartPending = true
+                    }
+                }
+            }
         } finally {
             deleteRecursive(tempDir)
         }
