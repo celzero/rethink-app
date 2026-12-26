@@ -40,6 +40,10 @@ class WgHopMapRepository(private val dao: WgHopMapDao) {
         return dao.getAllRpn()
     }
 
+    suspend fun getAll(): List<WgHopMap> {
+        return dao.getAll()
+    }
+
     suspend fun getBySrc(src: String): WgHopMap? {
         return dao.getBySrc(src)
     }

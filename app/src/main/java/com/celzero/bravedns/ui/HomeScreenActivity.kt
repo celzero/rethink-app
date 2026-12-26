@@ -436,7 +436,14 @@ class HomeScreenActivity : BaseActivity() {
                 }
 
                 RestoreAgent.reconcileSubscriptionEntries(appDb)
-                rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
+                rdb.refreshWithResult(RefreshDatabase.ACTION_REFRESH_RESTORE) { restoreOk ->
+                    if (!restoreOk) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "post-restore refresh failed; retaining PREF_PENDING_POST_RESTORE for retry"
+                        )
+                        return@refreshWithResult
+                    }
                     val committed =
                         PreferenceManager.getDefaultSharedPreferences(appCtx)
                             .edit()
