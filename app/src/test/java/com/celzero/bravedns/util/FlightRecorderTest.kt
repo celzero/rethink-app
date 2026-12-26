@@ -16,17 +16,30 @@
 package com.celzero.bravedns.util
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.IpPrefix
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import com.celzero.bravedns.service.ConnectionMonitor
 import com.celzero.bravedns.util.FlightRecorder.TriggerReason
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -34,7 +47,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.InetAddress
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -67,7 +85,8 @@ class FlightRecorderTest {
             true
         },
         metaProvider: () -> Map<String, String> = { mapOf("test" to "true") },
-        autoEnabled: () -> Boolean = { true }
+        autoEnabled: () -> Boolean = { true },
+        monotonicClockMs: () -> Long = clockMs
     ): FlightRecorderEngine {
         return FlightRecorderEngine(
             enabled = enabled,
@@ -80,8 +99,201 @@ class FlightRecorderTest {
             metaProvider = metaProvider,
             scope = scope,
             ioDispatcher = dispatcher,
-            autoEnabled = autoEnabled
+            autoEnabled = autoEnabled,
+            monotonicClockMs = monotonicClockMs
         )
+    }
+
+    @Test
+    fun `disabled flag is a strict no-op`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                enabled = { false },
+                clockMs = { 1_000L },
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("should not run")
+                    true
+                }
+            )
+
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 0L, detail = "disabled")
+        assertNull(engine.snapshotNow(TriggerReason.MANUAL, detail = "disabled"))
+        repeat(20) {
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 1, windowMs = 10_000L)
+        }
+        advanceUntilIdle()
+
+        assertEquals(0, runnerCalls)
+        assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `per-reason cooldown enforced and MANUAL bypasses cooldown`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 1_000_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("run $runnerCalls\n")
+                    true
+                }
+            )
+
+        // First DATA_STALL runs immediately.
+        engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "first")
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+
+        // Within 5 min cooldown: ignored.
+        now += 60_000L
+        engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "cooled")
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+
+        // Different reason runs immediately (independent per-reason cooldown).
+        engine.snapshot(TriggerReason.VPN_RESTART, delayMs = 0L, detail = "other")
+        advanceUntilIdle()
+        assertEquals(2, runnerCalls)
+
+        // MANUAL always bypasses cooldown even back-to-back at the same timestamp.
+        val m1 = engine.snapshotNow(TriggerReason.MANUAL, detail = "m1")
+        val m2 = engine.snapshotNow(TriggerReason.MANUAL, detail = "m2")
+        assertNotNull(m1)
+        assertNotNull(m2)
+        assertEquals(4, runnerCalls)
+
+        // After cooldown elapses, DATA_STALL fires again.
+        now += FlightRecorder.DEFAULT_COOLDOWN_MS
+        engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "after")
+        advanceUntilIdle()
+        assertEquals(5, runnerCalls)
+    }
+
+    @Test
+    fun `delayed captures coalesce for the same trigger reason`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 10_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("delayed $runnerCalls\n")
+                    true
+                }
+            )
+
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 25_000L, detail = "first")
+        now += 5_000L
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 25_000L, detail = "dup1")
+        engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 25_000L, detail = "dup2")
+
+        advanceTimeBy(24_999L)
+        runCurrent()
+        assertEquals(0, runnerCalls)
+
+        advanceTimeBy(1L)
+        now += 20_000L
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+    }
+
+    @Test
+    fun `recordBurst triggers at threshold and resets on sliding window expiry`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 1_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                defaultCooldownMs = 1_000L,
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("burst $runnerCalls\n")
+                    true
+                }
+            )
+
+        // 2 events inside window (threshold 3) -> no trigger.
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now += 1_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(0, runnerCalls)
+
+        // Advance past window expiry -> count resets to 1, still no trigger.
+        now += 6_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(0, runnerCalls)
+
+        // 2 more events inside the new window -> hits threshold 3 -> triggers once.
+        now += 1_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now += 1_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+    }
+
+    @Test
+    fun `recordBurst uses a true sliding window and resets on backward clock jump`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var now = 1_000L
+        var runnerCalls = 0
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { now },
+                defaultCooldownMs = 1_000L,
+                logcatRunner = { out, _ ->
+                    runnerCalls++
+                    out.writeText("sliding $runnerCalls\n")
+                    true
+                }
+            )
+
+        // Event 1 at t=1000, event 2 at t=5000.
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now = 5_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        // Event 3 at t=7000 prunes t=1000 but retains t=5000 -> size=2, no trigger yet.
+        now = 7_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(0, runnerCalls)
+
+        // Event 4 at t=9000 retains t=5000, t=7000, t=9000 (all within 5000ms) -> triggers once.
+        now = 9_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
+
+        // Backward clock jump clears prior events before counting the new one.
+        now = 12_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now = 13_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        now = 11_000L
+        engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+        advanceUntilIdle()
+        assertEquals(1, runnerCalls)
     }
 
     @Test
@@ -124,7 +336,7 @@ class FlightRecorderTest {
                             true
                         }
                     )
-                val f = e.captureInternal(TriggerReason.MANUAL, detail = "small_$idx")
+                val f = e.snapshotNow(TriggerReason.MANUAL, detail = "small_$idx")
                 assertNotNull(f)
                 f!!.setLastModified(1_000L + idx * 1_000L)
                 createdFiles.add(f)
@@ -154,7 +366,7 @@ class FlightRecorderTest {
                         true
                     }
                 )
-            val newest = pruningEngine.captureInternal(TriggerReason.MANUAL, detail = "newest")
+            val newest = pruningEngine.snapshotNow(TriggerReason.MANUAL, detail = "newest")
             assertNotNull(newest)
 
             val remaining =
@@ -184,7 +396,7 @@ class FlightRecorderTest {
                 }
             )
 
-        val zipFile = engine.captureInternal(TriggerReason.MANUAL, detail = "integrity_check")
+        val zipFile = engine.snapshotNow(TriggerReason.MANUAL, detail = "integrity_check")
         assertNotNull(zipFile)
         assertTrue(zipFile!!.name.startsWith("flightrec_"))
         assertTrue(zipFile.name.endsWith("_manual.zip"))
@@ -269,6 +481,104 @@ class FlightRecorderTest {
     }
 
     @Test
+    fun `autoEnabled false suppresses auto captures cancels pending jobs and allows MANUAL`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var autoOn = true
+            var runnerCalls = 0
+            val engine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { 50_000L },
+                    autoEnabled = { autoOn },
+                    logcatRunner = { out, _ ->
+                        runnerCalls++
+                        out.writeText("run $runnerCalls\n")
+                        true
+                    }
+                )
+
+            // Queue a delayed automatic snapshot while auto capture is still enabled.
+            engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 10_000L, detail = "pending")
+            runCurrent()
+
+            // Turn auto capture off and cancel pending automatic jobs before the delay fires.
+            autoOn = false
+            engine.cancelPendingAutoCaptures()
+            advanceTimeBy(15_000L)
+            advanceUntilIdle()
+            assertEquals(0, runnerCalls)
+
+            // Immediate auto snapshot and burst trigger must also be suppressed.
+            engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "suppressed")
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 1, windowMs = 5_000L)
+            assertNull(engine.snapshotNow(TriggerReason.PROXY_ERR, detail = "suppressed_now"))
+            advanceUntilIdle()
+            assertEquals(0, runnerCalls)
+
+            // MANUAL snapshot must still capture when enabled() is true.
+            val manual = engine.snapshotNow(TriggerReason.MANUAL, detail = "manual_ok")
+            assertNotNull(manual)
+            assertTrue(manual!!.exists())
+            assertEquals(1, runnerCalls)
+        }
+
+    @Test
+    fun `cancelPendingAutoCaptures cancels delayed capture waiting for captureMutex`() =
+        runTest {
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val ioDispatcher = executor.asCoroutineDispatcher()
+                val manualStarted = CountDownLatch(1)
+                val releaseManual = CountDownLatch(1)
+                val runnerCalls = AtomicInteger(0)
+                var autoOn = true
+
+                val engine =
+                    newEngine(
+                        scope = this,
+                        dispatcher = ioDispatcher,
+                        clockMs = { 50_000L },
+                        autoEnabled = { autoOn },
+                        logcatRunner = { out, _ ->
+                            val call = runnerCalls.incrementAndGet()
+                            if (call == 1) {
+                                manualStarted.countDown()
+                                releaseManual.await(5, TimeUnit.SECONDS)
+                            }
+                            out.writeText("run $call\n")
+                            true
+                        }
+                    )
+
+                // Hold captureMutex with an in-flight MANUAL capture.
+                val manualDeferred =
+                    async { engine.snapshotNow(TriggerReason.MANUAL, detail = "manual_holder") }
+                runCurrent()
+                assertTrue("MANUAL capture should have started", manualStarted.await(5, TimeUnit.SECONDS))
+
+                // Schedule a delayed automatic capture and advance past its delay so it waits on captureMutex.
+                engine.snapshot(TriggerReason.NET_CHANGE, delayMs = 1_000L, detail = "delayed_auto")
+                advanceTimeBy(1_000L)
+                runCurrent()
+
+                // Disabling and re-enabling auto capture must still keep the cancelled delayed job dead.
+                autoOn = false
+                engine.cancelPendingAutoCaptures()
+                autoOn = true
+
+                releaseManual.countDown()
+                assertNotNull(manualDeferred.await())
+                advanceUntilIdle()
+
+                assertEquals(1, runnerCalls.get())
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
     fun `meta txt contains readLogsGranted exactly once`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val engine =
@@ -282,7 +592,7 @@ class FlightRecorderTest {
 
         assertFalse(FlightRecorder.buildDefaultMeta().containsKey("readLogsGranted"))
 
-        val zipFile = engine.captureInternal(TriggerReason.MANUAL, detail = "dedup_check")
+        val zipFile = engine.snapshotNow(TriggerReason.MANUAL, detail = "dedup_check")
         assertNotNull(zipFile)
 
         ZipFile(zipFile!!).use { zip ->
@@ -352,4 +662,144 @@ class FlightRecorderTest {
         every { ctxFallback.getExternalFilesDir(null) } returns filesRoot
         assertEquals(File(filesRoot, FlightRecorder.DIR_NAME), FlightRecorder.resolveArchiveDir(ctxFallback))
     }
+
+    @Test
+    fun `cooldown and burst windows use monotonicClockMs independent of wall clock jumps`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var wallClock = 1_700_000_000_000L
+            var monoClock = 10_000L
+            var runnerCalls = 0
+            val engine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { wallClock },
+                    monotonicClockMs = { monoClock },
+                    defaultCooldownMs = 60_000L,
+                    logcatRunner = { out, _ ->
+                        runnerCalls++
+                        out.writeText("mono $runnerCalls\n")
+                        true
+                    }
+                )
+
+            // Initial capture records cooldown on monoClock=10_000.
+            engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "first")
+            advanceUntilIdle()
+            assertEquals(1, runnerCalls)
+
+            // Huge forward and backward wall-clock jumps must not expire or extend cooldown.
+            wallClock += 600_000L
+            monoClock += 10_000L
+            engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "wall_fwd")
+            advanceUntilIdle()
+            assertEquals(1, runnerCalls)
+
+            wallClock -= 1_200_000L
+            monoClock += 10_000L
+            engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "wall_back")
+            advanceUntilIdle()
+            assertEquals(1, runnerCalls)
+
+            // Advancing monotonic clock past cooldown allows the next capture even with wall clock behind.
+            monoClock += 40_000L
+            engine.snapshot(TriggerReason.DATA_STALL, delayMs = 0L, detail = "mono_elapsed")
+            advanceUntilIdle()
+            assertEquals(2, runnerCalls)
+
+            // Burst window must also ignore wall-clock backward/forward jumps.
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+            wallClock += 500_000L
+            monoClock += 1_000L
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+            wallClock -= 900_000L
+            monoClock += 1_000L
+            engine.recordBurst(TriggerReason.RULE7_BURST, threshold = 3, windowMs = 5_000L)
+            advanceUntilIdle()
+            assertEquals(3, runnerCalls)
+
+            // Confirm archive filenames still come from wall clock, not monotonic clock.
+            val archives = engine.listArchives()
+            assertEquals(3, archives.size)
+            assertTrue(archives.any { it.name.startsWith("flightrec_2023") })
+        }
+
+    @Test
+    fun `cooldown rolls back when logcatRunner returns false or capture is cancelled`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var now = 100_000L
+            var shouldSucceed = false
+            var throwCancellation = false
+            var runnerCalls = 0
+            val engine =
+                newEngine(
+                    scope = this,
+                    dispatcher = dispatcher,
+                    clockMs = { now },
+                    defaultCooldownMs = 60_000L,
+                    logcatRunner = { out, _ ->
+                        runnerCalls++
+                        if (throwCancellation) {
+                            throw CancellationException("simulated cancel")
+                        }
+                        if (!shouldSucceed) {
+                            false
+                        } else {
+                            out.writeText("ok $runnerCalls\n")
+                            true
+                        }
+                    }
+                )
+
+            // snapshotNow failure must roll back cooldown so immediate retry succeeds.
+            assertNull(engine.snapshotNow(TriggerReason.DATA_STALL, detail = "fail_now"))
+            assertEquals(1, runnerCalls)
+
+            // CancellationException must be rethrown and roll back cooldown.
+            throwCancellation = true
+            var caughtCancel = false
+            try {
+                engine.snapshotNow(TriggerReason.DATA_STALL, detail = "cancel_now")
+            } catch (_: CancellationException) {
+                caughtCancel = true
+            }
+            assertTrue("Expected CancellationException to be rethrown", caughtCancel)
+            assertEquals(2, runnerCalls)
+
+            // Immediate retry succeeds at the exact same timestamp because cooldown rolled back.
+            throwCancellation = false
+            shouldSucceed = true
+            val recovered = engine.snapshotNow(TriggerReason.DATA_STALL, detail = "retry_ok")
+            assertNotNull(recovered)
+            assertEquals(3, runnerCalls)
+
+            // Once a capture succeeds, cooldown is enforced normally.
+            assertNull(engine.snapshotNow(TriggerReason.DATA_STALL, detail = "cooled"))
+            assertEquals(3, runnerCalls)
+
+            // Delayed snapshot failure must also roll back cooldown.
+            shouldSucceed = false
+            engine.snapshot(TriggerReason.VPN_RESTART, delayMs = 5_000L, detail = "delayed_fail")
+            advanceTimeBy(5_000L)
+            advanceUntilIdle()
+            assertEquals(4, runnerCalls)
+
+            shouldSucceed = true
+            engine.snapshot(TriggerReason.VPN_RESTART, delayMs = 0L, detail = "delayed_retry_ok")
+            advanceUntilIdle()
+            assertEquals(5, runnerCalls)
+
+            // Immediate snapshot failure must also roll back cooldown.
+            shouldSucceed = false
+            engine.snapshot(TriggerReason.PROXY_ERR, delayMs = 0L, detail = "imm_fail")
+            advanceUntilIdle()
+            assertEquals(6, runnerCalls)
+
+            shouldSucceed = true
+            engine.snapshot(TriggerReason.PROXY_ERR, delayMs = 0L, detail = "imm_retry_ok")
+            advanceUntilIdle()
+            assertEquals(7, runnerCalls)
+        }
 }

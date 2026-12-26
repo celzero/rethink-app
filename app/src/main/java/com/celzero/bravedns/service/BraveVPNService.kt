@@ -65,6 +65,7 @@ import androidx.lifecycle.Observer
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.data.AppConfig
@@ -102,6 +103,7 @@ import com.celzero.bravedns.util.BubbleHelper
 import com.celzero.bravedns.util.CoFactory
 import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.Constants
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.Constants.Companion.INIT_TIME_MS
 import com.celzero.bravedns.util.Constants.Companion.INVALID_UID
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_INTENT_EXTRA_ACCESSIBILITY_NAME
@@ -3555,6 +3557,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
 
     @VisibleForTesting
     internal suspend fun restartVpnWithNewAppConfig(reason: String) {
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            FlightRecorder.snapshot(
+                reason = FlightRecorder.TriggerReason.VPN_RESTART,
+                delayMs = 5_000L,
+                detail = reason
+            )
+        }
         val ctx = this
         val bridge = this
         withContext(serializer) {
@@ -4177,6 +4186,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
             val stallMs = elapsed - lastRxTrafficTime
             Logger.w(LOG_TAG_VPN, "diags; no flow call for 30 seconds, restarting vpn, last: $lastRxTrafficTime, stallMs: $stallMs")
             val reason = "diags ${elapsed/(10*1000L)}" // restart once in a given 10 sec interval
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                FlightRecorder.snapshot(
+                    reason = FlightRecorder.TriggerReason.DATA_STALL,
+                    delayMs = 0L,
+                    detail = reason
+                )
+            }
             eventLogger.logMedium(
                 EventType.VPN_RESTART,
                 "diags stall detected",
@@ -5942,6 +5958,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
         }
         // proxy removed, refresh overlay network pair via connectivity checks
         refreshOverlayNetworks("proxyRemoved:$pid")
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            FlightRecorder.snapshot(
+                reason = FlightRecorder.TriggerReason.PROXY_ERR,
+                delayMs = 5_000L,
+                detail = "removed:$pid"
+            )
+        }
         io("rmvProxyDns") {
             val rmvd = vpnAdapter?.handleOnProxyRemoved(pid)
             Logger.i(LOG_TAG_VPN, "onProxyRemoved: handled proxy removed for $pid, success? $rmvd")
@@ -5967,6 +5990,13 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
     override fun onProxyStopped(id: String?, handle: String) {
         // no-op
         Logger.v(LOG_TAG_VPN, "onProxyStopped: $id")
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            FlightRecorder.snapshot(
+                reason = FlightRecorder.TriggerReason.PROXY_ERR,
+                delayMs = 5_000L,
+                detail = "stopped:${id.orEmpty()}"
+            )
+        }
     }
 
     override fun onProxyUpdated(pid: String, handle: String) {
@@ -5979,6 +6009,16 @@ class BraveVPNService : VpnService(), ConnectionMonitor.NetworkListener, Network
                 logd("onProxyUpdated: wg proxy added $pid, handle post addition logics")
                 vpnAdapter?.handleOnWgAdded(pid)
                 updateSplitProxyInfo(pid)
+            }
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+                val status = vpnAdapter?.getProxyStatusById(pid)?.first
+                if (status == Backend.TKO) {
+                    FlightRecorder.snapshot(
+                        reason = FlightRecorder.TriggerReason.PROXY_ERR,
+                        delayMs = 5_000L,
+                        detail = "tko:$pid"
+                    )
+                }
             }
             // pause/resume option is not handled here as firestack is taking care of maintaining
             // the state of the proxies

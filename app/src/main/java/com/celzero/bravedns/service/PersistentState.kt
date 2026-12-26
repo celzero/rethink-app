@@ -161,6 +161,9 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
         // memory-profile heap dumps. Empty when the user hasn't picked a location yet.
         const val MEMORY_PROFILE_DIR_URI = "memory_profile_dir_uri"
 
+        // Debug-only flight recorder auto-capture preference
+        const val FLIGHT_RECORDER_ENABLED = "flight_recorder_enabled"
+
         // VPN auto-restart preferences
         const val VPN_AUTO_RESTART_MINUTES = "vpn_auto_restart_minutes"
         const val VPN_AUTO_RESTART_SCHEDULED_AT_MS = "vpn_auto_restart_scheduled_at_ms"
@@ -592,6 +595,10 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
 
     // log lifespan, default 7 days
     var logLifespan by longPref("log_lifespan").withDefault<Long>(LogLifespan.SEVEN_DAYS.id)
+
+    // debug-only flight recorder automatic capture toggle, default enabled
+    var flightRecorderEnabled by
+        booleanPref(FLIGHT_RECORDER_ENABLED).withDefault<Boolean>(true)
 
     // firewall bubble feature toggle
     var firewallBubbleEnabled by booleanPref("pref_firewall_bubble_enabled").withDefault<Boolean>(false)
