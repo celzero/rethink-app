@@ -141,6 +141,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Defaults to false; the fdroid flavor overrides it via -PwebsiteDegoogled=true.
         buildConfigField("boolean", "IS_WEBSITE_DEGOOGLD_BUILD", "false")
+        // Debug-only auto-logcat flight recorder; enabled only in debug/leakCanary/releaseDebug.
+        buildConfigField("boolean", "ENABLE_FLIGHT_RECORDER", "false")
     }
 
     // do not include sdk dependency information in apks and bundle
@@ -215,6 +217,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "ENABLE_FLIGHT_RECORDER", "true")
+        }
         release {
             // AGP 9.3 DSL: enables both code and resource optimization and
             // includes the default Android keep rules (equivalent to
@@ -278,6 +283,7 @@ android {
             optimization {
                 enable = true // Enables code and resource optimizations (AGP 9.3 DSL).
             }
+            buildConfigField("boolean", "ENABLE_FLIGHT_RECORDER", "true")
             signingConfig = signingConfigs.getByName("debug")
             ndk {
                 debugSymbolLevel = "SYMBOL_TABLE"
