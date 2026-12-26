@@ -198,30 +198,61 @@ class RethinkBlocklistViewModel(
             stampJob?.cancel()
             stampJob = launch(Dispatchers.IO) {
                 if (isLocalRdnsUnavailable()) {
-                    Logger.w(
-                        LOG_TAG_UI,
-                        "skip stamp overwrite: local RDNS unavailable for ${type.name}; keeping modifiedStamp='${modifiedStamp.take(32)}'"
-                    )
+                    if (immutableTags.isEmpty()) {
+                        // Serialize commit with stampJob replacement so a cancelled job cannot clear a newer stamp.
+                        withContext(stampJobSerializer) {
+                            ensureActive()
+                            modifiedStamp = ""
+                        }
+                        Logger.i(
+                            LOG_TAG_UI,
+                            "local RDNS unavailable with explicit empty selection; cleared modifiedStamp"
+                        )
+                    } else if (immutableTags == initialSelectedTagsSnapshot) {
+                        val initialStamp = getInitialStamp()
+                        val restored = withContext(stampJobSerializer) {
+                            ensureActive()
+                            if (modifiedStamp != initialStamp) {
+                                modifiedStamp = initialStamp
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (restored) {
+                            Logger.i(
+                                LOG_TAG_UI,
+                                "local RDNS unavailable with initial selection restored; restored initial modifiedStamp"
+                            )
+                        }
+                    } else {
+                        Logger.w(
+                            LOG_TAG_UI,
+                            "skip stamp overwrite: local RDNS unavailable for ${type.name}; keeping modifiedStamp='${modifiedStamp.take(32)}'"
+                        )
+                    }
                     return@launch
                 }
-                val recomputed = RethinkBlocklistManager.getStamp(tags, type)
-                // bail out if a newer selection superseded this computation
-                ensureActive()
-                if (recomputed.isNotEmpty()) {
-                    modifiedStamp = recomputed
-                } else if (tags.isNotEmpty()) {
-                    // RDNS unavailable (e.g. Remote DNS configured while the VPN
-                    // is stopped). Keep the previously known good stamp instead
-                    // of overwriting it with "" and losing the user's selection.
-                    // The authoritative selection set is `selectedFileTags`; the
-                    // stamp is recomputed at Apply time (see setStamp/Apply).
-                    Logger.w(
-                        LOG_TAG_UI,
-                        "skip stamp overwrite: ${tags.size} tags selected but stamp encode failed for ${type.name}; keeping modifiedStamp='${modifiedStamp.take(32)}'"
-                    )
-                } else {
-                    // user genuinely cleared the selection
-                    modifiedStamp = recomputed
+                val recomputed = RethinkBlocklistManager.getStamp(immutableTags, type)
+                // Serialize commit with stampJob replacement and stasis updates so a cancelled job cannot overwrite a newer stamp.
+                withContext(stampJobSerializer) {
+                    ensureActive()
+                    if (recomputed.isNotEmpty()) {
+                        modifiedStamp = recomputed
+                    } else if (immutableTags.isNotEmpty()) {
+                        // RDNS unavailable (e.g. Remote DNS configured while the VPN
+                        // is stopped). Keep the previously known good stamp instead
+                        // of overwriting it with "" and losing the user's selection.
+                        // The authoritative selection set is `selectedFileTags`; the
+                        // stamp is recomputed at Apply time (see setStamp/Apply).
+                        Logger.w(
+                            LOG_TAG_UI,
+                            "skip stamp overwrite: ${immutableTags.size} tags selected but stamp encode failed for ${type.name}; keeping modifiedStamp='${modifiedStamp.take(32)}'"
+                        )
+                    } else {
+                        // user genuinely cleared the selection
+                        modifiedStamp = recomputed
+                    }
                 }
             }
         }

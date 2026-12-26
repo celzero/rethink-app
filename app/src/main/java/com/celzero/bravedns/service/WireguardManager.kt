@@ -91,9 +91,13 @@ object WireguardManager : KoinComponent {
     // do not race while decrypting and overwriting the same files
     private val migrationMutex = Mutex()
 
-    // mutex serializing restore reconciliation, load() pending-manifest checks, and mutations
+    // mutex serializing restore reconciliation, load() pending-manifest checks, and mutations;
+    // never reuse migrationMutex because load(forceRefresh = true) inside restore may acquire it
     private val restoreMutex = Mutex()
 
+    internal suspend fun <T> withRestoreLock(block: suspend () -> T): T = restoreMutex.withLock {
+        block()
+    }
     // retrieve last added config id
     private var lastAddedConfigId = 0
 
@@ -145,16 +149,40 @@ object WireguardManager : KoinComponent {
         forceRefresh: Boolean,
         checkPendingManifest: Boolean
     ): Int = withContext(Dispatchers.IO) {
-        // Skip loading while an unresolved restore manifest exists so mismatched live .conf files
+        // Skip loading while an unresolved restore manifest/state exists so mismatched live .conf files
         // and rolled-back DB rows are never paired together before performRestore() resolves state.
         if (checkPendingManifest) {
             val skipLoading = restoreMutex.withLock {
+                // Never touch preserveDir or query _wg_restore_state while a DB swap is in progress.
+                if (BackupHelper.isRestoreDbSwapInProgress) {
+                    Logger.w(
+                        LOG_TAG_PROXY,
+                        "load: restore DB swap in progress; skipping .conf loading and preserveDir check"
+                    )
+                    return@withLock true
+                }
+                val preserveDir = BackupHelper.getWgPreserveDir(applicationContext)
                 val manifestExists = pendingManifestFile().exists()
                 val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
                 val phase = if (manifestExists || appDb != null) {
                     queryWgRestorePhase(appDb)
                 } else {
                     WgRestorePhase.IDLE
+                }
+                if (manifestExists && phase == WgRestorePhase.IDLE) {
+                    Logger.w(
+                        LOG_TAG_PROXY,
+                        "load: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} with $WG_RESTORE_STATE_TABLE phase IDLE; cleaning preserve dir and $TEMP_WG_DIR and continuing load"
+                    )
+                    deleteDirQuietly(preserveDir)
+                    deleteDirQuietly(File(applicationContext.filesDir, TEMP_WG_DIR))
+                    if (preserveDir.exists()) {
+                        Logger.w(
+                            LOG_TAG_PROXY,
+                            "load: failed removing orphan preserve dir: ${preserveDir.path}"
+                        )
+                    }
+                    return@withLock false
                 }
                 val restorePending =
                     phase == WgRestorePhase.PENDING ||
@@ -1538,6 +1566,57 @@ object WireguardManager : KoinComponent {
         return configs.find { it.getId() == id }?.getPeers()?.toMutableList() ?: mutableListOf()
     }
 
+    fun hasPendingWgRestoreManifest(context: Context): Boolean {
+        return File(
+            BackupHelper.getWgPreserveDir(context),
+            BackupHelper.WG_RESTORE_MANIFEST_FILE
+        ).exists()
+    }
+
+    suspend fun reconcilePendingRestoreIfNeeded(): Boolean = withContext(Dispatchers.IO) {
+        restoreMutex.withLock {
+            if (BackupHelper.isRestoreDbSwapInProgress) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "reconcilePendingRestoreIfNeeded: restore DB swap in progress; deferring reconciliation"
+                )
+                return@withLock false
+            }
+            val preserveDir = BackupHelper.getWgPreserveDir(applicationContext)
+            val manifestExists = pendingManifestFile().exists()
+            val appDb = runCatching { getKoin().getOrNull<AppDatabase>() }.getOrNull()
+            val phase = if (manifestExists || appDb != null) {
+                queryWgRestorePhase(appDb)
+            } else {
+                WgRestorePhase.IDLE
+            }
+            if (!manifestExists && phase == WgRestorePhase.IDLE) {
+                return@withLock false
+            }
+            if (manifestExists && phase == WgRestorePhase.IDLE) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "reconcilePendingRestoreIfNeeded: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} with $WG_RESTORE_STATE_TABLE phase IDLE; cleaning preserve dir and $TEMP_WG_DIR"
+                )
+                deleteDirQuietly(preserveDir)
+                deleteDirQuietly(File(applicationContext.filesDir, TEMP_WG_DIR))
+                return@withLock false
+            }
+            if (phase == WgRestorePhase.ERROR) {
+                Logger.e(
+                    LOG_TAG_PROXY,
+                    "reconcilePendingRestoreIfNeeded: unable to read $WG_RESTORE_STATE_TABLE; retaining preserve dir for retry"
+                )
+                return@withLock false
+            }
+            Logger.i(
+                LOG_TAG_PROXY,
+                "reconcilePendingRestoreIfNeeded: restore phase=$phase (manifest=$manifestExists); running WG-only restore recovery"
+            )
+            restoreProcessRetrieveWireGuardConfigsLocked()
+        }
+    }
+
     @VisibleForTesting
     internal suspend fun ensureRestoreReconciledForMutation(): Boolean = restoreMutex.withLock {
         ensureRestoreReconciledForMutationLocked()
@@ -1576,6 +1655,22 @@ object WireguardManager : KoinComponent {
             WgRestorePhase.IDLE
         }
         if (!manifestExists && phase == WgRestorePhase.IDLE) {
+            return true
+        }
+        if (manifestExists && phase == WgRestorePhase.IDLE) {
+            Logger.w(
+                LOG_TAG_PROXY,
+                "reconcilePendingRestoreIfNeeded: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} with $WG_RESTORE_STATE_TABLE phase IDLE; cleaning preserve dir and $TEMP_WG_DIR"
+            )
+            deleteDirQuietly(BackupHelper.getWgPreserveDir(applicationContext))
+            deleteDirQuietly(File(applicationContext.filesDir, TEMP_WG_DIR))
+            if (pendingManifestFile().exists()) {
+                Logger.e(
+                    LOG_TAG_PROXY,
+                    "reconcilePendingRestoreIfNeeded: failed deleting orphan preserve dir; blocking mutation"
+                )
+                return false
+            }
             return true
         }
         if (phase == WgRestorePhase.ERROR) {
@@ -1806,7 +1901,7 @@ object WireguardManager : KoinComponent {
                 WgRestorePhase.IDLE -> {
                     Logger.w(
                         LOG_TAG_PROXY,
-                        "performRestore: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} found while $WG_RESTORE_STATE_TABLE is IDLE; deleting preserve dir"
+                        "performRestore: orphan ${BackupHelper.WG_RESTORE_MANIFEST_FILE} found while $WG_RESTORE_STATE_TABLE is IDLE; deleting preserve dir and $TEMP_WG_DIR"
                     )
                     deleteDirQuietly(preserveDir)
                     if (manifestFile.exists()) {
@@ -1816,9 +1911,10 @@ object WireguardManager : KoinComponent {
                         )
                         return false
                     }
-                    val hasTempConfs =
-                        tempDir.exists() && tempDir.listFiles()?.any { it.name.endsWith(".conf") } == true
-                    return if (hasTempConfs) performLegacyRestore() else true
+                    // Leftover staged TEMP_WG_DIR files belong to the aborted/rolled-back restore
+                    // and must never fall through into performLegacyRestore().
+                    deleteDirQuietly(tempDir)
+                    return true
                 }
                 WgRestorePhase.PENDING, WgRestorePhase.COMMITTED -> Unit
             }
@@ -2514,6 +2610,8 @@ object WireguardManager : KoinComponent {
         }
     }
 
+    // Restore state lifecycle:
+    // PENDING -> COMMITTED -> CLEANED (row/table dropped in finishRestoreCleanup)
     private fun finishRestoreCleanup(
         preserveDir: File,
         manifestFile: File,
