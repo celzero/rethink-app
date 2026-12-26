@@ -18,13 +18,16 @@ package com.celzero.bravedns.service
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_PROXY
 import android.content.Context
+import android.os.Build
 import android.text.format.DateUtils
+import androidx.annotation.VisibleForTesting
 import com.celzero.bravedns.backup.BackupHelper.Companion.TEMP_WG_DIR
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.data.SsidItem
 import com.celzero.bravedns.database.WgConfigFiles
 import com.celzero.bravedns.database.WgConfigFilesImmutable
 import com.celzero.bravedns.database.WgConfigFilesRepository
+import com.celzero.bravedns.database.WgHopMapRepository
 import com.celzero.bravedns.service.ProxyManager.ID_RPN_WIN
 import com.celzero.bravedns.service.ProxyManager.ID_WG_BASE
 import com.celzero.bravedns.util.Constants.Companion.WIREGUARD_FOLDER_NAME
@@ -36,8 +39,10 @@ import com.celzero.bravedns.wireguard.WgHopManager
 import com.celzero.bravedns.wireguard.WgInterface
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RouterStats
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,11 +51,17 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CopyOnWriteArraySet
 
 object WireguardManager : KoinComponent {
 
     private val db: WgConfigFilesRepository by inject()
+    private val wgHopMapDb: WgHopMapRepository by inject()
     private val applicationContext: Context by inject()
     private val appConfig: AppConfig by inject()
     private val persistentState: PersistentState by inject()
@@ -84,14 +95,21 @@ object WireguardManager : KoinComponent {
     const val SEC_WARP_ID = 0
     const val SEC_WARP_NAME = "SEC_WARP"
 
+    private val initJob: Job
+
     init {
-        io {
+        initJob = CoroutineScope(Dispatchers.IO).launch {
             try {
                 load(forceRefresh = false)
             } catch (e: Exception) {
                 Logger.w(LOG_TAG_PROXY, "err loading wg configs during init: ${e.message}")
             }
         }
+    }
+
+    @VisibleForTesting
+    internal suspend fun awaitInit() {
+        initJob.join()
     }
 
     suspend fun load(forceRefresh: Boolean): Int = withContext(Dispatchers.IO) {
@@ -110,17 +128,30 @@ object WireguardManager : KoinComponent {
         val m = db.getWgConfigs().map { it.toImmutable() }
         mappings = CopyOnWriteArraySet(m)
         for (it in mappings) {
-            val path = it.configPath
+            var current = it
+            val canonicalFile = File(getConfigFilePath(), getConfigFileName(it.id))
+            val path = if (it.configPath != canonicalFile.absolutePath && canonicalFile.exists()) {
+                val rebased = it.copy(configPath = canonicalFile.absolutePath)
+                mappings.remove(it)
+                mappings.add(rebased)
+                // Update only configPath so a concurrent disableConfig() is not overwritten
+                // by stale isActive/oneWireGuard flags from the initial snapshot.
+                db.updateConfigPath(rebased.id, canonicalFile.absolutePath)
+                current = rebased
+                canonicalFile.absolutePath
+            } else {
+                it.configPath
+            }
             // Convert any remaining encrypted files (e.g., after a downgrade/upgrade cycle)
             // to plaintext before parsing. Missing or undecryptable files are marked inactive.
             if (!ensurePlaintextConfigFile(path)) {
                 Logger.w(LOG_TAG_PROXY, "wg config missing or undecryptable: $path")
-                if (it.isActive) {
-                    val inactive = it.copy(isActive = false, oneWireGuard = false)
-                    mappings.remove(it)
+                if (current.isActive) {
+                    val inactive = current.copy(isActive = false, oneWireGuard = false)
+                    mappings.remove(current)
                     mappings.add(inactive)
-                    db.disableConfig(it.id)
-                    VpnController.removeWireGuardProxy(it.id)
+                    db.disableConfig(current.id)
+                    VpnController.removeWireGuardProxy(current.id)
                 }
                 continue
             }
@@ -192,7 +223,7 @@ object WireguardManager : KoinComponent {
             var failedCount = 0
 
             configs.forEach { entry ->
-                val file = File(entry.configPath)
+                val file = resolveConfigFile(entry.id, entry.configPath)
                 if (!file.exists()) {
                     Logger.w(LOG_TAG_PROXY, "migrate: file missing for config ${entry.id}: ${entry.configPath}")
                     return@forEach
@@ -314,6 +345,10 @@ object WireguardManager : KoinComponent {
 
     fun getAllMappings(): List<WgConfigFilesImmutable> {
         return mappings.toList()
+    }
+
+    suspend fun getAllMappingsFromDb(): List<WgConfigFilesImmutable> {
+        return db.getWgConfigs().map { it.toImmutable() }
     }
 
     fun getNumberOfMappings(): Int {
@@ -908,7 +943,12 @@ object WireguardManager : KoinComponent {
         val config = configs.find { it.getId() == id }
         if (cf?.isActive == true) {
             Logger.e(LOG_TAG_PROXY, "wg config is active for id: $id")
-            disableConfig(cf)
+            if (config == null) {
+                VpnController.removeWireGuardProxy(id)
+                db.disableConfig(id)
+            } else {
+                disableConfig(cf)
+            }
         }
 
         withContext(Dispatchers.IO) {
@@ -922,14 +962,22 @@ object WireguardManager : KoinComponent {
             mappings.remove(mappings.find { it.id == id })
             if (config != null) configs.remove(config)
             WgHopManager.handleWgDelete(id)
+            wgHopMapDb.deleteBySrcOrHop(proxyId)
+            removeLegacyRestoreInstalledId(id)
         }
     }
 
     suspend fun deleteAllConfigs() {
-        val allIds = configs.map { it.getId() }
+        val allIds = (db.getWgConfigs().map { it.id } + mappings.map { it.id } + configs.map { it.getId() }).distinct()
         allIds.forEach { id ->
             deleteConfig(id)
         }
+        clearLegacyRestoreInstalledIds()
+        val tempDir = File(applicationContext.filesDir, TEMP_WG_DIR)
+        if (tempDir.exists() && !Utilities.deleteRecursive(tempDir)) {
+            tempDir.deleteRecursively()
+        }
+        wgHopMapDb.deleteAllWgMappings()
         appConfig.removeProxy(AppConfig.ProxyType.WIREGUARD, AppConfig.ProxyProvider.WIREGUARD)
     }
 
@@ -1364,20 +1412,138 @@ object WireguardManager : KoinComponent {
                 File.separator
     }
 
+    internal fun resolveConfigFile(id: Int, storedPath: String): File {
+        val canonicalFile = File(getConfigFilePath(), getConfigFileName(id))
+        return when {
+            canonicalFile.exists() -> canonicalFile
+            storedPath.isNotBlank() && File(storedPath).exists() -> File(storedPath)
+            else -> canonicalFile
+        }
+    }
+
     fun getPeers(id: Int): MutableList<Peer> {
         return configs.find { it.getId() == id }?.getPeers()?.toMutableList() ?: mutableListOf()
     }
 
-    suspend fun restoreProcessRetrieveWireGuardConfigs() {
+    suspend fun restoreProcessRetrieveWireGuardConfigs(): Boolean {
         val count = db.getWgConfigs().size
         Logger.i(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: db wg entries count: $count")
         clearLoadedConfigs()
-        performRestore()
+        val restored = performRestore()
         val loadedCount = load(forceRefresh = true)
-        Logger.i(LOG_TAG_PROXY, "restoreProcessRetrieveWireGuardConfigs: completed, loaded $loadedCount configs")
+        Logger.i(
+            LOG_TAG_PROXY,
+            "restoreProcessRetrieveWireGuardConfigs: completed (ok=$restored), loaded $loadedCount configs"
+        )
+        return restored
     }
 
-    suspend fun performRestore() {
+    @VisibleForTesting
+    internal const val LEGACY_RESTORE_INSTALLED_IDS_FILE = "_wg_legacy_restore_installed_ids"
+
+    internal fun legacyRestoreInstalledIdsFile(): File {
+        return File(applicationContext.filesDir, LEGACY_RESTORE_INSTALLED_IDS_FILE)
+    }
+
+    internal fun writeLegacyRestoreInstalledIds(ids: Set<Int>) {
+        val marker = legacyRestoreInstalledIdsFile()
+        if (ids.isEmpty()) {
+            marker.delete()
+            return
+        }
+        val tmp = File(marker.parentFile, "${marker.name}.tmp")
+        tmp.writeText(ids.sorted().joinToString("\n"))
+        if (!tmp.renameTo(marker)) {
+            marker.writeText(ids.sorted().joinToString("\n"))
+            tmp.delete()
+        }
+    }
+
+    internal fun readLegacyRestoreInstalledIds(): Set<Int> {
+        val marker = legacyRestoreInstalledIdsFile()
+        if (!marker.exists()) return emptySet()
+        return try {
+            marker.readLines()
+                .mapNotNull { it.trim().toIntOrNull() }
+                .toSet()
+        } catch (e: Exception) {
+            Logger.w(LOG_TAG_PROXY, "readLegacyRestoreInstalledIds: failed to read marker: ${e.message}")
+            emptySet()
+        }
+    }
+
+    internal fun clearLegacyRestoreInstalledIds() {
+        val marker = legacyRestoreInstalledIdsFile()
+        if (marker.exists()) {
+            marker.delete()
+        }
+    }
+
+    internal fun removeLegacyRestoreInstalledId(id: Int) {
+        val current = readLegacyRestoreInstalledIds()
+        if (id !in current) return
+        writeLegacyRestoreInstalledIds(current - id)
+    }
+
+    @VisibleForTesting
+    internal fun atomicWriteBytes(targetFile: File, bytes: ByteArray) {
+        val parentDir = targetFile.parentFile
+            ?: throw IOException("invalid target path (no parent): ${targetFile.absolutePath}")
+        if (!parentDir.exists() && !parentDir.mkdirs() && !parentDir.exists()) {
+            throw IOException("unable to create parent directory: ${parentDir.absolutePath}")
+        }
+        val tmpFile = File.createTempFile("${targetFile.name}.", ".tmp", parentDir)
+        var moved = false
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+            moveAtomically(tmpFile, targetFile)
+            moved = true
+        } finally {
+            if (!moved && tmpFile.exists() && !tmpFile.delete()) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "atomicWriteBytes: failed to delete temp file: ${tmpFile.absolutePath}"
+                )
+            }
+        }
+    }
+
+    @VisibleForTesting
+    internal fun moveAtomically(source: File, target: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+                return
+            } catch (e: AtomicMoveNotSupportedException) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "moveAtomically: ATOMIC_MOVE unsupported for ${target.absolutePath}, falling back to REPLACE_EXISTING: ${e.message}"
+                )
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+                return
+            }
+        }
+        // API 23-25 fallback: POSIX rename(2) via File.renameTo replaces target atomically on same FS.
+        if (!source.renameTo(target)) {
+            throw IOException("renameTo failed: ${source.absolutePath} -> ${target.absolutePath}")
+        }
+    }
+
+    @VisibleForTesting
+    internal suspend fun performRestore(): Boolean {
         try {
             // during restore process, plain text wg configs are present in the temp dir
             // move the files to the wireguard directory and load the configs
@@ -1391,13 +1557,46 @@ object WireguardManager : KoinComponent {
             )
 
             if (tempFiles.isEmpty() && dbconfs.isEmpty()) {
+                if (tempDir.exists() && !Utilities.deleteRecursive(tempDir)) {
+                    tempDir.deleteRecursively()
+                }
+                clearLegacyRestoreInstalledIds()
                 Logger.i(LOG_TAG_PROXY, "performRestore: no temp files and no db entries, nothing to restore")
-                return
+                return true
             }
 
             if (tempFiles.isEmpty()) {
-                Logger.w(LOG_TAG_PROXY, "performRestore: db has ${dbconfs.size} entries but no temp .conf files found, cannot restore")
-                return
+                // Clean up an empty leftover temp dir (e.g. interrupted cleanup after a
+                // successful restore), then preserve only rows that THIS restore proved it
+                // installed (never bind to a pre-existing same-ID live wg<id>.conf).
+                if (tempDir.exists()) {
+                    val isResidueDeleted = Utilities.deleteRecursive(tempDir)
+                    if (!isResidueDeleted) {
+                        tempDir.deleteRecursively()
+                    }
+                }
+                val provenInstalledIds = readLegacyRestoreInstalledIds()
+                val missingConfigs = dbconfs.filter { c ->
+                    c.id !in provenInstalledIds || !resolveConfigFile(c.id, c.configPath).exists()
+                }
+                if (missingConfigs.isEmpty()) {
+                    Logger.i(
+                        LOG_TAG_PROXY,
+                        "performRestore: no temp .conf files and all ${dbconfs.size} configs have restore proof and exist; keeping restored configs enabled"
+                    )
+                    return true
+                }
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "performRestore: db has ${dbconfs.size} entries and no temp .conf files found; disabling ${missingConfigs.size} unmatched/unproven configs"
+                )
+                missingConfigs.forEach { c ->
+                    db.disableConfig(c.id)
+                    if (c.isActive) {
+                        VpnController.removeWireGuardProxy(c.id)
+                    }
+                }
+                return true
             }
 
             if (dbconfs.isEmpty()) {
@@ -1405,83 +1604,83 @@ object WireguardManager : KoinComponent {
                     LOG_TAG_PROXY,
                     "performRestore: ${tempFiles.size} temp .conf files found but db has 0 entries. Files cannot be restored without db metadata. Preserving temp files for manual recovery."
                 )
-                return
+                return true
             }
 
             val restoredIds = mutableSetOf<Int>()
-            val unmatchedFiles = mutableListOf<String>()
+            val matchedFileNames = mutableSetOf<String>()
+            var allSucceeded = true
+
+            suspend fun deleteOrphanedConfig(id: Int) {
+                val proxyId = ID_WG_BASE + id
+                db.deleteConfig(id)
+                ProxyManager.removeProxyId(proxyId)
+                WgHopManager.handleWgDelete(id)
+                wgHopMapDb.deleteBySrcOrHop(proxyId)
+            }
 
             dbconfs.forEach { c ->
-                // for each database entry, corresponding file with $id.conf is present in the temp dir
-                // move the file to the wireguard directory with the name available in the database
-                val file = File(tempDir, "${c.id}.conf")
+                // for each database entry, check for $id.conf or fallback wg$id.conf in tempDir
+                // move the file to the canonical wireguard directory path
+                val primaryFile = File(tempDir, "${c.id}.conf")
+                val fallbackFile = File(tempDir, getConfigFileName(c.id))
+                val file = when {
+                    primaryFile.exists() -> primaryFile
+                    fallbackFile.exists() -> fallbackFile
+                    else -> primaryFile
+                }
                 if (file.exists()) {
                     Logger.i(LOG_TAG_PROXY, "performRestore: file exists: ${file.absolutePath} (${file.length()} bytes), proceed restore for config ${c.id}/${c.name}")
                 } else {
-                    Logger.w(LOG_TAG_PROXY, "performRestore: no matching wg file for db entry ${c.id}/${c.name}, expected: ${file.absolutePath}, deleting config entry")
-                    db.deleteConfig(c.id)
+                    Logger.w(LOG_TAG_PROXY, "performRestore: no matching wg file for db entry ${c.id}/${c.name}, expected: ${primaryFile.absolutePath} or ${fallbackFile.absolutePath}, deleting config entry")
+                    deleteOrphanedConfig(c.id)
                     return@forEach
                 }
-                // read the contents of the temp file and write it to the wireguard directory as a plain file
-                val bytes = file.readBytes()
-                Logger.i(LOG_TAG_PROXY, "performRestore: read ${bytes.size} bytes from ${file.name}")
-                // Rebase configPath into the current app's files/wireguard/ directory so restores
+                // Rebase configPath to the canonical files/wireguard/wg<id>.conf path so restores
                 // across Android user IDs, work profiles, or package variants succeed cleanly.
-                val targetFileName = File(c.configPath).name.ifBlank { "${c.id}.conf" }
-                val targetFile = File(getConfigFilePath(), targetFileName)
-                val parentDir = targetFile.parentFile
-                if (parentDir == null) {
+                val targetFile = File(getConfigFilePath(), getConfigFileName(c.id))
+                if (targetFile.parentFile == null) {
+                    allSucceeded = false
                     Logger.e(LOG_TAG_PROXY, "performRestore: wg restore failed, invalid path: ${targetFile.absolutePath}")
-                    db.deleteConfig(c.id)
-                    return@forEach
-                }
-                val created = runCatching {
-                    if (!targetFile.exists()) {
-                        parentDir.mkdirs()
-                        targetFile.createNewFile()
-                    } else {
-                        true
-                    }
-                }.getOrElse { ex ->
-                    Logger.w(
-                        LOG_TAG_PROXY,
-                        "performRestore: wg restore failed, unable to create file: ${targetFile.absolutePath}, err: ${ex.message}"
-                    )
-                    db.deleteConfig(c.id)
-                    return@forEach
-                }
-                if (!created) {
-                    Logger.e(
-                        LOG_TAG_PROXY,
-                        "performRestore: wg restore failed, createNewFile returned false: ${targetFile.absolutePath}"
-                    )
-                    db.deleteConfig(c.id)
                     return@forEach
                 }
                 try {
-                    targetFile.writeBytes(bytes)
+                    val bytes = file.readBytes()
+                    Logger.i(LOG_TAG_PROXY, "performRestore: read ${bytes.size} bytes from ${file.name}")
+                    atomicWriteBytes(targetFile, bytes)
                     if (c.configPath != targetFile.absolutePath) {
                         c.configPath = targetFile.absolutePath
                         db.update(c)
                     }
                     restoredIds.add(c.id)
+                    matchedFileNames.add(file.name)
                     Logger.i(LOG_TAG_PROXY, "performRestore: restored wg config: ${c.id}, ${c.name} -> ${targetFile.absolutePath}")
-                } catch (e: java.io.IOException) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    allSucceeded = false
                     Logger.e(
                         LOG_TAG_PROXY,
-                        "performRestore: I/O failure restoring wg config: ${c.id}, ${c.name}",
+                        "performRestore: failure restoring wg config: ${c.id}, ${c.name}, err: ${e.message}",
                         e
                     )
                 }
             }
 
-            // identify files that were not matched to any db entry
-            tempFiles.forEach { tf ->
-                val id = tf.nameWithoutExtension.toIntOrNull()
-                if (id == null || id !in restoredIds) {
-                    unmatchedFiles.add(tf.name)
-                }
+            // Persist durable proof of which IDs THIS restore actually installed before
+            // removing tempDir so an empty-temp replay never binds to unrelated pre-existing files.
+            writeLegacyRestoreInstalledIds(restoredIds)
+
+            if (!allSucceeded) {
+                Logger.w(
+                    LOG_TAG_PROXY,
+                    "performRestore: one or more wg configs failed to restore (restored=${restoredIds.size}/${dbconfs.size}); preserving temp dir for retry"
+                )
+                return false
             }
+
+            // identify files that were not matched to any db entry
+            val unmatchedFiles = tempFiles.filter { it.name !in matchedFileNames }.map { it.name }
 
             if (unmatchedFiles.isNotEmpty()) {
                 Logger.w(
@@ -1489,7 +1688,7 @@ object WireguardManager : KoinComponent {
                     "performRestore: ${unmatchedFiles.size} temp .conf files unmatched to any db entry: ${unmatchedFiles.joinToString()}. Preserving temp dir for manual recovery."
                 )
                 // do not delete temp dir, unmatched files may be needed
-                return
+                return true
             }
 
             Logger.i(LOG_TAG_PROXY, "performRestore: successfully restored ${restoredIds.size} configs, cleaning up temp dir")
@@ -1503,8 +1702,12 @@ object WireguardManager : KoinComponent {
                 )
                 tempDir.deleteRecursively()
             }
+            return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e(LOG_TAG_PROXY, "performRestore: err restoring wg configs, ${e.message}", e)
+            return false
         }
     }
 

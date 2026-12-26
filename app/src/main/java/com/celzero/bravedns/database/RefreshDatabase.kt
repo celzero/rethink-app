@@ -135,6 +135,7 @@ internal constructor(
     }
 
     suspend fun process(a: Action) {
+        var succeeded = false
         try {
             val action = a.action
             val uid = a.uid // may be -1
@@ -144,6 +145,7 @@ internal constructor(
                 // ignore missing uid (protocol unknown or connectivity mgr missing)
                 if (Utilities.isMissingOrInvalidUid(uid)) return
                 maybeInsertApp(uid)
+                succeeded = true
                 return
             }
             val current = SystemClock.elapsedRealtime()
@@ -154,6 +156,7 @@ internal constructor(
                     (action == ACTION_REFRESH_AUTO || action == ACTION_REFRESH_INTERACTIVE)
             ) {
                 Logger.i(LOG_TAG_APP_DB, "no-op auto refresh")
+                succeeded = true
                 return
             }
             latestRefreshTime = current
@@ -162,8 +165,17 @@ internal constructor(
             // during restore action, move plain wg config files from temp_wireguard/ into
             // the wireguard directory before loading managers so WireguardManager.load()
             // finds the plaintext files.
-            if (action == ACTION_REFRESH_RESTORE) {
-                WireguardManager.restoreProcessRetrieveWireGuardConfigs()
+            val wgRestoreOk =
+                if (action == ACTION_REFRESH_RESTORE) {
+                    WireguardManager.restoreProcessRetrieveWireGuardConfigs()
+                } else {
+                    true
+                }
+            if (!wgRestoreOk) {
+                Logger.e(
+                    LOG_TAG_APP_DB,
+                    "ACTION_REFRESH_RESTORE: WireGuard config restore failed; retaining pending post-restore flag"
+                )
             }
 
             // make sure to maintain the order of the below calls
@@ -281,6 +293,7 @@ internal constructor(
             // must be called after updateExistingPackagesIfNeeded
             refreshDomainRules(packagesToUpdate)
             Logger.i(LOG_TAG_APP_DB, "refresh done")
+            succeeded = wgRestoreOk
         } catch (e: SQLiteConstraintException) {
             Logger.crash(LOG_TAG_APP_DB, "db constraint violation during refresh; notifying user", e)
             showDatabaseCorruptionNotification()
@@ -289,7 +302,14 @@ internal constructor(
             throw e
         } finally {
             notifyEmptyFirewallRulesIfNeeded()
-            a.cb()
+            if (a.action != ACTION_REFRESH_RESTORE || succeeded) {
+                a.cb()
+            } else {
+                Logger.w(
+                    LOG_TAG_APP_DB,
+                    "Skipping refresh completion callback for ACTION_REFRESH_RESTORE because restore did not succeed"
+                )
+            }
         }
     }
 
