@@ -1,12 +1,40 @@
 package com.celzero.bravedns.util
 
+import android.util.Log
 import inet.ipaddr.IPAddressString
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 import java.net.InetAddress
 
 class IPUtilTest {
+
+    @Before
+    fun setUp() {
+        // Logger's level is global mutable state; other test classes in the same
+        // JVM may lower it, causing android.util.Log calls. Mock them so this
+        // pure-JVM test stays deterministic regardless of execution order.
+        mockkStatic(Log::class)
+        every { Log.v(any<String>(), any<String>()) } returns 0
+        every { Log.d(any<String>(), any<String>()) } returns 0
+        every { Log.i(any<String>(), any<String>()) } returns 0
+        every { Log.w(any<String>(), any<String>()) } returns 0
+        every { Log.w(any<String>(), any<String>(), any()) } returns 0
+        every { Log.w(any<String>(), any<Throwable>()) } returns 0
+        every { Log.e(any<String>(), any<String>()) } returns 0
+        every { Log.e(any<String>(), any<String>(), any()) } returns 0
+        every { Log.getStackTraceString(any()) } returns ""
+    }
+
+    @After
+    fun tearDown() {
+        unmockkStatic(Log::class)
+    }
 
     @Test
     fun testIpV4InV6Conversion() {
