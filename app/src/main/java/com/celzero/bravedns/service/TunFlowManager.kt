@@ -389,16 +389,25 @@ object TunFlowManager : KoinComponent {
         val connId = cid
 
         // TODO: handle multiple domains, for now, use the first domain
-        var domains = d?.split(",") ?: emptyList()
-        if (domains.isEmpty()) {
-            // add probableDomains in case of empty domains, do this only when the log level is
-            // debug or below, and when in play-version.
-            val canAddProbableDomains = isPlayStoreFlavour() || Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
-                ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
-            if (canAddProbableDomains) {
-                domains = probableDomains?.split(",") ?: emptyList()
+        // Keep resolved domains separate from probableDomains so speculative
+        // probableDomains never populate cm.query during firewall evaluation
+        // (prevents CWE-693 bypass of TunFirewallManager.dnsBypassed()).
+        val realDomains = parseDomainsCsv(d)
+        val probableDomainList =
+            if (realDomains.isEmpty()) {
+                // add probableDomains in case of empty domains only for logging,
+                // when the log level is debug or below, or in the play-version.
+                val canAddProbableDomains = isPlayStoreFlavour() || Logger.LoggerLevel.fromId(persistentState.goLoggerLevel.toInt())
+                    ?.isLessThanOrEqualTo(Logger.LoggerLevel.DEBUG) == true
+                if (canAddProbableDomains) {
+                    parseDomainsCsv(probableDomains)
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
             }
-        }
+        val domains = realDomains.ifEmpty { probableDomainList }
 
         // if `d` is blocked, then at least one of the real ips is unspecified
         val anyRealIpBlocked = !ips.none { isUnspecifiedIp(it.trim()) }
@@ -420,7 +429,7 @@ object TunFlowManager : KoinComponent {
                 protocol,
                 proxyDetails = "", // set later
                 blocklists.orEmpty(),
-                domains.firstOrNull(),
+                realDomains.firstOrNull(),
                 connId,
                 connType
             )
@@ -444,7 +453,7 @@ object TunFlowManager : KoinComponent {
                 // possible domains only used for logging purposes, it may be available if
                 // the domains are empty. So, use the possibleDomains only if domains is empty
                 // no need to show the possible domains other than rethink
-                cm.query = probableDomains?.split(",")?.firstOrNull() ?: ""
+                cm.query = parseDomainsCsv(probableDomains).firstOrNull() ?: ""
             }
 
             // TODO: should handle the LanIp.GATEWAY, LanIp.ROUTER addresses as well
@@ -491,6 +500,11 @@ object TunFlowManager : KoinComponent {
             return persistAndConstructFlowResponse(ctx, null, Backend.Base, connId, uid)
         }
         processFirewallRequest(ctx, cm, d, anyRealIpBlocked, blocklists ?: "", isSplApp, rinr, isAlg)
+
+        // Restore probableDomain onto cm.query strictly for logging after firewall evaluation.
+        if (cm.query.isNullOrEmpty() && probableDomainList.isNotEmpty()) {
+            cm.query = probableDomainList.first()
+        }
 
         if (cm.isBlocked) {
             // return Ipn.Block, no need to check for other rules
@@ -608,7 +622,10 @@ object TunFlowManager : KoinComponent {
         }
         val cm = getConnTrackerMetaData(m.cid)
         if (cm == null) {
-            Logger.w(LOG_TAG_VPN, "postFlow: no connection metadata found for mark: $mark")
+            // persistAndConstructFlowResponse intentionally caches only multi-proxy flows in
+            // trackedConnMetaData, whereas Firestack's baseHandler.flowing invokes Flowing for
+            // single-proxy flows as well; a cache miss here is expected.
+            Logger.v(LOG_TAG_VPN, "postFlow: no connection metadata found for mark: $mark")
             return
         }
 
@@ -681,7 +698,7 @@ object TunFlowManager : KoinComponent {
         }
     }
 
-    private fun getConnTrackerMetaData(cid: String): ConnTrackerMetaData? {
+    internal fun getConnTrackerMetaData(cid: String): ConnTrackerMetaData? {
         val cm = trackedConnMetaData.getIfPresent(cid)
         trackedConnMetaData.invalidate(cid)
         return cm
@@ -737,62 +754,87 @@ object TunFlowManager : KoinComponent {
     }
 
     /**
+     * Splits a comma-separated domain list into trimmed, non-empty domain strings.
+     * Returns an empty list for null, blank, or delimiter-only input so callers
+     * fall back to probableDomains when no real domain is present.
+     */
+    @VisibleForTesting
+    internal fun parseDomainsCsv(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /**
      * Parses an endpoint string into a host (IP address or hostname) and port.
      *
      * Supports the following endpoint formats:
-     * - Bracketed IPv6 with port: `[2001:db8::1]:443`
-     * - Unbracketed IPv6 with port: `2001:db8::1:443`
+     * - Bracketed IPv6 with optional port: `[2001:db8::1]:443`, `[2001:db8::1]`
+     * - Unbracketed IPv6 without port (RFC 3986 / RFC 5952): `2001:db8::1`, `2001:db8::1:443`
+     * - Unambiguous unbracketed IPv6 with port (when not a valid bare IPv6): `2001:db8:1:2:3:4:5:6:443`, `2001:db8::1:54321`
      * - IPv4 with port: `10.0.0.1:53`
      * - Hostname with port: `example.com:443`
-     * - Plain IPv4, IPv6, or hostname without a port.
+     * - Plain IPv4 or hostname without a port.
      *
-     * For unbracketed IPv6 addresses, the last segment is treated as the port only
-     * if it is numeric and the preceding portion resembles an IPv6 address.
+     * Any valid bare unbracketed IPv6 address is never split into host + port. For unbracketed
+     * strings with multiple colons that are not valid bare IPv6 addresses, the last segment is
+     * treated as a port only if it is in `0..65535` and the preceding portion is a valid IPv6 address.
      *
-     * Returns an empty host and `0` for null or blank input. If no valid port is
+     * Returns an empty host and `0` for null or blank input. If no valid port in `0..65535` is
      * present, the returned port is `0`.
      */
+    @VisibleForTesting
     internal fun parseIpAndPort(endpoint: String?): Pair<String, Int> {
         if (endpoint.isNullOrBlank()) return "" to 0
 
         val trimmed = endpoint.trim()
 
-        // handle bracketed IPv6: [2001:db8::1]:443
-        if (trimmed.startsWith("[") && trimmed.contains("]")) {
+        // handle bracketed IPv6: [2001:db8::1]:443 or [2001:db8::1]
+        if (trimmed.startsWith("[")) {
             val endBracket = trimmed.indexOf(']')
-            val ipPart = trimmed.substring(1, endBracket)
-            val portPart = trimmed.substring(endBracket + 1).removePrefix(":")
-            val port = portPart.toIntOrNull() ?: 0
-            return ipPart to port
-        }
-
-        // handle unbracketed IPv6 with port, e.g. 2001:db8::1:443
-        // we assume the last colon separates port, but IPv6 can contain many colons.
-        // so, only treat the last part as port if it's numeric.
-        val lastColonIndex = trimmed.lastIndexOf(':')
-        if (lastColonIndex > 0) {
-            val potentialPort = trimmed.substring(lastColonIndex + 1)
-            if (potentialPort.toIntOrNull() != null) {
-                val ipPart = trimmed.substring(0, lastColonIndex)
-                // avoid cutting an IPv6 without port (like 2001:db8::1)
-                val colonCount = ipPart.count { it == ':' }
-                val ip = if (colonCount >= 2) ipPart else trimmed
-                val port = if (colonCount >= 2) potentialPort.toIntOrNull() ?: 0 else 0
-                if (colonCount >= 2) return ip to port
+            if (endBracket > 0) {
+                val ipPart = trimmed.substring(1, endBracket)
+                val remainder = trimmed.substring(endBracket + 1)
+                val port = if (remainder.startsWith(":")) {
+                    remainder.substring(1).toIntOrNull()?.takeIf { it in 0..65535 } ?: 0
+                } else {
+                    0
+                }
+                return ipPart to port
             }
         }
 
-        // handle IPv4 or hostname with port, e.g. 10.0.0.1:53
-        val parts = trimmed.split(":")
-        if (parts.size == 2 && parts[1].toIntOrNull() != null) {
-            return parts[0] to (parts[1].toIntOrNull() ?: 0)
+        val firstColon = trimmed.indexOf(':')
+        // fast-path: plain IPv4 or hostname without port
+        if (firstColon == -1) return trimmed to 0
+
+        val lastColon = trimmed.lastIndexOf(':')
+        // fast-path: IPv4:port or hostname:port (single colon)
+        if (firstColon == lastColon && firstColon > 0) {
+            val port = trimmed.substring(lastColon + 1).toIntOrNull()?.takeIf { it in 0..65535 }
+            return if (port != null) {
+                trimmed.substring(0, lastColon) to port
+            } else {
+                trimmed to 0
+            }
         }
 
-        // use hostName parser for complex cases
+        // multiple colons: unbracketed IPv6
+        if (firstColon != lastColon) {
+            // per RFC 3986 / RFC 5952, any valid bare unbracketed IPv6 must not be split
+            if (IPAddressString(trimmed).isIPv6) return trimmed to 0
+
+            val potentialPort = trimmed.substring(lastColon + 1).toIntOrNull()?.takeIf { it in 0..65535 }
+            val ipPart = trimmed.substring(0, lastColon)
+            if (potentialPort != null && IPAddressString(ipPart).isIPv6) {
+                return ipPart to potentialPort
+            }
+        }
+
+        // fallback to HostName parser for complex cases
         return try {
             val host = HostName(trimmed)
             val ip = host.asAddress()?.toString() ?: trimmed
-            val port = host.port ?: 0
+            val port = host.port?.takeIf { it in 0..65535 } ?: 0
             ip to port
         } catch (_: Exception) {
             trimmed to 0
