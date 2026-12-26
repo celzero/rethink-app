@@ -26,6 +26,8 @@ import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
+import com.celzero.bravedns.scheduler.VpnAutoRestartWorker
 import com.celzero.bravedns.service.FirewallManager
 import com.celzero.bravedns.service.FirewallManager.NOTIF_CHANNEL_ID_FIREWALL_ALERTS
 import com.celzero.bravedns.service.PersistentState
@@ -70,6 +72,27 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
             Constants.NOTIF_ACTION_DB_CORRUPTED_DISMISS -> dismissCorruptedDatabase(manager)
             Constants.NOTIF_ACTION_RETHINK_BLOCK_DISMISS -> dismissRethinkBlock(manager)
             Constants.NOTIF_ACTION_STOP_REMOTE_SERVICE -> stopRemoteService()
+            Constants.NOTIF_ACTION_CANCEL_AUTO_RESTART -> {
+                if (VpnAutoRestartManager.isAppLockEnabled(context, persistentState)) {
+                    Logger.w(
+                        LOG_TAG_VPN,
+                        "Ignoring auto-restart cancel broadcast while app lock is enabled"
+                    )
+                    return
+                }
+                val expectedGeneration =
+                    intent.getLongExtra(VpnAutoRestartWorker.INPUT_SCHEDULE_GENERATION, 0L)
+                if (expectedGeneration <= 0L) {
+                    Logger.w(LOG_TAG_VPN, "Ignoring untagged auto-restart cancel broadcast")
+                    return
+                }
+                VpnAutoRestartManager.cancel(
+                    context,
+                    persistentState,
+                    "notif_cancel",
+                    expectedGeneration = expectedGeneration
+                )
+            }
         }
     }
 
@@ -120,7 +143,6 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
     private fun stopRemoteService() {
         io { VpnController.stopAllRemoteServices() }
     }
-
     private fun dismissCorruptedDatabase(manager: NotificationManager) {
         manager.cancel(NOTIF_CHANNEL_ID_FIREWALL_ALERTS, RefreshDatabase.NOTIF_ID_DB_CORRUPTION)
     }
