@@ -93,6 +93,20 @@ class MiscSettingsState(context: Context) {
     val genSettingsLogLifespanTxt = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_log_lifespan_heading) }
     val genSettingsLogLifespanDesc = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_log_lifespan_desc_default); textColor = UIUtils.fetchColor(context, R.attr.colorOnSurfaceVariant) }
     val settingsActivityLogLifespanImg = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_right_arrow_white }
+    val dividerFlightRecorder = WgControlState(context, checkable = false) .apply { visibility = View.GONE }
+    val settingsFlightRecorderRl = WgControlState(context, checkable = false) .apply { visibility = View.GONE }
+    val settingsFlightRecorderIcon = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_logs }
+    val flightRecorderTexts = WgControlState(context, checkable = false)
+    val settingsFlightRecorderTxt = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_flight_recorder_title) }
+    val settingsFlightRecorderDesc = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_flight_recorder_desc); textColor = UIUtils.fetchColor(context, R.attr.colorOnSurfaceVariant) }
+    val settingsFlightRecorderSwitch = WgControlState(context, checkable = true) .apply { switchThemeOverlay = R.style.CustomCompoundButtonSwitch }
+    val dividerFlightRecorderFiles = WgControlState(context, checkable = false) .apply { visibility = View.GONE }
+    val settingsFlightRecorderFilesRl = WgControlState(context, checkable = false) .apply { visibility = View.GONE }
+    val settingsFlightRecorderFilesIcon = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_logs }
+    val flightRecorderFilesTexts = WgControlState(context, checkable = false)
+    val settingsFlightRecorderFilesTxt = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_flight_recorder_logs_title) }
+    val settingsFlightRecorderFilesDesc = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.settings_flight_recorder_logs_empty); textColor = UIUtils.fetchColor(context, R.attr.colorOnSurfaceVariant) }
+    val settingsFlightRecorderFilesImg = WgControlState(context, checkable = false) .apply { imageResource = R.drawable.ic_right_arrow_white }
     val settingsHeadingNotification = WgControlState(context, checkable = false) .apply { text = context.getText(R.string.lbl_notification); textColor = UIUtils.fetchColor(context, androidx.appcompat.R.attr.colorPrimary) }
     val node77 = WgControlState(context, checkable = false)
     val node78 = WgControlState(context, checkable = false)
@@ -279,6 +293,24 @@ class MiscSettingsState(context: Context) {
                             NetworkNode(NetworkKind.TEXT, control = genSettingsLogLifespanDesc, key = "network.gen_settings_log_lifespan_desc", appearance = R.style.TextAppearance_Material3_BodyMedium, padding = NetworkInsets(0f, 3f, 0f, 0f))
                         )),
                         NetworkNode(NetworkKind.ICON, control = settingsActivityLogLifespanImg, key = "network.settings_activity_log_lifespan_img", hideSemantics = true, margin = NetworkInsets(0f, 0f, 10f, 0f), padding = NetworkInsets(10f, 10f, 10f, 10f), trailing = true)
+                    )),
+                    NetworkNode(NetworkKind.DIVIDER, control = dividerFlightRecorder, key = "network.divider_flight_recorder", margin = NetworkInsets(56f, 5f, 16f, 5f), fillWidth = true),
+                    NetworkNode(NetworkKind.ROW, control = settingsFlightRecorderRl, key = "network.settings_flight_recorder_rl", padding = NetworkInsets(0f, 15f, 0f, 15f), children = listOf(
+                        NetworkNode(NetworkKind.ICON, control = settingsFlightRecorderIcon, key = "network.settings_flight_recorder_icon", hideSemantics = true, margin = NetworkInsets(5f, 5f, 5f, 5f), padding = NetworkInsets(10f, 10f, 10f, 10f)),
+                        NetworkNode(NetworkKind.COLUMN, control = flightRecorderTexts, flexible = true, children = listOf(
+                            NetworkNode(NetworkKind.TEXT, control = settingsFlightRecorderTxt, key = "network.settings_flight_recorder_txt", appearance = R.style.TextAppearance_Material3_BodyLarge_Emphasized),
+                            NetworkNode(NetworkKind.TEXT, control = settingsFlightRecorderDesc, key = "network.settings_flight_recorder_desc", appearance = R.style.TextAppearance_Material3_BodyMedium, padding = NetworkInsets(0f, 3f, 0f, 0f))
+                        )),
+                        NetworkNode(NetworkKind.SWITCH, control = settingsFlightRecorderSwitch, key = "network.settings_flight_recorder_switch", padding = NetworkInsets(10f, 10f, 10f, 10f), trailing = true)
+                    )),
+                    NetworkNode(NetworkKind.DIVIDER, control = dividerFlightRecorderFiles, key = "network.divider_flight_recorder_files", margin = NetworkInsets(56f, 5f, 16f, 5f), fillWidth = true),
+                    NetworkNode(NetworkKind.ROW, control = settingsFlightRecorderFilesRl, key = "network.settings_flight_recorder_files_rl", padding = NetworkInsets(0f, 15f, 0f, 15f), children = listOf(
+                        NetworkNode(NetworkKind.ICON, control = settingsFlightRecorderFilesIcon, key = "network.settings_flight_recorder_files_icon", hideSemantics = true, margin = NetworkInsets(5f, 5f, 5f, 5f), padding = NetworkInsets(10f, 10f, 10f, 10f)),
+                        NetworkNode(NetworkKind.COLUMN, control = flightRecorderFilesTexts, flexible = true, children = listOf(
+                            NetworkNode(NetworkKind.TEXT, control = settingsFlightRecorderFilesTxt, key = "network.settings_flight_recorder_files_txt", appearance = R.style.TextAppearance_Material3_BodyLarge_Emphasized),
+                            NetworkNode(NetworkKind.TEXT, control = settingsFlightRecorderFilesDesc, key = "network.settings_flight_recorder_files_desc", appearance = R.style.TextAppearance_Material3_BodyMedium, padding = NetworkInsets(0f, 3f, 0f, 0f))
+                        )),
+                        NetworkNode(NetworkKind.ICON, control = settingsFlightRecorderFilesImg, key = "network.settings_flight_recorder_files_img", hideSemantics = true, margin = NetworkInsets(0f, 0f, 10f, 0f), padding = NetworkInsets(10f, 10f, 10f, 10f), trailing = true)
                     ))
                 ))
             )),

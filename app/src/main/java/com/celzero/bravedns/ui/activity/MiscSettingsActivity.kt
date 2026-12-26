@@ -31,6 +31,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
 import android.provider.Settings
+import android.text.format.Formatter
 import android.view.View
 import com.celzero.bravedns.ui.compose.wireguard.WgControlState as CompoundButton
 import android.widget.Toast
@@ -41,10 +42,12 @@ import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.biometric.BiometricManager
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.core.os.LocaleListCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.backup.BackupHelper
@@ -54,6 +57,7 @@ import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.scheduler.BugReportZipper
 import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.EventLogger
@@ -71,6 +75,7 @@ import com.celzero.bravedns.util.Constants
 import com.celzero.bravedns.util.FirebaseErrorReporting
 import com.celzero.bravedns.util.FirebaseErrorReporting.TOKEN_LENGTH
 import com.celzero.bravedns.util.FirebaseErrorReporting.TOKEN_REGENERATION_PERIOD_DAYS
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.LogLifespan
 import com.celzero.bravedns.util.Logger
 import com.celzero.bravedns.util.Logger.LOG_TAG_UI
@@ -94,8 +99,11 @@ import com.celzero.bravedns.util.Utilities.isPlayStoreFlavour
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.ui.compose.networksettings.NetworkAlertDialogBuilder as MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
@@ -117,6 +125,7 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
 
     private var isThemeChanged: Boolean = false
     private var isHandlingBubbleToggle: Boolean = false
+    private var flightRecorderSummaryJob: Job? = null
     private lateinit var notificationPermissionResult: ActivityResultLauncher<String>
     private lateinit var bubbleNotificationPermissionResult: ActivityResultLauncher<String>
 
@@ -251,6 +260,16 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
         // set log lifespan name in the description
         b.genSettingsLogLifespanDesc.text = LogLifespan.getLifespanString(persistentState.logLifespan, this)
         updateAutomationSummary()
+
+        // Flight recorder settings are debug-only; keep XML rows gone in production builds.
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            b.dividerFlightRecorder.visibility = View.VISIBLE
+            b.settingsFlightRecorderRl.visibility = View.VISIBLE
+            b.dividerFlightRecorderFiles.visibility = View.VISIBLE
+            b.settingsFlightRecorderFilesRl.visibility = View.VISIBLE
+            b.settingsFlightRecorderSwitch.isChecked = persistentState.flightRecorderEnabled
+            updateFlightRecorderSummary()
+        }
 
         // for app locale (default system/user selected locale)
         if (isAtleastT()) {
@@ -610,6 +629,25 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
         b.settingsLogLifespanRl.setOnClickListener {
             enableAfterDelay(CLICK_DELAY_SHORT_MS, b.settingsLogLifespanRl)
             showLogLifespanDialog()
+        }
+
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            b.settingsFlightRecorderRl.setOnClickListener {
+                b.settingsFlightRecorderSwitch.isChecked =
+                    !b.settingsFlightRecorderSwitch.isChecked
+            }
+
+            b.settingsFlightRecorderSwitch.setOnCheckedChangeListener { _: CompoundButton,
+                                                                      isChecked: Boolean ->
+                persistentState.flightRecorderEnabled = isChecked
+                FlightRecorder.setAutoCaptureEnabled(isChecked)
+                logEvent("Flight recorder auto-capture set to $isChecked")
+            }
+
+            b.settingsFlightRecorderFilesRl.setOnClickListener {
+                enableAfterDelay(CLICK_DELAY_SHORT_MS, b.settingsFlightRecorderFilesRl)
+                showFlightRecorderLogsDialog()
+            }
         }
 
         b.settingsGoLogRl.setOnClickListener {
@@ -1310,6 +1348,218 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
                     BubbleHelper.showBubble(this, persistentState)
                 }
             }
+        }
+
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            updateFlightRecorderSummary()
+        }
+    }
+
+    /** Refreshes the archive count and total-size summary line on the flight recorder logs row. */
+    private fun updateFlightRecorderSummary() {
+        flightRecorderSummaryJob?.cancel()
+        flightRecorderSummaryJob =
+            lifecycleScope.launch {
+                val (count, totalBytes) =
+                    withContext(Dispatchers.IO) {
+                        val archives = FlightRecorder.listArchives()
+                        archives.size to archives.sumOf { it.length() }
+                    }
+                if (isFinishing || isDestroyed) return@launch
+                b.settingsFlightRecorderFilesDesc.text =
+                    if (count == 0) {
+                        getString(R.string.settings_flight_recorder_logs_empty)
+                    } else {
+                        getString(
+                            R.string.settings_flight_recorder_logs_summary,
+                            count,
+                            Formatter.formatFileSize(this@MiscSettingsActivity, totalBytes)
+                        )
+                    }
+            }
+    }
+
+    /** Loads flight recorder archives off the main thread and opens the browser/actions dialog. */
+    private fun showFlightRecorderLogsDialog() {
+        lifecycleScope.launch {
+            val archives = withContext(Dispatchers.IO) { FlightRecorder.listArchives() }
+            if (isFinishing || isDestroyed) return@launch
+
+            val builder =
+                MaterialAlertDialogBuilder(this@MiscSettingsActivity)
+                    .setTitle(R.string.settings_flight_recorder_dialog_title)
+                    .setPositiveButton(R.string.settings_flight_recorder_save_now) { _, _ ->
+                        saveFlightRecorderNow()
+                    }
+                    .setNegativeButton(R.string.close, null)
+
+            if (archives.isEmpty()) {
+                builder.setMessage(R.string.settings_flight_recorder_logs_empty)
+            } else {
+                val labels =
+                    archives
+                        .map { file ->
+                            val sizeText =
+                                Formatter.formatFileSize(this@MiscSettingsActivity, file.length())
+                            "${file.name} ($sizeText)"
+                        }
+                        .toTypedArray()
+                builder.setItems(labels) { _, which ->
+                    showFlightRecorderArchiveActionsDialog(archives[which])
+                }
+                builder.setNeutralButton(R.string.settings_flight_recorder_clear_all) { _, _ ->
+                    clearAllFlightRecorderArchives()
+                }
+            }
+            builder.show()
+        }
+    }
+
+    /** Presents Share / Open / Delete actions for a single flight recorder archive. */
+    private fun showFlightRecorderArchiveActionsDialog(file: File) {
+        val actions =
+            arrayOf(
+                getString(R.string.settings_flight_recorder_action_share),
+                getString(R.string.settings_flight_recorder_action_open),
+                getString(R.string.settings_flight_recorder_action_delete)
+            )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(file.name)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> shareFlightRecorderArchive(file)
+                    1 -> openFlightRecorderArchive(file)
+                    2 -> {
+                        lifecycleScope.launch {
+                            val deleteFailed =
+                                withContext(Dispatchers.IO) {
+                                    !FlightRecorder.deleteArchive(this@MiscSettingsActivity, file)
+                                }
+                            if (isFinishing || isDestroyed) return@launch
+                            if (deleteFailed) {
+                                showToastUiCentered(
+                                    this@MiscSettingsActivity,
+                                    getString(R.string.bug_report_delete_failed, file.name),
+                                    Toast.LENGTH_SHORT
+                                )
+                            } else {
+                                updateFlightRecorderSummary()
+                            }
+                        }
+                    }
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun shareFlightRecorderArchive(file: File) {
+        lifecycleScope.launch {
+            try {
+                val uri =
+                    withContext(Dispatchers.IO) {
+                        FlightRecorder.resolveShareableUri(this@MiscSettingsActivity, file)
+                    }
+                if (isFinishing || isDestroyed) return@launch
+                val sendIntent =
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                startActivity(
+                    Intent.createChooser(
+                        sendIntent,
+                        getString(R.string.about_save_logs_share_title)
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
+                if (isFinishing || isDestroyed) return@launch
+                Logger.w(
+                    LOG_TAG_UI,
+                    "err sharing flight recorder archive: ${err.message}",
+                    err
+                )
+                showToastUiCentered(
+                    this@MiscSettingsActivity,
+                    getString(R.string.about_save_logs_failed),
+                    Toast.LENGTH_SHORT
+                )
+            }
+        }
+    }
+
+    private fun openFlightRecorderArchive(file: File) {
+        lifecycleScope.launch {
+            try {
+                val uri =
+                    withContext(Dispatchers.IO) {
+                        FlightRecorder.resolveShareableUri(this@MiscSettingsActivity, file)
+                    }
+                if (isFinishing || isDestroyed) return@launch
+                val viewIntent =
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/zip")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                startActivity(viewIntent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
+                if (isFinishing || isDestroyed) return@launch
+                Logger.w(
+                    LOG_TAG_UI,
+                    "err opening flight recorder archive: ${err.message}",
+                    err
+                )
+                showToastUiCentered(
+                    this@MiscSettingsActivity,
+                    getString(R.string.bug_report_error_opening_file),
+                    Toast.LENGTH_SHORT
+                )
+            }
+        }
+    }
+
+    private fun saveFlightRecorderNow() {
+        lifecycleScope.launch {
+            val saved =
+                withContext(Dispatchers.IO) {
+                    FlightRecorder.snapshotNow(
+                        FlightRecorder.TriggerReason.MANUAL,
+                        detail = "settings_button"
+                    )
+                }
+            if (isFinishing || isDestroyed) return@launch
+            if (saved != null && saved.exists()) {
+                showToastUiCentered(
+                    this@MiscSettingsActivity,
+                    getString(R.string.about_save_logs_success, saved.name),
+                    Toast.LENGTH_SHORT
+                )
+            } else {
+                showToastUiCentered(
+                    this@MiscSettingsActivity,
+                    getString(R.string.about_save_logs_failed),
+                    Toast.LENGTH_SHORT
+                )
+            }
+            updateFlightRecorderSummary()
+        }
+    }
+
+    private fun clearAllFlightRecorderArchives() {
+        lifecycleScope.launch {
+            val deleted = withContext(Dispatchers.IO) { FlightRecorder.clearArchives() }
+            if (isFinishing || isDestroyed) return@launch
+            showToastUiCentered(
+                this@MiscSettingsActivity,
+                getString(R.string.settings_flight_recorder_cleared, deleted),
+                Toast.LENGTH_SHORT
+            )
+            updateFlightRecorderSummary()
         }
     }
 

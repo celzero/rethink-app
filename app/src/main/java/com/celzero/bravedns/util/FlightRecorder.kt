@@ -18,13 +18,16 @@ package com.celzero.bravedns.util
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.celzero.bravedns.BuildConfig
+import com.celzero.bravedns.scheduler.BugReportZipper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -70,6 +74,9 @@ import java.util.zip.ZipOutputStream
 object FlightRecorder {
     private const val TAG = "FlightRecorder"
     internal const val DIR_NAME = "flightrec"
+    internal const val SHARE_CACHE_DIR_NAME = "flightrec_share"
+    internal const val SHARE_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+    internal const val SHARE_CACHE_MAX_FILES = 16
     internal const val FILE_PREFIX = "flightrec_"
     internal const val FILE_SUFFIX = ".zip"
     internal const val DEFAULT_MAX_TOTAL_BYTES = 128L * 1024L * 1024L
@@ -97,6 +104,8 @@ object FlightRecorder {
     @Volatile
     private var autoCaptureEnabled: Boolean = true
 
+    private val shareDirLock = Any()
+
     private val engine: FlightRecorderEngine =
         FlightRecorderEngine(
             enabled = { BuildConfig.ENABLE_FLIGHT_RECORDER },
@@ -111,7 +120,10 @@ object FlightRecorder {
             maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES,
             defaultCooldownMs = DEFAULT_COOLDOWN_MS,
             metaProvider = { buildDefaultMeta() },
-            autoEnabled = { autoCaptureEnabled }
+            autoEnabled = { autoCaptureEnabled },
+            shareCacheDirProvider = {
+                appContext?.let { File(it.cacheDir, SHARE_CACHE_DIR_NAME) }
+            }
         )
 
     /**
@@ -166,6 +178,239 @@ object FlightRecorder {
         val mediaRoot = context.externalMediaDirs?.firstOrNull { it != null }
         val baseDir = mediaRoot ?: context.getExternalFilesDir(null) ?: return null
         return File(baseDir, DIR_NAME)
+    }
+
+    /**
+     * Deletes a single archive file and purges its cached share copy under
+     * `cacheDir/flightrec_share/`. Returns `true` if deleted or already absent, `false` on failure.
+     */
+    fun deleteArchive(context: Context, file: File): Boolean {
+        if (!BuildConfig.ENABLE_FLIGHT_RECORDER) return false
+        return deleteArchiveAndShareCopy(file, File(context.cacheDir, SHARE_CACHE_DIR_NAME))
+    }
+
+    @VisibleForTesting
+    internal fun deleteArchiveAndShareCopy(file: File, shareDir: File?): Boolean {
+        val result = runCatching { file.delete() }
+        result.onFailure { err ->
+            Logger.w(
+                TAG,
+                "err deleting flight recorder archive ${file.name}: ${err.message}",
+                err as? Exception
+            )
+        }
+        val deleted = result.getOrDefault(false)
+        val gone = deleted || !runCatching { file.exists() }.getOrDefault(true)
+        if (gone && shareDir != null) {
+            deleteCachedShareCopy(shareDir, file.name)
+        }
+        return gone
+    }
+
+    /**
+     * Resolves a shareable [Uri] for [file] via [FileProvider].
+     *
+     * Archives stored under `externalMediaDirs` may lie outside `file_provider_paths.xml`,
+     * causing [FileProvider.getUriForFile] to throw [IllegalArgumentException]. On that fallback,
+     * this atomically copies [file] into `cacheDir/flightrec_share/` (preserving recently shared
+     * sibling archives so concurrent share intents remain readable), prunes only stale copies, and
+     * returns the [FileProvider] URI for the copied file.
+     */
+    fun resolveShareableUri(context: Context, file: File): Uri =
+        resolveShareableUri(context, file) { ctx, target ->
+            FileProvider.getUriForFile(ctx, BugReportZipper.FILE_PROVIDER_NAME, target)
+        }
+
+    @VisibleForTesting
+    internal fun resolveShareableUri(
+        context: Context,
+        file: File,
+        uriProvider: (Context, File) -> Uri
+    ): Uri = resolveShareableUri(context, file, uriProvider, ::copyFileWithSync)
+
+    @VisibleForTesting
+    internal fun resolveShareableUri(
+        context: Context,
+        file: File,
+        uriProvider: (Context, File) -> Uri,
+        fileCopier: (File, File) -> Unit
+    ): Uri {
+        return try {
+            uriProvider(context, file)
+        } catch (_: IllegalArgumentException) {
+            val shareDir = File(context.cacheDir, SHARE_CACHE_DIR_NAME)
+            val copyTarget = copyToShareCache(file, shareDir, fileCopier)
+            uriProvider(context, copyTarget)
+        }
+    }
+
+    /**
+     * Atomically copies [source] into [shareDir] via a `.tmp` sibling (flushed and fsynced before
+     * rename/replace) while holding [shareDirLock]. Only stale/overflow sibling copies are pruned
+     * so other active share intents stay readable.
+     */
+    @VisibleForTesting
+    internal fun copyToShareCache(
+        source: File,
+        shareDir: File,
+        fileCopier: (File, File) -> Unit = ::copyFileWithSync,
+        nowMs: Long = System.currentTimeMillis()
+    ): File =
+        synchronized(shareDirLock) {
+            if (shareDir.exists()) {
+                if (!shareDir.isDirectory) {
+                    throw IOException(
+                        "Share cache path is not a directory: ${shareDir.absolutePath}"
+                    )
+                }
+            } else if (!shareDir.mkdirs() && !shareDir.isDirectory) {
+                throw IOException(
+                    "Failed to create share cache directory: ${shareDir.absolutePath}"
+                )
+            }
+
+            val shareDirCanonical = shareDir.canonicalFile
+            val copyTarget = File(shareDir, source.name)
+            if (copyTarget.canonicalFile.parentFile != shareDirCanonical) {
+                throw IOException("Invalid share cache target name: ${source.name}")
+            }
+
+            pruneShareCacheLocked(
+                shareDir = shareDir,
+                excludeName = copyTarget.name,
+                nowMs = nowMs
+            )
+
+            val tmpTarget = File(shareDir, "${copyTarget.name}.tmp")
+            var moved = false
+            try {
+                if (tmpTarget.exists() && !tmpTarget.delete()) {
+                    throw IOException("Failed to delete stale temp file: ${tmpTarget.name}")
+                }
+                fileCopier(source, tmpTarget)
+                if (!tmpTarget.isFile) {
+                    throw IOException("Staged share copy was not created: ${tmpTarget.name}")
+                }
+                if (!moveFileAtomically(tmpTarget, copyTarget)) {
+                    throw IOException("Failed to replace cached share copy: ${copyTarget.name}")
+                }
+                moved = true
+                copyTarget
+            } finally {
+                if (!moved && tmpTarget.exists()) {
+                    if (!tmpTarget.delete() && tmpTarget.exists()) {
+                        Logger.w(TAG, "failed to delete share temp file: ${tmpTarget.name}")
+                    }
+                }
+            }
+        }
+
+    private fun pruneShareCacheLocked(shareDir: File, excludeName: String, nowMs: Long) {
+        val entries = shareDir.listFiles() ?: return
+        val activeFiles = mutableListOf<File>()
+        for (entry in entries) {
+            if (!entry.isFile || entry.name == excludeName) continue
+            val isOrphanTmp = entry.name.endsWith(".tmp")
+            val isExpired = (nowMs - entry.lastModified()) > SHARE_CACHE_MAX_AGE_MS
+            if (isOrphanTmp || isExpired) {
+                if (!entry.delete() && entry.exists()) {
+                    Logger.w(TAG, "failed to prune cached share file: ${entry.name}")
+                }
+            } else {
+                activeFiles.add(entry)
+            }
+        }
+        val overflow = activeFiles.size - (SHARE_CACHE_MAX_FILES - 1)
+        if (overflow <= 0) return
+        val oldestFirst =
+            activeFiles.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
+        for (idx in 0 until overflow) {
+            val stale = oldestFirst[idx]
+            if (!stale.delete() && stale.exists()) {
+                Logger.w(TAG, "failed to prune overflow share file: ${stale.name}")
+            }
+        }
+    }
+
+    /** Deletes all regular files inside [shareDir] under [shareDirLock]. */
+    @VisibleForTesting
+    internal fun clearShareCacheDir(shareDir: File): Int =
+        synchronized(shareDirLock) {
+            if (!shareDir.exists()) return 0
+            val files = shareDir.listFiles() ?: return 0
+            var deleted = 0
+            for (entry in files) {
+                if (!entry.isFile) continue
+                if (entry.delete()) {
+                    deleted++
+                } else if (entry.exists()) {
+                    Logger.w(TAG, "failed to delete cached share file: ${entry.name}")
+                }
+            }
+            deleted
+        }
+
+    /** Deletes the cached share copy (and any `.tmp` sibling) matching [fileName] under [shareDirLock]. */
+    @VisibleForTesting
+    internal fun deleteCachedShareCopy(shareDir: File, fileName: String): Boolean =
+        synchronized(shareDirLock) {
+            if (!shareDir.exists()) return true
+            val shareDirCanonical = shareDir.canonicalFile
+            var allCleared = true
+            for (name in listOf(fileName, "$fileName.tmp")) {
+                val target = File(shareDir, name)
+                if (target.canonicalFile.parentFile != shareDirCanonical) {
+                    Logger.w(TAG, "ignoring invalid share cache delete target: $name")
+                    allCleared = false
+                    continue
+                }
+                if (!target.exists()) continue
+                if (!target.delete() && target.exists()) {
+                    Logger.w(TAG, "failed to delete cached share copy: ${target.name}")
+                    allCleared = false
+                }
+            }
+            allCleared
+        }
+
+    private fun copyFileWithSync(src: File, dst: File) {
+        FileInputStream(src).buffered().use { input ->
+            FileOutputStream(dst).use { rawOut ->
+                input.copyTo(rawOut)
+                rawOut.flush()
+                rawOut.fd.sync()
+            }
+        }
+    }
+
+    internal fun moveFileAtomically(src: File, dst: File): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            moveFileAtomicallyApi26(src, dst)
+        } else {
+            src.renameTo(dst)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun moveFileAtomicallyApi26(src: File, dst: File): Boolean {
+        return try {
+            Files.move(
+                src.toPath(),
+                dst.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            )
+            true
+        } catch (_: AtomicMoveNotSupportedException) {
+            try {
+                Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
+            } catch (_: Exception) {
+                src.renameTo(dst)
+            }
+        } catch (_: Exception) {
+            src.renameTo(dst)
+        }
     }
 
     /**
@@ -424,7 +669,8 @@ internal class FlightRecorderEngine(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val autoEnabled: () -> Boolean = { true },
-    private val monotonicClockMs: () -> Long = clockMs
+    private val monotonicClockMs: () -> Long = clockMs,
+    private val shareCacheDirProvider: () -> File? = { null }
 ) {
     private val stateLock = Any()
     private val captureMutex = Mutex()
@@ -627,16 +873,18 @@ internal class FlightRecorderEngine(
     /** Sums the byte size of all `flightrec_*.zip` archives. */
     fun totalArchiveBytes(): Long = listArchives().sumOf { it.length() }
 
-    /** Deletes only `flightrec_*.zip` archives and returns the count successfully removed. */
+    /** Deletes only `flightrec_*.zip` archives (and any cached share copies) and returns the count removed. */
     fun clearArchives(): Int {
-        val dir = dirProvider() ?: return 0
-        if (!dir.exists()) return 0
         var deleted = 0
-        dir.listFiles { file -> isArchiveFile(file) }.orEmpty().forEach { file ->
-            if (file.delete()) {
-                deleted++
+        val dir = dirProvider()
+        if (dir != null && dir.exists()) {
+            dir.listFiles { file -> isArchiveFile(file) }.orEmpty().forEach { file ->
+                if (file.delete()) {
+                    deleted++
+                }
             }
         }
+        shareCacheDirProvider()?.let { FlightRecorder.clearShareCacheDir(it) }
         return deleted
     }
 
@@ -718,7 +966,7 @@ internal class FlightRecorderEngine(
                         hasReadLogs = hasReadLogs
                     )
 
-                    if (!moveAtomically(tmpZipFile, targetFile)) {
+                    if (!FlightRecorder.moveFileAtomically(tmpZipFile, targetFile)) {
                         return@withLock null
                     }
 
@@ -815,36 +1063,6 @@ internal class FlightRecorderEngine(
             sb.appendLine("$k=$v")
         }
         return sb.toString()
-    }
-
-    private fun moveAtomically(src: File, dst: File): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            moveAtomicallyApi26(src, dst)
-        } else {
-            src.renameTo(dst)
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.O)
-    private fun moveAtomicallyApi26(src: File, dst: File): Boolean {
-        return try {
-            Files.move(
-                src.toPath(),
-                dst.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
-            )
-            true
-        } catch (_: AtomicMoveNotSupportedException) {
-            try {
-                Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                true
-            } catch (_: Exception) {
-                src.renameTo(dst)
-            }
-        } catch (_: Exception) {
-            src.renameTo(dst)
-        }
     }
 
     /**

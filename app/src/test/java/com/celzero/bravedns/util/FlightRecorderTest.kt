@@ -47,6 +47,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -86,7 +87,8 @@ class FlightRecorderTest {
         },
         metaProvider: () -> Map<String, String> = { mapOf("test" to "true") },
         autoEnabled: () -> Boolean = { true },
-        monotonicClockMs: () -> Long = clockMs
+        monotonicClockMs: () -> Long = clockMs,
+        shareCacheDirProvider: () -> File? = { null }
     ): FlightRecorderEngine {
         return FlightRecorderEngine(
             enabled = enabled,
@@ -100,7 +102,8 @@ class FlightRecorderTest {
             scope = scope,
             ioDispatcher = dispatcher,
             autoEnabled = autoEnabled,
-            monotonicClockMs = monotonicClockMs
+            monotonicClockMs = monotonicClockMs,
+            shareCacheDirProvider = shareCacheDirProvider
         )
     }
 
@@ -418,6 +421,163 @@ class FlightRecorderTest {
         val leftovers = tempDir.listFiles { f -> f.name.endsWith(".tmp") }.orEmpty()
         assertTrue("No .tmp files should remain: ${leftovers.map { it.name }}", leftovers.isEmpty())
         assertEquals(128L * 1024L * 1024L, FlightRecorder.DEFAULT_MAX_TOTAL_BYTES)
+    }
+
+    @Test
+    fun `resolveShareableUri copies to cache share dir and prunes expired stale files on IllegalArgumentException`() {
+        val context = mockk<Context>(relaxed = true)
+        val cacheDir = File(tempDir, "cache").apply { mkdirs() }
+        every { context.cacheDir } returns cacheDir
+
+        val shareDir = File(cacheDir, FlightRecorder.SHARE_CACHE_DIR_NAME).apply { mkdirs() }
+        val expiredCopy =
+            File(shareDir, "flightrec_old.zip").apply {
+                writeText("stale")
+                setLastModified(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(25))
+            }
+
+        val sourceFile = File(tempDir, "flightrec_20261225_120000_manual.zip").apply {
+            writeText("fresh-archive-bytes")
+        }
+        val expectedUri = mockk<android.net.Uri>()
+        val requestedFiles = mutableListOf<File>()
+
+        val result =
+            FlightRecorder.resolveShareableUri(context, sourceFile) { _, target ->
+                requestedFiles.add(target)
+                if (target == sourceFile) {
+                    throw IllegalArgumentException("Failed to find configured root")
+                }
+                expectedUri
+            }
+
+        assertEquals(expectedUri, result)
+        assertEquals(2, requestedFiles.size)
+        val copiedFile = File(shareDir, sourceFile.name)
+        assertEquals(copiedFile, requestedFiles[1])
+        assertTrue(copiedFile.exists())
+        assertEquals("fresh-archive-bytes", copiedFile.readText())
+        assertFalse(expiredCopy.exists())
+    }
+
+    @Test
+    fun `resolveShareableUri preserves Archive A cached copy when sharing Archive B`() {
+        val context = mockk<Context>(relaxed = true)
+        val cacheDir = File(tempDir, "cache").apply { mkdirs() }
+        every { context.cacheDir } returns cacheDir
+        val shareDir = File(cacheDir, FlightRecorder.SHARE_CACHE_DIR_NAME)
+
+        val archiveA =
+            File(tempDir, "flightrec_20261225_120001_manual.zip").apply {
+                writeText("archive-a-bytes")
+            }
+        val archiveB =
+            File(tempDir, "flightrec_20261225_120002_manual.zip").apply {
+                writeText("archive-b-bytes")
+            }
+        val uriA = mockk<android.net.Uri>()
+        val uriB = mockk<android.net.Uri>()
+
+        val resA =
+            FlightRecorder.resolveShareableUri(context, archiveA) { _, target ->
+                if (target == archiveA) throw IllegalArgumentException("unconfigured root")
+                uriA
+            }
+        val resB =
+            FlightRecorder.resolveShareableUri(context, archiveB) { _, target ->
+                if (target == archiveB) throw IllegalArgumentException("unconfigured root")
+                uriB
+            }
+
+        assertEquals(uriA, resA)
+        assertEquals(uriB, resB)
+        val copyA = File(shareDir, archiveA.name)
+        val copyB = File(shareDir, archiveB.name)
+        assertTrue("Archive A share copy must remain live", copyA.exists())
+        assertTrue("Archive B share copy must exist", copyB.exists())
+        assertEquals("archive-a-bytes", copyA.readText())
+        assertEquals("archive-b-bytes", copyB.readText())
+    }
+
+    @Test
+    fun `clearArchives and deleteArchiveAndShareCopy purge cached share copies`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val cacheDir = File(tempDir, "cache").apply { mkdirs() }
+        val shareDir = File(cacheDir, FlightRecorder.SHARE_CACHE_DIR_NAME).apply { mkdirs() }
+
+        val archive1 =
+            File(tempDir, "flightrec_20261225_130001_manual.zip").apply { writeText("one") }
+        val archive2 =
+            File(tempDir, "flightrec_20261225_130002_manual.zip").apply { writeText("two") }
+        val cached1 = File(shareDir, archive1.name).apply { writeText("one") }
+        val cached1Tmp = File(shareDir, "${archive1.name}.tmp").apply { writeText("tmp") }
+        val cached2 = File(shareDir, archive2.name).apply { writeText("two") }
+
+        assertTrue(FlightRecorder.deleteArchiveAndShareCopy(archive1, shareDir))
+        assertFalse(archive1.exists())
+        assertFalse("Matching share copy must be purged", cached1.exists())
+        assertFalse("Matching share .tmp must be purged", cached1Tmp.exists())
+        assertTrue("Sibling archive must remain", archive2.exists())
+        assertTrue("Sibling share copy must remain", cached2.exists())
+
+        val engine =
+            newEngine(
+                scope = this,
+                dispatcher = dispatcher,
+                clockMs = { 1_700_000_000_000L },
+                shareCacheDirProvider = { shareDir }
+            )
+        val deleted = engine.clearArchives()
+        assertEquals(1, deleted)
+        assertFalse(archive2.exists())
+        assertFalse("clearArchives must purge share cache", cached2.exists())
+    }
+
+    @Test
+    fun `copyToShareCache cleans tmp and preserves previous target when copy fails`() {
+        val cacheDir = File(tempDir, "cache").apply { mkdirs() }
+        val shareDir = File(cacheDir, FlightRecorder.SHARE_CACHE_DIR_NAME).apply { mkdirs() }
+
+        val source =
+            File(tempDir, "flightrec_20261225_140001_manual.zip").apply {
+                writeText("new-content")
+            }
+        val existingTarget = File(shareDir, source.name).apply { writeText("old-good-content") }
+
+        var failed = false
+        try {
+            FlightRecorder.copyToShareCache(
+                source = source,
+                shareDir = shareDir,
+                fileCopier = { _, dst ->
+                    dst.writeText("partial-")
+                    throw IOException("disk full")
+                }
+            )
+        } catch (_: IOException) {
+            failed = true
+        }
+
+        assertTrue("Expected IOException to propagate", failed)
+        assertTrue("Previous valid target must remain intact", existingTarget.exists())
+        assertEquals("old-good-content", existingTarget.readText())
+        val tmpLeftovers = shareDir.listFiles { f -> f.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("No .tmp files should remain: ${tmpLeftovers.map { it.name }}", tmpLeftovers.isEmpty())
+    }
+
+    @Test
+    fun `copyToShareCache throws IOException when shareDir path is a regular file`() {
+        val blockingFile = File(tempDir, "not_a_dir").apply { writeText("block") }
+        val source =
+            File(tempDir, "flightrec_20261225_140002_manual.zip").apply { writeText("bytes") }
+
+        var threw = false
+        try {
+            FlightRecorder.copyToShareCache(source = source, shareDir = blockingFile)
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue("Expected IOException when shareDir is not a directory", threw)
     }
 
     @Test

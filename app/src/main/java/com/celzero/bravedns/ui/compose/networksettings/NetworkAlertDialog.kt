@@ -48,6 +48,7 @@ class NetworkAlertDialogBuilder(private val context: Context, private val theme:
     private var maxHeightFraction: Float? = null
     private var icon: Int? = null
     private var rows: List<CharSequence> = emptyList()
+    private var rowAction: ((DialogInterface, Int) -> Unit)? = null
     private var choices: Triple<Array<String>, Int, (DialogInterface, Int) -> Unit>? = null
     private var positive: Pair<CharSequence, (DialogInterface, Int) -> Unit>? = null
     private var negative: Pair<CharSequence, (DialogInterface, Int) -> Unit>? = null
@@ -71,7 +72,10 @@ class NetworkAlertDialogBuilder(private val context: Context, private val theme:
     fun setNegativeButton(value: Int, action: ((DialogInterface, Int) -> Unit)?) = setNegativeButton(context.getString(value), action)
     fun setNeutralButton(value: CharSequence, action: (DialogInterface, Int) -> Unit) = apply { neutral = value to action }
     fun setNeutralButton(value: Int, action: (DialogInterface, Int) -> Unit) = setNeutralButton(context.getString(value), action)
-    fun setItems(value: Array<String>, unused: Nothing?) = apply { rows = value.toList() }
+    fun setItems(value: Array<String>, action: ((DialogInterface, Int) -> Unit)?) = apply {
+        rows = value.toList()
+        rowAction = action
+    }
     fun setSingleChoiceItems(value: Array<String>, selected: Int, action: (DialogInterface, Int) -> Unit) = apply { choices = Triple(value, selected, action) }
     fun create(): NetworkNativeDialog {
         val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().first()
@@ -114,7 +118,19 @@ class NetworkAlertDialogBuilder(private val context: Context, private val theme:
                     if (title.isNotEmpty()) Text(networkAnnotatedText(title), style = MaterialTheme.typography.headlineSmall)
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (message.isNotEmpty()) Text(networkAnnotatedText(message))
-                        rows.forEach { Text(networkAnnotatedText(it)) }
+                        rows.forEachIndexed { index, row ->
+                            val action = rowAction
+                            if (action != null) {
+                                Text(
+                                    networkAnnotatedText(row),
+                                    Modifier.fillMaxWidth()
+                                        .clickable { dispatchButton(action, index) }
+                                        .padding(vertical = 8.dp)
+                                )
+                            } else {
+                                Text(networkAnnotatedText(row))
+                            }
+                        }
                         choices?.let { (labels, selected, action) ->
                             labels.forEachIndexed { index, label ->
                                 Row(Modifier.fillMaxWidth().selectable(selected = index == selectedChoice, role = Role.RadioButton, onClick = { dispatchChoice(action, index) }), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
