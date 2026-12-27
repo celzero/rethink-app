@@ -1145,4 +1145,11 @@
     <string name="import_rules_guide_ip" translatable="true">• Platte tekst bestand: één IP, CIDR-bereik, jokerteken of IP:poort per regel\n• Voorbeelden: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, [::1]:8080\n• Opmerkingen (# of ;) en witregels worden overgeslagen\n• Bestaande unversele regels worden geüpdatet bij de geselecteerde bewerking\n• Tot wel %1$s universele IP-regel toegestaan</string>
     <string name="sponsor_continue" translatable="true">Doorgaan</string>
     <string name="import_rules_preview_summary" translatable="true">Geldig: %1$s (Nieuw: %2$s, Bestaand: %3$s)\nKopiën: %4$s · Ongeldig (overgeslagen): %5$s</string>
+    <string name="smart_dns" translatable="true">Slimme DNS</string>
+    <string name="processing_dialog_desc" translatable="true">Wacht alsjeblieft terwijl we uw verzoek verwerken.</string>
+    <string name="wg_mobile_only_hop_err" translatable="true">Mobile-only modus is niet gesteund voor Relay</string>
+    <string name="vpn_policy_auto_desc" translatable="true">Reageert op belangrijk netwerk en verbinding verandert.</string>
+    <string name="vpn_policy_sensitive_desc" translatable="true">Reageert op alle netwerk en verbinding verandert.</string>
+    <string name="vpn_policy_relaxed_desc" translatable="true">Reageert op interessante verbindingsveranderingen.</string>
+    <string name="vpn_policy_title" translatable="true">Verbinding verandert beleid</string>
 </resources>
