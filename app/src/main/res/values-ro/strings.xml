@@ -1409,7 +1409,6 @@
     <string name="proxy_route_all_apps_title" translatable="true">Direcționează toate aplicațiile</string>
     <string name="proxy_route_all_apps_desc" translatable="true">Redirecționează conexiunile tuturor aplicațiilor prin acest proxy.</string>
     <string name="proxy_list_subtitle_single_active" translatable="true">Un singur profil din această listă poate fi activ la un moment dat</string>
-    <string name="proxy_list_empty_title" translatable="true"></string>
     <string name="proxy_list_empty_desc" translatable="true">Adaugă un endpoint proxy pentru direcționarea aplicațiilor selectate sau a întregului trafic.</string>
     <string name="proxy_list_add_btn" translatable="true">Adaugă proxy</string>
     <string name="proxy_list_switched_toast" translatable="true">Comutat la %1$s</string>
