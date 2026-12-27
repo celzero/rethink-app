@@ -318,10 +318,10 @@
     <string name="firewall_rule_device_lock">Apparaat vergrendeld</string>
     <string name="other_dns_list_tab2">Dnscrypt</string>
     <string name="other_dns_list_tab3">Dns Proxy</string>
-    <string name="firewall_rule_no_rule">Geen regel</string>
+    <string name="firewall_rule_no_rule">Geen Regel</string>
     <string name="hs_btm_sheet_lock_down">Kan niet van modus veranderen wanneer VPN in <i>lockdown</i> is. Tik hier om &lt;u&gt;edit VPN settings&lt;/u&gt;.</string>
     <string name="firewall_rule_block_univ_ip">IP / Poort (Universeel)</string>
-    <string name="firewall_rule_block_app">App geblokkeerd</string>
+    <string name="firewall_rule_block_app">App Geblokkeerd</string>
     <string name="firewall_rule_block_udp_ntp">UDP geblokkeerd</string>
     <string name="firewall_rule_block_ip">IP / Poort (App)</string>
     <string name="firewall_rule_no_rule_desc">Geen firewall regels kwamen overeen met deze verbinding.</string>
@@ -530,7 +530,7 @@
     <string name="build__flavor_fdroid" translatable="true">fdroid</string>
     <string name="cd_dialog_error_invalid_domain" translatable="true">Ongeldige URL of domeinnaam</string>
     <string name="cd_toast_edit" translatable="true">Bewerkt</string>
-    <string name="cd_no_rule_txt" translatable="true">Geen regel</string>
+    <string name="cd_no_rule_txt" translatable="true">Geen Regel</string>
     <string name="ci_dialog_edittext_hint" translatable="true">IP-adres, subnet of poort</string>
     <string name="hybrid_mode_with_proxy_notification_title" translatable="true">Beschermd! Verbonden met DNS + Firewall + Proxy.</string>
     <string name="dot_custom_url_remove_dialog_title" translatable="true">Verwijder DoT-eindpunt?</string>
@@ -1273,4 +1273,18 @@
     <string name="lbl_always" translatable="true">Altijd</string>
     <string name="about_terms_of_service" translatable="true">Voorwaarden van de Dienst</string>
     <string name="title_database_dump" translatable="true">Database</string>
+    <string name="bsac_universal_rule_hint" translatable="true">Een universele regel bestaat voor dit domein of deze IP.</string>
+    <string name="bsdl_open_domain_connections" translatable="true">Open domeinverbindingen</string>
+    <string name="bsdl_open_app_info" translatable="true">Open appinfo</string>
+    <string name="bsdl_meta_app" translatable="true">App</string>
+    <string name="bsdl_meta_response" translatable="true">Antwoord</string>
+    <string name="bsdl_meta_alias" translatable="true">Alias</string>
+    <string name="bsdl_meta_region" translatable="true">Regio</string>
+    <string name="bsdl_rule_scope_app_title" translatable="true">Voor deze app</string>
+    <string name="bsdl_rule_scope_app_title_fmt" translatable="true">Voor %1$s</string>
+    <string name="bsdl_rule_scope_global_title" translatable="true">Voor alle apps</string>
+    <string name="bsdl_rule_status_none" translatable="true">Geen regel</string>
+    <string name="bsdl_rule_status_blocked" translatable="true">Geblokkeerd</string>
+    <string name="bsdl_rule_status_trusted" translatable="true">Vertrouwd</string>
+    <string name="notif_download_progress_content" translatable="true">Download onderweg… %1$d%%</string>
 </resources>
