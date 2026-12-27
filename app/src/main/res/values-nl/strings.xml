@@ -1272,4 +1272,5 @@
     <string name="ac_split_tcp" translatable="true">TCP</string>
     <string name="lbl_always" translatable="true">Altijd</string>
     <string name="about_terms_of_service" translatable="true">Voorwaarden van de Dienst</string>
+    <string name="title_database_dump" translatable="true">Database</string>
 </resources>
