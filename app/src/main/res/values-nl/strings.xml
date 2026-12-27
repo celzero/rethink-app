@@ -909,7 +909,7 @@
     <string name="wireguard_desc" translatable="true">Versleutel uw internetverkeer met WireGuard. Kies verschillende routes voor verschillende apps.</string>
     <string name="firewall_title" translatable="true">Bescherm uw Android met Firewall</string>
     <string name="build__flavor_play_store" translatable="true">spelen</string>
-    <string name="bsdl_blocked_desc" translatable="true">Geblokkeerd door %2$s: %1$s</string>
+    <string name="bsdl_blocked_desc" translatable="true">%1$s geblokkeerd door %2$s</string>
     <string name="network_dns" translatable="true">Systeem DNS</string>
     <string name="notif_download_content_title" translatable="true">Download Blokkeerlijst Op dit apparaat</string>
     <string name="notif_download_content_text" translatable="true">Download in uitvoering…</string>
@@ -947,7 +947,7 @@
     <string name="dc_local_block_enabled" translatable="true">Ingeschakeld</string>
     <string name="dc_setting_dns_cache_heading" translatable="true">DNS booster</string>
     <string name="dc_setting_dns_cache_desc" translatable="true">Samenvoegen van verzoeken, cache van antwoorden, veerkrachtige foutafhandeling.</string>
-    <string name="dc_refresh_toast" translatable="true">verversing voltooid</string>
+    <string name="dc_refresh_toast" translatable="true">Verversen voltooid</string>
     <string name="lbbs_enabled" translatable="true">Ingeschakeld</string>
     <string name="lbbs_configure" translatable="true">Configureren</string>
     <string name="lbbs_copy" translatable="true">Kopiëren als RDNS+ URL</string>
@@ -1143,4 +1143,6 @@
     <string name="pcap_files_desc" translatable="true">Packet capture blijft voor maximaal 3 uur actief waarna het wordt gestopt en terugschakelt naar uit.</string>
     <string name="import_rules_guide_domain" translatable="true">• Platte tekst bestand: één domein, jokerteken of URL per regel (of hostbestanden regels zoals 0.0.0.0 voorbeeld.nl)\n• Opmerkingen (# of !) en localhost items worden genegeerd\n• Bestaande universele regels worden geüpdatet bij de geselecteerde bewerking\n• Tot wel %1$s unversele domeinregel is toegestaan</string>
     <string name="import_rules_guide_ip" translatable="true">• Platte tekst bestand: één IP, CIDR-bereik, jokerteken of IP:poort per regel\n• Voorbeelden: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, [::1]:8080\n• Opmerkingen (# of ;) en witregels worden overgeslagen\n• Bestaande unversele regels worden geüpdatet bij de geselecteerde bewerking\n• Tot wel %1$s universele IP-regel toegestaan</string>
+    <string name="sponsor_continue" translatable="true">Doorgaan</string>
+    <string name="import_rules_preview_summary" translatable="true">Geldig: %1$s (Nieuw: %2$s, Bestaand: %3$s)\nKopiën: %4$s · Ongeldig (overgeslagen): %5$s</string>
 </resources>
