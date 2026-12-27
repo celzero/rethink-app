@@ -1265,4 +1265,11 @@
     <string name="ci_dialog_error_invalid_cidr" translatable="true">Geen geldig CIDR. IP-bereiken (bvb. 1.1.1.1-55) en niet-overeenstemmende jokertekens worden niet ondersteund. Gebruik CIDR-notatie zoals 1.1.1.0/24.</string>
     <string name="ada_insights_uploaded" description="Label for the total upload volume of a single app in the app info insights view." translatable="true">Geüpload</string>
     <string name="ada_insights_downloaded" description="Label for the total download volume of a single app in the app info insights view." translatable="true">Gedownload</string>
+    <string name="close_all" translatable="true">Alles Sluiten</string>
+    <string name="processing_dialog_title" translatable="true">Bezig met verwerken</string>
+    <string name="vpn_policy_relaxed" translatable="true">Ontspannen</string>
+    <string name="copied_clipboard" translatable="true">Gekopieerd</string>
+    <string name="ac_split_tcp" translatable="true">TCP</string>
+    <string name="lbl_always" translatable="true">Altijd</string>
+    <string name="about_terms_of_service" translatable="true">Voorwaarden van de Dienst</string>
 </resources>
