@@ -1593,4 +1593,15 @@
     <string name="welcome_perm_local_net_desc" translatable="true">路由本地网络流量和连接 LAN 设备所必需</string>
     <string name="notif_dns_mode_lockdown_error" translatable="true">VPN 锁定启用时无法切换到仅 DNS 模式。</string>
     <string name="notif_dns_mode_proxy_error" translatable="true">代理活跃时无法切换到仅 DNS 模式。</string>
+    <string name="dns_settings_refresh_action" translatable="true">刷新 DNS</string>
+    <string name="dns_settings_system_info_action" translatable="true">网络 DNS 信息</string>
+    <string name="compose_rule_edit" translatable="true">编辑规则</string>
+    <string name="compose_rule_details" translatable="true">规则详情</string>
+    <string name="compose_rule_select" translatable="true">选择 %1$s</string>
+    <string name="wg_compose_generate_key" translatable="true">生成密钥对</string>
+    <string name="wg_compose_refresh" translatable="true">刷新</string>
+    <string name="wg_compose_choose_country" translatable="true">选择国家/地区</string>
+    <string name="compose_field_invalid_input" translatable="true">输入无效</string>
+    <string name="statistics_expanded" translatable="true">已展开</string>
+    <string name="statistics_collapsed" translatable="true">已收起</string>
 </resources>
