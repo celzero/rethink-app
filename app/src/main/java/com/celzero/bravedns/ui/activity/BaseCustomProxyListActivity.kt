@@ -51,16 +51,15 @@ import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.restoreFrost
-import dev.androidbroadcast.vbpd.viewBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
-abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_custom_proxy_list) {
+abstract class BaseCustomProxyListActivity : BaseActivity() {
 
-    private val b by viewBinding(ActivityCustomProxyListBinding::bind)
+    private lateinit var b: ActivityCustomProxyListBinding
     private val persistentState by inject<PersistentState>()
     private val appConfig by inject<AppConfig>()
     private val eventLogger by inject<EventLogger>()
@@ -86,6 +85,8 @@ abstract class BaseCustomProxyListActivity : BaseActivity(R.layout.activity_cust
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
+        b = ActivityCustomProxyListBinding.inflate(layoutInflater)
+        setContentView(b.root)
 
         handleFrostEffectIfNeeded(persistentState.theme)
         applyEdgeToEdgeInsets()

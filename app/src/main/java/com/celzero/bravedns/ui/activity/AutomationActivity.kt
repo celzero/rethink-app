@@ -49,7 +49,6 @@ import com.celzero.bravedns.util.Utilities.isAtleastQ
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.bravedns.util.restoreFrost
 import com.google.android.material.button.MaterialButton
-import dev.androidbroadcast.vbpd.viewBinding
 import org.koin.android.ext.android.inject
 import java.util.Locale
 
@@ -59,9 +58,9 @@ import java.util.Locale
  *  2. VPN, WireGuard, and DNS automation controls
  *  3. Interactive intent reference with one-tap copyable actions
  */
-class AutomationActivity : BaseActivity(R.layout.activity_automation) {
+class AutomationActivity : BaseActivity() {
 
-    private val b by viewBinding(ActivityAutomationBinding::bind)
+    private lateinit var b: ActivityAutomationBinding
     private val persistentState by inject<PersistentState>()
     private val eventLogger by inject<EventLogger>()
 
@@ -73,6 +72,8 @@ class AutomationActivity : BaseActivity(R.layout.activity_automation) {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
+        b = ActivityAutomationBinding.inflate(layoutInflater)
+        setContentView(b.root)
 
         handleFrostEffectIfNeeded(persistentState.theme)
         applyEdgeToEdgeInsets()
