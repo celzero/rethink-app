@@ -21,7 +21,7 @@
     <string name="lbl_mtu" translatable="true">MTU</string>
     <string name="lbl_auto" translatable="true">(automat)</string>
     <string name="lbl_include" translatable="true">Include</string>
-    <string name="lbl_select_all" translatable="true">Selectează tot</string>
+    <string name="lbl_select_all" translatable="true">selectează tot</string>
     <string name="lbl_active" translatable="true">Activ</string>
     <string name="lbl_inactive" translatable="true">Inactiv</string>
     <string name="lbl_socks5" translatable="true">SOCKS5</string>
@@ -1392,7 +1392,24 @@
     <string name="socks5_revert" translatable="true">Undo</string>
     <string name="socks5_discard_title" translatable="true">Renunți la schimbările nesalvate?</string>
     <string name="socks5_all_apps_label" translatable="true">Toate aplicațiile</string>
-    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 direcționează toate aplicațiile. Mai întâi comută SOCKS5 la Avansat.</string>
+    <string name="wireguard_socks5_all_apps_conflict" translatable="true">SOCKS5 direcționează toate aplicațiile. Mai întâi oprește SOCKS5 sau dezactivează \"Direcționează toate aplicațiile\".</string>
     <string name="socks5_uptime" translatable="true">%1$s · up %2$s</string>
-    <string name="socks5_lockdown_loopback" translatable="true">Întotdeauna activ când blocarea conexiunilor fără VPN este activă: Android blochează aplicațiile din afara VPN, așa că traficul aplicației de redirecționare trece prin Rethink. <u>Vezi setările VPN</u>.</string>
+    <string name="socks5_lockdown_loopback" translatable="true">Întotdeauna activat când \"Blochează conexiunile fără VPN\" este activă, pentru că Android blochează aplicațiile excluse din VPN. <u>Vezi setările VPN</u>.</string>
+    <string name="import_rules_guide_domain" translatable="true">• Fișier text simplu: un domeniu, wildcard sau caracter pe linie (sau fișier host precum 0.0.0.0 example.com)\n• Comentarii (# sau !) lși intrările localhost sunt ignorate\n• Regulile universale existente sunt actualizate conform acțiunii selectate\n• Sunt permise până la %1$s reguli universale pe domeniu</string>
+    <string name="import_rules_guide_ip" translatable="true">• Fișier text simplu: un IP, interval CIDR, wildcard sau IP:port pe linie\n• Example: 1.1.1.1, 10.0.0.0/8, 192.168.1.*, [::1]:8080\n• Comentariile (# or ;) și liniile goale sunt ignorate\n• Regulile universale existente sunt actualizate conform acțiunii selectate\n• Sunt permise până la %1$s reguli universale</string>
+    <string name="import_rules_preview_summary" translatable="true">Valide: %1$s (Noi: %2$s, Existente: %3$s)\nDuplicate: %4$s · Invalide (ignorate): %5$s</string>
+    <string name="import_rules_summary" translatable="true">Adăugate: %1$s\nActualizate: %2$s\nNeschimbate: %3$s\nInvalide (ignorate): %4$s</string>
+    <string name="import_rules_limit_exceeded" translatable="true">Limita de %1$s reguli universale este depășită (actuale: %2$s, noi: %3$s).</string>
+    <string name="import_rules_err_file" translatable="true">Textul cu reguli din fișierul selectat nu poate fi citit.</string>
+    <string name="import_rules_err_file_too_large" translatable="true">Acest fișier este prea mare pentru a fi importat (până la %1$s reguli universale permise).</string>
+    <string name="import_rules_err_no_valid_rules" translatable="true">Nu s-au găsit reguli valide în acest fișier (%1$s ignorate).</string>
+    <string name="import_rules_non_ascii_notice" translatable="true">Domenii internaționale: %1$s convertite, %2$s ignorate</string>
+    <string name="proxy_forwarder_desc" translatable="true">Aplicația care rulează serverul proxy pe acest dispozitiv. Propriul ei trafic nu e trimis niciodată prin acest proxy.</string>
+    <string name="proxy_saved_toast" translatable="true">Setări proxy salvate</string>
+    <string name="proxy_route_all_apps_title" translatable="true">Direcționează toate aplicațiile</string>
+    <string name="proxy_route_all_apps_desc" translatable="true">Redirecționează conexiunile tuturor aplicațiilor prin acest proxy.</string>
+    <string name="proxy_list_subtitle_single_active" translatable="true">Un singur profil din această listă poate fi activ la un moment dat</string>
+    <string name="proxy_list_empty_desc" translatable="true">Adaugă un endpoint proxy pentru direcționarea aplicațiilor selectate sau a întregului trafic.</string>
+    <string name="proxy_list_add_btn" translatable="true">Adaugă proxy</string>
+    <string name="proxy_list_switched_toast" translatable="true">Comutat la %1$s</string>
 </resources>

@@ -1555,4 +1555,53 @@
     <string name="brbs_err_backup_zip_failed" translatable="true">无法打包备份归档文件。</string>
     <string name="brbs_err_backup_write_failed" translatable="true">无法将备份文件写入所选位置。</string>
     <string name="brbs_err_storage_full" translatable="true">可用存储空间不足，无法完成操作。</string>
+    <string name="import_rules_guide_domain" translatable="true">•纯文本文件：每行一个域名、通配符或 URL（或 host-file 行，如 0.0.0.0 example.com）\n• 忽略注释 (# or !) 和 localhost 条目\n• 现有全局规则更新至所选操作\n• 最多允许 %1$s 条全局域名规则</string>
+    <string name="import_rules_guide_ip" translatable="true">• 纯文本文件： 每行 1 个 IP、CIDR 区间、通配符或 IP:port\n•示例： 1.1.1.1, 10.0.0.0/8, 192.168.1.*, [::1]:8080\n•忽略注释行 (# or ;) 或空白行\n•现有全局规则更新至所选操作\n• 最多允许 %1$s 条全局 IP 规则</string>
+    <string name="import_rules_preview_summary" translatable="true">有效： %1$s (新增： %2$s，现有：%3$s)\n重复：%4$s · 无效 (已跳过)： %5$s</string>
+    <string name="import_rules_summary" translatable="true">新增： %1$s\n更新： %2$s\n未更改：%3$s\n无效 (已跳过)： %4$s</string>
+    <string name="import_rules_limit_exceeded" translatable="true">已超出 %1$s 条全局规则的限制（当前：%2$s，新增：%3$s）。</string>
+    <string name="tasker_dns_automation_title" translatable="true">DNS 自动化</string>
+    <string name="tasker_dns_automation_desc" translatable="true">允许信任的应用切换 DNS 解析器或更新 DNS 设置。</string>
+    <string name="notif_channel_desc_dns_automation" translatable="true">外部自动化应用无法更新 DNS 时示警</string>
+    <plurals name="dns_automation_notif_summary">
+        <item quantity="one">Couldn\'t update DNS (%1$d issue)</item>
+        <item quantity="other">无法更新 DNS (%1$d 个问题)</item>
+    </plurals>
+    <string name="dns_automation_endpoint_not_found" translatable="true">未找到 DNS 服务器。</string>
+    <string name="dns_automation_setting_conflict" translatable="true">当前 DNS 或代理设置下无法进行更改。</string>
+    <string name="dns_automation_warning_desc_active" translatable="true">外部应用可自动切换 DNS 解析器和设置，使手动更改无效。</string>
+    <string name="dns_automation_warning_desc_no_apps" translatable="true">已启用，但还没设置允许的应用。外部 DNS 触发器将被忽略。</string>
+    <plurals name="automation_status_apps_allowed">
+        <item quantity="one">%1$d app allowed</item>
+        <item quantity="other">已允许 %1$d 个应用</item>
+    </plurals>
+    <string name="automation_sender_note" translatable="true">Android 14+ 自动验证发送应用；旧版系统需要额外的 “sender”。</string>
+    <string name="assist_blocked_title" translatable="true">最近拦截</string>
+    <string name="assist_blocked_domains_empty" translatable="true">无已拦截域名</string>
+    <string name="assist_trust_domain_universal_btn" translatable="true">信任（全部）</string>
+    <string name="assist_domain_universal_scope" translatable="true">全局规则</string>
+    <string name="assist_domain_trusted_app_toast" translatable="true">%2$s 已信任 %1$s</string>
+    <string name="assist_domain_trusted_universal_toast" translatable="true">所有应用均已信任 %1$s</string>
+    <string name="assist_search_domains_hint" translatable="true">筛选域名或应用</string>
+    <string name="assist_show_more_count" translatable="true">显示另外 %d 个</string>
+    <string name="assist_show_less" translatable="true">显示较少</string>
+    <string name="assist_rules_active_count" translatable="true">%d 条生效中</string>
+    <string name="assist_domain_trust_undone_toast" translatable="true">删除了对 %1$s 的信任</string>
+    <string name="tour_step_rpn_desc" translatable="true">用 RPN 超越常规 VPN。串联不同地区、中继服务器和私人网络打造自己更私密、更灵活、更具操控性的上网路径。</string>
+    <string name="rpn_remote_service_info_body" translatable="true">和同一个本地网络上的其他设备分享活跃的 RPN 位置\n\n代理类型\n• SOCKS5: 适用多数应用和浏览器 (TCP 和 UDP).\n• HTTP: 适用 web 浏览器和只支持 HTTP/HTTPS 代理的应用.\n\n要求\n• Rethink VPN 和 RPN 必须保持开启.\n• 两台设备必须在相同网络中，路由器允许本地设备连接.\n• 如网络连接断开，分享会自动停止.\n\n如何连接\n1. 选择要分享的位置 (默认选择“自动”). 可选择设置用户名/密码或自定义的端口.\n2. 启动服务.\n3. 在其他设备的代理设置中输入所显示的代理地址.</string>
+    <string name="welcome_grant_and_start" translatable="true">授予并启动</string>
+    <string name="welcome_perm_local_net_desc" translatable="true">路由本地网络流量和连接 LAN 设备所必需</string>
+    <string name="notif_dns_mode_lockdown_error" translatable="true">VPN 锁定启用时无法切换到仅 DNS 模式。</string>
+    <string name="notif_dns_mode_proxy_error" translatable="true">代理活跃时无法切换到仅 DNS 模式。</string>
+    <string name="dns_settings_refresh_action" translatable="true">刷新 DNS</string>
+    <string name="dns_settings_system_info_action" translatable="true">网络 DNS 信息</string>
+    <string name="compose_rule_edit" translatable="true">编辑规则</string>
+    <string name="compose_rule_details" translatable="true">规则详情</string>
+    <string name="compose_rule_select" translatable="true">选择 %1$s</string>
+    <string name="wg_compose_generate_key" translatable="true">生成密钥对</string>
+    <string name="wg_compose_refresh" translatable="true">刷新</string>
+    <string name="wg_compose_choose_country" translatable="true">选择国家/地区</string>
+    <string name="compose_field_invalid_input" translatable="true">输入无效</string>
+    <string name="statistics_expanded" translatable="true">已展开</string>
+    <string name="statistics_collapsed" translatable="true">已收起</string>
 </resources>

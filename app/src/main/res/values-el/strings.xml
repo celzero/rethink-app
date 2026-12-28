@@ -171,12 +171,12 @@
     <string name="log_activity_interval_empty" translatable="true">Δεν καταγράφηκε δραστηριότητα κατά τη διάρκεια αυτής της περιόδου</string>
     <string name="logs_card_grid_desc" translatable="true">Πλέγμα δραστηριότητας· πατήστε για να δείτε λεπτομέρειες</string>
     <string name="lbl_enable" translatable="true">Ενεργοποίηση</string>
-    <string name="lbl_wildcard" translatable="true">Μπαλαντέρ</string>
+    <string name="lbl_wildcard" translatable="true">Ρυθμίσεις VPN</string>
     <string name="restore_defaults_dialog_title" translatable="true">Επαναφορά προεπιλεγμένων ρυθμίσεων;</string>
     <string name="restore_defaults_dialog_message" translatable="true">Όλες οι ρυθμίσεις σε αυτήν την οθόνη θα επανέλθουν στις προεπιλεγμένες τιμές τους. Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.</string>
     <string name="restore_defaults_success_toast" translatable="true">Οι ρυθμίσεις επανήλθαν στις προεπιλεγμένες τιμές</string>
     <string name="lbl_qr_code" translatable="true">QR Code</string>
-    <string name="lbl_wireguard" translatable="true">μπαλαντέρ</string>
+    <string name="lbl_wireguard" translatable="true">WireGuard</string>
     <string name="lbl_app_rules" translatable="true">Κανόνες εφαρμογής</string>
     <string name="lbl_notes" translatable="true">Σημειώσεις</string>
     <string name="hint_notes" translatable="true">Προσθήκη σημειώσεις σχετικά με αυτή την εφαρμογή</string>
