@@ -40,8 +40,12 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -116,8 +120,91 @@ class BugReportCollectorTest {
             }
         }
 
-    private fun isPidAlive(pid: Long): Boolean =
-        ProcessBuilder("kill", "-0", pid.toString()).start().waitFor() == 0
+    private class FakeProcess(
+        private val exitCode: Int = 0,
+        private val initialOutput: ByteArray = ByteArray(0),
+        private val sourceFile: File? = null,
+        private val outputFile: File? = null,
+        private val blockUntilDestroyed: Boolean = false,
+        private val sleepMs: Long = 0L,
+        private val onStart: (() -> Unit)? = null,
+    ) : Process() {
+        private val destroyedLatch = CountDownLatch(1)
+        @Volatile
+        var alive: Boolean = true
+            private set
+        @Volatile
+        var destroyed: Boolean = false
+            private set
+        private val closedOutput = ByteArrayOutputStream()
+        private val emptyInput = ByteArrayInputStream(ByteArray(0))
+
+        init {
+            if (outputFile != null) {
+                if (initialOutput.isNotEmpty()) {
+                    outputFile.appendBytes(initialOutput)
+                }
+                if (sourceFile != null) {
+                    sourceFile.inputStream().use { input ->
+                        outputFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            onStart?.invoke()
+            if (!blockUntilDestroyed && sleepMs <= 0L) {
+                alive = false
+                destroyedLatch.countDown()
+            }
+        }
+
+        override fun getOutputStream(): OutputStream = closedOutput
+
+        override fun getInputStream(): InputStream = emptyInput
+
+        override fun getErrorStream(): InputStream = emptyInput
+
+        override fun isAlive(): Boolean = alive
+
+        override fun waitFor(): Int {
+            if (!alive) return exitCode
+            if (blockUntilDestroyed) {
+                destroyedLatch.await()
+            } else if (sleepMs > 0L && !destroyedLatch.await(sleepMs, TimeUnit.MILLISECONDS)) {
+                alive = false
+            }
+            return exitCode
+        }
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            if (!alive) return true
+            if (blockUntilDestroyed) {
+                return destroyedLatch.await(timeout, unit)
+            }
+            val timeoutNs = unit.toNanos(timeout)
+            val sleepNs = TimeUnit.MILLISECONDS.toNanos(sleepMs)
+            val waitNs = minOf(timeoutNs, sleepNs)
+            if (destroyedLatch.await(waitNs, TimeUnit.NANOSECONDS)) return true
+            if (sleepNs > timeoutNs) return false
+            alive = false
+            return true
+        }
+
+        override fun exitValue(): Int {
+            if (alive) throw IllegalThreadStateException("process has not exited")
+            return exitCode
+        }
+
+        override fun destroy() {
+            destroyed = true
+            alive = false
+            destroyedLatch.countDown()
+        }
+
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
+    }
 
     private fun mockExitInfo(
         timestamp: Long,
@@ -190,7 +277,12 @@ class BugReportCollectorTest {
             val worker =
                 TestListenableWorkerBuilder<BugReportCollector>(contextWithActivityManager(am))
                     .build()
-            worker.logcatCommand = listOf("sh", "-c", "printf 'logcat-sample-line\\n'")
+            worker.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(
+                    initialOutput = "logcat-sample-line\n".toByteArray(),
+                    outputFile = outputFile,
+                )
+            }
 
             val result = worker.doWork()
             assertEquals(ListenableWorker.Result.success(), result)
@@ -219,22 +311,22 @@ class BugReportCollectorTest {
     @Test
     fun `doWork bounds hung logcat process with timeout preserves partial output and still zips`() =
         runBlocking {
-            val pidFile = File(appContext.cacheDir, "hung_logcat.pid")
-            pidFile.delete()
-
             val am = mockk<ActivityManager>()
             every { am.getHistoricalProcessExitReasons(null, 0, 0) } returns
                 listOf(mockExitInfo(timestamp = 4200L, description = "after-timeout-exit"))
 
+            lateinit var fakeProc: FakeProcess
             val worker =
                 TestListenableWorkerBuilder<BugReportCollector>(contextWithActivityManager(am))
                     .build()
-            worker.logcatCommand =
-                listOf(
-                    "sh",
-                    "-c",
-                    "echo \$\$ > '${pidFile.absolutePath}'; printf 'partial-before-hang\\n'; exec sleep 60",
-                )
+            worker.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(
+                        initialOutput = "partial-before-hang\n".toByteArray(),
+                        outputFile = outputFile,
+                        blockUntilDestroyed = true,
+                    )
+                    .also { fakeProc = it }
+            }
             worker.logcatTimeoutMs = 200L
             worker.logcatDestroyWaitMs = 150L
 
@@ -242,13 +334,8 @@ class BugReportCollectorTest {
             assertEquals(ListenableWorker.Result.success(), result)
             assertEquals(4200L, checkpointTs)
             assertFalse(File(appContext.filesDir, BugReportZipper.BUG_REPORT_DIR_NAME).exists())
-
-            if (pidFile.exists()) {
-                val pid = pidFile.readText().trim().toLongOrNull()
-                if (pid != null) {
-                    assertFalse("Hung child process ($pid) must be terminated", isPidAlive(pid))
-                }
-            }
+            assertTrue("Hung fake process must be destroyed", fakeProc.destroyed)
+            assertFalse("Hung fake process must not remain alive", fakeProc.alive)
 
             val zipFile = File(BugReportZipper.getZipFileName(appContext.filesDir))
             assertTrue(zipFile.exists())
@@ -263,23 +350,24 @@ class BugReportCollectorTest {
     @Test
     fun `cancelling doWork during hung logcat destroys child process cleans temp dir and skips checkpoint`() =
         runBlocking {
-            val pidFile = File(appContext.cacheDir, "cancel_logcat.pid")
-            pidFile.delete()
+            val startedLatch = CountDownLatch(1)
             checkpointTs = 500L
 
             val am = mockk<ActivityManager>()
             every { am.getHistoricalProcessExitReasons(null, 0, 0) } returns
                 listOf(mockExitInfo(timestamp = 9999L, description = "should-not-commit"))
 
+            lateinit var fakeProc: FakeProcess
             val worker =
                 TestListenableWorkerBuilder<BugReportCollector>(contextWithActivityManager(am))
                     .build()
-            worker.logcatCommand =
-                listOf(
-                    "sh",
-                    "-c",
-                    "echo \$\$ > '${pidFile.absolutePath}'; exec sleep 60",
-                )
+            worker.logcatProcessStarter = { _, _ ->
+                FakeProcess(
+                        blockUntilDestroyed = true,
+                        onStart = { startedLatch.countDown() },
+                    )
+                    .also { fakeProc = it }
+            }
             worker.logcatTimeoutMs = 30_000L
             worker.logcatDestroyWaitMs = 200L
 
@@ -293,13 +381,12 @@ class BugReportCollectorTest {
                     }
                 }
 
-            // Wait until the child process has actually started
+            // Wait until the fake process has actually started
             withTimeout(5_000L) {
-                while (!pidFile.exists() || pidFile.readText().trim().isEmpty()) {
+                while (!startedLatch.await(0L, TimeUnit.MILLISECONDS)) {
                     delay(20L)
                 }
             }
-            val pid = pidFile.readText().trim().toLong()
 
             // Cancel well before the 30s timeout and verify prompt cleanup
             withTimeout(5_000L) {
@@ -311,7 +398,8 @@ class BugReportCollectorTest {
             assertEquals(500L, checkpointTs)
             assertFalse(File(appContext.filesDir, BugReportZipper.BUG_REPORT_DIR_NAME).exists())
 
-            assertFalse("Cancelled logcat child process ($pid) must be destroyed", isPidAlive(pid))
+            assertTrue("Cancelled logcat fake process must be destroyed", fakeProc.destroyed)
+            assertFalse("Cancelled logcat fake process must not remain alive", fakeProc.alive)
         }
 
     @Test
@@ -333,7 +421,9 @@ class BugReportCollectorTest {
             val worker =
                 TestListenableWorkerBuilder<BugReportCollector>(contextWithActivityManager(am))
                     .build()
-            worker.logcatCommand = listOf("cat", oversizedSrc.absolutePath)
+            worker.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(sourceFile = oversizedSrc, outputFile = outputFile)
+            }
 
             val result = worker.doWork()
             assertEquals(ListenableWorker.Result.success(), result)
@@ -373,7 +463,12 @@ class BugReportCollectorTest {
             val worker =
                 TestListenableWorkerBuilder<BugReportCollector>(contextWithActivityManager(am))
                     .build()
-            worker.logcatCommand = listOf("sh", "-c", "printf 'short-logcat\\n'")
+            worker.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(
+                    initialOutput = "short-logcat\n".toByteArray(),
+                    outputFile = outputFile,
+                )
+            }
 
             val result = worker.doWork()
             assertEquals(ListenableWorker.Result.success(), result)
@@ -400,7 +495,12 @@ class BugReportCollectorTest {
             val worker =
                 TestListenableWorkerBuilder<BugReportCollector>(contextWithActivityManager(am))
                     .build()
-            worker.logcatCommand = listOf("sh", "-c", "printf 'logcat-survives-oem-throw\\n'")
+            worker.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(
+                    initialOutput = "logcat-survives-oem-throw\n".toByteArray(),
+                    outputFile = outputFile,
+                )
+            }
 
             val result = worker.doWork()
             assertEquals(ListenableWorker.Result.success(), result)
@@ -426,8 +526,20 @@ class BugReportCollectorTest {
             val ctx = contextWithActivityManager(am)
             val worker1 = TestListenableWorkerBuilder<BugReportCollector>(ctx).build()
             val worker2 = TestListenableWorkerBuilder<BugReportCollector>(ctx).build()
-            worker1.logcatCommand = listOf("sh", "-c", "sleep 0.15; printf 'worker-one-log\\n'")
-            worker2.logcatCommand = listOf("sh", "-c", "sleep 0.05; printf 'worker-two-log\\n'")
+            worker1.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(
+                    initialOutput = "worker-one-log\n".toByteArray(),
+                    outputFile = outputFile,
+                    sleepMs = 150L,
+                )
+            }
+            worker2.logcatProcessStarter = { _, outputFile ->
+                FakeProcess(
+                    initialOutput = "worker-two-log\n".toByteArray(),
+                    outputFile = outputFile,
+                    sleepMs = 50L,
+                )
+            }
 
             val d1 = async(Dispatchers.Default) { worker1.doWork() }
             val d2 = async(Dispatchers.Default) { worker2.doWork() }
@@ -468,7 +580,7 @@ class BugReportCollectorTest {
                     workerParameters: WorkerParameters,
                 ): ListenableWorker {
                     return BugReportCollector(appContext, workerParameters).apply {
-                        logcatCommand = listOf("sh", "-c", "exec sleep 10")
+                        logcatProcessStarter = { _, _ -> FakeProcess(blockUntilDestroyed = true) }
                         logcatDestroyWaitMs = 100L
                     }
                 }

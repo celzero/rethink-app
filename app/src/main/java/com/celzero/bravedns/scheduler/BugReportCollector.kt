@@ -54,6 +54,15 @@ class BugReportCollector(val context: Context, workerParameters: WorkerParameter
     @VisibleForTesting internal var logcatCommand: List<String> = buildLogcatCommand()
     @VisibleForTesting internal var logcatTimeoutMs: Long = LOGCAT_DUMP_TIMEOUT_MS
     @VisibleForTesting internal var logcatDestroyWaitMs: Long = LOGCAT_DESTROY_WAIT_MS
+    @VisibleForTesting
+    internal var logcatProcessStarter: (command: List<String>, outputFile: File) -> Process = {
+        command,
+        outputFile ->
+        ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(outputFile))
+            .start()
+    }
 
     companion object {
         private const val LOGCAT_CMD = "logcat"
@@ -255,13 +264,10 @@ class BugReportCollector(val context: Context, workerParameters: WorkerParameter
         }
         var proc: Process? = null
         try {
-            val pb = ProcessBuilder(logcatCommand)
-            pb.redirectErrorStream(true)
             // write logcat output directly to a temp file; piping it through this
             // process can deadlock when logcat never exits (seen on some ROMs
             // where logcat -d spins at 100% cpu instead of dumping and exiting)
-            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(tempLogcatFile))
-            val started = pb.start()
+            val started = logcatProcessStarter(logcatCommand, tempLogcatFile)
             proc = started
             runCatching { started.outputStream.close() }
             val finished =
