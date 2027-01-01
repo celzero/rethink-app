@@ -1539,4 +1539,40 @@
     <string name="rpn_remote_service_logs_clear_desc" translatable="true">저장한 원격 서비스 연결 항목을 모두 삭제합니다.</string>
     <string name="rpn_remote_service_logs_status_closed" translatable="true">닫힘</string>
     <string name="rpn_remote_service_logs_active_badge" translatable="true">%1$d개 연결됨</string>
+    <string name="dns_settings_system_info_action" translatable="true">네트워크 DNS 정보</string>
+    <string name="dns_settings_refresh_action" translatable="true">DNS 새로고침</string>
+    <string name="rpn_remote_service_logs_unknown_target" translatable="true">알 수 없는 대상</string>
+    <string name="wg_compose_refresh" translatable="true">새로고침</string>
+    <string name="wg_compose_choose_country" translatable="true">국가 선택</string>
+    <string name="compose_field_invalid_input" translatable="true">잘못된 입력</string>
+    <string name="statistics_expanded" translatable="true">펼침</string>
+    <string name="statistics_collapsed" translatable="true">접힘</string>
+    <string name="wg_compose_generate_key" translatable="true">키 쌍 생성</string>
+    <string name="compose_rule_select" translatable="true">%1$s 선택</string>
+    <string name="compose_rule_edit" translatable="true">규칙 편집</string>
+    <string name="import_rules_limit_exceeded" translatable="true">전역 규칙 %1$s개 제한을 초과했습니다(현재: %2$s, 신규: %3$s).</string>
+    <string name="settings_proxy_heading_on" translatable="true">%1$s 프록시 켜짐</string>
+    <string name="proxy_list_empty_title" translatable="true">추가한 %1$s 프록시 없음</string>
+    <string name="proxy_list_empty_desc" translatable="true">선택한 앱 또는 모든 트래픽을 라우팅하기 위한 프록시 엔드포인트를 추가하세요.</string>
+    <string name="proxy_list_switched_toast" translatable="true">%1$s 프록시로 전환함</string>
+    <string name="proxy_list_chip_auth" translatable="true">인증</string>
+    <string name="proxy_list_chip_forwarder" translatable="true">%1$s 경유</string>
+    <string name="logs_card_traffic_chart_desc" translatable="true">최근 24시간 동안의 기기 전역 업로드를 상단에, 다운로드를 하단에, 최소, 평균, 최대 트래픽과 함께 표시합니다. 지점을 눌러 10분 단위로 확인할 수 있습니다.</string>
+    <string name="notif_traffic_last_window" translatable="true">최근 %1$s: %2$s</string>
+    <string name="notif_traffic_trend_quiet" translatable="true">한산</string>
+    <string name="notif_traffic_trend_normal" translatable="true">보통</string>
+    <string name="notif_traffic_blocked_10m_delta" translatable="true">지난 10분 동안 %1$s</string>
+    <string name="fapps_installed_apps_perm_dialog_msg" translatable="true">%1$s에서 사용자가 설치한 앱을 표시하려면 이 기기의 \"설치된 앱 읽기\" (설치된 앱 가져오기) 권한이 필요합니다. 앱 정보 → 권한을 열고, 접근 권한을 허용하고, 여기로 돌아오세요.</string>
+    <string name="cd_dialog_error_non_ascii" translatable="true">미지원 문자가 포함되어 있습니다. 표준 영문, 숫자, 하이픈, 온점(.), 와일드카드(*)를 사용하세요.</string>
+    <string name="automation_sender_note" translatable="true">Android 14 이상에서는 전송하는 앱을 자동으로 확인합니다. 구 버전에서는 \"sender\"라는 추가 데이터가 필요합니다.</string>
+    <string name="rpn_remote_service_info_body" translatable="true">같은 로컬 네트워크의 다른 기기로 활성 RPN 위치를 공유하세요.\n\n프록시 유형\n• SOCKS5: 대부분의 앱과 브라우저에서 작동 (TCP 및 UDP).\n• HTTP: HTTP/HTTPS 프록시만 지원하는 웹 브라우저와 앱에서 작동.\n\n요구 사항\n• Rethink VPN 및 RPN을 켠 상태여야 합니다.\n• 두 기기가 같은 네트워크에 있어야 하며, 라우터가 로컬 기기 연결을 허용해야 합니다.\n• 네트워크 연결이 끊기면, 공유가 자동으로 중단됩니다.\n\n연결 방법\n1. 공유하려는 위치를 선택합니다(기본값으로 자동 선택됨). 원하면 사용자 이름/비밀번호나 사용자 지정 포트를 설정합니다.\n2. 서비스를 시작합니다.\n3. 표시되는 프록시 주소를 다른 기기의 프록시 설정에 입력합니다.</string>
+    <string name="rpn_remote_service_no_addr" translatable="true">주소를 특정할 수 없음</string>
+    <string name="rpn_remote_service_logs_empty_desc" translatable="true">원격 서비스를 사용하는 다른 기기의 연결이 여기에 나타납니다.</string>
+    <string name="rpn_remote_service_logs_disabled_hint" translatable="true">연결 로그가 설정에서 꺼져 있습니다. 원격 서비스 연결을 기록하려면 로그를 켜세요.</string>
+    <string name="rpn_remote_service_logs_client_fmt" translatable="true">%1$s에서</string>
+    <string name="rpn_remote_service_hero_idle_hint" translatable="true">선택한 위치에 대해 Wi-Fi를 통한 SOCKS5 및 HTTP 프록시를 둘 다 시작합니다.</string>
+    <string name="rpn_remote_service_auto_only" translatable="true">자동 전용</string>
+    <string name="compose_rule_details" translatable="true">규칙 세부정보</string>
+    <string name="local_blocklist_apply_unavailable" translatable="true">기기 내 차단 목록 엔진을 이용할 수 없습니다. VPN을 시작하거나 차단 목록을 다운로드한 뒤, 다시 시도하세요.</string>
+    <string name="remote_blocklist_apply_unavailable" translatable="true">원격 차단 목록 엔진을 이용할 수 없습니다. VPN을 시작하고 다시 시도하세요.</string>
 </resources>

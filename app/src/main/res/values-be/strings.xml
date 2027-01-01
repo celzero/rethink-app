@@ -66,4 +66,24 @@
     <string name="lbl_cache" translatable="true">Кэш</string>
     <string name="lbl_status" translatable="true">Стан</string>
     <string name="lbl_remove" translatable="true">Выдаліць</string>
+    <string name="lbl_on" translatable="true">Укл</string>
+    <string name="lbl_off" translatable="true">Выкл</string>
+    <string name="import_rules_err_file" translatable="true">Не атрымалася прачытаць правілы ў выглядзе звычайнага тэксту з выбранага файла.</string>
+    <string name="lbl_notes" translatable="true">Нататкі</string>
+    <string name="hint_notes" translatable="true">Дадаць нататкі пра гэты дадатак</string>
+    <string name="ctbs_note_char_counter" translatable="true">%1$d/%2$d</string>
+    <string name="ctbs_app_notes_too_long" translatable="true">Нататкі могуць утрымліваць максімум 500 сімвалаў</string>
+    <string name="ctbs_app_notes_save_failed" translatable="true">Не ўдалося захаваць нататкі</string>
+    <string name="lbl_unselect_all" translatable="true">зняць вылучэнне з усяго</string>
+    <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
+    <string name="proxy_saved_toast" translatable="true">Налады проксі захаваныя</string>
+    <string name="socks5_all_apps_label" translatable="true">Усе праграмы</string>
+    <string name="proxy_route_all_apps_desc" translatable="true">Накіроўвайце злучэнні ад усіх праграм праз гэты проксі.</string>
+    <string name="proxy_list_subtitle_single_active" translatable="true">У гэтым спісе адначасова можа быць актыўным толькі адзін профіль</string>
+    <string name="proxy_list_add_btn" translatable="true">Дадаць проксі</string>
+    <string name="proxy_list_chip_auth" translatable="true">Аўтэнтыфікацыя</string>
+    <string name="proxy_editor_server_tip" translatable="true">Пакіньце поле імя пустым, каб выкарыстаць адрас сервера. Дапушчальныя парты: 1–65535.</string>
+    <string name="proxy_editor_err_host_invalid" translatable="true">Увядзіце сапраўднае імя хоста або IP-адрас</string>
+    <string name="proxy_editor_save_activate" translatable="true">Захаваць і актываваць</string>
+    <string name="proxy_editor_save_before_apps" translatable="true">Спачатку ўвядзіце сапраўдны хост і порт</string>
 </resources>

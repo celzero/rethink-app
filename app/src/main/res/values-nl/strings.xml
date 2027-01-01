@@ -1213,7 +1213,7 @@
     <string name="pcap_delete_all_confirmation" translatable="true">Verwijder alle vastgelegde pcap-bestanden? De actieve vastlegging, als die er is, zal worden gestopt.</string>
     <string name="pcap_file_delete_failed_toast" translatable="true">Kon %1$s niet verwijderen</string>
     <string name="pcap_active_file_label" translatable="true">Actieve vastlegging</string>
-    <string name="pcap_view_file_desc" translatable="true">Toon pcap-bestand</string>
+    <string name="pcap_view_file_desc" translatable="true">Bekijk pcap-bestand</string>
     <string name="pcap_open_failed_toast" translatable="true">Kon niet openen</string>
     <string name="pcap_open_folder" translatable="true">Open map</string>
     <string name="hsf_dns_mode_off_indicator" translatable="true">DNS · uit</string>
@@ -1287,4 +1287,172 @@
     <string name="bsdl_rule_status_blocked" translatable="true">Geblokkeerd</string>
     <string name="bsdl_rule_status_trusted" translatable="true">Vertrouwd</string>
     <string name="notif_download_progress_content" translatable="true">Download onderweg… %1$d%%</string>
+    <string name="notif_download_processing_content" translatable="true">Gedownloade bestanden verifiëren…</string>
+    <string name="dns_list_item_select_cd" translatable="true">Selecteer %1$s</string>
+    <string name="dns_list_item_selected_cd" translatable="true">%1$s, geselecteerd</string>
+    <string name="brbs_include_logs_desc" translatable="true">Standaard Uit voor kleinere, snellere back-ups</string>
+    <string name="brbs_backup_in_progress" translatable="true">Back-up wordt gemaakt…</string>
+    <string name="brbs_restore_in_progress" translatable="true">Back-up wordt hersteld…</string>
+    <string name="brbs_restore_complete_logs_skipped_toast" translatable="true">Herstel voltooid (logs overgeslagen), app wordt herstart…</string>
+    <string name="brbs_backup_complete_logs_skipped_toast" translatable="true">Back-up voltooid (logs overgeslagen)</string>
+    <string name="brbs_err_invalid_input" translatable="true">Geen back-upbestand of -bestemming gegeven.</string>
+    <string name="brbs_err_unzip_failed" translatable="true">Het geselecteerde bestand kon niet als geldig back-uparchief worden geopend.</string>
+    <string name="brbs_err_unsupported_version" translatable="true">Deze back-upindeling komt uit een niet-ondersteunde versie van de app.</string>
+    <string name="brbs_err_newer_backup" translatable="true">Deze back-up is gemaakt door een nieuwere versie van Rethink. Update de app en probeer opnieuw.</string>
+    <string name="brbs_err_missing_app_db" translatable="true">De appconfiguratie database ontbreekt uit het back-uparchief.</string>
+    <string name="brbs_err_corrupt_app_db" translatable="true">Het back-uparchief is beschadigd of incompleet. Uw huidige instellingen zijn niet gewijzigd.</string>
+    <string name="brbs_err_app_db_migration_failed" translatable="true">De back-updatabase kon niet naar deze versie worden bijgewerkt. Uw huidige instellingen zijn niet gewijzigd.</string>
+    <string name="brbs_err_prefs_failed" translatable="true">Kon de voorkeuren uit de back-up niet lezen of toepassen.</string>
+    <string name="brbs_err_db_swap_failed" translatable="true">Kon de databasebestanden in opslag niet vervangen.</string>
+    <string name="brbs_err_backup_db_failed" translatable="true">Kon geen momentopname maken van de appdatabase voor back-up.</string>
+    <string name="brbs_err_backup_zip_failed" translatable="true">Kon het back-uparchief niet verpakken.</string>
+    <string name="brbs_err_backup_write_failed" translatable="true">Kon het back-upbestand niet naar de gekozen locatie schijven.</string>
+    <string name="brbs_err_storage_full" translatable="true">Niet genoeg beschikbare opslagruimte om de bewerking te voltooien.</string>
+    <string name="brbs_no_file_picker_backup" translatable="true">Geen bestandskiezer beschikbaar en app-opslag is niet schrijfbaar. Back-up is niet opgeslagen.</string>
+    <string name="brbs_backup_saved_app_folder_warning" translatable="true">Back-up wordt opgeslagen naar %1$s. Bestanden daarin worden verwijderd als de app wordt gedeïnstalleerd.</string>
+    <string name="brbs_no_file_picker_restore" translatable="true">Geen bestandskiezer beschikbaar op dit apparaat.</string>
+    <string name="brbs_restore_folder_empty" translatable="true">Geen %1$s back-up gevonden in %2$s. Kopieer uw back-upbestand daar en probeer opnieuw.</string>
+    <string name="brbs_restore_pick_file_title" translatable="true">Selecteer back-upbestand</string>
+    <string name="brbs_restore_pick_source_title" translatable="true">Herstel back-up</string>
+    <string name="brbs_restore_pick_source_browse" translatable="true">Blader door bestanden</string>
+    <string name="brbs_restore_pick_source_app_folder" translatable="true">Vanuit appmap</string>
+    <string name="brbs_backup_restore_in_progress" translatable="true">Back-up of herstel al bezig</string>
+    <string name="ssv_insights_no_active_conns" description="Shown in the insights view when there are no active connections." translatable="true">Geen actieve verbindingen</string>
+    <string name="ssv_insights_no_data" description="Shown in the insights view when a stats section has no data for the selected period." translatable="true">Nog geen gegevens</string>
+    <string name="ssv_blocklists_heading" description="This label will appear on the stats screen as a header for the domains blocked per blocklist." translatable="true">Meest Geblokkeerd door Blokkeerlijsten</string>
+    <string name="ssv_blocklist_summary" description="Shows a blocklist name with the number of its tag sets that blocked domains, e.g. 'ads.example · 3 lists'." translatable="true">%1$s · %2$d lijsten</string>
+    <string name="ssv_filter_heading" description="Accessibility label for the stats filter chip row that toggles which sections are shown." translatable="true">Filter secties</string>
+    <string name="ssv_filter_providers" description="Filter chip label on the stats screen to show or hide the ASN/provider sections." translatable="true">Providers</string>
+    <string name="ssv_filter_countries" description="Filter chip label on the stats screen to show or hide the country sections." translatable="true">Landen</string>
+    <string name="ssv_filter_domains" description="Filter chip label on the stats screen to show or hide the domain sections." translatable="true">Domeinen</string>
+    <string name="ssv_filter_blocklist" description="Filter chip label on the stats screen to show or hide the blocklist section." translatable="true">Blokkeerlijsten</string>
+    <string name="ssv_filter_ips" description="Filter chip label on the stats screen to show or hide the IP sections." translatable="true">IPs</string>
+    <string name="ssv_insights_no_country_data" description="Shown in the insights view when there is no country information for the selected period." translatable="true">Nog geen landgegevens</string>
+    <string name="assist_view_all_in_logs" translatable="true">Bekijk alle %d in Logs</string>
+    <string name="rpn_stats_view_logs" translatable="true">Bekijk verbindingslogs</string>
+    <string name="recent_routed_view_logs" translatable="true">Bekijk alle logs</string>
+    <string name="tv_rpn_stats_logs_subtitle" translatable="true">Bekijk individuele RPN-verbindingen.</string>
+    <string name="cd_stats_switch_to_insights" description="Content description for the button that switches the stats screen to the insights view." translatable="true">Schakel om naar Inzicht-weergave</string>
+    <string name="cd_stats_switch_to_list" description="Content description for the button that switches the stats screen to the list view." translatable="true">Schakel om naar Lijst-weergave</string>
+    <string name="cd_stats_country_map" description="Content description for the offline world map shown in the insights view." translatable="true">Wereldkaart van meest gecontacteerde landen</string>
+    <string name="wireguard_duplicate_keys_warning_title" translatable="true">Dubbele WireGuard-sleutels</string>
+    <string name="wireguard_duplicate_keys_warning" translatable="true">Deze WirGuard-sleutel is al in gebruik door een andere actieve WireGuard. Doorgaan kan verbindingsproblemen veroorzaken voor beide configuraties.</string>
+    <string name="conn_id_logs_empty" translatable="true">Geen logs gevonden voor deze verbinding</string>
+    <string name="ac_split_auto_desc" translatable="true">Pas pakketten aan wanneer nodig.</string>
+    <string name="ac_split_tcp_desc" translatable="true">Pas TCP-pakketten aan.</string>
+    <string name="ac_split_tls" translatable="true">TCP/TLS</string>
+    <string name="ac_split_tls_desc" translatable="true">Pas TCP- of TLS-pakketten aan.</string>
+    <string name="ac_desync" translatable="true">Desynchronizeren</string>
+    <string name="ac_desync_desc" translatable="true">Stuur afleidingspakketten wanneer nodig.</string>
+    <string name="ac_retry_options_title" translatable="true">strategie</string>
+    <string name="ac_retry_options_desc" translatable="true">Stel in hoe herhaalde pogingen werken voor gecensureerde verbindingen.</string>
+    <string name="ac_retry_options_never_desc" translatable="true">Bij mislukken probeer nooit anti-censuurtechnieken.</string>
+    <string name="ac_retry_options_with_split_desc" translatable="true">Pas anti-censuurtechnieken toe wanneer nodig.</string>
+    <string name="ac_retry_options_after_split_desc" translatable="true">Pas altijd anti-censuurtechnieken toe.</string>
+    <string name="ac_toast_retry_disabled" translatable="true">Kies een anti-censuuroptie om een strategie te kiezen.</string>
+    <string name="exclude_no_package_err_toast" translatable="true">Uitsluiten van apps vereist een pakketnaam.</string>
+    <string name="hop_error_toast_msg_1" translatable="true">Kan niet doorgeven, al %1$s</string>
+    <string name="hop_error_toast_msg_2" translatable="true">Geen Wireguard beschikbaar voor relais. Voer er meer toe.</string>
+    <string name="hop_error_toast_msg_3" translatable="true">Schakel Alleen mobiel of SSID uit om Relais te gebruiken</string>
+    <string name="mode_change_error_proxy_enabled" translatable="true">Kan modus niet wijzigen terwijl proxy\'s in gebruik zijn. Tik op &lt;u&gt;bewerk proxy-instellingen&lt;/u&gt;.</string>
+    <string name="blocklist_not_available_toast" translatable="true">Download de laatste appversie om blokkeerlijsten te updaten.</string>
+    <string name="lbl_ultra_secure" translatable="true">ultraveilig</string>
+    <string name="adv_set_dial_timeout_title" translatable="true">Inactieve time-out</string>
+    <string name="adv_set_dial_timeout_desc" translatable="true">Sluit inactieven TCP- en UDP-sockets na deze periode.</string>
+    <string name="no_stats_available" translatable="true">Geen statistieken</string>
+    <string name="hop_failure_toast" translatable="true">Relaisfout: %1$s -&gt; %2$s</string>
+    <string name="wg_setting_use_on_mobile" translatable="true">Alleen mobiel</string>
+    <string name="wg_setting_use_on_mobile_desc" translatable="true">Gebruik deze WireGuard-VPN over mobiele gegevens.</string>
+    <string name="hop_add_remove_title" translatable="true">Voeg toe / Wis Relais</string>
+    <string name="bypasses_network_restrictions" translatable="true">Bereikbaarheidscontrole omzeilt alle netwerkbeperkingen. In <i>Auto</i>-modus gebruikt Rethink willekeurig IPs en hostnamen die hiervoor gebruikt zijn.</string>
+    <string name="most_contacted_asn" translatable="true">Meest Gecontacteerde Providers</string>
+    <string name="most_blocked_asn" translatable="true">Meest Geblokkeerde Providers</string>
+    <string name="adv_tasker_dialog_msg" translatable="true">Voer pakketnamen in (door komma\'s gesplitst) die Rethink mogen starten of stoppen.</string>
+    <string name="adv_tasker_dialog_instructions" translatable="true">Instructies:\n Vereist extras in de uitzending:\n • Sleutel: verstuurder\n • Waarde: De pakketnaam van de aanroepende app\n\n Voorbeeld: sleutel:verstuurder waarde:com.termux\n\n Ondersteunde acties:\n • Start VPN – com.celzero.bravedns.intent.action.VPN_START\n • Stop VPN – com.celzero.bravedns.intent.action.VPN_STOP\n\n WireGuard acties (vereist de WireGuard automatiseringsschakelaar hierboven;\n extra sleutel: wg_ids – door komma\'s gesplitste WireGuard configuratie-id\'s, bvb. 1,3):\n • Start WireGuard – com.celzero.bravedns.intent.action.WG_START\n • Stop WireGuard – com.celzero.bravedns.intent.action.WG_STOP\n • Pauzeer WireGuard – com.celzero.bravedns.intent.action.WG_PAUSE\n • Hervat WireGuard – com.celzero.bravedns.intent.action.WG_RESUME</string>
+    <string name="adv_tasker_dialog_edit_hint" translatable="true">Voer pakketnaam in (voorbeeld: net.dinglisch.android.taskerm)</string>
+    <string name="tasker_allowed_apps_title" translatable="true">Toegestane apps</string>
+    <string name="tasker_intent_reference_title" translatable="true">Intentverwijzing</string>
+    <string name="tasker_wg_automation_title" translatable="true">WireGuard-automatizering</string>
+    <string name="tasker_wg_automation_desc" translatable="true">Sta vertrouwde apps toe die WireGuard configuraties op basis van id mogen starten, stoppen, pauzeren en hervatten. Terwijl dit is ingeschakeld wordt in-app WireGuard-automatizering (alleen-mobiel / SSID) in plaats daarvan gecontroleerd door de externe app.</string>
+    <string name="wg_automation_tasker_managed" translatable="true">Gemeten door een externe app (bvb. Tasker). In-app autonatizering is uitgeschakeld voor deze configuratie.</string>
+    <string name="notif_channel_wg_automation" translatable="true">WireGuard-automatizering</string>
+    <string name="notif_channel_desc_wg_automation" translatable="true">Waarschuwt wanneer een externe automatizeringsapp WireGuard niet kon starten, stoppen, pauzeren of hervatten</string>
+    <string name="wg_automation_notif_title" translatable="true">WireGuard-automatizering</string>
+    <plurals name="wg_automation_notif_summary">
+        <item quantity="one">Kon %2$d van %3$d WireGuard-configuratie niet %1$s.l</item>
+        <item quantity="other">Kon %2$d van %3$d WireGuard-configuraties niet %1$s</item>
+    </plurals>
+    <string name="wg_automation_notif_item" translatable="true">Configuratie #%1$d: %2$s</string>
+    <string name="wg_automation_notif_more" translatable="true">… en nog %1$d</string>
+    <string name="wg_automation_action_start" translatable="true">starten</string>
+    <string name="wg_automation_action_stop" translatable="true">stoppen</string>
+    <string name="wg_automation_action_pause" translatable="true">pauzeren</string>
+    <string name="wg_automation_action_failed" translatable="true">Actie mislukt, probeer opnieuw</string>
+    <string name="tasker_dns_automation_title" translatable="true">DNS-automatisering</string>
+    <string name="notif_channel_desc_dns_automation" translatable="true">Waarschuwt wanneer een externe automatiseringsapp de DNS niet kon updaten</string>
+    <plurals name="dns_automation_notif_summary">
+        <item quantity="one">Kon de DNS niet updaten (%1$d probleem)</item>
+        <item quantity="other">Kon de DNS niet updaten (%1$d problemen)</item>
+    </plurals>
+    <string name="dns_automation_endpoint_not_found" translatable="true">DNS-server niet gevonden.</string>
+    <string name="dns_automation_setting_conflict" translatable="true">Kan niet worden gewijzigd met de huidige DNS- of proxy-instellingen.</string>
+    <string name="dns_automation_warning_desc_no_apps" translatable="true">Ingeschakeld, maar er zijn geen toegestane apps ingesteld. Externe DNS-triggers zullen worden genegeerd.</string>
+    <plurals name="automation_status_apps_allowed">
+        <item quantity="one">%1$d app toegestaan</item>
+        <item quantity="other">%1$d apps toegestaan</item>
+    </plurals>
+    <string name="automation_sender_note" translatable="true">Android 14+ verifieert de versturende app automatisch. Oudere versies vereisen de \"verstuurder\" extra.</string>
+    <string name="automation_dns_set_title" translatable="true">Wissel DNS</string>
+    <string name="download_ip_info_title" translatable="true">Toon providerinformatie</string>
+    <string name="download_ip_info_desc" translatable="true">Haalt dienstverlenersdetails op van websites van <i>rethinkdns.com</i>, mogelijk gemaakt door <i>%1$s</i></string>
+    <string name="adv_taster_title" translatable="true">Automatizering</string>
+    <string name="adv_taster_desc" translatable="true">Configureer apps die Rethink kunnen starten of stoppen.</string>
+    <string name="top_active_conns" translatable="true">Top Actieve Verbindingen</string>
+    <string name="vpn_policy_fixed" translatable="true">Conservatief</string>
+    <string name="vpn_policy_fixed_desc" translatable="true">Reageert minimaal op netwerkwijzigingen.</string>
+    <string name="use_bootstrap_dns_to_bypass" translatable="true">Gebruik bootstrap-DNS als omzeiling</string>
+    <string name="use_bootstrap_dns_to_bypass_desc" translatable="true">Wanneer ingeschakeld wordt Bootstrap-DNS altijd gebruikt voor omzeilde domeinen en IPs.</string>
+    <string name="copy_failed_toast" translatable="true">Kon niet kopiëren naar klembord</string>
+    <string name="wg_setting_ssid_title" translatable="true">Alleen Wi-Fi</string>
+    <string name="wg_setting_ssid_desc" translatable="true">Schakel deze WireGuard-VPN alleen in wanneer verbonden met Wi-Fi of met een van de gespecificeerde WiFi-identificaties (%1$s).</string>
+    <string name="ssid_permission_explanation" translatable="true">Rethink heeft locatierechten nodig om toegang te krijgen tot Wi-Fi-identificaties (%1$s).</string>
+    <string name="location_enable_explanation" translatable="true">Schakel Locatiediensten in om toegang te krijgen tor Wi-Fi-identificaties (%1$s).</string>
+    <string name="ssid_location_error" translatable="true">Schakel Locatiediensten in</string>
+    <string name="ssid_permission_error_action" translatable="true">Geeft toestemming</string>
+    <string name="ssid_location_error_action" translatable="true">Schakel locatie in</string>
+    <string name="wg_ssid_and_mobile_err" translatable="true">Kan niet zowel %1$s en %2$s gebruiken</string>
+    <string name="location_disclosure_title" translatable="true">Locatierechten voor Wi-Fi-Functies</string>
+    <string name="location_disclosure_message" translatable="true">Rethink behandelt Wi-Fi-netwerkinformatie (SSID/BSSID) als locatiegegevens. Achtergrondlocatie staat de app toe automatisch Proxyautomatizering toe te passen wanneer uw Wi-Fi verandert, zelfs als de app niet open is. Rethink verzamelt, slaat op of deelt uw fysieken GPS-locatie NIET.</string>
+    <string name="location_disclosure_positive" translatable="true">Doorgaan</string>
+    <string name="location_disclosure_negative" translatable="true">Niet Nu</string>
+    <string name="wg_ssid_dialog_description" translatable="true">%1$s deze WireGuard-VPN wanneer <i>actieve</i> Wi-Fi-identificatie (%2$s) %3$s.</string>
+    <string name="wg_ssid_input_hint" translatable="true">Voer Wi-Fi-identificatie in (%1$s)</string>
+    <string name="wg_ssid_type_exact" translatable="true">Komt exact overeen</string>
+    <string name="wg_ssid_type_wildcard" translatable="true">Komt gedeeltelijk overeen</string>
+    <string name="wg_ssid_invalid_error" translatable="true">Wi-Fi-identificaties (%1$s) moeten niet langer zijn dan 32 tekens.</string>
+    <string name="wg_ssid_delete_confirmation" translatable="true">%1$s verwijderen?</string>
+    <string name="settings_firebase_error_reporting_heading" translatable="true">Stabiliteitsprogramma</string>
+    <string name="settings_firebase_error_reporting_desc" translatable="true">Vang foutlogs op om stabiliteit te helpen verbeteren.</string>
+    <string name="tombstone_app_title" translatable="true">Herinner gedeoïnstalleerde apps</string>
+    <string name="tombstone_app_desc" translatable="true">Wanneer ingeschakeld bewaart dit appregels voor 7 dagen.</string>
+    <string name="assist_blocked_title" translatable="true">Recent Geblokkeerd</string>
+    <string name="rpn_purchased_state" translatable="true">Gekocht</string>
+    <string name="tour_step_counter">%1$d van %2$d</string>
+    <string name="tour_btn_finish">Begrepen</string>
+    <string name="tour_btn_skip">Tour Overlaan</string>
+    <string name="tour_step_proxy_title" translatable="true">Proxy &amp; Routering</string>
+    <string name="tour_step_rpn_desc" translatable="true">Ga verder dan een gewone VPN met RPN. Maak ketens van landen, relaisservers en privénetwerken om uw eigen pad naar het internet te bouwen met meer privacy, flexibiliteit en controle.</string>
+    <string name="fs_configure_category_protection" translatable="true">Bescherming &amp; Routering</string>
+    <string name="fs_configure_category_apps_activity" translatable="true">Apps &amp; Activiteit</string>
+    <string name="fs_configure_category_system" translatable="true">Systeem</string>
+    <string name="rpn_remote_service_info_body" translatable="true">Deel uw actieve RPN-locaties met andere apparaten op hetzelfde lokale netwerk.\n\nProxytypes\n• SOCKS5: Werkt met de meeste apps en browsers (TCP en UDP).\n• HTTP: Werkt met webbbrowsers en apps die alleen HTTP/HTTPS-proxy\'s ondersteunen.\n\nVereisten\n• Rethink VPN en RPN moeten ingeschakeld blijven.\n• Beide apparaten moeten op hetzelfde netwerk zijn, met verbindingen tussen lokale apparaten toegestaan door uw router.\n• Als uw networkverbinding stopt, stopt het delen automatisch.\n\nHoe kan ik verbinden\n1. Kies de locaties die u wilt delen (Auto is standaard geselecteerd). Optioneel kan u een gebruikersnaam/wachtwoord of aangepaste poorten instellen.\n2. Start de dienst.\n3. Voer het getoonde proxyadres in de proxy-instellingen van uw andere apparaat in.</string>
+    <string name="qs_relay_automation_dialog_message" translatable="true">Omdat alle andere actieve locaties door Auto worden doorgegeven zullen automatizeringen alleen toegepast op alle andere locaties. Wilt u doorgaan?</string>
+    <string name="settings_flood_wg_desc" translatable="true">Wanneer ingeschakeld stuurt dit extra WireGuard pakketten om tunnelverkeer moeilijker te identificeren te maken en om beperkende netwerken te blokkeren.</string>
+    <string name="lockdown_download_message" translatable="true">Android\'s ingebouwde <i>Downloadbeheerder</i> kan mislukken als de VPN in <i>Lockdown</i>-modus is. Schakel in plaats daarvan Rethink\'s downloader in?</string>
+    <string name="rpn_remote_service_hero_listening_hint" translatable="true">Op dezelfde voert u het adres hieronder in de proxy-instellingen van uw andere apparaat in.</string>
+    <string name="rpn_remote_service_logs_disabled_hint" translatable="true">Verbindingsloggen is uitgeschakeld in Instellingen. Schakel logs in om externe serviceverbindingen te registreren.</string>
+    <string name="rpn_remote_service_no_tunnel_hint" translatable="true">Start Rethink VPN en verbind met Wi-Fi om RPN te delen met andere apparaten.</string>
+    <string name="download_err_system_manager" translatable="true">Android Downloadbeheerder liep tegen een fout aan. Probeer over te schakelen naar de Rethink downloader.</string>
+    <string name="download_err_validation" translatable="true">De blokkeerlijst kon niet worden geverifieerd of verwerkt. Het is mogelijk beschadigd.</string>
+    <string name="rpn_stats_empty" translatable="true">Geen verbindingen zijn in de afgelopen 24 uur door de geselecteerde servers gegaan.</string>
 </resources>
