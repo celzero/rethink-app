@@ -139,7 +139,7 @@
     <string name="orbot_socks5">Proxy solo-TCP</string>
     <string name="orbot_socks5_desc">Inoltra tutte le connessioni TCP a Orbot.</string>
     <string name="orbot_http">Proxy HTTP</string>
-    <string name="orbot_http_desc">Crea un tunnel HTTP CONNECT con Orbot.</string>
+    <string name="orbot_http_desc">Stabilisce tunnel HTTP CONNECT a Orbot.</string>
     <string name="orbot_both">TCP + Proxy HTTP</string>
     <string name="orbot_both_desc">Tutti i precedenti.</string>
     <string name="orbot_none">Nessuno (predefinito)</string>
@@ -775,7 +775,7 @@
     <string name="lbl_network" translatable="true">Rete</string>
     <string name="bypass_dns_firewall" translatable="true">Bypassa DNS e firewall</string>
     <string name="settings_allow_lan_heading" translatable="true">Non instradare IP privati</string>
-    <string name="settings_lock_down_proxy_desc" translatable="true">Non è possibile impostare le proxy quando la VPN funziona in modalità solo DNS.</string>
+    <string name="settings_lock_down_proxy_desc" translatable="true">Non è possibile configurare i proxy quando la VPN è in esecuzione in modalità DNS.</string>
     <string name="settings_pcap_heading" translatable="true">Acquisizione pacchetti</string>
     <string name="settings_default_dns_heading" translatable="true">Scegli DNS di bootstrap</string>
     <string name="settings_pcap_dialog_option_2" translatable="true">Output su Logcat</string>
@@ -1044,8 +1044,9 @@
     <string name="lbl_app_rules" translatable="true">Regole app</string>
     <string name="lbl_unselect_all" translatable="true">Deseleziona tutto</string>
     <plurals name="settings_wireguard_heading_on">
-        <item quantity="many">%1$d Le configurazioni WireGuard sono accese</item>
-        <item quantity="other">%1$d Le configurazioni WireGuard sono accese</item>
+        <item quantity="one">%1$d configurazione WireGuard è accesa</item>
+        <item quantity="many">%1$d configurazioni WireGuard sono accese</item>
+        <item quantity="other">%1$d configurazioni WireGuard sono accese</item>
     </plurals>
     <string name="log_activity_conn_count" translatable="true">%1$d connessioni</string>
     <string name="logs_card_grid_desc" translatable="true">Griglia di attività, toccare per visualizzare i dettagli</string>
@@ -1054,4 +1055,14 @@
     <string name="lbl_wireguard_socks5" translatable="true">WireGuard &amp; SOCKS5</string>
     <string name="settings_socks5_apps_btn" translatable="true">App (%1$s)</string>
     <string name="socks5_server_title" translatable="true">Server</string>
+    <string name="import_rules_preview_summary" translatable="true">Valido: %1$s (Nuovo: %2$s, Esistente: %3$s)\nDuplicati: %4$s · Invalidi (saltati): %5$s</string>
+    <string name="import_rules_summary" translatable="true">Aggiunti: %1$s\nAggiornati: %2$s\n%3$s\nInvalidi (saltati): %4$s</string>
+    <string name="import_rules_limit_exceeded" translatable="true">Limite di %1$s regole universali superate (corrente: %2$s, nuova: %3$s).</string>
+    <string name="settings_proxy_heading_on" translatable="true">%1$s proxy è attivo</string>
+    <string name="socks5_auth_title" translatable="true">Autenticazione (opzionale)</string>
+    <string name="socks5_auth_none" translatable="true">Nessuna autenticazione</string>
+    <string name="socks5_auth_user" translatable="true">Nome utente: %1$s</string>
+    <string name="socks5_options_title" translatable="true">Opzioni</string>
+    <string name="proxy_forwarder_desc" translatable="true">L\'applicazione che esegue il server proxy su questo dispositivo. Il suo traffico non viene mai rispedito in questo proxy.</string>
+    <string name="proxy_saved_toast" translatable="true">Impostazioni proxy salvate</string>
 </resources>
