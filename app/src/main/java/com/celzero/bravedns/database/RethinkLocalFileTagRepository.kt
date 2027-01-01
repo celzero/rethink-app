@@ -63,6 +63,10 @@ class RethinkLocalFileTagRepository(private val rethinkLocalFileTagDao: RethinkL
         return rethinkLocalFileTagDao.deleteAll()
     }
 
+    suspend fun replaceAllPreservingSelections(tags: List<RethinkLocalFileTag>) {
+        rethinkLocalFileTagDao.replaceAllPreservingSelections(tags)
+    }
+
     fun contentGetFileTags(): Cursor {
         return rethinkLocalFileTagDao.getFileTags()
     }

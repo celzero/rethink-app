@@ -57,6 +57,7 @@ import com.celzero.bravedns.util.Utilities
 import com.celzero.bravedns.util.Utilities.blocklistCanonicalPath
 import com.celzero.bravedns.util.Utilities.convertLongToTime
 import com.celzero.bravedns.util.Utilities.deleteRecursive
+import com.celzero.bravedns.util.Utilities.hasLocalBlocklists
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -169,6 +170,7 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
     }
 
     private fun init() {
+        val filesExist = hasLocalBlocklists(requireContext(), persistentState.localBlocklistTimestamp)
         if (persistentState.localBlocklistTimestamp == INIT_TIME_MS) {
             b.lbbsDownloadLl.visible = false
             showCheckUpdateUi()
@@ -184,6 +186,12 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
                     Constants.TIME_FORMAT_2
                 )
             )
+
+        if (!filesExist) {
+            // Stasis / missing files: surface download CTA instead of "Check for updates"
+            showUpdateUi()
+            return
+        }
 
         if (persistentState.newestLocalBlocklistTimestamp == INIT_TIME_MS) {
             showCheckUpdateUi()
@@ -247,10 +255,13 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
     private fun onDownloadSuccess() {
         b.lbbsDownload.isEnabled = true
         b.lbbsRedownload.isEnabled = true
+        b.lbbsCheckDownload.isEnabled = true
         b.lbbsDownloadProgress.visible = false
         b.lbbsRedownloadProgress.visible = false
         b.lbbsDownloadImg.visible = true
         b.lbbsRedownloadImg.visible = true
+        init()
+        updateLocalBlocklistUi()
         Utilities.showToastUiCentered(
             requireActivity(),
             getString(R.string.download_update_dialog_message_success),
@@ -261,10 +272,13 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
     private fun onDownloadFail() {
         b.lbbsDownload.isEnabled = true
         b.lbbsRedownload.isEnabled = true
+        b.lbbsCheckDownload.isEnabled = true
         b.lbbsDownloadProgress.visible = false
         b.lbbsRedownloadProgress.visible = false
         b.lbbsDownloadImg.visible = true
         b.lbbsRedownloadImg.visible = true
+        init()
+        updateLocalBlocklistUi()
         Utilities.showToastUiCentered(
             requireActivity(),
             getString(R.string.blocklist_update_check_failure),
@@ -355,7 +369,9 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
     private fun proceedWithDownload(isRedownload: Boolean, forceInApp: Boolean = false) {
         ui {
             // a download is already in flight; do not enqueue a duplicate, just track it
+            // and preserve the user's intent to enable local blocklists on completion.
             if (isLocalDownloadActive()) {
+                persistentState.pendingEnableLocalBlocklistOnDownload = true
                 registerWorkObserversOnce()
                 onDownloadProgress()
                 return@ui
@@ -386,7 +402,14 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
                     // the sheet may have been torn down while the download was starting;
                     // its UI is then driven by the new instance's observers instead
                     if (!viewAvailable) return@withContext
-                    handleDownloadStatus(status)
+                    if (status == AppDownloadManager.DownloadManagerStatus.IN_PROGRESS) {
+                        // Existing download work started in the race window; observe it
+                        // through completion so buttons re-enable when the worker finishes.
+                        registerWorkObserversOnce()
+                        onDownloadProgress()
+                    } else {
+                        handleDownloadStatus(status)
+                    }
                 }
             }
         }
@@ -405,9 +428,12 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
                     blocklistCanonicalPath(requireContext(), LOCAL_BLOCKLIST_DOWNLOAD_FOLDER_NAME)
                 val dir = File(path)
                 deleteRecursive(dir)
+                RethinkBlocklistManager.clearTagsSelectionLocal()
                 persistentState.localBlocklistTimestamp = INIT_TIME_MS
                 persistentState.localBlocklistStamp = ""
                 persistentState.newestLocalBlocklistTimestamp = INIT_TIME_MS
+                persistentState.blocklistEnabled = false
+                persistentState.numberOfLocalBlocklists = 0
             }
 
             // defense in depth: the job runs in the view lifecycle scope, so it
@@ -498,9 +524,14 @@ class LocalBlocklistsBottomSheet : BaseBottomSheetDialogFragment() {
             return
         }
 
+        val filesExist = hasLocalBlocklists(requireContext(), persistentState.localBlocklistTimestamp)
         if (persistentState.blocklistEnabled) {
-            Logger.v(LOG_TAG_UI, "$TAG; blocklist enabled")
+            Logger.v(LOG_TAG_UI, "$TAG; blocklist enabled (filesExist=$filesExist)")
             enableBlocklistUi()
+            if (!filesExist) {
+                b.lbbsDownloadLl.visible = true
+                showUpdateUi()
+            }
             return
         }
 
