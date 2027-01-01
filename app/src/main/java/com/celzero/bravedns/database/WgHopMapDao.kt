@@ -49,7 +49,7 @@ interface WgHopMapDao {
 
     @Query("select * from WgHopMap where src like '$ID_RPN%'") fun getAllRpn(): List<WgHopMap>
 
-    @Query("delete from WgHopMap where (src like '$ID_WG_BASE%' and src not like 'wgwin%') or (hop like '$ID_WG_BASE%' and hop not like 'wgwin%')")
+    @Query("delete from WgHopMap where (src like '$ID_WG_BASE%' and src not like '$ID_RPN%') or (hop like '$ID_WG_BASE%' and hop not like '$ID_RPN%')")
     fun deleteAllWgMappings()
 
     @Query("delete from WgHopMap") fun deleteAll()
