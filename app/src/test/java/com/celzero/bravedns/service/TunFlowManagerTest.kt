@@ -216,7 +216,7 @@ class TunFlowManagerTest : KoinTest {
     }
 
     @Test
-    fun `handleFlow keeps probableDomains out of cm query during firewall evaluation`() = runTest {
+    fun `handleFlow includes probableDomains in cm query during firewall evaluation`() = runTest {
         every { persistentState.goLoggerLevel } returns Logger.LoggerLevel.DEBUG.id
         every { persistentState.routeRethinkInRethink } returns false
         every { persistentState.getDisallowDnsBypass() } returns true
@@ -265,20 +265,17 @@ class TunFlowManagerTest : KoinTest {
                 ctx = ctx,
                 protocol = 6,
                 _uid = 10123,
-                cid = "cid-cwe-693",
+                cid = "cid-probable-domain-fw",
                 src = "10.111.222.1:45678",
                 dst = "1.1.1.1:443",
                 realIps = "1.1.1.1",
-                d = "",
-                probableDomains = "probable.example",
+                d = " , ",
+                probableDomains = " , probable.example , ",
                 blocklists = "",
                 isAlg = false
             )
 
-            assertTrue(
-                "probableDomains must not leak into cm.query during firewall evaluation (got: $queryDuringFirewall)",
-                queryDuringFirewall.isNullOrEmpty()
-            )
+            assertEquals("probable.example", queryDuringFirewall)
             assertEquals(Backend.Block, assignedPid)
             assertEquals("probable.example", loggedMeta.captured.query)
         } finally {
