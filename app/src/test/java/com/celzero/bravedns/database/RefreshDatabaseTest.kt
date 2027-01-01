@@ -85,7 +85,7 @@ class RefreshDatabaseTest {
         coEvery { ProxyManager.load() } returns 0
         coEvery { ProxyManager.migrateCustomSocks5IfNeeded() } just Runs
         coEvery { WireguardManager.load(any()) } returns 0
-        coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } just Runs
+        coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } returns true
         coEvery { WgHopManager.load(any()) } returns 0
         coEvery { RpnProxyManager.load() } returns 0
         refreshDatabase = RefreshDatabase(
