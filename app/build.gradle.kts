@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.SigningConfig
 import com.android.build.api.variant.FilterConfiguration
 import org.gradle.api.provider.Property
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
@@ -126,6 +127,7 @@ val tvKsStorePassphrase: String? = System.getenv("TV_RELEASE_KS_STORE_PASSPHRASE
 val hasTvReleaseSigningConfig =
     listOf(tvKsAlias, tvKsPassphrase, tvKsFile, tvKsStorePassphrase)
         .all { value -> !value.isNullOrEmpty() }
+var tvReleaseSigningConfig: SigningConfig? = null
 
 android {
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -171,6 +173,14 @@ android {
             keyPassword = System.getenv("IZZYONDROID_KS_PASSWORD")
             storeFile = System.getenv("IZZYONDROID_KS_FILE")?.let { file(it) }
             storePassword = System.getenv("IZZYONDROID_KS_PASSWORD")
+        }
+        if (hasTvReleaseSigningConfig) {
+            tvReleaseSigningConfig = create("tvRelease") {
+                keyAlias = tvKsAlias
+                keyPassword = tvKsPassphrase
+                storeFile = file(requireNotNull(tvKsFile))
+                storePassword = tvKsStorePassphrase
+            }
         }
     }
 
@@ -237,12 +247,10 @@ android {
                 }
             }
             // build unsigned when signing keys are unavailable
-            signingConfig = if (isWebsiteDegoogled) {
-                signingConfigs.getByName("izzyondroid")
-                    .takeIf { !System.getenv("IZZYONDROID_KS_FILE").isNullOrEmpty() }
-            } else {
-                signingConfigs.getByName("config")
-                    .takeIf { keystorePropertiesFile.exists() && !keystoreProperties.getProperty("storeFile").isNullOrEmpty() }
+            if (isWebsiteDegoogled && !System.getenv("IZZYONDROID_KS_FILE").isNullOrEmpty()) {
+                signingConfig = signingConfigs.getByName("izzyondroid")
+            } else if (!isWebsiteDegoogled && keystorePropertiesFile.exists() && !keystoreProperties.getProperty("storeFile").isNullOrEmpty()) {
+                signingConfig = signingConfigs.getByName("config")
             }
             // IzzyOnDroid builds ship as com.celzero.bravedns.izzy
             if (isIzzyBuild) {
@@ -259,8 +267,9 @@ android {
             optimization {
                 enable = true // Enables code and resource optimizations (AGP 9.3 DSL).
             }
-            signingConfig = signingConfigs.getByName("alpha")
-                .takeIf { !System.getenv("ALPHA_KS_FILE").isNullOrEmpty() }
+            if (!System.getenv("ALPHA_KS_FILE").isNullOrEmpty()) {
+                signingConfig = signingConfigs.getByName("alpha")
+            }
             resValue("string", "app_name", "Rethink(α)")
         }
         register("releaseDebug") {
@@ -299,9 +308,9 @@ android {
     }
 
     buildFeatures {
-        viewBinding = true
         buildConfig = true
         compose = true
+        viewBinding = true
         resValues = true
     }
 
@@ -373,14 +382,8 @@ android {
         )
     }
 
-    if (hasTvReleaseSigningConfig) {
-        signingConfigs.create("tvRelease") {
-            keyAlias = tvKsAlias
-            keyPassword = tvKsPassphrase
-            storeFile = file(requireNotNull(tvKsFile))
-            storePassword = tvKsStorePassphrase
-        }
-        logger.warn("rethink-tv: TV_RELEASE_KS_* env vars detected; TV release variants will be signed with signingConfigs.tvRelease")
+    if (hasTvReleaseSigningConfig && tvReleaseSigningConfig != null) {
+        logger.warn("rethink-tv: TV_RELEASE_KS_* env vars detected; TV release variants will be signed with tvRelease")
     } else {
         logger.warn("rethink-tv: TV_RELEASE_KS_* env vars NOT set; using the configured release signing config")
     }
@@ -395,6 +398,7 @@ kotlin {
             "-Xwarning-level=SENSELESS_COMPARISON:disabled",
             // centralized M3 opt-in for the TV Compose UI
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
         )
     }
 }
@@ -408,8 +412,6 @@ tasks.withType<Test>().configureEach {
 }
 
 androidComponents {
-    val tvReleaseSigningConfig =
-        if (hasTvReleaseSigningConfig) android.signingConfigs.findByName("tvRelease") else null
     onVariants(selector().all()) { variant ->
         if (!deGoogled) {
             val isRelease = variant.buildType == "release"
@@ -445,8 +447,8 @@ androidComponents {
             variant.sources.kotlin?.addStaticSourceDirectory("src/tvBilling/java")
         }
         val isTvVariant = variant.productFlavors.any { it.second == "tv" }
-        if (isTvVariant && variant.buildType == "release" && tvReleaseSigningConfig != null) {
-            variant.signingConfig.setConfig(tvReleaseSigningConfig)
+        if (isTvVariant && variant.buildType == "release") {
+            tvReleaseSigningConfig?.let { variant.signingConfig.from(it) }
         }
         val tvVersionOffset = if (isTvVariant) 100_000_000 else 0
         variant.outputs.forEach { output ->
@@ -553,9 +555,6 @@ dependencies {
     download(libs.huAutsoftKrate)
     implementation(libs.huAutsoftKrate)
 
-    // viewBinding without reflection
-    "fullImplementation"(libs.devAndroidbroadcastVbpd)
-
     // add ":debug" suffix to the dependency to include debug symbols
     download(firestackDependency())
     "websiteImplementation"(firestackDependency())
@@ -616,7 +615,7 @@ dependencies {
     "fullImplementation"(libs.journeyappsZxingAndroidEmbedded)
 
     // for confetti animation
-    "fullImplementation"(libs.nlDionsegijnKonfettiXml)
+    "fullImplementation"(libs.nlDionsegijnKonfettiCompose)
 
     "tvImplementation"(libs.jetbrainsKotlinKotlinStdlibJdk8)
     "tvImplementation"(libs.androidxAppcompatAppcompat)
@@ -638,35 +637,39 @@ dependencies {
     "tvImplementation"(libs.githubBumptechGlideOkhttp3Integration) { exclude(group = "glide-parent") }
     "kspTv"(libs.githubBumptechGlideCompilerTv)
     "tvImplementation"(libs.facebookShimmerShimmer)
-    "tvImplementation"(libs.devAndroidbroadcastVbpd)
     "tvImplementation"(libs.androidxNavigationNavigationFragmentKtx)
     "tvImplementation"(libs.androidxNavigationNavigationUiKtx)
     "tvImplementation"(libs.androidxBiometricBiometric)
     "tvImplementation"(libs.journeyappsZxingAndroidEmbedded)
-    "tvImplementation"(libs.nlDionsegijnKonfettiXml)
+    "tvImplementation"(libs.nlDionsegijnKonfettiCompose)
 
     implementation(platform(libs.androidxComposeComposeBom))
     implementation(libs.androidxComposeRuntimeRuntime)
+    implementation(libs.androidxComposeUiUi)
+    implementation(libs.androidxComposeUiUiToolingPreview)
+    implementation(libs.androidxComposeFoundationFoundation)
+    implementation(libs.androidxComposeRuntimeRuntimeLivedata)
+    implementation(libs.androidxComposeMaterial3Material3)
     "tvImplementation"(platform(libs.androidxComposeComposeBomTv))
-    "tvImplementation"(libs.androidxComposeUiUi)
-    "tvImplementation"(libs.androidxComposeUiUiToolingPreview)
-    "tvImplementation"(libs.androidxComposeFoundationFoundation)
-    "tvImplementation"(libs.androidxComposeRuntimeRuntimeLivedata)
-    "tvImplementation"(libs.androidxComposeMaterial3Material3)
     "tvImplementation"(libs.androidxTvTvMaterial)
-    "tvImplementation"(libs.androidxActivityActivityCompose)
-    "tvImplementation"(libs.androidxLifecycleLifecycleRuntimeCompose)
-    "tvImplementation"(libs.androidxLifecycleLifecycleViewmodelCompose)
+    implementation(libs.androidxActivityActivityCompose)
+    implementation(libs.androidxLifecycleLifecycleRuntimeCompose)
+    implementation(libs.androidxLifecycleLifecycleViewmodelCompose)
     "tvImplementation"(libs.insertKoinKoinAndroidxCompose)
     "tvImplementation"(libs.androidxNavigationNavigationCompose)
-    "tvImplementation"(libs.androidxComposeMaterialMaterialIconsExtended)
-    "tvImplementation"(libs.androidxPagingPagingCompose)
-    "testTvImplementation"(platform(libs.androidxComposeComposeBomTv))
-    "testTvImplementation"(libs.androidxComposeUiUiTestJunit4)
+    implementation(libs.androidxComposeMaterialMaterialIconsExtended)
+    implementation(libs.androidxPagingPagingCompose)
 
     constraints {
         implementation(libs.androidxAnnotationAnnotationExperimental)
     }
+
+    implementation(libs.androidxFragmentFragmentCompose)
+    testImplementation(libs.androidxComposeUiTestJunit4)
+    testImplementation(libs.androidxTestEspressoEspressoCore)
+    androidTestImplementation(platform(libs.androidxComposeComposeBom))
+    androidTestImplementation(libs.androidxComposeUiTestJunit4)
+    debugImplementation(libs.androidxComposeUiTestManifest)
 
     // for in-app purchases
     "playImplementation"(libs.androidBillingclientBilling)

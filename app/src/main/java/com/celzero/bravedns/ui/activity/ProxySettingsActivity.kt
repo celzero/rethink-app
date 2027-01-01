@@ -15,6 +15,12 @@
  */
 package com.celzero.bravedns.ui.activity
 
+import androidx.activity.compose.setContent
+import com.celzero.bravedns.ui.compose.RethinkTheme
+import com.celzero.bravedns.ui.compose.networksettings.*
+import com.celzero.bravedns.ui.compose.wireguard.WgControlState
+
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -25,14 +31,17 @@ import android.text.format.DateUtils
 import android.view.View
 import android.view.animation.Animation
 import android.view.animation.RotateAnimation
+import com.celzero.bravedns.ui.compose.wireguard.WgControlState as CompoundButton
+import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.celzero.bravedns.R
 import com.celzero.bravedns.data.AppConfig
 import com.celzero.bravedns.database.ProxyEndpoint
-import com.celzero.bravedns.databinding.FragmentProxyConfigureBinding
+import com.celzero.bravedns.database.ProxyEndpoint.Companion.DEFAULT_PROXY_TYPE
+import com.celzero.bravedns.database.RefreshDatabase
+import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.net.doh.Transaction
 import com.celzero.bravedns.rpnproxy.RpnProxyManager
 import com.celzero.bravedns.service.FirewallManager
@@ -61,16 +70,15 @@ import com.celzero.bravedns.util.Utilities.showToastUiCentered
 import com.celzero.bravedns.util.handleFrostEffectIfNeeded
 import com.celzero.firestack.backend.Backend
 import com.celzero.firestack.backend.RouterStats
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import dev.androidbroadcast.vbpd.viewBinding
+import com.celzero.bravedns.ui.compose.networksettings.NetworkAlertDialogBuilder as MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
-class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
-    private val b by viewBinding(FragmentProxyConfigureBinding::bind)
+class ProxySettingsActivity : BaseActivity() {
+    private val b by lazy { ProxySettingsState(this) }
 
     private val persistentState by inject<PersistentState>()
     private val appConfig by inject<AppConfig>()
@@ -88,6 +96,16 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         private const val ANIMATION_END_DEGREE = 360.0f
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        b.saveChecks(outState)
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        b.restoreChecks(savedInstanceState)
+    }
+
     private fun Context.isDarkThemeOn(): Boolean {
         return resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             UI_MODE_NIGHT_YES
@@ -96,7 +114,7 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
-        b.root.applySystemBarEdgeInsets()
+        setContent { RethinkTheme { NetworkSettingsScreen(b.layout, b.refreshing.toMap()) } }
 
         handleFrostEffectIfNeeded(persistentState.theme)
 
@@ -191,10 +209,9 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
         b.settingsActivityWireguardImg.setOnClickListener { openWireguardActivity() }
     }
 
-    private fun refresh(iv: AppCompatImageView) {
+    private fun refresh(iv: WgControlState) {
         iv.isEnabled = false
-        iv.animation = animation
-        iv.startAnimation(animation)
+        b.startRefresh(iv, animation)
         io {
             if (RpnProxyManager.isRpnActive()) {
                 VpnController.refreshRpnProxy(Backend.RpnWin, "ui:proxySettings")
@@ -205,7 +222,7 @@ class ProxySettingsActivity : BaseActivity(R.layout.fragment_proxy_configure) {
             if (isFinishing) return@delay
 
             iv.isEnabled = true
-            iv.clearAnimation()
+            b.stopRefresh(iv)
             showToastUiCentered(this, getString(R.string.dc_refresh_toast), Toast.LENGTH_SHORT)
         }
     }

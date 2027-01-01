@@ -23,6 +23,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.celzero.bravedns.data.FileTag
 
@@ -105,6 +106,16 @@ interface RethinkLocalFileTagDao {
     fun getSelectedTags(): List<Int>
 
     @Query("delete from RethinkLocalFileTag") fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAllPreservingSelections(tags: List<RethinkLocalFileTag>) {
+        val selected = getSelectedTags()
+        deleteAll()
+        insertAll(tags)
+        if (selected.isNotEmpty()) {
+            updateTags(selected.toSet(), 1)
+        }
+    }
 
     @Query("select * from RethinkLocalFileTag order by `group`") fun getFileTags(): Cursor
 }

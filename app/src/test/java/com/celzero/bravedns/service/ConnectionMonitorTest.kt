@@ -34,6 +34,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkAll
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -1411,5 +1412,133 @@ class ConnectionMonitorTest {
         val wifiCleanCap = mockNetworkCapabilities(hasInternet = true, hasWifi = true)
         assertTrue(m.invoke(monitor, wifiNw, wifiCleanCap) as Boolean)
         assertFalse(m.invoke(monitor, wifiNw, wifiCleanCap) as Boolean)
+    }
+
+    @Test
+    fun `8A stallOnNoNetwork true stalls and false fails open on unvalidated network`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv4.id
+        every { persistentState.connectivityChecks } returns false
+        every { persistentState.vpnBuilderPolicy } returns VpnBuilderPolicy.AUTO.ordinal
+
+        val testNetwork = mockNetwork(8101L)
+        val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = false)
+        val route4 = mockk<RouteInfo> {
+            every { isDefaultRoute } returns true
+            every { destination } returns mockk {
+                every { address } returns InetAddress.getByName("0.0.0.0")
+            }
+        }
+        val lp = mockk<LinkProperties>(relaxed = true) {
+            every { routes } returns listOf(route4)
+        }
+        every { cm.activeNetwork } returns testNetwork
+        every { cm.getNetworkCapabilities(testNetwork) } returns cap
+        every { cm.getLinkProperties(testNetwork) } returns lp
+
+        // Case 1: stallOnNoNetwork = true -> stalls (empty ipv4Net and ipv6Net)
+        every { persistentState.stallOnNoNetwork } returns true
+        val callbackSlot1 = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot1))
+        } just Runs
+        val captured1 = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured1)) } just Runs
+
+        val monitor1 = newMonitor()
+        assertTrue(monitor1.onVpnStart(context))
+        callbackSlot1.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+        monitor1.onVpnStop()
+        advanceUntilIdle()
+
+        assertTrue(captured1.isNotEmpty())
+        assertTrue(captured1.last().ipv4Net.isEmpty())
+        assertTrue(captured1.last().ipv6Net.isEmpty())
+
+        // Case 2: stallOnNoNetwork = false -> fails open (network added to ipv4Net)
+        every { persistentState.stallOnNoNetwork } returns false
+        val callbackSlot2 = slot<ConnectivityManager.NetworkCallback>()
+        every {
+            cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot2))
+        } just Runs
+        val captured2 = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+        coEvery { networkListener.onNetworkChange(capture(captured2)) } just Runs
+
+        val monitor2 = newMonitor()
+        assertTrue(monitor2.onVpnStart(context))
+        callbackSlot2.captured.onAvailable(testNetwork)
+        advanceUntilIdle()
+        monitor2.onVpnStop()
+        advanceUntilIdle()
+
+        assertTrue(captured2.isNotEmpty())
+        assertTrue(captured2.last().ipv4Net.any { it.network == testNetwork })
+        assertTrue(captured2.last().ipv6Net.isEmpty())
+    }
+
+    @Test
+    fun `8C partial URL to IP probe fallback probes only missing protocol family`() = runTest(scheduler) {
+        every { persistentState.internetProtocolType } returns InternetProtocol.IPv46.id
+        every { persistentState.connectivityChecks } returns true
+        every { persistentState.performAutoNetworkConnectivityChecks } returns true
+
+        mockkObject(ConnectivityCheckHelper)
+        try {
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_HTTPS), eq(ConnectionMonitor.PROTOCOL_V4), any(), any()
+                )
+            } returns true
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_HTTPS), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            } returns false
+            coEvery {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            } returns true
+
+            val callbackSlot = slot<ConnectivityManager.NetworkCallback>()
+            every {
+                cm.registerNetworkCallback(any<NetworkRequest>(), capture(callbackSlot))
+            } just Runs
+
+            val testNetwork = mockNetwork(8302L)
+            val cap = mockNetworkCapabilities(hasInternet = true, hasValidated = true)
+            every { cm.activeNetwork } returns testNetwork
+            every { cm.getNetworkCapabilities(testNetwork) } returns cap
+            every { cm.getLinkProperties(testNetwork) } returns LinkProperties()
+
+            val captured = mutableListOf<ConnectionMonitor.UnderlyingNetworks>()
+            coEvery { networkListener.onNetworkChange(capture(captured)) } just Runs
+
+            val monitor = newMonitor()
+            assertTrue(monitor.onVpnStart(context))
+            callbackSlot.captured.onAvailable(testNetwork)
+            advanceUntilIdle()
+            monitor.onVpnStop()
+            advanceUntilIdle()
+
+            // SCHEME_IP must NOT be called for V4 since HTTPS succeeded, and MUST be called for V6
+            coVerify(exactly = 0) {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V4), any(), any()
+                )
+            }
+            coVerify(atLeast = 1) {
+                ConnectivityCheckHelper.probeConnectivityInAutoMode(
+                    any(), eq(ConnectionMonitor.SCHEME_IP), eq(ConnectionMonitor.PROTOCOL_V6), any(), any()
+                )
+            }
+
+            assertTrue(captured.isNotEmpty())
+            val result = captured.last()
+            assertTrue(result.ipv4Net.any { it.network == testNetwork })
+            assertTrue(result.ipv6Net.any { it.network == testNetwork })
+        } finally {
+            unmockkObject(ConnectivityCheckHelper)
+        }
     }
 }

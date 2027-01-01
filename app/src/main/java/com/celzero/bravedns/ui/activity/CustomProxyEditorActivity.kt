@@ -64,7 +64,6 @@ import com.celzero.bravedns.util.restoreFrost
 import com.celzero.firestack.backend.RouterStats
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
-import dev.androidbroadcast.vbpd.viewBinding
 import java.net.URI
 import java.net.URLDecoder
 import kotlin.time.Duration.Companion.milliseconds
@@ -75,9 +74,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 
-class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_editor) {
+class CustomProxyEditorActivity : BaseActivity() {
 
-    private val b by viewBinding(ActivityCustomProxyEditorBinding::bind)
+    private lateinit var b: ActivityCustomProxyEditorBinding
     private val persistentState by inject<PersistentState>()
     private val appConfig by inject<AppConfig>()
     private val eventLogger by inject<EventLogger>()
@@ -165,6 +164,8 @@ class CustomProxyEditorActivity : BaseActivity(R.layout.activity_custom_proxy_ed
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(Themes.getCurrentTheme(isDarkThemeOn(), persistentState.theme), true)
         super.onCreate(savedInstanceState)
+        b = ActivityCustomProxyEditorBinding.inflate(layoutInflater)
+        setContentView(b.root)
 
         handleFrostEffectIfNeeded(persistentState.theme)
         applyEdgeToEdgeAndImeInsets()

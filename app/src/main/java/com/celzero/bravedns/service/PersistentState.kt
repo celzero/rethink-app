@@ -223,6 +223,11 @@ class PersistentState(context: Context) : SimpleKrate(context), KoinComponent {
     var blocklistEnabled by
         booleanPref("enable_local_list").withDefault<Boolean>(false)
 
+    // set when an explicit downloadLocalBlocklist(..., enableOnSuccess = true) joins an
+    // already-running local download (e.g. auto-recovery with enableOnSuccess = false)
+    var pendingEnableLocalBlocklistOnDownload by
+        booleanPref("pending_enable_local_blocklist_on_download").withDefault<Boolean>(false)
+
     // the version (which is a unix timestamp) of the current rethinkdns+ remote blocklist files
     var remoteBlocklistTimestamp by
         longPref("remote_block_list_downloaded_time").withDefault<Long>(INIT_TIME_MS)

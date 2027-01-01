@@ -478,6 +478,10 @@ object VpnController : KoinComponent {
         return rvpn?.getRDNS(type)
     }
 
+    suspend fun setRDNS() {
+        rvpn?.setRDNS()
+    }
+
     fun protectSocket(socket: Socket) {
         rvpn?.protectSocket(socket)
     }
