@@ -40,6 +40,7 @@ fun clickSheetRadio(radio: WgControlState) {
 }
 
 class BackupRestoreSheetState(context: Context) {
+    val brbsIncludeWgCheckbox = WgControlState(context, checkable = true).apply { isChecked = true }
     val brbsIncludeLogsRow = WgControlState(context)
     val brbsIncludeLogsSwitch = WgControlState(context, checkable = true)
     val brbsProgressContainer = WgControlState(context).apply { visibility = android.view.View.GONE }

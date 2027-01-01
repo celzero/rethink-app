@@ -33,7 +33,6 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -359,9 +358,9 @@ class HomeScreenActivity : BaseActivity() {
     }
 
     private fun isPostRestorePendingOrRestart(targetIntent: Intent? = this.intent): Boolean {
-        if (targetIntent?.getBooleanExtra(INTENT_RESTART_APP, false) == true) return true
-        return PreferenceManager.getDefaultSharedPreferences(this)
-            .getBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
+        return targetIntent?.getBooleanExtra(INTENT_RESTART_APP, false) == true ||
+            PreferenceManager.getDefaultSharedPreferences(this)
+                .getBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
     }
 
     private fun isBackupFileUri(uri: Uri?): Boolean {
@@ -412,32 +411,41 @@ class HomeScreenActivity : BaseActivity() {
         if (isPostRestorePendingOrRestart(currentIntent)) {
             currentIntent.removeExtra(INTENT_RESTART_APP)
             Logger.i(LOG_TAG_UI, "Restart from restore, so refreshing app database...")
+            val appCtx = applicationContext
             val appDb = get<AppDatabase>()
             // Run on process-wide appScope under a single-flight guard so activity
             // recreation before PREF_PENDING_POST_RESTORE clears cannot overlap readJson(REMOTE).
             val launched = tryLaunchPostRestoreRecovery(appScope) {
                 // post-restore DB work must run here (fresh Room connections, post
                 // process restart): the restore worker's close()/reopen() cycle
-                // permanently poisons the previous process' RoomDatabase instances
+                // permanently poisons the previous process' RoomDatabase instances.
+                // Launch on process-wide appScope so Activity recreation cannot cancel it.
                 if (
                     !Utilities.hasRemoteBlocklists(
-                        applicationContext,
+                        appCtx,
                         persistentState.remoteBlocklistTimestamp
                     )
                 ) {
-                    RemoteFileTagUtil.moveFileToLocalDir(applicationContext, persistentState)
+                    RemoteFileTagUtil.moveFileToLocalDir(appCtx, persistentState)
                 } else {
                     RethinkBlocklistManager.readJson(
-                        applicationContext,
+                        appCtx,
                         RethinkBlocklistManager.DownloadType.REMOTE,
                         persistentState.remoteBlocklistTimestamp
                     )
                 }
 
                 RestoreAgent.reconcileSubscriptionEntries(appDb)
-                rdb.refresh(RefreshDatabase.ACTION_REFRESH_RESTORE) {
+                rdb.refreshWithResult(RefreshDatabase.ACTION_REFRESH_RESTORE) { restoreOk ->
+                    if (!restoreOk) {
+                        Logger.w(
+                            LOG_TAG_BACKUP_RESTORE,
+                            "post-restore refresh failed; retaining PREF_PENDING_POST_RESTORE for retry"
+                        )
+                        return@refreshWithResult
+                    }
                     val committed =
-                        PreferenceManager.getDefaultSharedPreferences(applicationContext)
+                        PreferenceManager.getDefaultSharedPreferences(appCtx)
                             .edit()
                             .putBoolean(BackupHelper.PREF_PENDING_POST_RESTORE, false)
                             .commit()
@@ -457,6 +465,11 @@ class HomeScreenActivity : BaseActivity() {
                     LOG_TAG_UI,
                     "post-restore recovery already in flight; skipping duplicate launch"
                 )
+            }
+        } else if (WireguardManager.hasPendingWgRestoreManifest(this)) {
+            Logger.i(LOG_TAG_UI, "Pending WireGuard restore manifest detected; running WG-only recovery check...")
+            appScope.launch(Dispatchers.IO) {
+                WireguardManager.reconcilePendingRestoreIfNeeded()
             }
         }
     }
