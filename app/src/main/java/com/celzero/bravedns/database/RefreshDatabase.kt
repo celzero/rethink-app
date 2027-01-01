@@ -104,7 +104,12 @@ internal constructor(
 
     val isPackageQueryRestricted = MutableStateFlow(false)
 
-    data class Action(val action: Int, val uid: Int = NOBODY, val cb: suspend () -> Unit = {})
+    data class Action(
+        val action: Int,
+        val uid: Int = NOBODY,
+        val cb: suspend () -> Unit = {},
+        val resultCb: (suspend (Boolean) -> Unit)? = null
+    )
 
     private var latestRefreshTime: Long = 0L
 
@@ -130,11 +135,17 @@ internal constructor(
         actions.send(Action(action, NOBODY, cb))
     }
 
+    suspend fun refreshWithResult(action: Int, cb: suspend (Boolean) -> Unit = {}) {
+        actions.send(Action(action, NOBODY, resultCb = cb))
+    }
+
     suspend fun addNewApp(uid: Int) {
         actions.send(Action(ACTION_INSERT_NEW_APP, uid))
     }
 
     suspend fun process(a: Action) {
+        var succeeded = false
+        var wgRestoreOk = true
         try {
             val action = a.action
             val uid = a.uid // may be -1
@@ -144,6 +155,7 @@ internal constructor(
                 // ignore missing uid (protocol unknown or connectivity mgr missing)
                 if (Utilities.isMissingOrInvalidUid(uid)) return
                 maybeInsertApp(uid)
+                succeeded = true
                 return
             }
             val current = SystemClock.elapsedRealtime()
@@ -154,6 +166,7 @@ internal constructor(
                     (action == ACTION_REFRESH_AUTO || action == ACTION_REFRESH_INTERACTIVE)
             ) {
                 Logger.i(LOG_TAG_APP_DB, "no-op auto refresh")
+                succeeded = true
                 return
             }
             latestRefreshTime = current
@@ -163,7 +176,13 @@ internal constructor(
             // the wireguard directory before loading managers so WireguardManager.load()
             // finds the plaintext files.
             if (action == ACTION_REFRESH_RESTORE) {
-                WireguardManager.restoreProcessRetrieveWireGuardConfigs()
+                wgRestoreOk = WireguardManager.restoreProcessRetrieveWireGuardConfigs()
+                if (!wgRestoreOk) {
+                    Logger.e(
+                        LOG_TAG_APP_DB,
+                        "ACTION_REFRESH_RESTORE: WireGuard config restore failed; retaining pending post-restore flag"
+                    )
+                }
             }
 
             // make sure to maintain the order of the below calls
@@ -281,6 +300,7 @@ internal constructor(
             // must be called after updateExistingPackagesIfNeeded
             refreshDomainRules(packagesToUpdate)
             Logger.i(LOG_TAG_APP_DB, "refresh done")
+            succeeded = wgRestoreOk
         } catch (e: SQLiteConstraintException) {
             Logger.crash(LOG_TAG_APP_DB, "db constraint violation during refresh; notifying user", e)
             showDatabaseCorruptionNotification()
@@ -289,7 +309,16 @@ internal constructor(
             throw e
         } finally {
             notifyEmptyFirewallRulesIfNeeded()
-            a.cb()
+            if (a.resultCb != null) {
+                a.resultCb.invoke(succeeded)
+            } else if (a.action != ACTION_REFRESH_RESTORE || succeeded) {
+                a.cb()
+            } else {
+                Logger.w(
+                    LOG_TAG_APP_DB,
+                    "Skipping refresh completion callback for ACTION_REFRESH_RESTORE because restore did not succeed"
+                )
+            }
         }
     }
 

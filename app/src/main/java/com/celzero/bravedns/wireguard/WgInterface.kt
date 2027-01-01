@@ -237,13 +237,15 @@ class WgInterface private constructor(builder: Builder) {
         val sb = StringBuilder()
         if (addresses.isNotEmpty())
             sb.append("Address = ").append(Attribute.join(addresses)).append('\n')
-        if (dnsServers.isNotEmpty()) {
+        if (dnsServers.isNotEmpty() || dnsSearchDomains.isNotEmpty()) {
             val dnsServerStrings =
                 dnsServers
                     .mapNotNull { it.hostAddress }
                     .toMutableList()
             dnsServerStrings.addAll(dnsSearchDomains)
-            sb.append("DNS = ").append(Attribute.join(dnsServerStrings)).append('\n')
+            if (dnsServerStrings.isNotEmpty()) {
+                sb.append("DNS = ").append(Attribute.join(dnsServerStrings)).append('\n')
+            }
         }
         if (excludedApplications.isNotEmpty())
             sb.append("ExcludedApplications = ")

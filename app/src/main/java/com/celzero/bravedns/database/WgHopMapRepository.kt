@@ -40,6 +40,10 @@ class WgHopMapRepository(private val dao: WgHopMapDao) {
         return dao.getAllRpn()
     }
 
+    suspend fun getAll(): List<WgHopMap> {
+        return dao.getAll()
+    }
+
     suspend fun getBySrc(src: String): WgHopMap? {
         return dao.getBySrc(src)
     }
@@ -52,8 +56,16 @@ class WgHopMapRepository(private val dao: WgHopMapDao) {
         return dao.deleteBySrcAndHop(src, hop)
     }
 
+    suspend fun deleteBySrcOrHop(proxyId: String) {
+        dao.deleteBySrcOrHop(proxyId)
+    }
+
     suspend fun deleteById(id: Int) {
         dao.deleteById(id)
+    }
+
+    suspend fun deleteAllWgMappings() {
+        dao.deleteAllWgMappings()
     }
 
     suspend fun deleteAll() {

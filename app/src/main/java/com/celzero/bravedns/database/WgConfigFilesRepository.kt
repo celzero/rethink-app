@@ -80,6 +80,10 @@ class WgConfigFilesRepository(private val wgConfigFilesDAO: WgConfigFilesDAO) {
         wgConfigFilesDAO.disableConfig(id)
     }
 
+    suspend fun updateConfigPath(id: Int, configPath: String) {
+        wgConfigFilesDAO.updateConfigPath(id, configPath)
+    }
+
     suspend fun updateSsidEnabled(id: Int, enabled: Boolean) {
         wgConfigFilesDAO.updateSsidEnabled(id, enabled)
     }

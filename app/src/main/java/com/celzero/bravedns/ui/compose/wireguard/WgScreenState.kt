@@ -290,6 +290,10 @@ class WgDetailState(context: Context) : WgFormState() {
     }
     val logsBtnX = WgControlState(context).apply {
     }
+    val exportConfBtnX = WgControlState(context).apply {
+    }
+    val qrCodeBtnX = WgControlState(context).apply {
+    }
     val otherSettingsCard = WgControlState(context).apply {
         strokeWidth = (0f * context.resources.displayMetrics.density).toInt()
         radiusDp = 18f

@@ -364,7 +364,7 @@ class RestoreUidRemappingTest {
             mockkObject(WireguardManager)
             mockkObject(WgHopManager)
             mockkObject(RpnProxyManager)
-            coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } returns Unit
+            coEvery { WireguardManager.restoreProcessRetrieveWireGuardConfigs() } returns true
             coEvery { WireguardManager.load(any()) } returns 0
             coEvery { WgHopManager.load(any()) } returns 0
             coEvery { RpnProxyManager.load() } returns 0
@@ -431,7 +431,7 @@ class RestoreUidRemappingTest {
 
             WireguardManager.performRestore()
 
-            val restoredFile = File(context.filesDir, "${BackupHelper.BACKUP_WG_DIR}/1.conf")
+            val restoredFile = File(context.filesDir, "${BackupHelper.BACKUP_WG_DIR}/wg1.conf")
             assertTrue(restoredFile.exists())
             assertEquals(expectedConf, restoredFile.readText())
 
