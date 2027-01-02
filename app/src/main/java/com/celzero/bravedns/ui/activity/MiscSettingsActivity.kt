@@ -54,6 +54,7 @@ import com.celzero.bravedns.database.EventType
 import com.celzero.bravedns.database.RefreshDatabase
 import com.celzero.bravedns.database.Severity
 import com.celzero.bravedns.net.go.GoVpnAdapter
+import com.celzero.bravedns.scheduler.VpnAutoRestartManager
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.EventLogger
 import com.celzero.bravedns.service.PersistentState
@@ -341,6 +342,7 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
         displayPcapUi()
         displayAppThemeUi()
         displayNotificationActionUi()
+        updateAutoRestartUi()
         setupTokenUi()
     }
 
@@ -695,6 +697,11 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
                 !b.settingsActivityAutoStartSwitch.isChecked
         }
 
+        b.settingsActivityAutoRestartRl.setOnClickListener {
+            enableAfterDelay(CLICK_DELAY_SHORT_MS, b.settingsActivityAutoRestartRl)
+            showAutoRestartDialog()
+        }
+
         b.settingsActivityAutoStartSwitch.setOnCheckedChangeListener { _: CompoundButton, isChecked: Boolean
             ->
             persistentState.prefAutoStartBootUp = isChecked
@@ -829,6 +836,52 @@ class MiscSettingsActivity : BaseActivity(), PcapFilesBottomSheet.PcapModeSelect
         persistentState.firewallBubbleEnabled = false
         BubbleHelper.resetBubbleState(this)
         logEvent("Firewall bubble disabled")
+    }
+
+    private fun updateAutoRestartUi() {
+        b.genSettingsAutoRestartDesc.text =
+            getString(
+                R.string.two_argument_colon,
+                getString(R.string.settings_auto_restart_desc),
+                getAutoRestartDurationLabel(persistentState.vpnAutoRestartMinutes)
+            )
+    }
+
+    private fun getAutoRestartDurationLabel(minutes: Int): String {
+        return when (minutes) {
+            15 -> getString(R.string.settings_auto_restart_option_15m)
+            30 -> getString(R.string.settings_auto_restart_option_30m)
+            60 -> getString(R.string.settings_auto_restart_option_1h)
+            120 -> getString(R.string.settings_auto_restart_option_2h)
+            240 -> getString(R.string.settings_auto_restart_option_4h)
+            480 -> getString(R.string.settings_auto_restart_option_8h)
+            else -> getString(R.string.settings_auto_restart_option_off)
+        }
+    }
+
+    private fun showAutoRestartDialog() {
+        val options = VpnAutoRestartManager.DURATION_OPTIONS_MINUTES
+        val items = options.map { getAutoRestartDurationLabel(it) }.toTypedArray()
+        val currentIndex = options.indexOf(persistentState.vpnAutoRestartMinutes).coerceAtLeast(0)
+
+        val alertBuilder = MaterialAlertDialogBuilder(this, R.style.App_Dialog_NoDim)
+        alertBuilder.setTitle(getString(R.string.settings_auto_restart_dialog_title))
+        alertBuilder.setSingleChoiceItems(items, currentIndex) { dialog, which ->
+            dialog.dismiss()
+            if (currentIndex == which) {
+                return@setSingleChoiceItems
+            }
+            val selectedMinutes = options[which]
+            VpnAutoRestartManager.onSettingChanged(
+                this,
+                persistentState,
+                selectedMinutes,
+                VpnController.hasTunnel()
+            )
+            updateAutoRestartUi()
+            logEvent("VPN auto-restart set to ${items[which]} ($selectedMinutes min)")
+        }
+        alertBuilder.create().show()
     }
 
     private fun showLogLifespanDialog() {

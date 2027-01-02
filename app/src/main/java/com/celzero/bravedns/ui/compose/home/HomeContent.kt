@@ -105,6 +105,7 @@ fun HomeContent(b: HomePresentation) {
                 AppsCard(b, false, Modifier.fillMaxWidth().padding(horizontal = 2.dp))
             }
         }
+        AutoRestartBanner(b, wide)
         Controls(b, wide)
     }
     HomeDialogs(b)
@@ -533,6 +534,38 @@ private fun HomeHistogramCanvas(histogram: HomeHistogram) {
                     drawImage(icon, topLeft = iconRect.topLeft, alpha = 230 / 255f)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AutoRestartBanner(b: HomePresentation, wide: Boolean) {
+    if (!b.fhsAutoRestartBanner.isVisible) return
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .widthIn(max = 720.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 8.dp)
+            .clip(shape)
+            .background(themeColor(if (wide) R.attr.colorSurfaceContainer else androidx.cardview.R.attr.cardBackgroundColor))
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("fhs_auto_restart_banner"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HomeText(b.fhsAutoRestartTxt, Modifier.weight(1f))
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, themeColor(R.attr.border), RoundedCornerShape(16.dp))
+                .clickable(enabled = b.fhsAutoRestartCancelChip.isEnabled, role = Role.Button, onClick = b.fhsAutoRestartCancelChip::performClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("fhs_auto_restart_cancel_chip"),
+            contentAlignment = Alignment.Center
+        ) {
+            HomeText(b.fhsAutoRestartCancelChip)
         }
     }
 }

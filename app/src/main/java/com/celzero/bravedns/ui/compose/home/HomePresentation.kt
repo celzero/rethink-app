@@ -316,6 +316,18 @@ class HomePresentation(val context: Context) {
         setTextColor(UIUtils.fetchColor(context, R.attr.primaryLightColorText))
         alpha = 0.8f
     }
+    val fhsAutoRestartBanner = HomeNode(context).apply {
+        visibility = View.GONE
+    }
+    val fhsAutoRestartTxt = HomeNode(context).apply {
+        textSize = context.resources.getDimension(R.dimen.default_font_text_view)
+        setTextColor(UIUtils.fetchColor(context, R.attr.primaryTextColor))
+    }
+    val fhsAutoRestartCancelChip = HomeNode(context).apply {
+        text = context.getString(R.string.lbl_cancel)
+        textSize = context.resources.getDimension(R.dimen.small_font_text_view)
+        setTextColor(UIUtils.fetchColor(context, R.attr.primaryTextColor))
+    }
     val fhsControlCluster = HomeNode(context, R.id.fhs_control_cluster).apply {
     }
     val homeFragmentPauseIcon = HomeNode(context, R.id.home_fragment_pause_icon).apply {

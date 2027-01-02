@@ -100,7 +100,7 @@ class BackupRestoreTest {
         mockkObject(VpnController)
         every { VpnController.hasTunnel() } returns false
         coEvery { VpnController.stopAwait(any(), any(), any()) } returns Unit
-        every { VpnController.start(any(), any()) } returns Unit
+        every { VpnController.start(any(), any()) } returns true
 
         mockkObject(WireguardManager)
         coEvery { WireguardManager.getAllMappings() } returns emptyList()
