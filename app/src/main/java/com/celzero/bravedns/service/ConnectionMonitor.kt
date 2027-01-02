@@ -35,8 +35,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.celzero.bravedns.BuildConfig
 import com.celzero.bravedns.R
 import com.celzero.bravedns.RethinkDnsApplication.Companion.DEBUG
 import com.celzero.bravedns.data.SsidItem
@@ -48,6 +50,7 @@ import com.celzero.bravedns.util.ConnectivityCheckHelper
 import com.celzero.bravedns.util.Constants.Companion.ACTIVE_NETWORK_CHECK_THRESHOLD_MS
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_WG_PERMISSION_NAME
 import com.celzero.bravedns.util.Constants.Companion.NOTIF_WG_PERMISSION_VALUE
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.InternetProtocol
 import com.celzero.bravedns.util.SsidPermissionManager
 import com.celzero.bravedns.util.UIUtils.getAccentColor
@@ -1274,6 +1277,15 @@ class ConnectionMonitor(private val context: Context, private val networkListene
                     " cellular? $isActiveNetworkCellular, metered? $isActiveNetworkMetered, dns-changed? $isDnsChanged, link-address-changed? $isLinkAddressChanged, activeSsid: $activeSsid, captive? $isCaptiveActive"
             )
 
+            if (BuildConfig.ENABLE_FLIGHT_RECORDER &&
+                (isNewNetwork || isLinkAddressChanged)
+            ) {
+                FlightRecorder.snapshot(
+                    reason = FlightRecorder.TriggerReason.NET_CHANGE,
+                    delayMs = 25_000L,
+                    detail = "new=$isNewNetwork,addr=$isLinkAddressChanged"
+                )
+            }
             // client code must call setUnderlyingNetworks() to invoke linkCapabilities for other uids
             informListener(
                 useActive,

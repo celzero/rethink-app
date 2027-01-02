@@ -6,6 +6,9 @@
     <external-files-path
         name="external_file_path"
         path="." />
+    <external-media-path
+        name="flightrec_media"
+        path="flightrec/" />
     <cache-path
         name="cache_path"
         path="." />

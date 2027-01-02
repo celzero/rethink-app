@@ -21,6 +21,8 @@ class AboutState(context: Context) {
     val aboutTelegram = WgControlState(context).apply { text = context.getText(R.string.about_join_telegram); imageResource = R.drawable.ic_telegram }
     val progressLayout = WgControlState(context).apply { visibility = View.GONE }
     val aboutCrashLog = WgControlState(context).apply { text = context.getText(R.string.about_bug_report); imageResource = R.drawable.ic_android_icon }
+    val aboutSaveLogsContainer = WgControlState(context).apply { visibility = View.GONE }
+    val aboutSaveLogs = WgControlState(context).apply { text = context.getText(R.string.about_save_logs); imageResource = R.drawable.ic_logs_accent }
     val aboutAppUpdate = WgControlState(context).apply { text = context.getText(R.string.about_app_update_check); imageResource = R.drawable.ic_update }
     val aboutAppContributors = WgControlState(context).apply { text = context.getText(R.string.about_app_contributors); imageResource = R.drawable.ic_authors }
     val aboutAppTranslate = WgControlState(context).apply { text = context.getText(R.string.about_app_translate); imageResource = R.drawable.ic_translate }
