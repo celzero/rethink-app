@@ -59,6 +59,8 @@ object VpnController : KoinComponent {
     private const val URL6 = "IPv6"
 
     @Volatile private var vpnStartElapsedTime: Long = SystemClock.elapsedRealtime()
+    // Tracks the most recent VPN create, destroy, or restart without disturbing uptimeMs().
+    @Volatile private var vpnStartOrRestartElapsedTime: Long = SystemClock.elapsedRealtime()
 
     // FIXME: Publish VpnState through this live-data to relieve direct access
     // into VpnController's state(), isOn(), hasTunnel() etc.
@@ -69,7 +71,9 @@ object VpnController : KoinComponent {
         rvpn = b
 
         // store app start time, used in HomeScreenBottomSheet
-        vpnStartElapsedTime = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        vpnStartElapsedTime = now
+        vpnStartOrRestartElapsedTime = now
     }
 
     private fun serviceAppContext(): Context? {
@@ -85,9 +89,21 @@ object VpnController : KoinComponent {
         rvpn = null
         vpnState = null
         states = null
-        vpnStartElapsedTime = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        vpnStartElapsedTime = now
+        vpnStartOrRestartElapsedTime = now
         connectionStatus.postValue(null)
         ctx?.let { QuickSettingsTileHelper.requestTileUpdate(it) }
+    }
+
+    /** Records a VPN restart timestamp for grace windows without resetting [uptimeMs]. */
+    fun markVpnRestarted() {
+        vpnStartOrRestartElapsedTime = SystemClock.elapsedRealtime()
+    }
+
+    /** Elapsed monotonic milliseconds since the most recent VPN create, destroy, or restart. */
+    fun msSinceStartOrRestart(): Long {
+        return SystemClock.elapsedRealtime() - vpnStartOrRestartElapsedTime
     }
 
     fun uptimeMs(): Long {

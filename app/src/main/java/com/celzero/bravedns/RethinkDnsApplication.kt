@@ -25,6 +25,7 @@ import com.celzero.bravedns.scheduler.ScheduleManager
 import com.celzero.bravedns.scheduler.WorkScheduler
 import com.celzero.bravedns.service.PersistentState
 import com.celzero.bravedns.service.QuickSettingsTileHelper
+import com.celzero.bravedns.util.FlightRecorder
 import com.celzero.bravedns.util.GlobalExceptionHandler
 import com.celzero.bravedns.util.GoReportingHandler
 import com.celzero.bravedns.util.Utilities
@@ -76,6 +77,12 @@ class RethinkDnsApplication : Application(), Configuration.Provider {
 
         // Initialize global exception handler
         GlobalExceptionHandler.initialize(this)
+        if (BuildConfig.ENABLE_FLIGHT_RECORDER) {
+            FlightRecorder.init(applicationContext)
+            runCatching {
+                FlightRecorder.setAutoCaptureEnabled(get<PersistentState>().flightRecorderEnabled)
+            }
+        }
         // firebase error reporting is play-flavor only; initialized in
         // RethinkDnsApplicationPlay. website/fdroid variants use stubs.
         GoReportingHandler.initialize(appScope, this)
